@@ -146,9 +146,44 @@ the runs above. Raw: [brake_mask_3000.txt](brake_mask_3000.txt).
   remains comparable. **The obvious next step is the learned policy under
   the mask**, since the policy chooses from the same mask.
 
+## Third run: the same, on simulated stereo depth
+
+Truth depth is the generous case. Same worlds, seeds, planners and steps, with
+`--stereo` (simulated stereo matching, its holes and its noise), with and
+without the brake mask. Raw:
+[brake_mask_stereo_3000.txt](brake_mask_stereo_3000.txt).
+
+| planner | no mask: crashes / travel / net / cells | brake mask: crashes / travel / net / cells |
+|---|---|---|
+| random | 7 / 124.7 m / 35.0 m / 106 | 3 / 79.3 m / 20.8 m / 61 |
+| **freeM** | **0** / 191.2 m / 29.1 m / 121 | **0** / 147.7 m / 32.4 m / 110 |
+| goal | 2 / 103.9 m / 39.3 m / 48 | 2 / 55.3 m / 37.4 m / 46 |
+| score | 5 / 121.2 m / 53.9 m / 73 | 2 / 82.2 m / 50.4 m / 63 |
+| frontRaw | 2 / 180.7 m / 36.6 m / 147 | 1 / 123.1 m / 31.2 m / 97 |
+| ego | 6 / 113.1 m / 62.5 m / 82 | 3 / 81.4 m / 53.7 m / 70 |
+| **all six** | **22** | **11** |
+
+- **The mask halves the crashes on stereo too, 22 → 11,** the same ratio as
+  on truth depth (19 → 9).
+- **Every crash, in both arms, was into unknown space** (`COLLIDED(unknown)`),
+  as with truth depth. Stereo's holes did not get a known obstacle past the
+  veto once.
+- **freeM is still the only planner with zero crashes in both arms.** The
+  mask costs it 23% of its travel (191 → 148 m), much the same tax as on
+  truth depth (22%).
+- **Stereo costs little safety against truth depth:** 22 crashes against 19
+  without the mask, 11 against 9 with it. What it costs is travel. freeM
+  flies 191 m against 235 m on truth depth, because holes in the depth leave
+  less confirmed-free path to choose.
+- `random` is the one planner the mask now clearly helps (7 → 3), where on
+  truth depth it did nothing. With four seeds per world that is suggestive,
+  not resolved.
+- These are 24 runs per cell, four seeds per world: the totals are the
+  robust reading; single-planner differences of one or two crashes are not.
+
 ## Not measured yet
 
 - ~~Matched speed and `unknownFree = false`~~: done, above.
-- **The brake mask with stereo depth, and on the learned policy.**
+- ~~The brake mask with stereo depth~~: done, above.
+- **The brake mask on the learned policy.**
 - **More seeds.** The crash difference is not resolved at four per world.
-- **Stereo depth.** These runs used truth depth.

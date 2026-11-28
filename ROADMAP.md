@@ -323,9 +323,12 @@ The black box covers crash-survivable capture; the richer replay tool remains:
   bridge between the two.)
 - **Accept:** record a SITL run, replay it, diff the `brief()` streams.
 
-### P4b — Ground view (M)
+### P4b — Ground view (M) → superseded by `kestrel gcs` (onboard/docs/GCS_PLAN.md)
 - Lightweight tail of the jsonl over TCP/websocket → single-page map (ENU
   track), HUD state, corridor/mission phase, est health. No ROS, no heavy deps.
+- **2026-11-28:** folded into the MAVLink ground-station plan as its M5
+  (the companion view). That plan's M0 also flags a live safety issue: the
+  companion's sysid-255 heartbeat masks ArduPilot's GCS failsafe.
 
 ### P4c — Remote/edge-compute simulation over WiFi (idea, **unscheduled experiment**)
 Motivated by tactical-5G (Nokia Banshee-class) deployments in Ukraine: a

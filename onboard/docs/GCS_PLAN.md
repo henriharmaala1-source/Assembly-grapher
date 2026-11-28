@@ -1,0 +1,472 @@
+# A MAVLink ground station for ArduPilot: PLAN (`kestrel gcs`)
+
+Status: **design only**, written 2026-11-28. Nothing below exists yet except
+what §3 says is reused. It replaces ROADMAP **P4b** ("ground view"), which it
+contains.
+
+---
+
+## 1. What it is for, and what it is not
+
+**Not a Mission Planner or QGroundControl replacement.** Those took a decade
+and do things this project should keep using them for:
+
+- firmware flashing;
+- accelerometer, compass and radio calibration;
+- map tiles and survey planning;
+- video;
+- dataflash log analysis.
+
+Rebuilding any of that is years of work, with nothing to show for it in the
+air.
+
+**What none of them do is the reason to build one:**
+
+1. **Show the companion.** Mission Planner, QGC and MAVProxy show the
+   autopilot. What decides whether this aircraft is safe to keep flying is
+   mostly on the Pi:
+   - VIO health;
+   - the `K` line;
+   - the OBSTACLE_DISTANCE fan, and how much of it is unknown;
+   - the planner's state;
+   - frame time.
+
+   Today that reaches the ground only as an OSD line on analog video.
+2. **Work with no GNSS.** A tile map with no GPS fix is an empty map. This
+   aircraft flies in EKF3's local frame from an origin it was given
+   (`gnss-denied-setup.md` §11). The ground view's native frame should be
+   local metres, with lat/lon as an optional overlay, not the other way round.
+3. **Check the GNSS-denied parameter set.** These are the settings that cost
+   afternoons:
+   - VISO_TYPE;
+   - the EK3 source set (VELXY = 0, not 6: measured);
+   - the EKF origin;
+   - the GCS sysid.
+
+   `MavlinkBackend::paramReport()` already checks them, but only on the Pi's
+   console. The ground station should run the same rules (§6, M3), not a copy.
+4. **Be checkable without a display, in CI, against SITL.** CLAUDE.md requires
+   this of every window in the tree. None of the established ground stations
+   can be asserted on in a CI job.
+
+**The objective is the project's objective: safe travel.** The ground
+station's job is to answer "is it still safe to keep flying, and if not, why
+not": link, EKF, failsafe state, proximity, battery, the companion's health.
+It is not there to plan routes to a goal.
+
+### Against what exists
+
+| | Mission Planner | QGroundControl | MAVProxy | **kestrel gcs** |
+|---|---|---|---|---|
+| Platforms | Windows (Mono elsewhere, poorly) | all | all (Python) | Windows, Linux (one C++ binary, OpenCV) |
+| Setup and calibration, firmware | yes | yes | partial | **no, use MP/QGC** |
+| Parameters | yes | yes | yes | yes, plus the GNSS-denied rule check |
+| Missions, fence, rally | yes | yes | yes | missions first; fence and rally later |
+| Map without GNSS | tiles only | tiles only | tiles only | **local frame native** |
+| Companion state (VIO, K line, proximity, perf) | raw messages at best | no | raw messages | **first-class** |
+| Scriptable / headless | partly | no | yes | yes (`--do`, `--headless`) |
+| CI-assertable (`--shot`, SITL) | no | no | partly | **yes, by construction** |
+| Tlog compatible | writes .tlog | writes .tlog | writes .tlog | writes standard .tlog |
+
+**MAVProxy is the closest thing** and the honest alternative for items 1 and
+3: a MAVProxy module could show NAMED_VALUE_FLOATs and check parameters. It
+loses on items 2 and 4, and it is a second language and a second interpreter
+on every machine (CLAUDE.md: "name the interpreter, never python"). The rules
+in item 3 already live in C++ in this tree.
+
+---
+
+## 2. The decision that has to come first: who is the GCS
+
+**THIS IS A SAFETY ISSUE IN THE CURRENT ONBOARD CODE, independent of building
+anything.**
+
+The companion sends as **sysid 255**, ArduPilot's default `SYSID_MYGCS`
+(`MAV_GCS_SYSID` on newer firmware). It has to: ArduPilot accepts
+RC_CHANNELS_OVERRIDE only from that sysid, and the RC-override uplink is one of
+the three control paths (`mavlink_backend.hpp`).
+
+The cost is in its own heartbeat comment (`mavlink_backend.cpp`
+`sendHeartbeat`):
+
+> ArduPilot's GCS failsafe timer is refreshed by a heartbeat arriving on the
+> channel, not by the sender's declared type.
+
+So **while the Pi is alive, ArduPilot believes a ground station is
+connected.** Lose the real telemetry radio and `FS_GCS_ENABLE` never fires,
+because the companion keeps refreshing the timer from inside the airframe. And
+a real GCS also at 255 means two senders on one sysid: duplicate sequence
+numbers, and a failsafe that can't tell which of them it heard from.
+
+**Proposal.** A rough sketch of the target, to be confirmed by M0's
+measurements:
+
+| who | sysid | compid | why |
+|---|---|---|---|
+| ground station | 255 (= SYSID_MYGCS) | 190 (MAV_COMP_ID_MISSIONPLANNER) | it is the GCS; its heartbeat is the one the failsafe should time |
+| companion | the vehicle's (1) | 191 (MAV_COMP_ID_ONBOARD_COMPUTER) | the standard ArduPilot companion convention |
+
+- GUIDED velocity setpoints, GUIDED_NOGPS attitude targets, ODOMETRY,
+  OBSTACLE_DISTANCE and mode changes are accepted from the companion's sysid
+  unless sysid enforcement is turned on. **M0 confirms each of these.**
+- **The RC-override path is the casualty.** It needs sysid 255. Two options:
+  - keep it only for the no-GCS configuration, chosen in `kestrel.conf`
+    (`fc.sysid`), with the parameter report stating that the GCS failsafe is
+    masked in that configuration;
+  - or retire it in favour of GUIDED_NOGPS, which needs no position estimate
+    either.
+
+  That is an onboard decision for the user, flagged here, not made here.
+
+---
+
+## 3. What is reused, and what is new
+
+**Reused as is, no second implementation:**
+
+- `mav::Codec` (`onboard/include/mavlink_v2.hpp`): v2 framing, truncation,
+  CRC_EXTRA, zero-extension, pinned byte-for-byte against pymavlink golden
+  frames in `test_mavlink.cpp`.
+- `ByteLink` (`byte_link.hpp`): serial / `tcp:` / `udpout:` / `udp:`, already
+  linked into `kestrel` for `kestrel sitl`, Windows sockets included. A SiK
+  radio is a serial port; SITL is `tcp:127.0.0.1:5762` (SERIAL1, so `kestrel
+  sitl` keeps 5760).
+- The EKF_STATUS_REPORT, ATTITUDE, STATUSTEXT, PARAM_VALUE, HEARTBEAT and
+  GPS_GLOBAL_ORIGIN decoders already in `mavlink_backend.cpp`, **moved, not
+  copied,** into shared functions both sides call.
+- The parameter rules behind `paramReport()`, moved into
+  `onboard/include/ap_param_rules.hpp`, so the Pi and the ground say the same
+  `!!` lines from the same table.
+
+**Not reused: `MavlinkBackend` itself.** It is an `IFlightController`: it
+sends control, assumes it is the only commander, and its link-up logic waits
+on parameters a GCS fetches differently. A GCS is a different client of the
+same codec.
+
+**New messages for the codec.** Each one gets a golden frame from pymavlink,
+the repository's existing rule for hand-rolled MAVLink:
+
+| for | messages |
+|---|---|
+| state | VFR_HUD (74), BATTERY_STATUS (147), HOME_POSITION (242), EXTENDED_SYS_STATE (245), AUTOPILOT_VERSION (148), VIBRATION (241), RADIO_STATUS (109), SYSTEM_TIME (2) |
+| parameters | PARAM_REQUEST_LIST (21) |
+| missions | MISSION_SET_CURRENT (41), MISSION_CURRENT (42), MISSION_REQUEST_LIST (43), MISSION_COUNT (44), MISSION_CLEAR_ALL (45), MISSION_ITEM_REACHED (46), MISSION_ACK (47), MISSION_REQUEST_INT (51), MISSION_ITEM_INT (73) |
+| companion | NAMED_VALUE_FLOAT (251), NAMED_VALUE_INT (252) |
+
+That takes the codec from 25 messages to about 45.
+
+- `mavlink_v2.hpp` argues for writing messages out by hand rather than
+  generating them. That argument still holds at 45 messages.
+- If the count passes about 60, generate the subset from `common.xml` and
+  `ardupilotmega.xml` once, and commit the output. Do not add mavgen to the
+  build.
+
+**One codec change.** `Codec::feed` returns only known, CRC-checked messages
+and drops the rest. A tlog must hold everything the link carried, so add a
+raw-frame callback: every syntactically complete frame, as bytes, flagged
+`crcChecked` when its id is known. The callback also lets the station count
+and show unknown message ids, and see signed frames instead of dropping them
+silently.
+
+---
+
+## 4. Architecture
+
+```
+ SiK radio / tcp:5762 / udp:14550
+          │ ByteLink
+          ▼
+   GcsLink  (I/O thread) ── raw frames ──▶ TlogWriter  (.tlog, standard format)
+     │  1 Hz HEARTBEAT as MAV_TYPE_GCS, SET_MESSAGE_INTERVAL stream requests,
+     │  link-loss detection, sequence-gap packet-loss counter
+     ▼
+   Vehicle  (pure state; fed mav::Msg; no I/O, no clock of its own)
+     ├─ ParamService     full fetch, gap re-request, set + readback verify
+     ├─ MissionService   upload/download state machine, timeouts, retries
+     ├─ CommandService   COMMAND_LONG with ACK, retry, result text
+     └─ Companion        K line, NAMED_VALUE_*, OBSTACLE_DISTANCE if forwarded
+          │ snapshot under a mutex, ~20 Hz
+          ▼
+   views (OpenCV): HUD | local map | messages | params | mission | companion
+```
+
+- **`Vehicle` and the services are pure state machines.** Each takes a
+  message and a timestamp and returns the frames to send. So every protocol
+  path, timeouts and drops included, is a unit test with no socket, no thread
+  and no sleep. Feeding them a `TlogReader` instead of a `GcsLink` is the
+  replay mode, and the replay mode is how the views get tested.
+- **One I/O thread, one UI thread.** The UI never blocks on the link. Buttons
+  enqueue a command and the result arrives as state ("ARM: DENIED, PreArm:
+  Need Position Estimate").
+- **Rendering follows the tree's rules:**
+  - **unknown is fog, never air.** OBSTACLE_DISTANCE sectors at their "unknown"
+    value draw as fog;
+  - a stale value (no update within its stream period ×3) draws greyed with its
+    age, never as current.
+
+**Where the code goes:**
+
+- `onboard/include/ap_param_rules.hpp` and the shared decoders: both sides use
+  them.
+- `nav-sim/kestrel_gcs.{hpp,cpp}`: `GcsLink`, `Vehicle`, the services, tlog.
+  No OpenCV, so it can move to `onboard/` later if the Pi ever needs it.
+- `nav-sim/kestrel_gcs_view.cpp`: the panels.
+- `nav-sim/test/gcs_*`: the tests.
+
+---
+
+## 5. The command, and the window (CLAUDE.md checklist)
+
+```
+kestrel gcs [--connect SPEC] [--baud N] [--sysid N] [--tlog FILE]
+            [--replay FILE] [--speed X]
+            [--params-save FILE] [--params-load FILE] [--check-gnss-denied]
+            [--mission-download FILE] [--mission-upload FILE]
+            [--do "STEPS"] [--headless SECONDS] [--shot FILE]
+```
+
+- **With no `--headless`, it opens the live station window**, as `sim` and
+  `watch` open theirs.
+- **`--do`** runs a short command script, either before the window opens or
+  in place of it:
+
+  ```
+  --do "wait-link; mode GUIDED; arm; takeoff 5; wait alt>4; mode LAND; wait disarmed"
+  ```
+
+  Each step must succeed (ACK accepted, condition met before its timeout), or
+  the command exits non-zero naming the step. That is the CI interface, and a
+  pre-flight checklist anyone can rerun.
+- **`--shot FILE`** renders the station's panels to PNG from whatever state
+  the session reached, as `watch --shot` does for the live view.
+
+**Per CLAUDE.md, in the same change as the subcommand:**
+
+- `kgui::Actions::gcs`;
+- `Mode`/`MODE_NAME` gets `"gcs"`;
+- a `panelGcs` launcher panel with a control for every flag above:
+  - a connection-string field with presets for SITL tcp:5762, udp:14550 and
+    COM/tty;
+  - file pickers for tlog, replay, params and mission;
+  - the `--do` text field;
+  - a "check GNSS-denied params" toggle;
+- `buildArgs`, `blocker` (e.g. `--params-load` without `--connect`; `--replay`
+  together with `--connect`) and `apply`;
+- `gui()` binds the action; `main` and `--help` list the subcommand;
+- `RUN_ME_windows.txt` documents it;
+- `gui --check` stays at 0 violations.
+
+---
+
+## 6. Milestones
+
+Effort key as ROADMAP: S ≈ hours, M ≈ 1–2 days, L ≈ 3 days+. Each milestone
+has an acceptance test, and none counts as done on the strength of "it
+compiled and looked right".
+
+### M0: measure before building (S)
+
+Four questions are answered in SITL, not from documentation, because the plan
+depends on them. Raw output goes to `onboard/docs/gcs_m0_sitl.txt`.
+
+1. **The failsafe mask (§2).** `FS_GCS_ENABLE = 1`, a GCS on tcp:5762, the
+   companion on tcp:5760. Kill the GCS link:
+   - does the failsafe fire with the companion at 255?
+   - does it fire with the companion at 1/191?
+2. **Companion acceptance at 1/191:**
+   - GUIDED velocity setpoints, GUIDED_NOGPS attitude targets, mode changes,
+     ODOMETRY and OBSTACLE_DISTANCE: each accepted or not;
+   - RC override: expected to be refused.
+3. **Forwarding.** ArduPilot routes between its MAVLink ports. Does the
+   companion's traffic reach the GCS port: the K-line STATUSTEXT, 30 Hz
+   ODOMETRY, 10 Hz OBSTACLE_DISTANCE? Measure the bytes per second on the GCS
+   port.
+4. **The radio budget.** That rate against a 57.6 kbaud SiK link at the
+   default stream rates. If the companion's forwarded traffic would saturate
+   it, use the don't-forward option on the Pi's port (`SERIALn_OPTIONS`), and
+   have the companion send a 1 Hz NAMED_VALUE summary for the ground instead.
+
+**Accept:**
+- the four answers are recorded, with ArduPilot's version;
+- §2's table is confirmed or corrected;
+- the onboard sysid decision is put to the user.
+
+### M1: the read-only station (M)
+
+- **Link:**
+  - a 1 Hz HEARTBEAT as MAV_TYPE_GCS;
+  - stream requests by SET_MESSAGE_INTERVAL;
+  - link-lost after 3 s without the autopilot's heartbeat;
+  - packet loss from sequence gaps;
+  - RSSI from RADIO_STATUS when a SiK radio is in the path.
+- **State:**
+  - mode by name and armed state;
+  - EKF flags, decoded into the words that matter ("no horizontal position",
+    "using external nav");
+  - attitude, local NED position and velocity, and global position if one
+    exists;
+  - battery and GPS fix, or "no GNSS" stated as such;
+  - SYS_STATUS sensor health;
+  - STATUSTEXT by severity, with "PreArm:" lines collected into a pre-arm
+    panel.
+- **Views:**
+  - a HUD: horizon, heading tape, altitude and speed;
+  - a local-frame track map in metres from the EKF origin, with no tiles;
+  - a message log;
+  - a link panel.
+- **Standard .tlog recording** (an 8-byte big-endian µs timestamp, then the
+  raw frame), and replay through the same `Vehicle`.
+
+**Accept:**
+- **CI:** the SITL job runs `kestrel gcs --connect tcp:127.0.0.1:5762
+  --headless 30 --tlog ci.tlog --shot ci_gcs.png` alongside `kestrel sitl` on
+  5760;
+- it asserts link, mode, EKF flags and attitude from the state dump;
+- pymavlink reads `ci.tlog` with the same message count;
+- `--shot` from a committed replay tlog is a ctest.
+
+### M2: commands (M)
+
+- **Commands:**
+  - arm and disarm (force-disarm behind a second confirm);
+  - set mode by ArduCopter name;
+  - takeoff;
+  - one-press BRAKE, LOITER, RTL and LAND;
+  - set EKF origin (SET_GPS_GLOBAL_ORIGIN, the same encoder the companion
+    uses).
+- **CommandService:**
+  - COMMAND_LONG, matched to COMMAND_ACK by command id;
+  - 1 s timeout, three retries with the confirmation field incremented;
+  - the result shown in words.
+- **Arm and takeoff take two steps in the window** (press, then confirm within
+  3 s). `--do` is already explicit.
+- **Mode fights:** the companion changes mode only on its battery failsafe and
+  its RTL-to-LAND fallback (`setModeConfirmS`). The station shows the last
+  mode change and who made it, by source sysid/compid.
+
+**Accept:**
+- **CI:** `--do "wait-link; mode GUIDED; arm; takeoff 5; wait alt>4; mode LAND;
+  wait disarmed"` passes on SITL;
+- a deliberate failure (arming with a pre-arm check failing) exits non-zero
+  and prints ArduPilot's PreArm text.
+
+### M3: parameters (M)
+
+- **Full fetch** with PARAM_REQUEST_LIST, around a thousand on ArduCopter:
+  - missing indices re-requested by PARAM_REQUEST_READ until complete;
+  - progress shown;
+  - cached per vehicle and firmware version, so reconnects are instant.
+- **Set** with readback: success only when PARAM_VALUE echoes the value;
+  otherwise the row turns red.
+- **Files:**
+  - load and save `.parm`, Mission Planner's `NAME,VALUE`;
+  - read QGC's tab-separated `.params`;
+  - diff a file against the vehicle, and apply only the differences, listed
+    first.
+- **`--check-gnss-denied`** runs `ap_param_rules.hpp`, the same table and
+  wording as the Pi's connect-time report: VISO_TYPE, EK3_SRC1_*, VELXY = 0,
+  FS_EKF_ACTION, the EKF origin, GCS sysid.
+
+**Accept:**
+- the fetch count and values match pymavlink's on SITL;
+- a `.parm` round-trips byte-identical;
+- setting `EK3_SRC1_VELXY = 6` makes the checker print the `!!` line the Pi
+  prints, word for word.
+
+### M4: missions (M/L)
+
+- **Upload and download:**
+  - the MISSION_COUNT / MISSION_REQUEST_INT / MISSION_ITEM_INT / MISSION_ACK
+    state machine;
+  - per-item timeout and retry;
+  - out-of-order requests handled;
+  - clear and set-current;
+  - `mission_type` carried throughout, so fence and rally later reuse it
+    unchanged.
+- **Files:** `QGC WPL 110` text, which Mission Planner and QGC both read and
+  write.
+- **Editing in metres from the EKF origin,** converted to lat/lon at upload.
+  Without GNSS the origin is the only datum there is.
+- **This is not `kestrel mission`.** Those are behaviour scripts the companion
+  runs; these are ArduPilot's own AUTO missions. The two must not be merged
+  or confused in the window.
+
+**Accept:**
+- unit tests drive the state machine against a scripted peer that drops,
+  duplicates and reorders requests;
+- in SITL, a 10-item mission uploads, downloads field-identical and flies in
+  AUTO.
+
+### M5: the companion view (M)
+
+**The view:**
+- the `K` line, parsed;
+- the companion's 1 Hz NAMED_VALUE summary, whose names are defined here:
+  - VIO quality and age;
+  - free range ahead;
+  - the fraction of the proximity fan that is unknown;
+  - frame time p95 (from `perf()`);
+  - CPU temperature;
+- the OBSTACLE_DISTANCE fan, when M0 says it is forwarded.
+
+**The richer feed is ROADMAP P4b, absorbed here.** It goes over a direct
+Wi-Fi or Ethernet link to the Pi (`--kestrel tcp:PI:PORT`), outside MAVLink:
+the jsonl state tail, a voxel-map slice and the local track. It is a bench
+and short-range feed. The flight link stays MAVLink.
+
+**Accept:**
+- in a `kestrel sitl` run, disrupting VIO (the existing dropout scenario)
+  shows on the station within 2 s;
+- a `--shot` pixel test proves unknown sectors draw as fog, not free;
+- the onboard side gets a unit test for the summary's encoding.
+
+### M6: before it flies beyond line of sight (M)
+
+- **MAVLink signing.** An unsigned radio link lets anyone in range command the
+  aircraft, so this is required before any long-range radio is used:
+  - SETUP_SIGNING;
+  - signed frames in the codec, with HMAC-SHA256 and a 48-bit timestamp;
+  - the key kept in a file outside the repository.
+
+  The codec rejects signed frames today; it must learn to accept and produce
+  them, pinned by pymavlink golden frames like the rest.
+- **Fence and rally,** on M4's `mission_type`.
+
+**Accept:**
+- with signing on in SITL, unsigned commands from a second client are
+  refused, and the station's commands are accepted.
+
+### Not planned
+
+| item | why |
+|---|---|
+| firmware, calibration | Mission Planner and QGC do them, rarely and once |
+| video | the analog OSD already carries it |
+| dataflash log download | USB and Mission Planner do it better |
+| joystick (MANUAL_CONTROL) | the radio is the manual link |
+| a MAVLink router | M0 decides whether ArduPilot's own routing suffices; if not, mavlink-router on the Pi |
+
+---
+
+## 7. Order and size
+
+`M0 → M1 → M2 → M3 → M5 → M4 → M6`
+
+- **M0 first:** it settles the sysid question, which changes onboard code and
+  is a safety issue today.
+- **M5 before M4:** the companion view is the reason this station exists, and
+  ArduPilot missions are the feature the other ground stations already do
+  well.
+- **Rough total:** two to three weeks of focused work to M5, plus M6.
+
+**Risks:**
+
+- **The codec grows past the point where writing it by hand pays.** §3 sets
+  the line at about 60 messages.
+- **Two commanders, one aircraft.** The station's mode change always wins,
+  and the companion already stands down in any mode it can't command. The
+  station shows who changed what (M2).
+- **Radio bandwidth,** measured in M0, not guessed.
+- **Scope creep toward Mission Planner.** §1's "not" list is the guard. A
+  feature request that falls under it gets a pointer to Mission Planner or
+  QGC, not code.

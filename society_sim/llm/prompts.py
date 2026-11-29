@@ -103,6 +103,11 @@ def persona(sim, i: int, issue: str) -> str:
         lines.append("Grievances: " + "; ".join(g) + ".")
     if trends:
         lines.append("Into: " + ", ".join(trends) + ".")
+    if getattr(sim, "markets", None) is not None:
+        from sim.markets import owns_text
+        owned = owns_text(sim, i)
+        if owned:
+            lines.append("Owns: " + owned + ".")
     if pop.memory[i]:
         lines.append("Remembers: " + pop.memory[i][-220:])
     return "\n".join(lines)

@@ -295,7 +295,8 @@ class Society:
              + 0.6 * (pop.trust[adults] - 0.5) + 0.5 * pop.civic[adults] + 0.25 * pop.religiosity[adults]
              - 0.5 * np.maximum(crime - 1, 0) - 0.3 * np.maximum(pop.online[adults] - 0.7, 0)
              + 0.4 * (econ.env_quality - 0.6) + (self.happy_bonus if self.happy_bonus is not None else 0) + 0.25
-             + 3 * sim.shocks.mods.get("happiness", 0.0))
+             + 3 * sim.shocks.mods.get("happiness", 0.0)
+             + 0.6 * getattr(getattr(sim, "markets", None), "happy_bonus", np.zeros(sim.pop.capacity))[adults])
         target = 1 / (1 + np.exp(-z))
         pop.happiness[adults] += 0.15 * (target - pop.happiness[adults])
 
@@ -393,7 +394,8 @@ class Society:
         working = alive[(age >= 25) & (age < 65)]
         mid = adults[(pop.age[adults] >= 25) & (pop.age[adults] < 60)]
         birth_year = sim.cfg["start_year"] + pop.birth_month[alive] / 12
-        gens = np.bincount([generation_of(b) for b in birth_year], minlength=len(GENERATIONS)) / max(len(alive), 1)
+        edges = np.array([g[2] for g in GENERATIONS[:-1]])
+        gens = np.bincount(np.searchsorted(edges, birth_year, side="right"), minlength=len(GENERATIONS)) / max(len(alive), 1)
         ind = self.indicators
         ind.update(
             religiosity=float(pop.religiosity[adults].mean()), online=float(pop.online[adults].mean()),

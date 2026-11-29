@@ -243,6 +243,34 @@ def create_app(cfg: dict, llm_transport=None, servers=None) -> FastAPI:
         await runner.push_state()
         return {"applied": True, **out}
 
+    @app.post("/api/product")
+    async def product(body: dict = Body(...)):
+        from sim.markets import MARKETS
+        sim = runner.sim
+        m = body.get("market")
+        if m not in MARKETS:
+            raise HTTPException(400, "unknown market")
+        name = (body.get("name") or "").strip()[:40]
+        if not name:
+            name, kind = sim.markets.gen_name(sim.rng, m)
+        else:
+            kind = (body.get("kind") or "").strip()[:30]
+        spec = dict(market=m, name=name, kind=kind, maker=(body.get("maker") or "").strip()[:40] or None,
+                    domestic=bool(body.get("domestic", True)), price=min(max(float(body.get("price", 1.2)), 0.2), 3.0),
+                    quality=min(max(float(body.get("quality", 0.75)), 0.1), 1.5), eco=min(max(float(body.get("eco", 0.5)), 0), 1),
+                    tagline=(body.get("tagline") or "").strip()[:140], planted=True)
+        async with runner.lock:
+            p = sim.markets.launch(sim, spec)
+        await runner.push_state()
+        return ok(id=p.id)
+
+    @app.post("/api/markets")
+    async def markets_settings(body: dict = Body(...)):
+        if "frequency" in body:
+            runner.sim.markets.frequency = min(max(float(body["frequency"]), 0.0), 5.0)
+        await runner.push_state()
+        return ok()
+
     @app.post("/api/llm")
     async def llm_settings(body: dict = Body(...)):
         if "thoughts_per_tick" in body:

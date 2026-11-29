@@ -85,9 +85,11 @@
           <button data-mode="gen">Generation</button>
           <button data-mode="protest">Protest</button>
           <button data-mode="media">Media</button>
+          <button data-mode="product">Product</button>
           <button data-mode="trend">Trend</button>
         </div>
         <select id="trendSel" class="hidden"></select>
+        <select id="productSel" class="hidden"></select>
         <label class="ctl small"><input type="checkbox" id="showLinks"> Links</label>
         <button id="mapSize" class="small" title="Bigger / smaller map">⤢</button>
       </div>
@@ -107,6 +109,7 @@
       <button data-page="politics">🏛 Politics</button>
       <button data-page="society">🫂 Society</button>
       <button data-page="opinions">🧠 Opinions &amp; voices</button>
+      <button data-page="markets">🛒 Markets</button>
     </div>
     <div class="charts" id="charts"></div>
   </section>
@@ -117,6 +120,7 @@
         <button data-tab="mods" class="active">⚡ Modifiers</button>
         <button data-tab="policy">⚖ Policy</button>
         <button data-tab="politics">🏛 Politics</button>
+        <button data-tab="markets">🛒 Markets</button>
         <button data-tab="talk">💬 Talk</button>
         <button data-tab="agent">👤 Agent</button>
       </div>
@@ -180,6 +184,29 @@
         </details>
         <div id="politicsPanel"></div>
       </div>
+      <div class="tab hidden" id="tab-markets">
+        <details class="plant" id="launchBox">
+          <summary>💡 Launch a product</summary>
+          <div class="plant-grid">
+            <label>Market <select id="lpMarket"></select></label>
+            <label>Name <input id="lpName" placeholder="random"></label>
+            <label>What is it <input id="lpKind" placeholder="e.g. electric car"></label>
+          </div>
+          <div class="plant-grid">
+            <label>Maker <input id="lpMaker" placeholder="company name"></label>
+            <label>Origin <select id="lpDom"><option value="1">made in the country</option><option value="0">imported</option></select></label>
+            <label>Tagline <input id="lpTag" placeholder="optional"></label>
+          </div>
+          <div class="plant-grid">
+            <label>Price <input id="lpPrice" type="range" min="0.3" max="2.5" step="0.1" value="1.2"></label>
+            <label>Quality <input id="lpQual" type="range" min="0.2" max="1.3" step="0.05" value="0.8"></label>
+            <label>Green <input id="lpEco" type="range" min="0" max="1" step="0.05" value="0.5"></label>
+          </div>
+          <div class="describe-actions"><button id="lpGo" class="primary">🚀 Launch</button><span id="lpStatus" class="muted small"></span>
+            <label class="ctl small" style="margin-left:auto">innovation pace <input id="mkFreq" type="range" min="0" max="3" step="0.25" value="1"><span id="mkFreqLbl">1×</span></label></div>
+        </details>
+        <div id="marketsPanel"></div>
+      </div>
       <div class="tab hidden" id="tab-talk">
         <div id="llmStatus" class="llm-status"></div>
         <div class="sub-head">
@@ -206,6 +233,7 @@
           <option value="society">Society</option>
           <option value="gm">Game Master</option>
           <option value="campaign">Campaign</option>
+          <option value="market">Markets</option>
         </select>
       </div>
       <ul id="news" class="news"></ul>
@@ -222,6 +250,7 @@
     <p><b>Map</b> (bottom left, ⤢ to enlarge) — every dot is a person, sized by wealth. Colour them by party, ideology, job status, trust, religion, generation, protest, trend or which media they follow. Click one to inspect.</p>
     <p><b>Charts</b> — 📈 Economy (with a key-figures table), 🏛 Politics, 🫂 Society, 🧠 Opinions &amp; voices.</p>
     <p><b>🌱 Plant a politician</b> (🏛 Politics tab) — write campaign ideas in plain words, choose a party to lead or found a new one, set charisma, competence and (secretly) their true agenda. Preview the platform, then plant.</p>
+    <p><b>🛒 Markets</b> — six consumer markets where every adult owns one product per market (groceries, home energy, transport, phones, entertainment, fashion). New products are invented over time; launch your own with 💡 Launch a product.</p>
     <p><b>Right panel</b> — ⚡ Modifiers (describe anything, shocks, Game Master, trends), ⚖ Policy sliders, 🏛 Politics (media, campaigns, budgets), 💬 Talk (conversations, LLM status), 👤 Agent inspector.</p>
     <p><b>Speed</b> — big events pause the simulation (⏸ checkbox). Space = play/pause, → = one step.</p>
     <div class="dlg-actions"><button value="close" class="primary">Got it</button></div>

@@ -247,7 +247,21 @@ def diary(sim, job):
     return [("citizen", DIARY_SYSTEM, diary_prompt(sim, job["agent"]), DIARY_SCHEMA, 220)]
 
 
-BUILDERS = dict(diary=diary, frame=frame, manifesto=manifesto, speech=speech, debate=debate, focus=focus, agreement=agreement, budget=budget,
+def innovation(sim, job):
+    from sim.markets import MARKETS
+    sp = job["spec"]
+    m = MARKETS[sp["market"]]
+    user = (f"{sim.date_str()}, {sim.cfg['country_name']}. A new product enters the {m['label'].lower()} market: a {sp.get('kind', 'product')}, "
+            f"{'made by a domestic company' if sp['domestic'] else 'imported by a foreign company'}, "
+            f"{'premium-priced' if sp['price'] > 1.5 else 'mid-priced'}, quality {sp['quality']:.2f} (higher than today's best), "
+            f"green score {sp['eco']:.1f}/1.\nInvent a fictional, catchy product name (max 4 words, no real brands), the maker's name and a one-line tagline.")
+    schema = {"type": "object", "required": ["name", "maker", "tagline"], "properties": {
+        "name": {"type": "string", "maxLength": 40}, "maker": {"type": "string", "maxLength": 40},
+        "tagline": {"type": "string", "maxLength": 140}}}
+    return [("gm", GM_SYSTEM, user, schema, 150)]
+
+
+BUILDERS = dict(innovation=innovation, diary=diary, frame=frame, manifesto=manifesto, speech=speech, debate=debate, focus=focus, agreement=agreement, budget=budget,
                 gm_event=gm_event, review=review)
 
 

@@ -171,7 +171,8 @@ class Economy:
                            balance_ratio=balance / max(nominal_gdp, 1e-9))
 
         # aggregate demand
-        imports = ec["import_share"] * (C_net + invest)
+        imp_adj = getattr(getattr(sim, "markets", None), "import_adj", 0.0)
+        imports = (ec["import_share"] + imp_adj) * (C_net + invest)
         competitiveness = (1 + self.wage_premium) ** -1.5
         if self.export_base is None:
             needed = priv_out_real * P - (C_net + invest + g_goods - imports)
@@ -189,7 +190,11 @@ class Economy:
         # labour demand per sector
         targets = np.zeros(sec.S)
         shares = sec.shares()
-        sd = mods.get("sector_demand", {})
+        sd = dict(mods.get("sector_demand", {}))
+        mk = getattr(sim, "markets", None)
+        if mk is not None:
+            for s_name, f in mk.sector_factor.items():
+                sd[s_name] = sd.get(s_name, 0.0) + f
         if sd:
             shares = shares * np.array([max(1 + sd.get(name, 0.0), 0.05) for name in sec.names])
             shares[sec.public] = 0
@@ -249,7 +254,9 @@ class Economy:
         self.mortality_factor = 1 / max(self.health_quality, 0.3)
         out_s = np.array([prod_by_sector[s].sum() for s in range(sec.S)])
         pollution = float((sec.pollution * out_s).sum() / max(out_s.sum(), 1e-9))
-        env_target = np.clip(0.62 + 8 * (pol["spend_environment"] - 0.01) - 0.6 * (pollution - 0.45), 0.05, 1)
+        mk = getattr(sim, "markets", None)
+        green_gain = 0.3 * (mk.green - mk.green0) if mk is not None and mk.green0 is not None else 0.0
+        env_target = np.clip(0.62 + 8 * (pol["spend_environment"] - 0.01) - 0.6 * (pollution - 0.45) + green_gain, 0.05, 1)
         self.env_quality += (env_target - self.env_quality) / 60
 
         inv_ratio = invest / max(nominal_gdp, 1e-9)

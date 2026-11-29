@@ -337,3 +337,19 @@ button.small { padding: 2px 7px; font-size: 11px; }
 .leader.with-face { grid-template-columns: 40px 1fr auto; }
 .leader .planted { font-size: 10px; color: #b8f0c8; border: 1px solid #2d5a3e; border-radius: 999px; padding: 0 6px; margin-left: 4px; }
 .leader .ideas { grid-column: 2 / -1; font-size: 11px; color: #cfd6e4; font-style: italic; }
+
+.tabs { flex-wrap: wrap; }
+.tabs button { padding: 4px 7px; font-size: 12px; }
+.mk { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; margin-bottom: 8px; }
+.mk h4 { margin: 0 0 4px; font-size: 13px; }
+.mk .sharebar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; margin-bottom: 5px; background: #222937; }
+.mk .sharebar i { display: block; height: 100%; }
+.mk table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.mk td { padding: 2px 3px; border-top: 1px solid #222937; white-space: nowrap; }
+.mk td.nm { white-space: normal; }
+.mk .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 4px; }
+.mk .new { font-size: 9px; color: #111; background: #ffd166; border-radius: 3px; padding: 0 3px; margin-left: 3px; }
+.mk .eco { color: #6cc04a; }
+.launches { list-style: none; margin: 0; padding: 0; font-size: 11px; }
+.launches li { padding: 3px 0; border-top: 1px solid #222937; }
+.badge.market { background: #1f6b4b; }

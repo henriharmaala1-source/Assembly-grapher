@@ -95,8 +95,12 @@ function applyState(msg) {
   renderModifiers();
   syncPartySelect();
   const nParties = S.summary.politics.parties.length;
-  if (S.nParties !== undefined && S.nParties !== nParties && Object.keys(S.charts).length) setTimeout(buildCharts, 0);
+  const nProducts = (S.summary.markets?.all_products || []).length;
+  if (Object.keys(S.charts).length && ((S.nParties !== undefined && S.nParties !== nParties) ||
+      (S.chartPage === "markets" && S.nProducts !== undefined && S.nProducts !== nProducts))) setTimeout(buildCharts, 0);
   S.nParties = nParties;
+  S.nProducts = nProducts;
+  renderMarkets();
   renderLives();
   renderFrontPage();
   renderTalk();
@@ -220,7 +224,10 @@ const OPINION_CHARTS = [
 const VALUE_COLORS = ["#e63946", "#f4a261", "#c77dff", "#3aa655", "#4cc9f0", "#ffd166", "#a68a64"];
 const MEDIA_COLORS = ["#3d7fd9", "#e0454f", "#9a6b2f", "#3aa655", "#bfc5d2"];
 const SECTOR_COLORS = ["#a68a64", "#8d99ae", "#4cc9f0", "#c77dff", "#90be6d"];
-const CHART_PAGES = { econ: ECON_CHARTS, politics: POLITICS_CHARTS, society: SOCIETY_CHARTS, opinions: OPINION_CHARTS };
+const MARKET_KEYS = ["food", "energy", "transport", "phones", "media", "fashion"];
+const MARKET_CHARTS = MARKET_KEYS.map((k) => ({ id: `mk_${k}`, title: "", pct: true, stacked: true, market: k }))
+  .concat([{ id: "green", title: "Green adoption (energy & transport, eco-weighted)", pct: true, series: [["green_adoption", "Green adoption", "#6cc04a"], ["env_quality", "Environmental quality", "#4cc9f0"]] }]);
+const CHART_PAGES = { econ: ECON_CHARTS, politics: POLITICS_CHARTS, society: SOCIETY_CHARTS, opinions: OPINION_CHARTS, markets: MARKET_CHARTS };
 const currentCharts = () => CHART_PAGES[S.chartPage] || ECON_CHARTS;
 
 function chartSeries(def) {
@@ -229,6 +236,7 @@ function chartSeries(def) {
   if (def.gens) return S.meta.generations.map((g, i) => [`gen_${g}`, g, GEN_COLORS[i]]);
   if (def.values) return S.meta.issues.map((k, i) => [`value_${k}`, k, VALUE_COLORS[i]]);
   if (def.issueKey) return S.meta.issues.map((k, i) => [`${def.issueKey}${k}`, k, VALUE_COLORS[i]]);
+  if (def.market) return (S.summary.markets?.all_products || []).filter((p) => p.market === def.market).map((p) => [`mshare_${p.id}`, p.name, p.color]);
   if (def.media) return (S.summary.media?.outlets || []).map((o, i) => [`media_${o.key}`, o.name, MEDIA_COLORS[i]]);
   if (def.sectors) return S.meta.sectors.map((k, i) => [`emp_${k}`, k, SECTOR_COLORS[i % SECTOR_COLORS.length]]);
   return def.series;
@@ -245,6 +253,7 @@ function buildCharts() {
   const box = $("#charts");
   Object.values(S.charts).forEach((c) => c.chart.destroy());
   S.charts = {};
+  for (const d of currentCharts()) if (d.market) { const m = (S.summary.markets?.markets || []).find((x) => x.key === d.market); d.title = m ? `${m.icon} ${m.label}: market shares` : d.market; }
   box.innerHTML = currentCharts().map((d) => `<div class="card chart-card" ${d.wide ? 'style="grid-column:1/-1"' : ""}><h3>${d.title}</h3>${d.html ? `<div class="html-card" id="html-${d.id}"></div>` : `<div class="chart-box"><canvas id="ch-${d.id}"></canvas></div>`}</div>`).join("");
   Chart.defaults.color = "#8b93a5";
   Chart.defaults.borderColor = "#232a37";
@@ -261,7 +270,7 @@ function buildCharts() {
     if (d.threshold) datasets.push({ key: null, label: "threshold", data: [], borderColor: "#7b2cbf55", borderDash: [4, 4], borderWidth: 1, pointRadius: 0, threshold: d.threshold });
     const scales = {
       x: { type: "linear", ticks: { maxTicksLimit: 6, callback: (v) => Math.floor(v) } },
-      y: { stacked: !!d.stacked, max: d.stacked ? 1 : undefined, min: d.values ? -1 : undefined, suggestedMax: d.values ? 1 : undefined,
+      y: { stacked: !!d.stacked, max: d.stacked ? 1 : undefined, min: d.values ? -1 : d.stacked ? 0 : undefined, suggestedMax: d.values ? 1 : undefined,
            ticks: { maxTicksLimit: 5, callback: d.pct ? (v) => (v * 100).toFixed(0) + "%" : undefined } },
     };
     if (series.some((s) => s[3] === "y1")) scales.y1 = { position: "right", grid: { drawOnChartArea: false }, ticks: { maxTicksLimit: 5 } };
@@ -366,6 +375,7 @@ function agentColor(i) {
   if (mode === "gen") return GEN_COLORS[A.gen[i]];
   if (mode === "protest") return A.protest[i] >= 0 ? "#ff3b4e" : "#39404f";
   if (mode === "media") return A.outlet[i] >= 0 ? MEDIA_COLORS[A.outlet[i]] : "#39404f";
+  if (mode === "product") { const pid = (A.owns?.[S.productMarket] || [])[i]; return pid >= 0 ? (S.productColor?.[pid] || "#888") : "#39404f"; }
   const t = S.meta.trend_keys.indexOf(S.trendKey);
   return (A.trends[i] >> t) & 1 ? trendColor(S.trendKey) : "#39404f";
 }
@@ -530,6 +540,9 @@ function renderLegend() {
     const ind = S.summary.society.indicators;
     L.innerHTML = m === "rel" ? `<span>secular</span><i class="grad" style="background:linear-gradient(90deg,hsl(330,20%,30%),hsl(330,80%,75%))"></i><span>devout · national average ${fmtPct(ind.religiosity, 0)}</span>`
       : `<span>offline</span><i class="grad" style="background:linear-gradient(90deg,hsl(195,20%,25%),hsl(195,90%,75%))"></i><span>always online · average ${fmtPct(ind.online, 0)}</span>`;
+  } else if (m === "product") {
+    const mk = (S.summary.markets?.markets || []).find((x) => x.key === S.productMarket);
+    L.innerHTML = mk ? mk.products.map((p) => `<span><i class="sw" style="background:${p.color}"></i>${escapeHtml(p.name)} ${(p.share * 100).toFixed(0)}%</span>`).join("") : "";
   } else if (m === "media") {
     const md = S.summary.media;
     L.innerHTML = md.outlets.map((o, i) => `<span><i class="sw" style="background:${MEDIA_COLORS[i]}"></i>${escapeHtml(o.name)} ${(o.share * 100).toFixed(0)}%${o.open ? "" : " (closed)"}${o.captured ? " (state-run)" : ""}</span>`).join("");
@@ -732,6 +745,43 @@ function renderDistributions(el) {
 
 
 
+
+// ------------------------------------------------------------------ markets
+S.productMarket = "transport";
+function renderMarkets() {
+  const md = S.summary.markets;
+  if (!md) return;
+  S.productColor = {};
+  for (const p of md.all_products) S.productColor[p.id] = p.color;
+  const sel = $("#lpMarket"), psel = $("#productSel");
+  const opts = md.markets.map((m) => `<option value="${m.key}">${m.icon} ${m.label}</option>`).join("");
+  if (sel.dataset.opts !== opts) { sel.innerHTML = opts; sel.dataset.opts = opts; psel.innerHTML = opts; psel.value = S.productMarket; }
+  if ($("#tab-markets").classList.contains("hidden")) return;
+  const fmtP = (v) => (v >= 1.5 ? "€€€" : v >= 0.9 ? "€€" : "€") + ` ${v.toFixed(2)}`;
+  const cards = md.markets.map((m) => {
+    const bar = m.products.map((p) => `<i style="width:${p.share * 100}%;background:${p.color}" title="${escapeHtml(p.name)} ${(p.share * 100).toFixed(0)}%"></i>`).join("");
+    const rows = m.products.slice().sort((x, y) => y.share - x.share).map((p) => `<tr title="${escapeHtml(p.tagline || "")}">
+      <td class="nm"><span class="dot" style="background:${p.color}"></span>${escapeHtml(p.name)}${p.novelty > 0.5 ? '<span class="new">NEW</span>' : ""}${p.planted ? " 🌱" : ""}
+        <span class="muted">${p.domestic ? "🏠" : "🌐"} ${escapeHtml(p.maker)}</span></td>
+      <td>${fmtP(p.price)}</td><td>q ${p.quality.toFixed(2)}</td><td class="eco">${"🌿".repeat(Math.round(p.eco * 3))}</td><td><b>${(p.share * 100).toFixed(0)}%</b></td></tr>`).join("");
+    return `<div class="mk"><h4>${m.icon} ${m.label}</h4><div class="sharebar">${bar}</div><table>${rows}</table></div>`;
+  }).join("");
+  const launches = md.launches.map((l) => `<li><span class="muted">${l.date}</span> ${escapeHtml(l.name)} — ${escapeHtml(l.kind || "")} by ${escapeHtml(l.maker)} ${l.domestic ? "🏠" : "🌐"}${l.tagline ? ` <i>“${escapeHtml(l.tagline)}”</i>` : ""}</li>`).join("");
+  $("#marketsPanel").innerHTML = `<div class="muted small" style="margin-bottom:6px">Green adoption in energy &amp; transport: <b>${(md.green * 100).toFixed(0)}%</b> · 🏠 made in the country, 🌐 imported · € price level, q quality, 🌿 green</div>`
+    + cards + (launches ? `<h3>💡 Recent launches</h3><ul class="launches">${launches}</ul>` : "");
+}
+$("#productSel").addEventListener("change", (e) => { S.productMarket = e.target.value; renderLegend(); S.dirty = true; });
+$("#mkFreq").addEventListener("input", (e) => { $("#mkFreqLbl").textContent = e.target.value + "×"; });
+$("#mkFreq").addEventListener("change", (e) => api("/api/markets", { frequency: +e.target.value }));
+$("#lpGo").addEventListener("click", async () => {
+  $("#lpStatus").textContent = "Launching…";
+  try {
+    await api("/api/product", { market: $("#lpMarket").value, name: $("#lpName").value, kind: $("#lpKind").value, maker: $("#lpMaker").value,
+      domestic: $("#lpDom").value === "1", tagline: $("#lpTag").value, price: +$("#lpPrice").value, quality: +$("#lpQual").value, eco: +$("#lpEco").value });
+    $("#lpStatus").textContent = "Launched! Watch its market share grow (or not).";
+  } catch (err) { $("#lpStatus").textContent = "Failed: " + err.message; }
+});
+
 // ------------------------------------------------------------------ politicians: portraits & planting
 function nameSeed(s) { let h = 7; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h % 100000; }
 function leaderPortrait(p) {
@@ -859,7 +909,8 @@ function stageFeed(isInit) {
       who: `${sp.leader} (${sp.short})`, meta: sp.target === "everyone" ? "national TV" : `to ${sp.target}`, text: sp.excerpt || sp.headline });
   }
   for (const e of S.events) if (e.id > ST.seen.event) {
-    if (ST.seen.event >= 0 && (e.level || 1) >= 3) stagePush({ cat: "news", kind: `📰 ${e.kind}`, prio: 4, news: true, who: s.country + " news", meta: e.date, text: e.text });
+    if (ST.seen.event >= 0 && e.kind === "market" && (e.level || 1) >= 2 && e.text.includes("New ")) stagePush({ cat: "news", kind: "💡 innovation", prio: 3, news: true, who: "Market news", meta: e.date, text: e.text });
+    else if (ST.seen.event >= 0 && (e.level || 1) >= 3) stagePush({ cat: "news", kind: `📰 ${e.kind}`, prio: 4, news: true, who: s.country + " news", meta: e.date, text: e.text });
     ST.seen.event = Math.max(ST.seen.event, e.id);
   }
 }
@@ -1131,6 +1182,7 @@ async function loadAgent(id, quiet) {
     ["Income percentile", Math.round(a.income_pct * 100)], ["Taxes paid", a.taxes], ["Benefits received", a.benefits],
     ["Wealth (real, k)", a.wealth], ["Health", a.health], ["Trust in government", a.trust], ["Satisfaction", a.satisfaction],
     ["Party (loyalty)", `${a.party ?? "–"} (${a.loyalty})`], ["Last vote", a.last_vote ?? "–"], ["Reads", a.reads ?? "–"],
+    ...Object.entries(a.owns || {}).map(([m, n]) => [`Owns (${m})`, escapeHtml(n)]),
     ["Unemployed months", a.unemployed_months], ["Social ties", a.neighbors.length], ["Conversations", a.conversations],
     ["Generation", a.generation], ["Religiosity", a.religiosity], ["Online life", a.online], ["Civic engagement", a.civic],
     ["Happiness", a.happiness], ["Grievance", a.grievance], ["Protesting", a.protesting ? "yes — " + a.protesting : "no"],
@@ -1163,6 +1215,7 @@ function showTab(name) {
   $$(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== `tab-${name}`));
   if (name === "talk") renderTalk();
   if (name === "politics") renderPolitics();
+  if (name === "markets") renderMarkets();
 }
 $$(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
 
@@ -1178,6 +1231,7 @@ $("#mpt").addEventListener("change", (e) => api("/api/speed", { months_per_tick:
 $$("#colorMode button").forEach((b) => b.addEventListener("click", () => {
   S.colorMode = b.dataset.mode;
   $("#trendSel").classList.toggle("hidden", S.colorMode !== "trend");
+  $("#productSel").classList.toggle("hidden", S.colorMode !== "product");
   $$("#colorMode button").forEach((x) => x.classList.toggle("active", x === b));
   renderLegend(); S.dirty = true;
 }));

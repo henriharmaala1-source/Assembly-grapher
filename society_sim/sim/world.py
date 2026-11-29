@@ -83,12 +83,16 @@ class Simulation:
         self.async_jobs = False
         self.net = SocialNetwork(cfg)
         self.society = Society(self)
+        from sim.markets import Markets
+        self.markets = Markets(self)
         demographics.create_initial_population(self)
         self.net.build(self)
         self.society._init_new_agents(self)
         self._update_metrics()
         self.econ.step(self)
         self.politics.initialise(self)
+        self.markets.step(self)
+        self.markets.jobs.clear()
         self.spotlight.ensure(self)
         self.society.step(self)
         self.politics.step(self)
@@ -108,6 +112,7 @@ class Simulation:
         demographics.step(self)
         self.econ.step(self)
         self.society.step(self)
+        self.markets.step(self)
         opinions.step(self)
         self._update_metrics()
         self.politics.step(self)
@@ -120,6 +125,7 @@ class Simulation:
         if not self.async_jobs:
             self.media.process_sync(self)
             self.spotlight.process_sync(self)
+            self.markets.process_sync(self)
         self.month += 1
         self.history.record(self)
         self._detect_events()
@@ -196,10 +202,11 @@ class Simulation:
             rel=np.round(pop.religiosity[idx], 2).tolist(),
             online=np.round(pop.online[idx], 2).tolist(),
             happy=np.round(pop.happiness[idx], 2).tolist(),
-            gen=[generation_of(self.cfg["start_year"] + b / 12) for b in pop.birth_month[idx]],
+            gen=np.searchsorted(np.array([g[2] for g in GENERATIONS[:-1]]), self.cfg["start_year"] + pop.birth_month[idx] / 12, side="right").tolist(),
             trends=(pop.trends[idx] @ (1 << np.arange(len(TREND_KEYS)))).astype(int).tolist(),
             protest=pop.protesting[idx].tolist(),
             outlet=pop.outlet[idx].tolist(),
+            owns={m: self.markets.owns[m][idx].tolist() for m in self.markets.owns},
             sat=np.round(pop.satisfaction[idx], 3).tolist(),
             age=np.round(pop.age[idx], 1).tolist(),
         )
@@ -241,6 +248,7 @@ class Simulation:
             memory=pop.memory[i],
             thought=getattr(self, "last_thought", {}).get(int(i)),
             reads=self.media.outlets[pop.outlet[i]]["name"] if pop.outlet[i] >= 0 else None,
+            owns=self.markets.owned_by(self, i),
             generation=GENERATIONS[generation_of(self.cfg["start_year"] + pop.birth_month[i] / 12)][0],
             religiosity=round(float(pop.religiosity[i]), 2), online=round(float(pop.online[i]), 2),
             civic=round(float(pop.civic[i]), 2), happiness=round(float(pop.happiness[i]), 2),
@@ -258,7 +266,7 @@ class Simulation:
             sector_employment=self._sector_employment(), shocks=self.shocks.snapshot(self),
             society=self.society.snapshot(), regime=self.regime.snapshot(), reveal=self.reveal_secrets,
             campaign=self.campaign.snapshot(self), gamemaster=self.gamemaster.snapshot(), media=self.media.snapshot(self),
-            spotlight=self.spotlight.snapshot(self),
+            spotlight=self.spotlight.snapshot(self), markets=self.markets.snapshot(self),
             situation=self.situation(), opinions=self.opinion_histograms(),
             thoughts=list(getattr(self, "thoughts", []))[-30:], mood=thoughts_mod.mood_summary(self),
         )
@@ -311,6 +319,10 @@ class Simulation:
             from politics.campaign import Campaign
             sim.campaign = Campaign(sim)
         sim.pop.upgrade()
+        if not hasattr(sim, "markets"):
+            from sim.markets import Markets
+            sim.markets = Markets(sim)
+            sim.markets.step(sim)
         if not hasattr(sim, "spotlight"):
             from sim.spotlight import Spotlight
             sim.spotlight = Spotlight(sim)

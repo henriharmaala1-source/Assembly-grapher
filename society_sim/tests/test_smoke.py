@@ -120,3 +120,20 @@ def test_spotlight_follows_two_lives():
     assert sim.spotlight.ids[0] == other
     import json
     json.dumps(sim.summary())
+
+
+def test_markets_and_innovation():
+    sim = make(pop=300, seed=31)
+    sim.markets.frequency = 3.0
+    sim.tick(120)
+    mk = sim.markets
+    assert len(mk.products) > 19  # innovations happened
+    for m in ("food", "transport", "phones"):
+        shares = [p.share for p in mk.in_market(m)]
+        assert abs(sum(shares) - 1) < 0.05 and max(shares) < 0.95
+    p = mk.launch(sim, dict(market="transport", name="Volt Kart", kind="electric car", domestic=True, price=0.9, quality=1.1, eco=1.0))
+    sim.tick(36)
+    assert p.share > 0
+    assert sim.agent_detail(int(sim.pop.adults_idx()[0]))["owns"]
+    import json
+    json.dumps(sim.summary())

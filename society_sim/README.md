@@ -171,6 +171,32 @@ or someone new. Use **🔀 Someone else**, or **📌 Follow** in any agent's ins
   🧠 Opinions & voices (what people are thinking with their mood; live opinion distributions per
   issue; consensus by issue; what people care about; average values; public mood).
 
+## 🛒 Consumer markets and innovation
+
+Six markets: groceries, home energy, transport, phones & gadgets, entertainment, fashion. They start
+with fictional brands, some made in the country (🏠) and some imported (🌐), each with a price, a
+quality and a green score. **Every adult owns one product per market** and re-chooses at a realistic
+pace (a phone every ~2.5 years, a car every ~8, the grocery store every few months). Choices weigh
+quality against price (the poorer are more price-sensitive and can't afford premium goods), green
+values against the green score, novelty (the young, online and open-minded), what friends own, habit,
+and **who the product suits**: city people favour transit and e-bikes, rural families need cars, older
+people stick with cable TV and papers, the young stream. Environment spending works as a green subsidy.
+
+**Innovation:** new products are invented over time, more often when technology, education, investment
+and startup culture are strong. They're more likely to be home-made when the tech sector and education
+are strong; otherwise imports win. New products start premium and get cheaper as they spread; old ones
+age and are discontinued. With the LLM, the Game Master names each invention and writes its tagline.
+
+**Effects:** domestic makers' sales shift jobs toward their sector, imports leak demand abroad (both
+fade as the economy adapts), electric cars and heat pumps improve the environment, and owning better
+and newer products nudges happiness. Agents' prompts include what they own.
+
+**In the dashboard:** the 🛒 Markets tab shows each market with share bars and product details, recent
+launches, an innovation-pace slider, and **💡 Launch a product** (market, name, what it is, maker,
+home-made or imported, price, quality, green score, tagline). The 🛒 Markets chart page shows market
+shares over time and green adoption, the map has a *Product* colour mode, and the inspector lists what
+each person owns.
+
 ## 🌱 Plant a politician
 
 In the 🏛 Politics tab, open **Plant a politician**:
@@ -213,7 +239,7 @@ coalition agreement. Planted leaders carry a 🌱 badge in the Leaders panel.
 The most useful settings:
 
 - `seed`: fixed seed for reproducible runs (`null` for random).
-- `population.initial`: 200 by default; 2,000+ works (about 17 ms per simulated month for the numbers).
+- `population.initial`: 200 by default; 2,000+ works (about 27 ms per simulated month for the numbers).
 - `time.months_per_tick`, `time.tick_interval_ms`: default speed.
 - `opinion.*`: bounded-confidence radius, step size, backfire, self-interest and core-value pulls,
   generational drift.

@@ -71,6 +71,12 @@ class History:
             row[f"consensus_{k}"] = v
         for k, v in sim.metrics.get("concern_by_issue", {}).items():
             row[f"concern_{k}"] = v
+        mk = getattr(sim, "markets", None)
+        if mk is not None:
+            for p in mk.products:
+                if p.active or p.share > 0:
+                    row[f"mshare_{p.id}"] = p.share
+            row["green_adoption"] = mk.green
         media = getattr(sim, "media", None)
         if media is not None:
             for k, v in media.audience_shares(sim).items():

@@ -133,3 +133,34 @@ def test_gm_events_never_change_policy():
     sim.tick(36)
     assert sim.gamemaster.events
     assert not any("Manual policy change" in e["text"] for e in sim.events)
+
+
+def test_plant_new_party_and_lead_existing():
+    from politics import planting
+    sim = Simulation(load_config(), seed=13, population=300)
+    sim.tick(3)
+    ideas = "Free public transport paid by a tax on private jets. More police. Protect the countryside."
+    plan = planting.keyword_plan(sim, ideas)
+    assert plan["positions"]["security"] > 0 and plan["positions"]["environment"] > 0
+    n = len(sim.politics.parties)
+    out = planting.plant(sim, dict(name="Mira Holm", sex="female", age=39, charisma=0.9, competence=0.7, ideas=ideas,
+                                   mode="new", new_party=dict(name="Movement", short="MOV", color="#ff8c00")), plan, "keywords")
+    assert len(sim.politics.parties) == n + 1 and sim.politics.parties[-1].leader.planted
+    sim.tick(60)  # through an election with 5 parties
+    assert len(sim.campaign.momentum) == n + 1 and len(sim.politics.elections) >= 2
+    assert sim.campaign.manifestos[out["party"]]["slogan"] == plan["slogan"]
+    planting.plant(sim, dict(ideas="Tax cuts for families and tougher borders", mode="lead", party=0, agenda="authoritarian"),
+                   planting.keyword_plan(sim, "Tax cuts for families and tougher borders"), "keywords")
+    assert sim.politics.parties[0].leader.agenda == "authoritarian" and sim.politics.parties[0].leader.planted
+    import json
+    json.dumps(sim.summary())
+    sim.tick(12)
+
+
+def test_plant_with_mock_llm():
+    from politics import planting
+    sim, client = setup(seed=14)
+    plan, source = asyncio.run(planting.compile_ideas(sim, client, "Universal basic income and a four-day week", "New Left"))
+    assert source == "llm" and set(plan["positions"]) <= set(__import__("sim.constants", fromlist=["ISSUES"]).ISSUES)
+    planting.plant(sim, dict(ideas="Universal basic income and a four-day week", mode="new", new_party=dict(name="New Left")), plan, source)
+    advance_with_llm(sim, client, 6)

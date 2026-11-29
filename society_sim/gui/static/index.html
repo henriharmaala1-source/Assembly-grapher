@@ -156,7 +156,30 @@
           <button id="btnRelease" class="link">Return control to government</button></p>
         <div id="policyList"></div>
       </div>
-      <div class="tab hidden" id="tab-politics"><div id="politicsPanel"></div></div>
+      <div class="tab hidden" id="tab-politics">
+        <details class="plant" id="plantBox">
+          <summary>🌱 Plant a politician</summary>
+          <div class="plant-grid">
+            <label>Name <input id="plName" placeholder="random"></label>
+            <label>Gender <select id="plSex"><option value="">random</option><option value="female">female</option><option value="male">male</option></select></label>
+            <label>Age <input id="plAge" type="number" min="25" max="85" value="45"></label>
+          </div>
+          <div class="plant-mode">
+            <label><input type="radio" name="plMode" value="lead" checked> Lead an existing party</label> <select id="plParty"></select><br>
+            <label><input type="radio" name="plMode" value="new"> Found a new party</label>
+            <input id="plPName" placeholder="party name"> <input id="plPShort" placeholder="short" maxlength="5" size="5"> <input id="plPColor" type="color" value="#ff8c00">
+          </div>
+          <textarea id="plIdeas" rows="3" placeholder="Campaign ideas in plain words, e.g. 'Free public transport paid by a tax on private jets. More police in the cities. Lower taxes for small shops.'"></textarea>
+          <div class="plant-grid">
+            <label>Charisma <input id="plChar" type="range" min="0" max="1" step="0.05" value="0.7"></label>
+            <label>Competence <input id="plComp" type="range" min="0" max="1" step="0.05" value="0.6"></label>
+            <label title="Hidden from voters until exposed">Secret agenda <select id="plAgenda"><option value="honest">honest</option><option value="corrupt">corrupt</option><option value="captured">captured by donors</option><option value="authoritarian">authoritarian</option></select></label>
+          </div>
+          <div class="describe-actions"><button id="plPreview">Preview</button><button id="plGo" class="primary">🌱 Plant</button><span id="plStatus" class="muted small"></span></div>
+          <div id="plResult"></div>
+        </details>
+        <div id="politicsPanel"></div>
+      </div>
       <div class="tab hidden" id="tab-talk">
         <div id="llmStatus" class="llm-status"></div>
         <div class="sub-head">
@@ -198,6 +221,7 @@
     <p><b>📰 Front page</b> — the situation in one line, the latest big headline, recent events and what five newspapers with different slants put on their front page.</p>
     <p><b>Map</b> (bottom left, ⤢ to enlarge) — every dot is a person, sized by wealth. Colour them by party, ideology, job status, trust, religion, generation, protest, trend or which media they follow. Click one to inspect.</p>
     <p><b>Charts</b> — 📈 Economy (with a key-figures table), 🏛 Politics, 🫂 Society, 🧠 Opinions &amp; voices.</p>
+    <p><b>🌱 Plant a politician</b> (🏛 Politics tab) — write campaign ideas in plain words, choose a party to lead or found a new one, set charisma, competence and (secretly) their true agenda. Preview the platform, then plant.</p>
     <p><b>Right panel</b> — ⚡ Modifiers (describe anything, shocks, Game Master, trends), ⚖ Policy sliders, 🏛 Politics (media, campaigns, budgets), 💬 Talk (conversations, LLM status), 👤 Agent inspector.</p>
     <p><b>Speed</b> — big events pause the simulation (⏸ checkbox). Space = play/pause, → = one step.</p>
     <div class="dlg-actions"><button value="close" class="primary">Got it</button></div>

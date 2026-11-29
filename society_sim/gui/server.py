@@ -15,6 +15,7 @@ from politics.policy import LEVERS
 from sim.config import data_dir
 from sim.constants import ISSUE_POLES, ISSUES, STATUS_NAMES
 from llm import director
+from politics import planting
 from sim.engine import SimRunner
 from sim.shocks import catalog
 from sim.constants import TREND_KEYS
@@ -218,6 +219,29 @@ def create_app(cfg: dict, llm_transport=None, servers=None) -> FastAPI:
                 sp.process_sync(sim)
         await runner.push_state()
         return ok()
+
+    @app.post("/api/politician")
+    async def politician(body: dict = Body(...)):
+        ideas = (body.get("ideas") or "").strip()
+        if not ideas:
+            raise HTTPException(400, "write some campaign ideas")
+        sim = runner.sim
+        pname = (body.get("new_party") or {}).get("name") if body.get("mode") == "new" else \
+            sim.politics.parties[int(body.get("party", 0))].name
+        plan, source = body.get("plan"), body.get("source", "llm")
+        if not plan:
+            plan, source = await planting.compile_ideas(sim, runner.llm, ideas[:1200], pname or "a new party")
+        if body.get("preview"):
+            return {"preview": True, "plan": plan, "source": source}
+        async with runner.lock:
+            try:
+                out = planting.plant(runner.sim, body, plan, source)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc))
+            if not runner.llm.enabled:
+                runner.sim.campaign.process_sync(runner.sim)
+        await runner.push_state()
+        return {"applied": True, **out}
 
     @app.post("/api/llm")
     async def llm_settings(body: dict = Body(...)):

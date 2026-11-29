@@ -29,6 +29,8 @@ def vote_utilities(sim, voters: np.ndarray, noise: float = 0.15) -> tuple[np.nda
     U -= 0.025 * np.minimum(pol.months_in_power / 12, 16)[None, :]
     U += 0.5 * (np.array([p.leader.charisma for p in pol.parties]) - 0.5)[None, :]
     U -= 0.4 * np.array([p.leader.exposed for p in pol.parties], dtype=float)[None, :]
+    # new parties start unknown: a name-recognition handicap that fades over ~18 months
+    U -= np.array([0.35 * max(0.0, 1 - (sim.month - getattr(p, "founded_month", -999)) / 18) for p in pol.parties])[None, :]
     if pol.coalition:
         U[:, pol.coalition] += sim.regime.fraud_bonus()
     camp = getattr(sim, "campaign", None)

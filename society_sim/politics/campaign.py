@@ -115,7 +115,12 @@ class Campaign:
         p = job["party"]
         party = pol.parties[p]
         if not res:
-            res = fallback_manifesto(sim, p)
+            prev = self.manifestos.get(p)
+            if getattr(party.leader, "planted", False) and prev:
+                # a planted politician keeps their own slogan, pitch and promises
+                res = dict(slogan=prev["slogan"], pitch=prev["pitch"], priorities=prev["priorities"], promises=prev["promises"])
+            else:
+                res = fallback_manifesto(sim, p)
         for issue, v in (res.get("positions") or {}).items():
             if issue in ISSUES:
                 k = ISSUES.index(issue)
@@ -158,7 +163,10 @@ class Campaign:
             self.momentum[a] -= 0.02
             sup = adults[(pop.party[adults] == a) & (pop.loyalty[adults] < 0.4)]
             pop.loyalty[sup] *= 0.9
-        rec = dict(month=sim.month, date=sim.date_str(), party=p, short=party.short, leader=party.leader.name,
+        ld = party.leader
+        rec = dict(month=sim.month, date=sim.date_str(), party=p, short=party.short, leader=ld.name,
+                   leader_sex=getattr(ld, "sex", "male"), leader_age=int(ld.age), party_color=party.color,
+                   planted=bool(getattr(ld, "planted", False)),
                    headline=res.get("headline", ""), excerpt=res.get("excerpt", ""), target=target, issue=ISSUES[k],
                    tone=res.get("tone", "hopeful"), attack=attack, audience=int(mask.sum()), source=self._src(res.get("_llm")))
         self.speeches.append(rec)
@@ -350,8 +358,12 @@ def fallback_speech(sim, p: int) -> dict:
     in_gov = p in sim.politics.coalition
     tone = "hopeful" if in_gov else ("angry" if sim.politics.approval < 0.45 else "populist")
     slogan = pole(issue, party.platform[ISSUES.index(issue)])
-    return dict(headline=f"{party.leader.name} ({party.short}) in {region}: “{slogan}”", target=region, issue=issue, tone=tone,
-                excerpt=f"People in {region} deserve {slogan.lower()}. {'We delivered and we will do more.' if in_gov else 'This government has failed you.'}",
+    ideas = [x.strip() for x in __import__("re").split(r"[.;\n]", getattr(party.leader, "ideas", "") or "") if len(x.strip()) > 8]
+    idea = ideas[int(rng.integers(len(ideas)))] if ideas else None
+    where = "on national TV" if region == "everyone" else f"in {region}"
+    return dict(headline=f"{party.leader.name} ({party.short}) {where}: “{idea or slogan}”"[:120], target=region, issue=issue, tone=tone,
+                excerpt=(f"I say it plainly: {idea[0].lower() + idea[1:]}." if idea else
+                         f"People {'everywhere' if region == 'everyone' else 'in ' + region} deserve {slogan.lower()}.") + (" We delivered and we will do more." if in_gov else " This government has failed you."),
                 attack="none" if in_gov or not sim.politics.coalition else sim.politics.parties[sim.politics.pm].short)
 
 

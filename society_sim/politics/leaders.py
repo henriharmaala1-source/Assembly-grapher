@@ -31,10 +31,14 @@ class Leader:
     suspicion: float = 0.0
     skimmed: float = 0.0
     grabs: int = 0
+    sex: str = "male"
+    planted: bool = False
+    ideas: str = ""
 
     def public(self, reveal: bool) -> dict:
         show = reveal or self.exposed
         return dict(name=self.name, age=round(self.age), charisma=round(self.charisma, 2),
+                    sex=getattr(self, "sex", "male"), planted=getattr(self, "planted", False), ideas=getattr(self, "ideas", ""),
                     competence=round(self.competence, 2), since_month=self.since_month,
                     agenda=self.agenda if show else None,
                     agenda_label=AGENDAS[self.agenda]["label"] if show else "Unknown",
@@ -54,4 +58,5 @@ def new_leader(sim, party: int) -> Leader:
     sex = int(rng.integers(2))
     return Leader(name=random_name(rng, sex), party=party, age=float(rng.uniform(40, 64)),
                   charisma=float(np.clip(rng.beta(2.5, 2.5) + (0.1 if agenda == "authoritarian" else 0), 0, 1)),
-                  competence=float(np.clip(rng.beta(3, 2.5), 0, 1)), agenda=agenda, since_month=sim.month)
+                  competence=float(np.clip(rng.beta(3, 2.5), 0, 1)), agenda=agenda, since_month=sim.month,
+                  sex="female" if sex == 1 else "male")

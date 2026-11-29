@@ -54,7 +54,7 @@ function onInit(msg) {
   buildCharts();
   renderNews(true);
   ST.queue = [];
-  ST.seen = { thought: -1, talk: -1, event: -1, diary: {} };
+  ST.seen = { thought: -1, talk: -1, event: -1, diary: {}, speech: new Set() };
   stageFeed(true);
 }
 
@@ -93,6 +93,10 @@ function applyState(msg) {
   renderKpis();
   renderParliament();
   renderModifiers();
+  syncPartySelect();
+  const nParties = S.summary.politics.parties.length;
+  if (S.nParties !== undefined && S.nParties !== nParties && Object.keys(S.charts).length) setTimeout(buildCharts, 0);
+  S.nParties = nParties;
   renderLives();
   renderFrontPage();
   renderTalk();
@@ -727,12 +731,57 @@ function renderDistributions(el) {
 
 
 
+
+// ------------------------------------------------------------------ politicians: portraits & planting
+function nameSeed(s) { let h = 7; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h % 100000; }
+function leaderPortrait(p) {
+  const L = p.leader;
+  return { id: nameSeed(L.name), sex: L.sex || "male", age: L.age, archetype: "urban_professional", status: "Employed",
+    sector: "public", party_color: p.color, scene: "street", mood: "content", month: S.summary.month };
+}
+function plantSpec() {
+  const mode = document.querySelector('input[name="plMode"]:checked').value;
+  return { name: $("#plName").value, sex: $("#plSex").value, age: +$("#plAge").value, ideas: $("#plIdeas").value,
+    charisma: +$("#plChar").value, competence: +$("#plComp").value, agenda: $("#plAgenda").value, mode,
+    party: +$("#plParty").value, new_party: { name: $("#plPName").value, short: $("#plPShort").value, color: $("#plPColor").value } };
+}
+function renderPlan(res) {
+  const p = res.plan, pos = p.positions || {}, poles = S.meta.issue_poles;
+  const rows = S.meta.issues.map((k) => `<span title="${poles[k][0]} ↔ ${poles[k][1]}">${k}</span><div class="t"><i style="left:${((pos[k] || 0) + 1) * 50}%"></i></div>`).join("");
+  const prom = Object.entries(p.promises || {}).map(([k, v]) => `<span>${S.meta.levers[k].label}: ${S.meta.levers[k].unit === "%" ? (v * 100).toFixed(1) + "%" : (+v).toFixed(1)}</span>`).join("");
+  $("#plResult").innerHTML = `<div class="plan"><div class="hl">“${escapeHtml(p.slogan || "")}”<span class="src ${res.source}">${res.source === "llm" ? "Game Master LLM" : "keyword reader"}</span></div>
+    <div class="muted">${escapeHtml(p.pitch || "")}</div><div class="plan-pos">${rows}</div>
+    <div class="mod-summary chips" style="margin-top:6px">${(p.priorities || []).map((x) => `<span>★ ${x}</span>`).join("")}${prom}</div>
+    ${res.applied ? `<div class="muted small" style="margin-top:6px">✓ Planted: ${escapeHtml(res.leader)} now leads ${escapeHtml(res.short)}.</div>` : `<button id="plApply" class="primary" style="margin-top:6px">🌱 Plant with this platform</button>`}</div>`;
+  if (!res.applied) $("#plApply").addEventListener("click", () => runPlant({ plan: p, source: res.source }));
+}
+async function runPlant(extra) {
+  const spec = plantSpec();
+  if (!spec.ideas.trim()) { $("#plStatus").textContent = "Write some campaign ideas first."; return; }
+  $("#plStatus").textContent = extra.preview ? "The Game Master is reading the ideas…" : "Planting…";
+  $$("#plantBox button").forEach((b) => (b.disabled = true));
+  try {
+    const r = await fetch("/api/politician", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...spec, ...extra }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || r.status);
+    renderPlan(j); $("#plStatus").textContent = "";
+  } catch (err) { $("#plStatus").textContent = "Failed: " + err.message; }
+  finally { $$("#plantBox button").forEach((b) => (b.disabled = false)); }
+}
+$("#plPreview").addEventListener("click", () => runPlant({ preview: true }));
+$("#plGo").addEventListener("click", () => runPlant({}));
+function syncPartySelect() {
+  const sel = $("#plParty");
+  const opts = S.summary.politics.parties.map((p, i) => `<option value="${i}">${escapeHtml(p.name)} (${p.short})</option>`).join("");
+  if (sel.dataset.opts !== opts && document.activeElement !== sel) { const v = sel.value; sel.innerHTML = opts; sel.dataset.opts = opts; if (v) sel.value = v; }
+}
+
 // ------------------------------------------------------------------ live stage: one message at a time
 const STAGE_MOOD = { hopeful: "happy", content: "content", indifferent: "content", worried: "worried", fearful: "worried", angry: "angry",
   happy: "happy", tired: "tired", sad: "sad", friendly: "happy", civil: "content", heated: "angry", hostile: "angry" };
 const ST = { queue: [], cur: null, until: 0, start: 0, paused: false, sec: 3, seen: { thought: -1, talk: -1, event: -1, diary: {} }, primed: false };
 // one small waiting list per kind, served round-robin so every kind gets its turn
-const STAGE_CAP = { news: 3, thought: 2, talk: 4, diary: 2 };
+const STAGE_CAP = { news: 2, thought: 2, talk: 2, diary: 2, speech: 2 };
 function stagePush(item) {
   ST.queue.push(item);
   const same = ST.queue.filter((x) => x.cat === item.cat);
@@ -748,7 +797,7 @@ function stagePush(item) {
     }
   }
 }
-const STAGE_ROTATION = ["thought", "talk", "diary"];
+const STAGE_ROTATION = ["thought", "speech", "talk", "diary"];
 function stagePick() {
   if (ST.cur && ST.cur.pair != null && !ST.cur.reply) {  // a reply follows its opening line
     const j = ST.queue.findIndex((x) => x.pair === ST.cur.pair && x.reply);
@@ -796,6 +845,18 @@ function stageFeed(isInit) {
     if (first && !isInit) continue;
     stagePush({ cat: "diary", kind: `📔 diary · ${d.activity || d.scene}`, prio: 3, portrait: { ...p, scene: d.scene }, mood: d.mood, id: p.id, who: p.name,
       meta: `${p.age}, one of the two lives`, text: d.text });
+  }
+  ST.seen.speech = ST.seen.speech || new Set();
+  for (const sp of (s.campaign && s.campaign.speeches) || []) {
+    const key = `${sp.date}|${sp.short}|${sp.headline}`;
+    if (ST.seen.speech.has(key)) continue;
+    ST.seen.speech.add(key);
+    if (isInit) continue;
+    const party = s.politics.parties.find((p) => p.short === sp.short);
+    stagePush({ cat: "speech", kind: `🎤 campaign speech · ${sp.tone}${sp.planted ? " · 🌱 planted" : ""}`, prio: sp.planted ? 3 : 2,
+      portrait: party ? { ...leaderPortrait(party), scene: sp.tone === "angry" || sp.tone === "populist" ? "protest" : "street" } : null,
+      mood: { hopeful: "happy", angry: "angry", fearful: "worried", technocratic: "content", populist: "angry" }[sp.tone] || "content",
+      who: `${sp.leader} (${sp.short})`, meta: sp.target === "everyone" ? "national TV" : `to ${sp.target}`, text: sp.excerpt || sp.headline });
   }
   for (const e of S.events) if (e.id > ST.seen.event) {
     if (ST.seen.event >= 0 && (e.level || 1) >= 3) stagePush({ cat: "news", kind: `📰 ${e.kind}`, prio: 4, news: true, who: s.country + " news", meta: e.date, text: e.text });
@@ -988,14 +1049,16 @@ function renderRegime() {
     const L = p.leader;
     const ag = L.agenda ?? "unknown";
     const tenure = Math.floor((S.summary.month - L.since_month) / 12);
-    return `<div class="leader">
-      <span class="dot" style="background:${p.color}"></span>
-      <span class="nm">${escapeHtml(L.name)} <span class="muted small">${p.short}${pol.coalition.includes(i) ? (i === pol.pm ? " · head of government" : " · in government") : ""}</span></span>
+    return `<div class="leader with-face">
+      <canvas data-leader="${i}"></canvas>
+      <span class="nm">${escapeHtml(L.name)}${L.planted ? '<span class="planted">🌱 planted</span>' : ""} <span class="muted small">${p.short}${pol.coalition.includes(i) ? (i === pol.pm ? " · head of government" : " · in government") : ""}</span></span>
       <span class="ag ${ag} ${L.exposed ? "exposed" : ""}">${L.exposed ? "exposed: " : ""}${L.agenda_label}</span>
       <div class="sub"><span>age ${L.age}</span><span>charisma ${(L.charisma * 100).toFixed(0)}</span><span>competence ${(L.competence * 100).toFixed(0)}</span><span>${tenure}y as leader</span>
         ${reveal ? `<select data-p="${i}" title="Set secret agenda">${agOpts(L.agenda)}</select><button data-p="${i}" data-a="expose">Expose</button><button data-p="${i}" data-a="replace">Replace</button>` : ""}</div>
+      ${L.ideas ? `<div class="ideas">“${escapeHtml(L.ideas.slice(0, 160))}${L.ideas.length > 160 ? "…" : ""}”</div>` : ""}
     </div>`;
   }).join("");
+  $$("#leaders canvas[data-leader]").forEach((cv) => PX.draw(cv, leaderPortrait(pol.parties[+cv.dataset.leader])));
   $$("#leaders select").forEach((s) => s.addEventListener("change", () => api("/api/leader", { party: +s.dataset.p, agenda: s.value })));
   $$("#leaders button").forEach((b) => b.addEventListener("click", () => api("/api/leader", { party: +b.dataset.p, action: b.dataset.a })));
 }

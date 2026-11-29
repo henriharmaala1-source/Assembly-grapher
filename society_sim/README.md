@@ -171,6 +171,26 @@ or someone new. Use **🔀 Someone else**, or **📌 Follow** in any agent's ins
   🧠 Opinions & voices (what people are thinking with their mood; live opinion distributions per
   issue; consensus by issue; what people care about; average values; public mood).
 
+## 🌱 Plant a politician
+
+In the 🏛 Politics tab, open **Plant a politician**:
+
+- **Who:** a name (or random), gender, age, charisma, competence and, if you like, a **secret agenda**
+  (corrupt, captured by donors, authoritarian). The agenda stays hidden from voters until a free
+  press exposes it.
+- **Where:** take over an existing party as its leader (its platform moves clearly toward your ideas;
+  supporters who disagree become less loyal), or **found a new party** with its own name, short name
+  and colour. A new party starts with launch buzz but little name recognition; that handicap fades
+  over about 18 months.
+- **Campaign ideas in plain words**, for example "Free public transport paid by a tax on private jets.
+  More police in the cities. Lower taxes for small shops." The Game Master LLM turns them into
+  positions on all 7 issues, three priorities, a slogan, a pitch and concrete policy promises (without
+  the LLM, a keyword reader does it). **Preview** shows the platform first.
+
+Your politician then campaigns: the ideas feed their manifestos, speeches (shown on the 📣 Live stage
+with a pixel portrait) and TV debates. If they get into government, their promises go into the
+coalition agreement. Planted leaders carry a 🌱 badge in the Leaders panel.
+
 ## Game Master, media and agents' thoughts
 
 - **🎲 Autonomous Game Master.** About once a year (adjustable, or press *Surprise me*), the Game Master

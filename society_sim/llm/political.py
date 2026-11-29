@@ -56,6 +56,8 @@ def state_text(sim) -> str:
 def leader_text(party, private: bool) -> str:
     ld = party.leader
     txt = f"Leader {ld.name} (charisma {ld.charisma * 100:.0f}/100, competence {ld.competence * 100:.0f}/100)."
+    if getattr(ld, "ideas", ""):
+        txt += f" The leader's own campaign ideas (build on these): {ld.ideas}"
     if private and ld.agenda != "honest":
         txt += f" PRIVATE, never stated openly: the leader {AGENDAS[ld.agenda]['desc'].lower()}"
     return txt

@@ -321,3 +321,19 @@ dialog::backdrop { background: rgba(0,0,0,.5); }
 .map-wrap { width: min(100%, 420px); margin: 0 auto; }
 .map-wrap.big { width: 100%; }
 button.small { padding: 2px 7px; font-size: 11px; }
+
+.plant { background: #1b2a22; border: 1px solid #2d5a3e; border-radius: 8px; padding: 6px 10px; margin-bottom: 10px; }
+.plant summary { cursor: pointer; font-weight: 600; color: #b8f0c8; }
+.plant textarea { width: 100%; resize: vertical; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; margin-top: 6px; }
+.plant-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 6px; font-size: 11px; color: var(--muted); }
+.plant-grid label { display: flex; flex-direction: column; gap: 2px; }
+.plant-grid input, .plant-grid select { width: 100%; }
+.plant-mode { margin-top: 6px; font-size: 12px; line-height: 2; }
+.plant-mode input[type=color] { width: 34px; height: 24px; padding: 0; vertical-align: middle; }
+.plan-pos { display: grid; grid-template-columns: 80px 1fr; gap: 3px 8px; font-size: 11px; align-items: center; margin-top: 6px; }
+.plan-pos .t { position: relative; height: 6px; background: linear-gradient(90deg, #3d7fd9, #2a3140 50%, #e0454f); border-radius: 3px; }
+.plan-pos .t i { position: absolute; top: -3px; width: 4px; height: 12px; background: #fff; border-radius: 2px; transform: translateX(-2px); }
+.leader canvas { width: 40px; height: 40px; image-rendering: pixelated; border-radius: 6px; border: 1px solid #0b0e13; grid-row: span 2; }
+.leader.with-face { grid-template-columns: 40px 1fr auto; }
+.leader .planted { font-size: 10px; color: #b8f0c8; border: 1px solid #2d5a3e; border-radius: 999px; padding: 0 6px; margin-left: 4px; }
+.leader .ideas { grid-column: 2 / -1; font-size: 11px; color: #cfd6e4; font-style: italic; }

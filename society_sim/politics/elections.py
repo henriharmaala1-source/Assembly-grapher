@@ -27,6 +27,10 @@ def vote_utilities(sim, voters: np.ndarray, noise: float = 0.15) -> tuple[np.nda
         retro = 0.9 * (pop.satisfaction[voters] - 0.5)
         U[:, pol.coalition] += retro[:, None]
     U -= 0.025 * np.minimum(pol.months_in_power / 12, 16)[None, :]
+    U += 0.5 * (np.array([p.leader.charisma for p in pol.parties]) - 0.5)[None, :]
+    U -= 0.4 * np.array([p.leader.exposed for p in pol.parties], dtype=float)[None, :]
+    if pol.coalition:
+        U[:, pol.coalition] += sim.regime.fraud_bonus()
     if noise > 0:
         U += sim.rng.gumbel(0, noise, U.shape)
     return U, dist

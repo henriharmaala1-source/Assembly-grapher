@@ -43,6 +43,14 @@ class History:
             "emigrants": sim.stats.get("emigrants", 0),
             "conversations": sim.stats.get("conversations", 0),
         }
+        row["democracy"] = sim.regime.index
+        row["corruption"] = sim.regime.corruption
+        for k, v in sim.regime.inst.items():
+            row[k] = v
+        row["happiness"] = sim.society.indicators.get("happiness", 0.0)
+        for k, v in sim.society.indicators.items():
+            if k != "mean_trust":
+                row[k] = v
         for p in sim.politics.parties:
             row[f"poll_{p.short}"] = p.poll
         for k, v in sim.policy.items():

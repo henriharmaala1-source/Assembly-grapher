@@ -3,6 +3,7 @@ from __future__ import annotations
 import numpy as np
 
 from politics import elections
+from politics.leaders import new_leader
 from politics.parties import adapt_platforms, load_parties, weighted_distance
 from politics.policy import LEVERS, clamp, describe_change, platform_to_policy
 from sim.constants import UNEMPLOYED
@@ -24,6 +25,8 @@ class Politics:
         self.polls = np.zeros(len(self.parties))
         self.consolidation = 0.0
         self.months_in_power = np.zeros(len(self.parties))
+        for i, p in enumerate(self.parties):
+            p.leader = new_leader(sim, i)
 
     # ----------------------------------------------------------- party identification
     def assign_party(self, i: int) -> None:
@@ -43,7 +46,24 @@ class Politics:
         self._apply_result(sim, res, initial=True)
 
     # ----------------------------------------------------------- monthly step
+    def replace_leader(self, sim, p_i: int, reason: str = "steps down") -> None:
+        party = self.parties[p_i]
+        old = party.leader
+        party.leader = new_leader(sim, p_i)
+        sim.add_event("government", f"{old.name} {reason}; {party.leader.name} becomes leader of the {party.name}.")
+
+    def _leader_churn(self, sim) -> None:
+        rng = sim.rng
+        for i, p in enumerate(self.parties):
+            ld = p.leader
+            ld.age += 1 / 12
+            tenure = sim.month - ld.since_month
+            if (ld.age > 72 or tenure > 180) and rng.random() < 0.02 and not (i == self.pm and ld.agenda == "authoritarian" and not sim.regime.is_democratic()):
+                self.replace_leader(sim, i, "retires")
+
     def step(self, sim) -> None:
+        self._leader_churn(sim)
+        sim.regime.step(sim)
         in_gov = np.zeros(len(self.parties), dtype=bool)
         in_gov[self.coalition] = True
         self.months_in_power = np.where(in_gov, self.months_in_power + 1, 0)
@@ -53,10 +73,13 @@ class Politics:
         for p, share in zip(self.parties, self.polls):
             p.poll = float(share)
         self._move_policy(sim)
-        if sim.month >= self.next_election:
+        if sim.month >= self.next_election and not sim.regime.elections_suspended:
             self.hold_election(sim)
 
     def hold_election(self, sim) -> None:
+        if sim.regime.elections_suspended:
+            sim.add_event("government", "The regime refuses to hold elections.")
+            return
         res = elections.run_election(sim)
         self._apply_result(sim, res)
 
@@ -78,8 +101,13 @@ class Politics:
         self.elections.append(record)
         gov = " + ".join(self.parties[c].short for c in self.coalition)
         if not initial:
-            sim.add_event("election", f"Election: {names}. Turnout {res['turnout'] * 100:.0f}%.")
+            fraud = " Observers report widespread fraud." if sim.regime.fraud_bonus() > 0.1 else ""
+            sim.add_event("election", f"Election: {names}. Turnout {res['turnout'] * 100:.0f}%.{fraud}")
             adapt_platforms(sim, res["shares"], prev)
+            for i, p in enumerate(self.parties):
+                lost = prev[i] - res["shares"][i]
+                if lost > 0.03 and i not in self.coalition and sim.rng.random() < 0.5:
+                    self.replace_leader(sim, i, "resigns after the defeat")
         else:
             sim.add_event("election", f"Starting parliament: {names}.")
         if sorted(old_coalition) != sorted(self.coalition) or initial:
@@ -124,6 +152,15 @@ class Politics:
                 target[k] *= 1 - 0.12 * c
             target["pension"] *= 1 - 0.08 * c
             target["unemployment_benefit"] *= 1 - 0.1 * c
+        seats = np.array([p.seats for p in self.parties], dtype=float)
+        gov_seats = max(seats[self.coalition].sum(), 1)
+        for c in self.coalition:
+            if self.parties[c].leader.agenda == "captured":
+                w = seats[c] / gov_seats
+                target["income_tax_high"] -= 0.08 * w
+                target["corporate_tax"] -= 0.07 * w
+                target["min_wage"] -= 0.05 * w
+                target["unemployment_benefit"] -= 0.05 * w
         target.update(self.manual)
         target = clamp(target)
         rate = self.pc["policy_adjust_rate"]
@@ -161,8 +198,10 @@ class Politics:
         dist = weighted_distance(pop.issues[adults], pop.salience[adults], gov_pos[None, :])[:, 0]
         partisan = np.isin(pop.party[adults], self.coalition) * 0.5
         honeymoon = 0.4 * max(0, 1 - (sim.month - self.formed_month) / 12)
+        competence = 0.6 * (self.parties[self.pm].leader.competence - 0.5) if self.pm >= 0 else 0.0
+        honeymoon += competence - 0.8 * sim.regime.corruption
         fatigue = 0.06 * min(self.months_in_power[self.pm] / 12, 12) if self.pm >= 0 else 0.0
-        z = 1.0 * personal + macro + partisan - 2.0 * (dist - 0.45) + 1.0 * (pop.trust[adults] - 0.5) + honeymoon - fatigue - 0.1 + sim.shocks.mods["approval"]
+        z = 1.0 * personal + macro + partisan - 2.0 * (dist - 0.45) + 1.0 * (pop.trust[adults] - 0.5) + honeymoon - fatigue - 0.1 + sim.shocks.mods["approval"] - sim.society.approval_penalty
         sat = 1 / (1 + np.exp(-z))
         pop.satisfaction[adults] = sat
         pop.trust[adults] += 0.015 * (sat - pop.trust[adults]) + 0.005 * (econ.social_trust - pop.trust[adults])
@@ -189,7 +228,8 @@ class Politics:
 
     def snapshot(self) -> dict:
         return dict(
-            parties=[p.to_dict() for p in self.parties], coalition=self.coalition, pm=self.pm,
+            parties=[p.to_dict(getattr(self._sim, "reveal_secrets", False)) for p in self.parties],
+            coalition=self.coalition, pm=self.pm,
             approval=self.approval, next_election=self.next_election, manual=list(self.manual.keys()),
             consolidation=self.consolidation,
         )

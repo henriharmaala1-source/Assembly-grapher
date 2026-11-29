@@ -9,8 +9,10 @@ const S = {
   meta: null, summary: null, history: {}, agents: null, events: [],
   edges: [], adj: new Map(), edgesVersion: -1, netVersion: 0, edgesLoading: false,
   colorMode: "party", view: { scale: 1, ox: 0, oy: 0 }, hover: -1, selected: -1,
-  charts: {}, ws: null, dirty: true, wealthRef: 100,
+  charts: {}, ws: null, dirty: true, wealthRef: 100, chartPage: "econ", trendKey: "green_living",
 };
+const TREND_COLORS = ["#3aa655", "#4cc9f0", "#b5838d", "#f4a261", "#ffd166", "#9d4edd", "#e63946", "#a68a64", "#ff70a6", "#06d6a0", "#90be6d"];
+const GEN_COLORS = ["#6c757d", "#adb5bd", "#e9c46a", "#f4a261", "#e76f51", "#c77dff", "#4cc9f0", "#06d6a0", "#ffd166", "#ff70a6"];
 
 async function api(path, body) {
   const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
@@ -77,6 +79,8 @@ function applyState(msg) {
   renderKpis();
   renderParliament();
   renderModifiers();
+  renderTrends();
+  renderRegime();
   renderPolicy();
   renderLegend();
   if (S.selected >= 0 && !$("#tab-agent").classList.contains("hidden")) loadAgent(S.selected, true);
@@ -98,6 +102,9 @@ function renderHeader(runner) {
   const llm = $("#llmPill");
   llm.textContent = runner.llm.enabled ? `LLM: ${runner.llm.status}` : "LLM: off (phase 2)";
   llm.className = "pill" + (runner.llm.enabled ? " ok" : "");
+  const rg = s.regime, rp = $("#regimePill");
+  rp.textContent = `${rg.label} · ${rg.index.toFixed(2)}${rg.elections_suspended ? " · no elections" : ""}`;
+  rp.className = "pill " + (rg.index >= 0.75 ? "dem-full" : rg.index >= 0.55 ? "dem-flawed" : rg.index >= 0.35 ? "dem-hybrid" : "dem-auth");
   if (runner.errors && runner.errors.length) setBanner("Simulation error: " + runner.errors[runner.errors.length - 1]);
 }
 
@@ -141,7 +148,7 @@ function renderParliament() {
 }
 
 // ------------------------------------------------------------------ charts
-const CHARTS = [
+const ECON_CHARTS = [
   { id: "gdp", title: "Real GDP per capita", series: [["gdp_per_capita", "GDP / capita", "#4cc9f0"]] },
   { id: "labour", title: "Unemployment & inflation", pct: true, series: [["unemployment", "Unemployment", "#f72585"], ["inflation", "Inflation", "#ffb703"], ["policy_rate", "Policy rate", "#8d99ae"]] },
   { id: "ineq", title: "Inequality (Gini)", series: [["gini_income", "Income", "#e9c46a"], ["gini_wealth", "Wealth", "#f4a261"]] },
@@ -150,11 +157,27 @@ const CHARTS = [
   { id: "polar", title: "Polarization", series: [["dispersion", "Opinion dispersion", "#c77dff"], ["bimodality", "Bimodality (>0.555 = two camps)", "#7b2cbf"]], threshold: 0.555 },
   { id: "fiscal", title: "Public finances (% of GDP)", pct: true, series: [["debt_ratio", "Debt", "#e76f51"], ["balance_ratio", "Budget balance", "#2a9d8f"]] },
   { id: "soc", title: "Population & crime", series: [["population", "Population", "#adb5bd"], ["crime", "Crime index", "#ef476f", "y1"]] },
+  { id: "dem", title: "Democracy & corruption", pct: true, wide: true, series: [["democracy", "Democracy index", "#ffffff"], ["press_freedom", "Press", "#4cc9f0"], ["judicial_independence", "Courts", "#90be6d"], ["election_integrity", "Elections", "#ffd166"], ["civil_liberties", "Liberties", "#c77dff"], ["corruption", "Corruption", "#e63946"]] },
 ];
+const SOCIETY_CHARTS = [
+  { id: "trends", title: "Social trends (share of adults)", pct: true, wide: true, trends: true },
+  { id: "fabric", title: "Social fabric", pct: true, series: [["religiosity", "Religiosity", "#b5838d"], ["online", "Online life", "#4cc9f0"], ["civic", "Civic engagement", "#06d6a0"]] },
+  { id: "well", title: "Wellbeing", pct: true, series: [["happiness", "Happiness", "#ffd166"], ["loneliness", "Loneliness", "#8d99ae"], ["social_trust", "Social trust", "#43aa8b"]] },
+  { id: "gens", title: "Generations (share of population)", pct: true, stacked: true, gens: true },
+  { id: "values", title: "Average values (−1 … +1)", values: true },
+  { id: "family", title: "Family & age", series: [["tfr", "Fertility (TFR)", "#ff70a6"], ["partnered", "Partnered 25–59", "#f4a261"], ["median_age", "Median age", "#adb5bd", "y1"]] },
+  { id: "edu", title: "Education, cities & migrants", pct: true, series: [["university", "University degree (25–64)", "#4cc9f0"], ["urban_share", "Living in cities", "#ffd166"], ["immigrant_share", "Born abroad", "#c77dff"]] },
+  { id: "protest", title: "Protest (share of adults on the streets)", pct: true, series: [["protest_size", "Protesters", "#e63946"]], bar: true },
+];
+const VALUE_COLORS = ["#e63946", "#f4a261", "#c77dff", "#3aa655", "#4cc9f0", "#ffd166", "#a68a64"];
+const currentCharts = () => (S.chartPage === "econ" ? ECON_CHARTS : SOCIETY_CHARTS);
 
 function chartSeries(def) {
-  if (!def.parties) return def.series;
-  return S.summary.politics.parties.map((p) => [`poll_${p.short}`, p.short, p.color]);
+  if (def.parties) return S.summary.politics.parties.map((p) => [`poll_${p.short}`, p.short, p.color]);
+  if (def.trends) return S.summary.society.trends.map((t, i) => [`trend_${t.key}`, `${t.icon} ${t.label}`, TREND_COLORS[i]]);
+  if (def.gens) return S.meta.generations.map((g, i) => [`gen_${g}`, g, GEN_COLORS[i]]);
+  if (def.values) return S.meta.issues.map((k, i) => [`value_${k}`, k, VALUE_COLORS[i]]);
+  return def.series;
 }
 
 function points(key, from = 0) {
@@ -168,20 +191,22 @@ function buildCharts() {
   const box = $("#charts");
   Object.values(S.charts).forEach((c) => c.chart.destroy());
   S.charts = {};
-  box.innerHTML = CHARTS.map((d) => `<div class="card chart-card"><h3>${d.title}</h3><div class="chart-box"><canvas id="ch-${d.id}"></canvas></div></div>`).join("");
+  box.innerHTML = currentCharts().map((d) => `<div class="card chart-card" ${d.wide ? 'style="grid-column:1/-1"' : ""}><h3>${d.title}</h3><div class="chart-box"><canvas id="ch-${d.id}"></canvas></div></div>`).join("");
   Chart.defaults.color = "#8b93a5";
   Chart.defaults.borderColor = "#232a37";
   Chart.defaults.font.size = 10;
-  for (const d of CHARTS) {
+  for (const d of currentCharts()) {
     const series = chartSeries(d);
-    const datasets = series.map(([key, label, color, axis]) => ({
-      key, label, data: points(key), borderColor: color, backgroundColor: color, borderWidth: 1.6,
-      pointRadius: 0, tension: 0.15, yAxisID: axis || "y",
+    const datasets = series.map(([key, label, color, axis], i) => ({
+      key, label, data: points(key), borderColor: color, backgroundColor: d.stacked || d.bar ? color + "aa" : color,
+      borderWidth: d.stacked ? 0.5 : 1.6, pointRadius: 0, tension: 0.15, yAxisID: axis || "y",
+      fill: d.stacked ? (i === 0 ? "origin" : "-1") : d.bar ? "origin" : false,
     }));
     if (d.threshold) datasets.push({ key: null, label: "threshold", data: [], borderColor: "#7b2cbf55", borderDash: [4, 4], borderWidth: 1, pointRadius: 0, threshold: d.threshold });
     const scales = {
       x: { type: "linear", ticks: { maxTicksLimit: 6, callback: (v) => Math.floor(v) } },
-      y: { ticks: { maxTicksLimit: 5, callback: d.pct ? (v) => (v * 100).toFixed(0) + "%" : undefined } },
+      y: { stacked: !!d.stacked, max: d.stacked ? 1 : undefined, min: d.values ? -1 : undefined, suggestedMax: d.values ? 1 : undefined,
+           ticks: { maxTicksLimit: 5, callback: d.pct ? (v) => (v * 100).toFixed(0) + "%" : undefined } },
     };
     if (series.some((s) => s[3] === "y1")) scales.y1 = { position: "right", grid: { drawOnChartArea: false }, ticks: { maxTicksLimit: 5 } };
     const chart = new Chart($(`#ch-${d.id}`), {
@@ -191,14 +216,15 @@ function buildCharts() {
         animation: false, parsing: false, normalized: true, responsive: true, maintainAspectRatio: false,
         interaction: { mode: "nearest", axis: "x", intersect: false },
         plugins: {
-          legend: { labels: { boxWidth: 8, boxHeight: 8, filter: (i) => i.text !== "threshold" } },
-          decimation: { enabled: true, algorithm: "lttb", samples: 300 },
+          legend: { labels: { boxWidth: 8, boxHeight: 8, filter: (i, data) => i.text !== "threshold" && !(d.trends && !(data.datasets[i.datasetIndex].data.some((p) => p.y > 0.005))) } },
+          decimation: { enabled: !d.stacked, algorithm: "lttb", samples: 300 },
           tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${d.pct ? (c.parsed.y * 100).toFixed(1) + "%" : c.parsed.y.toFixed(2)}` } },
         },
         scales,
       },
     });
     S.charts[d.id] = { chart, def: d };
+    if (d.trends) for (const ds of datasets) ds.hidden = !ds.data.some((p) => p.y > 0.005);
     updateThreshold(S.charts[d.id]);
   }
 }
@@ -220,6 +246,7 @@ function appendCharts(from) {
       ds.data = keep.concat(fresh);
     }
     updateThreshold(c);
+    if (c.def.trends) for (const ds of c.chart.data.datasets) if (ds.hidden && ds.data.some((p) => p.y > 0.005)) ds.hidden = false;
     c.chart.update("none");
   }
 }
@@ -271,7 +298,14 @@ function agentColor(i) {
   }
   if (mode === "status") return STATUS_COLORS[A.status[i]];
   if (mode === "trust") return lerpColor(A.trust[i]);
-  return lerpColor(A.sat[i]);
+  if (mode === "sat") return lerpColor(A.sat[i]);
+  if (A.age[i] < 18) return "#3a4150";
+  if (mode === "rel") return `hsl(330,${20 + A.rel[i] * 60}%,${30 + A.rel[i] * 45}%)`;
+  if (mode === "online") return `hsl(195,${20 + A.online[i] * 70}%,${25 + A.online[i] * 50}%)`;
+  if (mode === "gen") return GEN_COLORS[A.gen[i]];
+  if (mode === "protest") return A.protest[i] >= 0 ? "#ff3b4e" : "#39404f";
+  const t = S.meta.trend_keys.indexOf(S.trendKey);
+  return (A.trends[i] >> t) & 1 ? TREND_COLORS[t] : "#39404f";
 }
 
 function draw() {
@@ -427,6 +461,20 @@ function renderLegend() {
       `<span><i class="sw" style="background:#4a5263"></i>children / no party</span><span>· size = wealth</span>`;
   } else if (m === "ideology") {
     L.innerHTML = `<span><i class="sw" style="background:hsl(215,90%,45%)"></i>market / right</span><span><i class="sw" style="background:hsl(355,90%,45%)"></i>redistributive / left</span><span>lighter = progressive, darker = traditional</span>`;
+  } else if (m === "gen") {
+    const present = new Set(S.agents.gen);
+    L.innerHTML = S.meta.generations.map((g, i) => (present.has(i) ? `<span><i class="sw" style="background:${GEN_COLORS[i]}"></i>${g}</span>` : "")).join("");
+  } else if (m === "rel" || m === "online") {
+    const ind = S.summary.society.indicators;
+    L.innerHTML = m === "rel" ? `<span>secular</span><i class="grad" style="background:linear-gradient(90deg,hsl(330,20%,30%),hsl(330,80%,75%))"></i><span>devout · national average ${fmtPct(ind.religiosity, 0)}</span>`
+      : `<span>offline</span><i class="grad" style="background:linear-gradient(90deg,hsl(195,20%,25%),hsl(195,90%,75%))"></i><span>always online · average ${fmtPct(ind.online, 0)}</span>`;
+  } else if (m === "protest") {
+    const p = S.summary.society.protest;
+    L.innerHTML = `<span><i class="sw" style="background:#ff3b4e"></i>${p ? `protesting ${escapeHtml(p.label)} (${fmtPct(p.size)})` : "no protest right now"}</span>`;
+  } else if (m === "trend") {
+    const t = S.summary.society.trends.find((x) => x.key === S.trendKey);
+    const i = S.meta.trend_keys.indexOf(S.trendKey);
+    L.innerHTML = `<span><i class="sw" style="background:${TREND_COLORS[i]}"></i>${t.icon} ${t.label}: ${fmtPct(t.share)} of adults (${t.phase})</span>`;
   } else if (m === "status") {
     L.innerHTML = S.meta.status_names.map((n, i) => `<span><i class="sw" style="background:${STATUS_COLORS[i]}"></i>${n}</span>`).join("");
   } else {
@@ -497,6 +545,58 @@ $("#randomShocks").addEventListener("change", (e) => api("/api/shocks/random", {
 $("#shockFreq").addEventListener("input", (e) => { $("#shockFreqLbl").textContent = e.target.value + "×"; });
 $("#shockFreq").addEventListener("change", (e) => api("/api/shocks/random", { frequency: +e.target.value }));
 
+// ------------------------------------------------------------------ social trends
+function renderTrends() {
+  const soc = S.summary.society;
+  $("#trendList").innerHTML = soc.trends.map((t, i) => `
+    <div class="trend" title="${escapeHtml(t.desc)}">
+      <span class="ic">${t.icon}</span>
+      <span>${t.label} <span class="ph ${t.phase}">${t.phase}</span></span>
+      <span class="muted small">${t.active ? fmtPct(t.share, 0) : ""}</span>
+      ${t.active ? `<button data-k="${t.key}" data-a="stop" title="Suppress">✕</button>` : `<button data-k="${t.key}" data-a="start" title="Seed this trend">Start</button>`}
+      <div class="bar"><i style="width:${Math.min(t.share * 100 * 2, 100)}%;background:${TREND_COLORS[i]}"></i></div>
+    </div>`).join("");
+  $$("#trendList button").forEach((b) => b.addEventListener("click", () => api("/api/trend", { key: b.dataset.k, action: b.dataset.a })));
+  if (document.activeElement !== $("#trendFreq")) { $("#trendFreq").value = soc.trend_frequency; $("#trendFreqLbl").textContent = soc.trend_frequency + "×"; }
+  const sel = $("#trendSel");
+  if (!sel.options.length) sel.innerHTML = soc.trends.map((t) => `<option value="${t.key}">${t.icon} ${t.label}</option>`).join("");
+}
+$("#trendFreq").addEventListener("input", (e) => { $("#trendFreqLbl").textContent = e.target.value + "×"; });
+$("#trendFreq").addEventListener("change", (e) => api("/api/society", { trend_frequency: +e.target.value }));
+$("#trendSel").addEventListener("change", (e) => { S.trendKey = e.target.value; renderLegend(); S.dirty = true; });
+
+// ------------------------------------------------------------------ regime & leaders
+function renderRegime() {
+  const rg = S.summary.regime, pol = S.summary.politics, reveal = S.summary.reveal;
+  const bar = (v, color) => `<div class="t"><i style="width:${v * 100}%;background:${color}"></i></div>`;
+  const col = (v) => (v >= 0.7 ? "#3ccf8e" : v >= 0.45 ? "#ffb547" : "#ff5d6c");
+  $("#regime").innerHTML = `<div class="head"><b>${rg.label}</b><span class="muted">democracy index ${rg.index.toFixed(2)}${rg.democratic ? "" : " · protests are repressed"}${rg.elections_suspended ? " · elections suspended" : ""}</span></div>
+    <div class="inst">${Object.entries(rg.institutions).map(([k, v]) => `<span>${rg.labels[k]}</span>${bar(v, col(v))}<span>${v.toFixed(2)}</span>`).join("")}
+    <span>Corruption</span>${bar(Math.min(rg.corruption * 5, 1), "#e63946")}<span>${(rg.corruption * 100).toFixed(1)}%</span></div>`;
+  if (document.activeElement !== $("#reveal")) $("#reveal").checked = reveal;
+  const agOpts = (cur) => Object.entries(S.meta.agendas).map(([k, l]) => `<option value="${k}" ${k === cur ? "selected" : ""}>${l}</option>`).join("");
+  $("#leaders").innerHTML = pol.parties.map((p, i) => {
+    const L = p.leader;
+    const ag = L.agenda ?? "unknown";
+    const tenure = Math.floor((S.summary.month - L.since_month) / 12);
+    return `<div class="leader">
+      <span class="dot" style="background:${p.color}"></span>
+      <span class="nm">${escapeHtml(L.name)} <span class="muted small">${p.short}${pol.coalition.includes(i) ? (i === pol.pm ? " · head of government" : " · in government") : ""}</span></span>
+      <span class="ag ${ag} ${L.exposed ? "exposed" : ""}">${L.exposed ? "exposed: " : ""}${L.agenda_label}</span>
+      <div class="sub"><span>age ${L.age}</span><span>charisma ${(L.charisma * 100).toFixed(0)}</span><span>competence ${(L.competence * 100).toFixed(0)}</span><span>${tenure}y as leader</span>
+        ${reveal ? `<select data-p="${i}" title="Set secret agenda">${agOpts(L.agenda)}</select><button data-p="${i}" data-a="expose">Expose</button><button data-p="${i}" data-a="replace">Replace</button>` : ""}</div>
+    </div>`;
+  }).join("");
+  $$("#leaders select").forEach((s) => s.addEventListener("change", () => api("/api/leader", { party: +s.dataset.p, agenda: s.value })));
+  $$("#leaders button").forEach((b) => b.addEventListener("click", () => api("/api/leader", { party: +b.dataset.p, action: b.dataset.a })));
+}
+$("#reveal").addEventListener("change", (e) => api("/api/reveal", { enabled: e.target.checked }));
+$$("#chartTabs button").forEach((b) => b.addEventListener("click", () => {
+  S.chartPage = b.dataset.page;
+  $$("#chartTabs button").forEach((x) => x.classList.toggle("active", x === b));
+  buildCharts();
+}));
+
 // ------------------------------------------------------------------ policy
 function leverFmt(meta, v) { return meta.unit === "%" ? (v * 100).toFixed(meta.step < 0.01 ? 2 : 1) + "%" : v.toFixed(1); }
 
@@ -559,12 +659,16 @@ async function loadAgent(id, quiet) {
     ["Wealth (real, k)", a.wealth], ["Health", a.health], ["Trust in government", a.trust], ["Satisfaction", a.satisfaction],
     ["Party (loyalty)", `${a.party ?? "–"} (${a.loyalty})`], ["Last vote", a.last_vote ?? "–"],
     ["Unemployed months", a.unemployed_months], ["Social ties", a.neighbors.length], ["Conversations", a.conversations],
+    ["Generation", a.generation], ["Religiosity", a.religiosity], ["Online life", a.online], ["Civic engagement", a.civic],
+    ["Happiness", a.happiness], ["Grievance", a.grievance], ["Protesting", a.protesting ? "yes — " + a.protesting : "no"],
   ];
+  const trendChips = a.trends.map((k) => { const t = S.summary.society.trends.find((x) => x.key === k); return `<span>${t.icon} ${t.label}</span>`; }).join("");
   $("#tab-agent").innerHTML = `<div class="insp">
     <h2>${escapeHtml(a.name)} <span class="muted small">#${a.id}</span></h2>
     <div class="persona">${escapeHtml(a.persona)}</div>
     <table>${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</table>
     <h3>Positions <span class="muted small">(white = view, orange = self-interest pull, ★ = salient)</span></h3>${issues}
+    <h3>Trends they follow</h3><div class="chips">${trendChips || "<span class='muted'>none</span>"}</div>
     <h3>Personality</h3><div class="b5">${b5}</div>
     <h3>Family</h3><div class="rel">${[rel(a.partner, "partner"), rel(a.mother, "mother"), rel(a.father, "father"), ...a.children.map((c) => rel(c, "child"))].filter(Boolean).join(" ") || "<span class='muted'>none</span>"}</div>
     <h3>Memory</h3><div class="muted">${a.memory ? escapeHtml(a.memory) : "Conversation memory arrives with the LLM layer (phase 2)."}</div>
@@ -588,6 +692,7 @@ $("#speed").addEventListener("change", (e) => api("/api/speed", { interval_ms: s
 $("#mpt").addEventListener("change", (e) => api("/api/speed", { months_per_tick: +e.target.value }));
 $$("#colorMode button").forEach((b) => b.addEventListener("click", () => {
   S.colorMode = b.dataset.mode;
+  $("#trendSel").classList.toggle("hidden", S.colorMode !== "trend");
   $$("#colorMode button").forEach((x) => x.classList.toggle("active", x === b));
   renderLegend(); S.dirty = true;
 }));

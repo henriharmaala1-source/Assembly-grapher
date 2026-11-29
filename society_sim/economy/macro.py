@@ -81,7 +81,8 @@ class Economy:
         pop, pol, sec, ec = sim.pop, sim.policy, self.sectors, self.ec
         mods = sim.shocks.mods
         P = self.price_level
-        conf = self.confidence * mods["confidence"]
+        corruption = sim.regime.corruption
+        conf = self.confidence * mods["confidence"] * (1 - 1.5 * corruption) * (0.85 + 0.15 * sim.regime.index)
         alive = pop.alive_idx()
         status = pop.status[alive]
         emp = alive[status == EMPLOYED]
@@ -90,7 +91,8 @@ class Economy:
         # productivity & wages
         mult = sec.worker_multiplier(pop, emp, self.edu_quality)
         env_drag = 1 - 2.0 * max(pol["spend_environment"] - 0.01, -0.005) * (sec.pollution > 0.5)
-        unit_prod = sec.base_prod * sec.tech * env_drag * mods["productivity"]
+        soc = sim.society
+        unit_prod = sec.base_prod * sec.tech * env_drag * mods["productivity"] * soc.productivity_factor
         prod = unit_prod[emp_sec] * mult * (0.7 + 0.3 * pop.health[emp])
         base_wage = sec.labor_share * sec.base_prod * sec.tech * (1 + self.wage_premium) * self.wage_price
         floor = pol["min_wage"] * self.avg_wage
@@ -133,7 +135,7 @@ class Economy:
         mpc = np.clip(0.97 - 0.36 * pct, 0.6, 0.97) * (1 - 1.5 * rate_gap) * conf ** 0.5
         mpc *= 1 - 0.6 * max(self.unemployment - ec["nairu"], 0)
         wealth = pop.wealth[alive]
-        cons = mpc * disp + ec["wealth_consumption"] * np.maximum(wealth, 0)
+        cons = (mpc * disp + ec["wealth_consumption"] * np.maximum(wealth, 0)) * pop.spend_mult[alive]
         constrained = wealth < -0.5 * self.avg_wage
         cons = np.where(constrained, np.minimum(cons, disp * 0.98), cons)
         cons = np.where(adults_mask, np.maximum(cons, 0), 0)
@@ -221,7 +223,7 @@ class Economy:
         self.expected_inflation += 0.05 * (self.inflation - self.expected_inflation) + 0.04 * (ec["inflation_target"] - self.expected_inflation)
         self.price_level *= (1 + self.inflation) ** (1 / 12)
         self.wage_price += 0.1 * (self.price_level - self.wage_price)
-        self.wage_premium = float(np.clip(self.wage_premium + (0.3 * u_gap - 0.03 * self.wage_premium) / 12, -0.25, 0.25))
+        self.wage_premium = float(np.clip(self.wage_premium + (0.3 * u_gap - 0.03 * self.wage_premium + soc.wage_push) / 12, -0.25, 0.25))
         # Below zero the central bank acts through QE: a "shadow rate" still eases demand.
         target_rate = max(-0.04, ec["neutral_rate"] + self.inflation + 0.5 * (self.inflation - ec["inflation_target"]) + 1.2 * u_gap)
         self.shadow_rate += 0.15 * (target_rate - self.shadow_rate)
@@ -235,9 +237,10 @@ class Economy:
             self.growth = self.gdp_hist[-1] / self.gdp_hist[0] - 1
 
         # long-run quality indices driven by public spending
-        self.edu_quality += ((pol["spend_education"] / 0.055) ** 0.5 - self.edu_quality) / 120
-        self.health_quality += ((pol["spend_health"] / 0.07) ** 0.4 - self.health_quality) / 36
-        self.infra_quality += ((pol["spend_infrastructure"] / 0.03) ** 0.5 - self.infra_quality) / 120
+        eff = 1 - corruption  # skimmed money achieves nothing
+        self.edu_quality += ((eff * pol["spend_education"] / 0.055) ** 0.5 - self.edu_quality) / 120
+        self.health_quality += ((eff * pol["spend_health"] / 0.07) ** 0.4 - self.health_quality) / 36
+        self.infra_quality += ((eff * pol["spend_infrastructure"] / 0.03) ** 0.5 - self.infra_quality) / 120
         self.mortality_factor = 1 / max(self.health_quality, 0.3)
         out_s = np.array([prod_by_sector[s].sum() for s in range(sec.S)])
         pollution = float((sec.pollution * out_s).sum() / max(out_s.sum(), 1e-9))
@@ -246,7 +249,7 @@ class Economy:
 
         inv_ratio = invest / max(nominal_gdp, 1e-9)
         g = sec.tech_growth * np.clip(inv_ratio / 0.12, 0.3, 2.0) ** 0.5 * self.edu_quality \
-            + 0.004 * (self.infra_quality - 1) + mods["tech_growth"]
+            + 0.004 * (self.infra_quality - 1) + mods["tech_growth"] + soc.tech_bonus
         sec.tech *= np.exp(g / 12)
         sec.drift(1)
 
@@ -257,12 +260,12 @@ class Economy:
         youth = ((pop.age[adults] >= 16) & (pop.age[adults] < 30)).mean() if len(adults) else 0.2
         crime_target = ((1 + 4 * (self.unemployment - 0.06) + 2.5 * (self.gini_income - 0.3) + 1.5 * (youth - 0.2))
                         * (0.02 / max(pol["spend_security"], 0.002)) ** 0.4 * (1.15 - 0.3 * self.social_trust))
-        crime_target += mods["crime"]
+        crime_target += mods["crime"] + soc.crime_add
         self.crime += (max(crime_target, 0.1) - self.crime) / (4 if mods["crime"] > 0 else 12)
         urban = np.array([r["urban"] for r in sim.regions])
         self.region_crime = np.maximum(self.crime * (1 + 3 * (self.region_unemployment - self.unemployment)) * (0.75 + 0.5 * urban), 0.05)
         trust_target = (0.6 - 0.8 * (self.gini_income - 0.3) - 1.2 * (self.unemployment - 0.06) - 0.15 * (self.crime - 1)
-                        - 0.4 * max(sim.metrics.get("dispersion", 0.3) - 0.35, 0) + 0.1 * (sim.politics.approval - 0.5))
+                        - 0.4 * max(sim.metrics.get("dispersion", 0.3) - 0.35, 0) + 0.1 * (sim.politics.approval - 0.5) + soc.trust_bonus)
         self.social_trust += (np.clip(trust_target, 0.05, 0.95) - self.social_trust) / 36
 
     def snapshot(self) -> dict:

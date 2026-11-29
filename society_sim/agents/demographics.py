@@ -290,9 +290,10 @@ def _births(sim) -> None:
     if len(women) == 0:
         return
     a = pop.age[women]
-    base = 0.27 * np.exp(-((a - 30.5) / 6.5) ** 2)
+    base = 0.3 * np.exp(-((a - 30.5) / 6.5) ** 2)
     mod = (1 + 3.0 * (pol["child_benefit"] - 0.05)
-           - 0.18 * pop.issues[women, I_PRO]
+           - 0.12 * pop.issues[women, I_PRO]
+           + 0.45 * (pop.religiosity[women] - 0.35)
            - 0.08 * (pop.education[women] == 3)
            - 0.2 * (pop.status[women] == UNEMPLOYED)
            - 0.35 * np.maximum(pop.n_children[women] - 1, 0))
@@ -377,7 +378,7 @@ def _emigration(sim) -> None:
     u_r = econ.region_unemployment[pop.region[idx]]
     p = 0.00015 * (1 + 25 * np.maximum(u_r - 0.06, 0) + 8 * max(sim.policy["income_tax_high"] - 0.4, 0)
                    + 2 * (1 - pop.trust[idx]) + 3 * (pop.status[idx] == UNEMPLOYED) + 2 * pop.immigrant[idx])
-    p *= sim.shocks.mods["emigration"]
+    p *= sim.shocks.mods["emigration"] * (1 + 3 * max(0.6 - sim.regime.index, 0))
     for i in idx[rng.random(len(idx)) < p]:
         kids = np.flatnonzero(((pop.view("mother") == i) | (pop.view("father") == i))
                               & (pop.view("alive") == 1) & (pop.view("status") == CHILD))

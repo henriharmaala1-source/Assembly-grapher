@@ -34,6 +34,7 @@ opinion:
   backfire_threshold: 1.1   # views further apart than this can push agents apart
   backfire_prob: 0.25
   backfire_mu: 0.03
+  online_share: 0.35        # chance (x agent's online intensity) a conversation is online with a stranger
   anchor_rate: 0.02         # monthly pull toward the agent's self-interest position
   core_rate: 0.02           # monthly pull back toward values formed in youth (stronger for low openness)
   cohort_drift: 0.003       # yearly progressive drift of each new generation (education/tech effect)
@@ -82,6 +83,11 @@ politics:
   citizenship_months: 60     # immigrants can vote after this many months
   policy_adjust_rate: 0.08   # monthly fraction of the gap between current and target policy closed
   fiscal_ceiling: 0.9        # debt/GDP above which any government consolidates
+  initial_democracy: 0.85    # 0..1 strength of press, courts, elections and civil liberties
+  secret_agenda:             # chance a new party leader is secretly...
+    corrupt: 0.12            # ...skimming public money
+    captured: 0.08           # ...serving wealthy donors
+    authoritarian: 0.06      # ...planning to dismantle democracy
 
 policy:                       # initial policy levers
   income_tax_low: 0.18
@@ -97,7 +103,12 @@ policy:                       # initial policy levers
   spend_security: 0.02
   spend_environment: 0.01
   spend_infrastructure: 0.03
-  immigration_quota: 4.0
+  immigration_quota: 5.0
+
+society:
+  trend_frequency: 1.0       # how often social trends emerge on their own (0 = only when you inject them)
+  protest_threshold: 0.02    # share of adults on the streets before it counts as a protest
+  real_population: 5500000   # used only to report protest sizes in "people"
 
 shocks:
   random: false              # let the Game Master inject random shocks (pandemic, crash, war, ...)

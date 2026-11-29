@@ -15,6 +15,8 @@ from economy.macro import Economy
 from politics.government import Politics
 from politics.policy import clamp
 from sim.shocks import ShockManager
+from society.core import Society, generation_of, GENERATIONS
+from sim.constants import TREND_KEYS
 from sim.constants import BIG5, EDU_NAMES, ISSUES, STATUS_NAMES, I_TAX, I_WEL, I_IMM, I_PRO, I_SEC, EMPLOYED
 
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -45,14 +47,20 @@ class Simulation:
         self._flags: dict = {}
 
         self.pop = Population(capacity=max(256, int(cfg["population"]["initial"] * 2)))
+        self.reveal_secrets = False
         self.econ = Economy(self)
+        from politics.regime import Regime
+        self.regime = Regime(self)
         self.politics = Politics(self)
         self.net = SocialNetwork(cfg)
+        self.society = Society(self)
         demographics.create_initial_population(self)
         self.net.build(self)
+        self.society._init_new_agents(self)
         self._update_metrics()
         self.econ.step(self)
         self.politics.initialise(self)
+        self.society.step(self)
         self.politics.step(self)
         self._update_metrics()
         from sim.history import History
@@ -69,6 +77,7 @@ class Simulation:
         self.shocks.step(self)
         demographics.step(self)
         self.econ.step(self)
+        self.society.step(self)
         opinions.step(self)
         self._update_metrics()
         self.politics.step(self)
@@ -140,6 +149,12 @@ class Simulation:
             wealth=np.round(pop.wealth[idx] / P_, 1).tolist(),
             status=pop.status[idx].tolist(),
             trust=np.round(pop.trust[idx], 3).tolist(),
+            rel=np.round(pop.religiosity[idx], 2).tolist(),
+            online=np.round(pop.online[idx], 2).tolist(),
+            happy=np.round(pop.happiness[idx], 2).tolist(),
+            gen=[generation_of(self.cfg["start_year"] + b / 12) for b in pop.birth_month[idx]],
+            trends=(pop.trends[idx] @ (1 << np.arange(len(TREND_KEYS)))).astype(int).tolist(),
+            protest=pop.protesting[idx].tolist(),
             sat=np.round(pop.satisfaction[idx], 3).tolist(),
             age=np.round(pop.age[idx], 1).tolist(),
         )
@@ -179,6 +194,12 @@ class Simulation:
             neighbors=[int(j) for j in self.net.neighbors(i)],
             conversations=int(pop.conversations[i]),
             memory=pop.memory[i],
+            generation=GENERATIONS[generation_of(self.cfg["start_year"] + pop.birth_month[i] / 12)][0],
+            religiosity=round(float(pop.religiosity[i]), 2), online=round(float(pop.online[i]), 2),
+            civic=round(float(pop.civic[i]), 2), happiness=round(float(pop.happiness[i]), 2),
+            grievance=round(float(pop.grievance[i]), 2),
+            protesting=ISSUES[pop.protesting[i]] if pop.protesting[i] >= 0 else None,
+            trends=[TREND_KEYS[t] for t in np.flatnonzero(pop.trends[i] > 0)],
         )
 
     def summary(self) -> dict:
@@ -188,6 +209,7 @@ class Simulation:
             fiscal={k: float(v) for k, v in self.econ.fiscal.items()}, policy=dict(self.policy),
             politics=self.politics.snapshot(), metrics=dict(self.metrics),
             sector_employment=self._sector_employment(), shocks=self.shocks.snapshot(self),
+            society=self.society.snapshot(), regime=self.regime.snapshot(), reveal=self.reveal_secrets,
         )
 
     def _sector_employment(self) -> dict:

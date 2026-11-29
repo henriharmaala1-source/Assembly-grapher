@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from sim.constants import K
+from sim.constants import K, N_TRENDS
 
 # Column store: one numpy array per field, row index == agent id (ids are never reused,
 # dead agents keep their row with alive=False). This keeps 2000+ agents fast to update.
@@ -10,14 +10,15 @@ FLOAT_COLS = {
     "age": 0.0, "wealth": 0.0, "wage": 0.0, "income": 0.0, "prev_income": 0.0,
     "consumption": 0.0, "health": 0.8, "skill": 1.0, "loyalty": 0.5, "trust": 0.5,
     "satisfaction": 0.5, "x": 0.5, "y": 0.5, "income_pct": 0.5, "benefits": 0.0, "taxes_paid": 0.0,
+    "religiosity": 0.4, "online": 0.4, "civic": 0.3, "happiness": 0.6, "grievance": 0.0, "spend_mult": 1.0,
 }
 INT_COLS = {
     "alive": 1, "sex": 0, "region": 0, "archetype": -1, "partner": -1, "mother": -1, "father": -1,
     "n_children": 0, "education": 0, "edu_target": 1, "status": 0, "sector": -1, "party": -1,
     "unemp_months": 0, "birth_month": 0, "immigrant": 0, "arrival_month": 0, "last_vote": -1,
-    "conversations": 0, "fate": 0,
+    "conversations": 0, "fate": 0, "protesting": -1,
 }
-MATRIX_COLS = {"big5": 5, "issues": K, "core": K, "salience_base": K, "salience": K, "anchor": K, "anchor_w": K}
+MATRIX_COLS = {"big5": 5, "issues": K, "core": K, "salience_base": K, "salience": K, "anchor": K, "anchor_w": K, "trends": N_TRENDS}
 
 
 class Population:

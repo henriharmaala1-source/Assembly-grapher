@@ -37,6 +37,7 @@
     <select id="loadSel" title="Saved worlds"><option value="">Load…</option></select>
     <a id="btnCsv" class="btn" href="/api/export/history.csv">⬇ CSV</a>
     <button id="btnReset">New world…</button>
+    <span class="pill" id="regimePill" title="Democracy index">—</span>
     <span class="pill" id="llmPill" title="Local LLM status">LLM: off</span>
     <span class="pill" id="tickPill"></span>
   </div>
@@ -54,7 +55,13 @@
           <button data-mode="status">Status</button>
           <button data-mode="trust">Trust</button>
           <button data-mode="sat">Satisfaction</button>
+          <button data-mode="rel">Religion</button>
+          <button data-mode="online">Online</button>
+          <button data-mode="gen">Generation</button>
+          <button data-mode="protest">Protest</button>
+          <button data-mode="trend">Trend</button>
         </div>
+        <select id="trendSel" class="hidden"></select>
         <label class="ctl small"><input type="checkbox" id="showLinks"> Links</label>
       </div>
       <div class="map-wrap" id="mapWrap">
@@ -70,9 +77,19 @@
       <div id="parliament" class="parliament"></div>
       <div id="govLine" class="gov-line"></div>
     </div>
+    <div class="card">
+      <div class="card-head"><h2>Leaders &amp; regime</h2>
+        <label class="ctl small" title="God mode: see secret agendas and edit them"><input type="checkbox" id="reveal"> 👁 Reveal secrets</label></div>
+      <div id="regime" class="regime"></div>
+      <div id="leaders" class="leaders"></div>
+    </div>
   </section>
 
   <section class="col col-charts">
+    <div class="seg chart-tabs" id="chartTabs">
+      <button data-page="econ" class="active">📈 Economy &amp; politics</button>
+      <button data-page="society">🫂 Society &amp; trends</button>
+    </div>
     <div class="charts" id="charts"></div>
   </section>
 
@@ -91,8 +108,13 @@
         </div>
         <ul id="activeShocks" class="active-shocks"></ul>
         <div id="modSummary" class="mod-summary"></div>
-        <h3>Inject</h3>
+        <h3>Inject a shock</h3>
         <div id="shockCatalog" class="shock-grid"></div>
+        <div class="sub-head">
+          <h3>Social trends</h3>
+          <label class="ctl small">emerge <input type="range" id="trendFreq" min="0" max="5" step="0.25" value="1"><span id="trendFreqLbl">1×</span></label>
+        </div>
+        <div id="trendList" class="trend-list"></div>
       </div>
       <div class="tab hidden" id="tab-policy">
         <p class="muted small">Manual changes override the government until the next election.

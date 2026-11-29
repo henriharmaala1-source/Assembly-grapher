@@ -15,10 +15,12 @@ class Party:
     vote_share: float = 0.0
     poll: float = 0.0
     history: list = field(default_factory=list)
+    leader: object = None
 
-    def to_dict(self) -> dict:
+    def to_dict(self, reveal: bool = False) -> dict:
         return dict(name=self.name, short=self.short, color=self.color, platform=self.platform.round(3).tolist(),
-                    seats=self.seats, vote_share=self.vote_share, poll=self.poll)
+                    seats=self.seats, vote_share=self.vote_share, poll=self.poll,
+                    leader=self.leader.public(reveal) if self.leader is not None else None)
 
 
 def load_parties(cfg: dict) -> list[Party]:
@@ -28,7 +30,7 @@ def load_parties(cfg: dict) -> list[Party]:
 def weighted_distance(X: np.ndarray, sal: np.ndarray, platforms: np.ndarray) -> np.ndarray:
     """Salience-weighted L1 distance between each agent (rows) and each party platform (cols)."""
     d = np.abs(X[:, None, :] - platforms[None, :, :])
-    return (d * sal[:, None, :]).sum(axis=2) / sal.sum(axis=1, keepdims=True)
+    return (d * sal[:, None, :]).sum(axis=2) / np.maximum(sal.sum(axis=1, keepdims=True), 1e-9)
 
 
 def adapt_platforms(sim, results_shares: np.ndarray | None = None, prev_shares: np.ndarray | None = None) -> None:

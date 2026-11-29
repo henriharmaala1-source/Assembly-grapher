@@ -45,10 +45,10 @@ def test_deterministic_with_seed():
 def test_each_shock_runs(kind):
     sim = make(pop=120)
     sim.tick(6)
-    sim.shocks.trigger(sim, kind, 2.0)
+    s = sim.shocks.trigger(sim, kind, 2.0)
     sim.tick(SHOCKS[kind]["duration"] + 2)
     finite(sim)
-    assert not sim.shocks.active
+    assert s not in sim.shocks.active
 
 
 def test_policy_changes_numbers():
@@ -85,3 +85,25 @@ def test_gui_api():
         with client.websocket_connect("/ws") as ws:
             assert ws.receive_json()["type"] == "init"
         assert client.get("/api/export/history.csv").text.startswith("month,")
+
+
+def test_authoritarian_leader_and_trends():
+    sim = make(pop=200, seed=11)
+    pm = sim.politics.pm
+    sim.politics.parties[pm].leader.agenda = "authoritarian"
+    sim.society.start_trend(sim, "new_platform", 2.0)
+    sim.tick(120)
+    finite(sim)
+    assert 0 <= sim.regime.index <= 1
+    assert any(("block" in e["text"]) or ("⚠️" in e["text"]) or ("🔎" in e["text"]) for e in sim.events) or sim.politics.pm != pm
+    assert "happiness" in sim.history.cols and sim.history.cols["happiness"][-1] > 0
+
+
+def test_non_democracy_represses_instead_of_falling():
+    sim = make(pop=200, seed=4)
+    for k in sim.regime.inst:
+        sim.regime.inst[k] = 0.2
+    assert not sim.regime.is_democratic()
+    assert sim.regime.fear() > 0
+    sim.tick(24)
+    assert not any("Government falls" in e["text"] for e in sim.events)

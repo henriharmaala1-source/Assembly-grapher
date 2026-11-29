@@ -17,3 +17,7 @@ STATUS_NAMES = ["Child", "Student", "Employed", "Unemployed", "Retired"]
 EDU_NAMES = ["Basic", "Secondary", "Vocational", "University"]
 BIG5 = ["openness", "conscientiousness", "extraversion", "agreeableness", "neuroticism"]
 O, C, E, A, N = range(5)
+
+TREND_KEYS = ["green_living", "remote_work", "religious_revival", "fitness", "crypto", "conspiracy",
+              "labor_movement", "patriotic_revival", "new_platform", "startup_culture", "volunteering"]
+N_TRENDS = len(TREND_KEYS)

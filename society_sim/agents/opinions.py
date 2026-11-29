@@ -69,6 +69,8 @@ def update_salience(sim, idx: np.ndarray) -> None:
     bonus[I_ENV] += 1.2 * max(0.6 - econ.env_quality, 0)
     for issue, b in sim.shocks.mods["salience"].items():
         bonus[ISSUES.index(issue)] += b
+    for issue, b in sim.society.salience_bonus.items():
+        bonus[ISSUES.index(issue)] += b
     s = pop.salience_base[idx] * (1 + bonus)
     pop.salience[idx] = s / s.mean(axis=1, keepdims=True)
 
@@ -87,14 +89,22 @@ def step(sim) -> None:
     eps_b, mu_b = oc["base_epsilon"], oc["base_mu"]
     bf_t, bf_p, bf_mu = oc["backfire_threshold"], oc["backfire_prob"], oc["backfire_mu"]
     n_talks = n_moves = n_backfire = 0
+    online_p = oc.get("online_share", 0.35)
     for i in rng.permutation(talkers):
         i = int(i)
         if not G.has_node(i):
             continue
-        nbrs = list(G.adj[i])
-        if not nbrs:
-            continue
-        j = nbrs[rng.integers(len(nbrs))]
+        # Online, people also argue with strangers: wider reach, but views far apart backfire more often.
+        is_online = rng.random() < pop.online[i] * online_p
+        if is_online:
+            j = int(adults[rng.integers(len(adults))])
+            if j == i:
+                continue
+        else:
+            nbrs = list(G.adj[i])
+            if not nbrs:
+                continue
+            j = nbrs[rng.integers(len(nbrs))]
         sal = pop.salience[i] + pop.salience[j]
         k = int(rng.choice(K, p=sal / sal.sum()))
         n_talks += 1
@@ -105,10 +115,12 @@ def step(sim) -> None:
         for a, sign in ((i, 1.0), (j, -1.0)):
             eps = eps_b * (0.5 + pop.big5[a, O])
             mu = mu_b * (0.5 + pop.big5[a, A])
+            if is_online:
+                eps *= 0.7
             if abs(d) < eps:
                 pop.issues[a, k] += sign * mu * d
                 n_moves += 1
-            elif abs(d) > bf_t and rng.random() < bf_p:
+            elif abs(d) > (bf_t * 0.75 if is_online else bf_t) and rng.random() < (bf_p * 2 if is_online else bf_p):
                 pop.issues[a, k] -= sign * bf_mu * d
                 n_backfire += 1
 

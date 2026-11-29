@@ -16,7 +16,10 @@ from sim.config import data_dir
 from sim.constants import ISSUE_POLES, ISSUES, STATUS_NAMES
 from sim.engine import SimRunner
 from sim.shocks import catalog
+from sim.constants import TREND_KEYS
+from politics.leaders import AGENDAS
 from sim.world import Simulation
+from society.core import GENERATIONS
 
 STATIC = Path(__file__).resolve().parent / "static"
 
@@ -49,6 +52,8 @@ def create_app(cfg: dict) -> FastAPI:
             regions=[dict(name=r["name"], x=r["x"], y=r["y"], r=r["r"], urban=r["urban"]) for r in sim.regions],
             sectors=sim.sector_names, levers=LEVERS, shocks=catalog(),
             archetypes=[a["label"] for a in ARCHETYPES],
+            agendas={k: v["label"] for k, v in AGENDAS.items()},
+            generations=[g[0] for g in GENERATIONS], trend_keys=TREND_KEYS,
         )
 
     @app.websocket("/ws")
@@ -147,6 +152,51 @@ def create_app(cfg: dict) -> FastAPI:
             sm.random_enabled = bool(body["enabled"])
         if "frequency" in body:
             sm.frequency = min(max(float(body["frequency"]), 0.0), 10.0)
+        await runner.push_state()
+        return ok()
+
+    # ---------------------------------------------------------------- society & secrets
+    @app.post("/api/trend")
+    async def trend(body: dict = Body(...)):
+        key = body.get("key")
+        if key not in TREND_KEYS:
+            raise HTTPException(400, "unknown trend")
+        if body.get("action") == "stop":
+            runner.sim.society.stop_trend(runner.sim, key)
+        else:
+            runner.sim.society.start_trend(runner.sim, key, strength=float(body.get("strength", 1.0)))
+        await runner.push_state()
+        return ok()
+
+    @app.post("/api/society")
+    async def society_settings(body: dict = Body(...)):
+        if "trend_frequency" in body:
+            runner.sim.society.trend_frequency = min(max(float(body["trend_frequency"]), 0.0), 10.0)
+        await runner.push_state()
+        return ok()
+
+    @app.post("/api/reveal")
+    async def reveal(body: dict = Body(...)):
+        runner.sim.reveal_secrets = bool(body.get("enabled"))
+        await runner.push_state()
+        return ok()
+
+    @app.post("/api/leader")
+    async def set_leader(body: dict = Body(...)):
+        sim = runner.sim
+        p = int(body["party"])
+        if not 0 <= p < len(sim.politics.parties):
+            raise HTTPException(400, "unknown party")
+        if body.get("action") == "expose":
+            if sim.politics.parties[p].leader.agenda == "honest":
+                sim.add_event("government", f"Investigators find nothing on {sim.politics.parties[p].leader.name}.")
+            elif not sim.politics.parties[p].leader.exposed:
+                sim.regime.expose(sim, p)
+        elif body.get("action") == "replace":
+            sim.politics.replace_leader(sim, p, "is replaced")
+        elif body.get("agenda") in AGENDAS:
+            sim.politics.parties[p].leader.agenda = body["agenda"]
+            sim.politics.parties[p].leader.exposed = False
         await runner.push_state()
         return ok()
 

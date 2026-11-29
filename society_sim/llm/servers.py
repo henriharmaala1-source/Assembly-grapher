@@ -20,7 +20,7 @@ from sim.config import ROOT, data_dir
 
 IS_WINDOWS = sys.platform.startswith("win")
 EXE = "llama-server.exe" if IS_WINDOWS else "llama-server"
-RELEASE_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"
+RELEASES_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases"
 
 
 def _path(p: str) -> Path:
@@ -79,7 +79,7 @@ def download(url: str, dest: Path, label: str, client: httpx.Client | None = Non
             client.close()
 
 
-def pick_release_assets(assets: list[dict], build: str) -> list[dict]:
+def pick_release_assets(assets: list[dict], build: str, fallback: bool = True) -> list[dict]:
     """Choose the Windows llama.cpp zip (and CUDA runtime zip) from a GitHub release asset list."""
     names = {a["name"]: a for a in assets}
     if build == "cuda":
@@ -87,20 +87,62 @@ def pick_release_assets(assets: list[dict], build: str) -> list[dict]:
         if not main:
             main = [n for n in names if re.search(r"bin-win-cuda.*-x64\.zip$", n)]
         if not main:
-            return pick_release_assets(assets, "vulkan")
+            return pick_release_assets(assets, "vulkan") if fallback else []
         main.sort()
         chosen = main[-1]
-        ver = re.search(r"cuda-?([\d.]+)", chosen)
+        ver = re.search(r"cuda-?(?:cu)?([\d.]+)", chosen)
         rt = [n for n in names if n.startswith("cudart") and "win" in n and (not ver or ver.group(1) in n)]
         return [names[chosen]] + ([names[sorted(rt)[-1]]] if rt else [])
     pattern = {"vulkan": r"bin-win-vulkan-x64\.zip$", "cpu": r"bin-win-(cpu|avx2)-x64\.zip$"}[build]
     main = [n for n in names if re.search(pattern, n)]
-    if not main and build == "vulkan":
+    if not main and build == "vulkan" and fallback:
         return pick_release_assets(assets, "cpu")
     return [names[sorted(main)[-1]]] if main else []
 
 
+def find_release_assets(releases: list[dict], build: str) -> tuple[str, list[dict]]:
+    """Newest release that actually contains the wanted Windows build. GitHub's "latest" release is not
+    always a build release, so we scan the recent list (preferred build first, then fallbacks)."""
+    order = {"cuda": ["cuda", "vulkan", "cpu"], "vulkan": ["vulkan", "cpu"], "cpu": ["cpu"]}[build]
+    for b in order:
+        for rel in releases:
+            if rel.get("draft"):
+                continue
+            assets = pick_release_assets(rel.get("assets", []), b, fallback=False)
+            if assets:
+                return rel.get("tag_name", "?"), assets
+    return "", []
+
+
+def _extract_local_zips(target: Path) -> None:
+    """Extract any llama.cpp zips sitting in the llama folder (also supports manual downloads)."""
+    for z in sorted(target.glob("*.zip")):
+        try:
+            with zipfile.ZipFile(z) as zf:
+                zf.extractall(target)
+            z.unlink()
+        except zipfile.BadZipFile:
+            print(f"  {z.name} is not a valid zip (incomplete download?) - delete it and try again.")
+    exe = next(target.rglob(EXE), None)
+    if exe is not None and exe.parent != target:
+        for dll in target.glob("*.dll"):  # CUDA runtime DLLs must sit next to llama-server.exe
+            dest = exe.parent / dll.name
+            if not dest.exists():
+                shutil.copy2(dll, dest)
+
+
+MANUAL_HELP = (
+    "  Manual fix: open https://github.com/ggml-org/llama.cpp/releases, pick the newest release that has\n"
+    "  'llama-...-bin-win-cuda-12.x-x64.zip' and 'cudart-llama-bin-win-cuda-12.x-x64.zip' under Assets,\n"
+    "  download both and put the .zip files (no need to unzip) into: {target}\n"
+    "  Then start the simulator again."
+)
+
+
 def ensure_llama(sc: dict) -> Path | None:
+    target = _path(sc.get("llama_dir", "llama"))
+    target.mkdir(parents=True, exist_ok=True)
+    _extract_local_zips(target)
     binary = find_server_binary(sc)
     if binary:
         return binary
@@ -112,20 +154,30 @@ def ensure_llama(sc: dict) -> Path | None:
     if build == "auto":
         build = "cuda" if has_nvidia_gpu() else "vulkan"
     print(f"Downloading llama.cpp ({build} build) from GitHub - one time...")
-    with httpx.Client(follow_redirects=True, timeout=60) as c:
-        rel = c.get(RELEASE_API, headers={"Accept": "application/vnd.github+json"})
-        rel.raise_for_status()
-        assets = pick_release_assets(rel.json().get("assets", []), build)
-        if not assets:
-            raise RuntimeError("could not find a Windows llama.cpp build in the latest release")
-        target = _path(sc.get("llama_dir", "llama"))
-        for a in assets:
-            z = target / a["name"]
-            download(a["browser_download_url"], z, a["name"], c)
-            with zipfile.ZipFile(z) as zf:
-                zf.extractall(target)
-            z.unlink()
-    return find_server_binary(sc)
+    tag = sc.get("release_tag")
+    url = f"{RELEASES_API}/tags/{tag}" if tag else f"{RELEASES_API}?per_page=30"
+    try:
+        with httpx.Client(follow_redirects=True, timeout=60) as c:
+            r = c.get(url, headers={"Accept": "application/vnd.github+json"})
+            if r.status_code == 403:
+                raise RuntimeError("GitHub API rate limit reached; wait an hour or download manually")
+            r.raise_for_status()
+            data = r.json()
+            tag, assets = find_release_assets(data if isinstance(data, list) else [data], build)
+            if not assets:
+                raise RuntimeError("no Windows llama.cpp build found in the recent releases")
+            print(f"  using llama.cpp release {tag}: " + ", ".join(a["name"] for a in assets))
+            for a in assets:
+                download(a["browser_download_url"], target / a["name"], a["name"], c)
+    except Exception:
+        print(MANUAL_HELP.format(target=target))
+        raise
+    _extract_local_zips(target)
+    binary = find_server_binary(sc)
+    if binary is None:
+        print(MANUAL_HELP.format(target=target))
+        raise RuntimeError("llama-server.exe not found after extracting")
+    return binary
 
 
 def ensure_models(sc: dict) -> dict:

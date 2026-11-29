@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT))
 
 from llm import conversations, director  # noqa: E402
 from llm.client import LLMClient, extract_json  # noqa: E402
-from llm.servers import download, pick_release_assets  # noqa: E402
+from llm.servers import download, find_release_assets, pick_release_assets  # noqa: E402
 from sim.config import load_config  # noqa: E402
 from sim.world import Simulation  # noqa: E402
 
@@ -153,3 +153,27 @@ def test_download_resumes(tmp_path):
     with httpx.Client(transport=httpx.MockTransport(handler)) as c:
         download("http://x/m.gguf", dest, "test", c)
     assert dest.read_bytes() == payload
+
+
+def test_find_release_skips_non_build_latest():
+    releases = [
+        {"tag_name": "v1.1.0", "assets": [{"name": "something.tar.gz", "browser_download_url": "x"}]},
+        {"tag_name": "b7200", "assets": [{"name": n, "browser_download_url": "u/" + n} for n in
+                                         ["llama-b7200-bin-win-cuda-12.4-x64.zip", "cudart-llama-bin-win-cuda-12.4-x64.zip"]]},
+    ]
+    tag, assets = find_release_assets(releases, "cuda")
+    assert tag == "b7200" and len(assets) == 2
+    tag, assets = find_release_assets([releases[0]], "cuda")
+    assert assets == []
+
+
+def test_real_b12847_asset_names():
+    names = ["llama-b12847-bin-win-cpu-arm64.zip", "llama-b12847-bin-win-cpu-x64.zip", "llama-b12847-bin-win-cuda-12.4-x64.zip",
+             "llama-b12847-bin-win-cuda-13.5-arm64.zip", "llama-b12847-bin-win-cuda-13.5-x64.zip",
+             "llama-b12847-bin-win-vulkan-arm64.zip", "llama-b12847-bin-win-vulkan-x64.zip",
+             "cudart-llama-bin-win-cuda-12.4-x64.zip", "cudart-llama-bin-win-cuda-13.5-arm64.zip",
+             "cudart-llama-bin-win-cuda-13.5-x64.zip", "llama-b12847-bin-ubuntu-cuda-12.8-x64.tar.gz"]
+    rel = {"tag_name": "b12847", "prerelease": True, "assets": [{"name": n, "browser_download_url": n} for n in names]}
+    tag, assets = find_release_assets([rel], "cuda")
+    assert [a["name"] for a in assets] == ["llama-b12847-bin-win-cuda-12.4-x64.zip", "cudart-llama-bin-win-cuda-12.4-x64.zip"]
+    assert [a["name"] for a in find_release_assets([rel], "vulkan")[1]] == ["llama-b12847-bin-win-vulkan-x64.zip"]

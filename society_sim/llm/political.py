@@ -194,7 +194,54 @@ def budget(sim, job):
     return [("gm", GM_SYSTEM, user, schema, 500)]
 
 
-BUILDERS = dict(manifesto=manifesto, speech=speech, debate=debate, focus=focus, agreement=agreement, budget=budget)
+GM_EVENT_SYSTEM = ("You are the Game Master of a living society simulation. Invent what happens next: ONE plausible, specific "
+                   "event that follows from the current situation (consequences, surprises, news from abroad, scandals, "
+                   "innovations, disasters at realistic frequency, sometimes good news). Avoid repeating recent events. "
+                   "Answer with JSON only.")
+
+
+def gm_event(sim, job):
+    recent = [e["text"] for e in sim.events if e.get("level", 1) >= 2][-10:]
+    past = [e["description"] for e in sim.gamemaster.events][-5:]
+    regions = ", ".join(f"{r['name']} ({'urban' if r['urban'] > 0.6 else 'rural' if r['urban'] < 0.4 else 'mixed'})" for r in sim.regions)
+    user = (f"{state_text(sim)}\nRegions: {regions}. Sectors: {', '.join(sim.sector_names)}.\nRecent news:\n- "
+            + "\n- ".join(recent) + (f"\nYour previous events: {'; '.join(past)}" if past else "") +
+            "\n\nDescribe the next event in 1-2 concrete sentences (who/where/what), why it happens now, and its severity.")
+    schema = {"type": "object", "required": ["description", "why", "severity"], "properties": {
+        "description": {"type": "string", "maxLength": 300}, "why": {"type": "string", "maxLength": 200},
+        "severity": {"type": "string", "enum": ["minor", "moderate", "major"]}}}
+    return [("gm", GM_EVENT_SYSTEM, user, schema, 300)]
+
+
+def review(sim, job):
+    from sim.gamemaster import year_digest
+    events = [e["text"] for e in sim.events if e["month"] > sim.month - 13 and e.get("level", 1) >= 2][-25:]
+    user = (f"{state_text(sim)}\nFacts for {job['year']}: {year_digest(sim)}\nKey events:\n- " + "\n- ".join(events) +
+            f"\n\nWrite a newspaper's year-in-review for {job['year']} in 2-3 vivid sentences (max 70 words). Mention only the facts given.")
+    schema = {"type": "object", "required": ["review"], "properties": {"review": {"type": "string", "maxLength": 480}}}
+    return [("gm", GM_SYSTEM, user, schema, 250)]
+
+
+def frame(sim, job):
+    ev = job["event"]
+    outs = [o for o in sim.media.outlets if o["open"]]
+    gov = " + ".join(sim.politics.parties[c].short for c in sim.politics.coalition)
+    lines = "\n".join(f"- {o['key']}: {o['name']}, {o['lean']}{' (now controlled by the government)' if o.get('captured') else ''}; "
+                      f"style: {o['style']}; leans: {platform_text(o['slant'])}" for o in outs)
+    user = (f"{state_text(sim)}\n\nNEWS EVENT ({ev['date']}): {ev['text']}\n\nOUTLETS:\n{lines}\n\n"
+            f"For each outlet write its front-page headline about this event (max 14 words) in its own style and slant, the "
+            f"issue it frames the story around, and its angle toward the {gov} government.")
+    frame_schema = {"type": "object", "required": ["headline", "angle", "issue"], "properties": {
+        "headline": {"type": "string", "maxLength": 140},
+        "angle": {"type": "string", "enum": ["blame_government", "praise_government", "neutral", "alarm", "reassure"]},
+        "issue": {"type": "string", "enum": ISSUES}}}
+    schema = {"type": "object", "required": ["frames"], "properties": {
+        "frames": {"type": "object", "properties": {o["key"]: frame_schema for o in outs}}}}
+    return [("gm", GM_SYSTEM, user, schema, 600)]
+
+
+BUILDERS = dict(frame=frame, manifesto=manifesto, speech=speech, debate=debate, focus=focus, agreement=agreement, budget=budget,
+                gm_event=gm_event, review=review)
 
 
 def prepare(sim, job) -> list:

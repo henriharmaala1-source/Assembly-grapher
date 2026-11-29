@@ -173,7 +173,11 @@ def polarization(sim) -> dict:
     pc1 = Xc @ vt[0]
     econ = X[:, [I_TAX, I_WEL]].mean(axis=1)
     social = X[:, [I_IMM, I_PRO]].mean(axis=1) - X[:, I_SEC] * 0.5
+    sal = pop.salience[adults]
+    sal_share = sal.mean(axis=0) / max(sal.mean(axis=0).sum(), 1e-9)
     return {
+        "consensus_by_issue": {ISSUES[k]: float(1 - mean_abs_diff(X[:, k])) for k in range(K)},
+        "concern_by_issue": {ISSUES[k]: float(sal_share[k]) for k in range(K)},
         "dispersion": dispersion,
         "bimodality": bimodality(pc1),
         "econ_axis": float(econ.mean()),

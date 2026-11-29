@@ -77,6 +77,7 @@ function onTick(msg) {
   applyState(msg);
   appendCharts(Math.min(len, start));
   if (fresh.length) renderNews(false);
+  for (const ev of fresh.filter((x) => (x.level || 1) >= 3).slice(-3)) toast(ev, msg.runner);
 }
 
 function applyState(msg) {
@@ -89,6 +90,7 @@ function applyState(msg) {
   renderKpis();
   renderParliament();
   renderModifiers();
+  renderFrontPage();
   renderTalk();
   renderPolitics();
   renderTrends();
@@ -109,7 +111,8 @@ function renderHeader(runner) {
   $("#btnPause").classList.toggle("primary", runner.running);
   $("#mpt").value = String(runner.months_per_tick);
   if (document.activeElement !== $("#speed")) $("#speed").value = msToSlider(runner.interval_ms);
-  $("#speedLbl").textContent = `${runner.interval_ms} ms`;
+  $("#speedLbl").textContent = fmtSpeed(runner.interval_ms);
+  if (document.activeElement !== $("#pauseMajor")) $("#pauseMajor").checked = runner.pause_on_major;
   $("#tickPill").textContent = `seed ${s.seed} · ${runner.last_tick_ms} ms/tick`;
   S.runner = runner;
   const llm = $("#llmPill"), L = runner.llm, roles = Object.values(L.roles);
@@ -129,8 +132,9 @@ function renderHeader(runner) {
   if (runner.errors && runner.errors.length) setBanner("Simulation error: " + runner.errors[runner.errors.length - 1]);
 }
 
-const sliderToMs = (v) => Math.round(2000 * Math.pow(25 / 2000, v / 100));
-const msToSlider = (ms) => Math.round(100 * Math.log(ms / 2000) / Math.log(25 / 2000));
+const sliderToMs = (v) => Math.round(4000 * Math.pow(50 / 4000, v / 100));
+const msToSlider = (ms) => Math.round(100 * Math.log(ms / 4000) / Math.log(50 / 4000));
+const fmtSpeed = (ms) => (ms >= 1000 ? (ms / 1000).toFixed(1) + " s" : ms + " ms") + " per tick";
 
 function renderKpis() {
   const s = S.summary, e = s.econ;
@@ -170,34 +174,55 @@ function renderParliament() {
 
 // ------------------------------------------------------------------ charts
 const ECON_CHARTS = [
-  { id: "gdp", title: "Real GDP per capita", series: [["gdp_per_capita", "GDP / capita", "#4cc9f0"]] },
-  { id: "labour", title: "Unemployment & inflation", pct: true, series: [["unemployment", "Unemployment", "#f72585"], ["inflation", "Inflation", "#ffb703"], ["policy_rate", "Policy rate", "#8d99ae"]] },
-  { id: "ineq", title: "Inequality (Gini)", series: [["gini_income", "Income", "#e9c46a"], ["gini_wealth", "Wealth", "#f4a261"]] },
-  { id: "appr", title: "Approval & social trust", pct: true, series: [["approval", "Gov. approval", "#90be6d"], ["social_trust", "Social trust", "#43aa8b"]] },
-  { id: "votes", title: "Party vote intention", pct: true, parties: true },
-  { id: "polar", title: "Polarization", series: [["dispersion", "Opinion dispersion", "#c77dff"], ["bimodality", "Bimodality (>0.555 = two camps)", "#7b2cbf"]], threshold: 0.555 },
+  { id: "keyfig", title: "Key figures", wide: true, html: "renderKeyFigures" },
+  { id: "gdpidx", title: "Real GDP (index, start = 100) and GDP per person", series: [["gdp_index", "Real GDP index", "#4cc9f0"], ["gdp_per_capita", "GDP per person (k)", "#90be6d", "y1"]] },
+  { id: "growth", title: "GDP growth (year on year)", pct: true, bar: true, series: [["growth", "Real GDP growth", "#4cc9f0"]] },
+  { id: "comp", title: "What GDP is made of (share of spending)", pct: true, stacked: true, series: [["share_consumption", "Consumption", "#4cc9f0"], ["share_investment", "Investment", "#f4a261"], ["share_government", "Government", "#90be6d"], ["share_net_exports", "Net exports", "#c77dff"]] },
+  { id: "sectors", title: "Jobs by sector", pct: true, stacked: true, sectors: true },
+  { id: "labour", title: "Unemployment, inflation & interest rate", pct: true, series: [["unemployment", "Unemployment", "#f72585"], ["inflation", "Inflation", "#ffb703"], ["policy_rate", "Policy rate", "#8d99ae"]] },
+  { id: "wages", title: "Real wages & productivity", series: [["avg_real_wage", "Average real wage (k/yr)", "#ffd166"], ["tech", "Productivity index", "#06d6a0", "y1"]] },
+  { id: "ineq", title: "Inequality (Gini, 0 = equal)", series: [["gini_income", "Income", "#e9c46a"], ["gini_wealth", "Wealth", "#f4a261"]] },
   { id: "fiscal", title: "Public finances (% of GDP)", pct: true, series: [["debt_ratio", "Debt", "#e76f51"], ["balance_ratio", "Budget balance", "#2a9d8f"]] },
-  { id: "soc", title: "Population & crime", series: [["population", "Population", "#adb5bd"], ["crime", "Crime index", "#ef476f", "y1"]] },
+];
+const POLITICS_CHARTS = [
+  { id: "votes", title: "Party vote intention", pct: true, parties: true, wide: true },
+  { id: "appr", title: "Approval & social trust", pct: true, series: [["approval", "Gov. approval", "#90be6d"], ["social_trust", "Social trust", "#43aa8b"]] },
+  { id: "polar", title: "Polarization", series: [["dispersion", "Opinion dispersion", "#c77dff"], ["bimodality", "Bimodality (>0.555 = two camps)", "#7b2cbf"]], threshold: 0.555 },
   { id: "dem", title: "Democracy & corruption", pct: true, wide: true, series: [["democracy", "Democracy index", "#ffffff"], ["press_freedom", "Press", "#4cc9f0"], ["judicial_independence", "Courts", "#90be6d"], ["election_integrity", "Elections", "#ffd166"], ["civil_liberties", "Liberties", "#c77dff"], ["corruption", "Corruption", "#e63946"]] },
+  { id: "soc", title: "Population & crime", series: [["population", "Population", "#adb5bd"], ["crime", "Crime index", "#ef476f", "y1"]] },
+  { id: "protest", title: "Protest (share of adults on the streets)", pct: true, series: [["protest_size", "Protesters", "#e63946"]], bar: true },
+  { id: "media", title: "Media audiences", pct: true, stacked: true, media: true },
 ];
 const SOCIETY_CHARTS = [
   { id: "trends", title: "Social trends (share of adults)", pct: true, wide: true, trends: true },
   { id: "fabric", title: "Social fabric", pct: true, series: [["religiosity", "Religiosity", "#b5838d"], ["online", "Online life", "#4cc9f0"], ["civic", "Civic engagement", "#06d6a0"]] },
   { id: "well", title: "Wellbeing", pct: true, series: [["happiness", "Happiness", "#ffd166"], ["loneliness", "Loneliness", "#8d99ae"], ["social_trust", "Social trust", "#43aa8b"]] },
   { id: "gens", title: "Generations (share of population)", pct: true, stacked: true, gens: true },
-  { id: "values", title: "Average values (−1 … +1)", values: true },
   { id: "family", title: "Family & age", series: [["tfr", "Fertility (TFR)", "#ff70a6"], ["partnered", "Partnered 25–59", "#f4a261"], ["median_age", "Median age", "#adb5bd", "y1"]] },
   { id: "edu", title: "Education, cities & migrants", pct: true, series: [["university", "University degree (25–64)", "#4cc9f0"], ["urban_share", "Living in cities", "#ffd166"], ["immigrant_share", "Born abroad", "#c77dff"]] },
-  { id: "protest", title: "Protest (share of adults on the streets)", pct: true, series: [["protest_size", "Protesters", "#e63946"]], bar: true },
+];
+const OPINION_CHARTS = [
+  { id: "voices", title: "🗣 What people are thinking", wide: true, html: "renderVoices" },
+  { id: "dist", title: "Opinions right now: share of adults along each issue", wide: true, html: "renderDistributions" },
+  { id: "consensus", title: "Consensus by issue (1 = everyone agrees, 0 = split down the middle)", issueKey: "consensus_" },
+  { id: "concern", title: "What people care about (share of attention)", pct: true, stacked: true, issueKey: "concern_" },
+  { id: "values", title: "Average values (−1 … +1)", values: true },
+  { id: "mood", title: "Overall consensus & public mood", series: [["consensus", "Consensus (all issues)", "#06d6a0"], ["mood_index", "Mood (−1 angry … +1 hopeful)", "#ffd166"]] },
 ];
 const VALUE_COLORS = ["#e63946", "#f4a261", "#c77dff", "#3aa655", "#4cc9f0", "#ffd166", "#a68a64"];
-const currentCharts = () => (S.chartPage === "econ" ? ECON_CHARTS : SOCIETY_CHARTS);
+const MEDIA_COLORS = ["#3d7fd9", "#e0454f", "#9a6b2f", "#3aa655", "#bfc5d2"];
+const SECTOR_COLORS = ["#a68a64", "#8d99ae", "#4cc9f0", "#c77dff", "#90be6d"];
+const CHART_PAGES = { econ: ECON_CHARTS, politics: POLITICS_CHARTS, society: SOCIETY_CHARTS, opinions: OPINION_CHARTS };
+const currentCharts = () => CHART_PAGES[S.chartPage] || ECON_CHARTS;
 
 function chartSeries(def) {
   if (def.parties) return S.summary.politics.parties.map((p) => [`poll_${p.short}`, p.short, p.color]);
   if (def.trends) return S.summary.society.trends.map((t) => [`trend_${t.key}`, `${t.icon} ${t.label}`, trendColor(t.key)]);
   if (def.gens) return S.meta.generations.map((g, i) => [`gen_${g}`, g, GEN_COLORS[i]]);
   if (def.values) return S.meta.issues.map((k, i) => [`value_${k}`, k, VALUE_COLORS[i]]);
+  if (def.issueKey) return S.meta.issues.map((k, i) => [`${def.issueKey}${k}`, k, VALUE_COLORS[i]]);
+  if (def.media) return (S.summary.media?.outlets || []).map((o, i) => [`media_${o.key}`, o.name, MEDIA_COLORS[i]]);
+  if (def.sectors) return S.meta.sectors.map((k, i) => [`emp_${k}`, k, SECTOR_COLORS[i % SECTOR_COLORS.length]]);
   return def.series;
 }
 
@@ -212,11 +237,13 @@ function buildCharts() {
   const box = $("#charts");
   Object.values(S.charts).forEach((c) => c.chart.destroy());
   S.charts = {};
-  box.innerHTML = currentCharts().map((d) => `<div class="card chart-card" ${d.wide ? 'style="grid-column:1/-1"' : ""}><h3>${d.title}</h3><div class="chart-box"><canvas id="ch-${d.id}"></canvas></div></div>`).join("");
+  box.innerHTML = currentCharts().map((d) => `<div class="card chart-card" ${d.wide ? 'style="grid-column:1/-1"' : ""}><h3>${d.title}</h3>${d.html ? `<div class="html-card" id="html-${d.id}"></div>` : `<div class="chart-box"><canvas id="ch-${d.id}"></canvas></div>`}</div>`).join("");
   Chart.defaults.color = "#8b93a5";
   Chart.defaults.borderColor = "#232a37";
   Chart.defaults.font.size = 10;
+  renderHtmlCards();
   for (const d of currentCharts()) {
+    if (d.html) continue;
     const series = chartSeries(d);
     const datasets = series.map(([key, label, color, axis], i) => ({
       key, label, data: points(key), borderColor: color, backgroundColor: d.stacked || d.bar ? color + "aa" : color,
@@ -257,7 +284,12 @@ function updateThreshold(c) {
   t.data = xs.length ? [{ x: xs[0], y: t.threshold }, { x: xs[xs.length - 1], y: t.threshold }] : [];
 }
 
+function renderHtmlCards() {
+  for (const d of currentCharts()) if (d.html && $(`#html-${d.id}`)) window[d.html]($(`#html-${d.id}`));
+}
+
 function appendCharts(from) {
+  renderHtmlCards();
   for (const c of Object.values(S.charts)) {
     for (const ds of c.chart.data.datasets) {
       if (!ds.key) continue;
@@ -325,6 +357,7 @@ function agentColor(i) {
   if (mode === "online") return `hsl(195,${20 + A.online[i] * 70}%,${25 + A.online[i] * 50}%)`;
   if (mode === "gen") return GEN_COLORS[A.gen[i]];
   if (mode === "protest") return A.protest[i] >= 0 ? "#ff3b4e" : "#39404f";
+  if (mode === "media") return A.outlet[i] >= 0 ? MEDIA_COLORS[A.outlet[i]] : "#39404f";
   const t = S.meta.trend_keys.indexOf(S.trendKey);
   return (A.trends[i] >> t) & 1 ? trendColor(S.trendKey) : "#39404f";
 }
@@ -489,6 +522,9 @@ function renderLegend() {
     const ind = S.summary.society.indicators;
     L.innerHTML = m === "rel" ? `<span>secular</span><i class="grad" style="background:linear-gradient(90deg,hsl(330,20%,30%),hsl(330,80%,75%))"></i><span>devout · national average ${fmtPct(ind.religiosity, 0)}</span>`
       : `<span>offline</span><i class="grad" style="background:linear-gradient(90deg,hsl(195,20%,25%),hsl(195,90%,75%))"></i><span>always online · average ${fmtPct(ind.online, 0)}</span>`;
+  } else if (m === "media") {
+    const md = S.summary.media;
+    L.innerHTML = md.outlets.map((o, i) => `<span><i class="sw" style="background:${MEDIA_COLORS[i]}"></i>${escapeHtml(o.name)} ${(o.share * 100).toFixed(0)}%${o.open ? "" : " (closed)"}${o.captured ? " (state-run)" : ""}</span>`).join("");
   } else if (m === "protest") {
     const p = S.summary.society.protest;
     L.innerHTML = `<span><i class="sw" style="background:#ff3b4e"></i>${p ? `protesting ${escapeHtml(p.label)} (${fmtPct(p.size)})` : "no protest right now"}</span>`;
@@ -544,6 +580,11 @@ function renderModifiers() {
     : `<li class="empty">No active modifiers. Inject one below${sh.random ? " or wait for a random event" : ""}.</li>`;
   ul.querySelectorAll("button[data-id]").forEach((b) => b.addEventListener("click", () => api("/api/shock/cancel", { id: +b.dataset.id })));
   if (document.activeElement !== $("#randomShocks")) $("#randomShocks").checked = sh.random;
+  const gm = S.summary.gamemaster;
+  if (gm) {
+    if (document.activeElement !== $("#gmAuto")) $("#gmAuto").checked = gm.autonomous;
+    if (document.activeElement !== $("#gmEvery")) { $("#gmEvery").value = gm.months_between; $("#gmEveryLbl").textContent = Math.round(gm.months_between); }
+  }
   if (document.activeElement !== $("#shockFreq")) { $("#shockFreq").value = sh.frequency; $("#shockFreqLbl").textContent = sh.frequency + "×"; }
   const chips = [];
   for (const [k, [label, kind]] of Object.entries(MOD_LABELS)) {
@@ -562,6 +603,10 @@ function renderModifiers() {
 }
 
 $("#randomShocks").addEventListener("change", (e) => api("/api/shocks/random", { enabled: e.target.checked }));
+$("#gmAuto").addEventListener("change", (e) => api("/api/gm", { autonomous: e.target.checked }));
+$("#gmEvery").addEventListener("input", (e) => { $("#gmEveryLbl").textContent = e.target.value; });
+$("#gmEvery").addEventListener("change", (e) => api("/api/gm", { months_between: +e.target.value }));
+$("#gmNow").addEventListener("click", () => api("/api/gm", { now: true }));
 $("#shockFreq").addEventListener("input", (e) => { $("#shockFreqLbl").textContent = e.target.value + "×"; });
 $("#shockFreq").addEventListener("change", (e) => api("/api/shocks/random", { frequency: +e.target.value }));
 
@@ -627,6 +672,80 @@ $("#llmEnabled").addEventListener("change", (e) => api("/api/llm", { enabled: e.
 $("#convN").addEventListener("input", (e) => { $("#convNLbl").textContent = e.target.value; });
 $("#convN").addEventListener("change", (e) => api("/api/llm", { conversations_per_tick: +e.target.value }));
 
+
+// ------------------------------------------------------------------ data cards (key figures, voices, distributions)
+const KEY_FIGURES = [
+  ["Population", "population", "int"], ["Real GDP (index)", "gdp_index", "num1"], ["GDP per person (k)", "gdp_per_capita", "num1"],
+  ["GDP growth", "growth", "pct"], ["Unemployment", "unemployment", "pct"], ["Inflation", "inflation", "pct"],
+  ["Average real wage (k/yr)", "avg_real_wage", "num1"], ["Productivity index", "tech", "num2"], ["Gini (income)", "gini_income", "num2"],
+  ["Gini (wealth)", "gini_wealth", "num2"], ["Public debt (% GDP)", "debt_ratio", "pct0"], ["Budget balance (% GDP)", "balance_ratio", "pct"],
+  ["Gov. approval", "approval", "pct0"], ["Social trust", "social_trust", "pct0"], ["Consensus", "consensus", "num2"],
+  ["Happiness", "happiness", "pct0"], ["Democracy index", "democracy", "num2"], ["Crime index", "crime", "num2"],
+];
+function fmtVal(v, f) {
+  if (v == null || Number.isNaN(v)) return "–";
+  return { int: () => Math.round(v).toLocaleString(), num1: () => v.toFixed(1), num2: () => v.toFixed(2), pct: () => (v * 100).toFixed(1) + "%", pct0: () => (v * 100).toFixed(0) + "%" }[f]();
+}
+function renderKeyFigures(el) {
+  const H = S.history, n = (H.month || []).length;
+  if (!n) return;
+  const at = (k, back) => (n - 1 - back >= 0 && H[k] ? H[k][n - 1 - back] : null);
+  const rows = KEY_FIGURES.map(([label, k, f]) => {
+    const now = at(k, 0), y1 = at(k, 12), y10 = at(k, 120);
+    const d = now != null && y1 != null ? now - y1 : null;
+    const arrow = d == null || Math.abs(d) < 1e-6 ? "" : d > 0 ? "▲" : "▼";
+    return `<tr><td>${label}</td><td><b>${fmtVal(now, f)}</b></td><td>${fmtVal(y1, f)} <span class="arr">${arrow}</span></td><td>${fmtVal(y10, f)}</td></tr>`;
+  }).join("");
+  el.innerHTML = `<table class="keyfig"><thead><tr><th></th><th>Now</th><th>1 year ago</th><th>10 years ago</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+const MOOD_EMOJI = { hopeful: "🙂", content: "😌", indifferent: "😐", worried: "😟", fearful: "😨", angry: "😠" };
+function renderVoices(el) {
+  const th = (S.summary.thoughts || []).slice().reverse().slice(0, 12), m = S.summary.mood || {};
+  const moods = m.moods ? Object.entries(m.moods).map(([k, v]) => `<span>${MOOD_EMOJI[k]} ${k} ${(v * 100).toFixed(0)}%</span>`).join("") : "";
+  const concerns = m.concerns ? Object.entries(m.concerns).slice(0, 4).map(([k, v]) => `<span>${k} ${(v * 100).toFixed(0)}%</span>`).join("") : "";
+  el.innerHTML = (moods ? `<div class="chips"><b class="small">Mood of the last ${Math.min(60, (S.summary.thoughts || []).length)} voices:</b>${moods}</div><div class="chips" style="margin-top:3px"><b class="small">On their minds:</b>${concerns}</div>` : "") +
+    `<ul class="voices">${th.map((t) => `<li><span class="mood">${MOOD_EMOJI[t.mood] || ""}</span><div><span class="who" data-id="${t.agent}">${escapeHtml(t.name)}</span>
+      <span class="muted small">${t.age}, ${escapeHtml(t.archetype)}, ${escapeHtml(t.region)}${t.party ? ", votes " + t.party : ""} · ${t.date}${t.source === "rules" ? " · template" : ""}</span>
+      <div>“${escapeHtml(t.thought)}”</div></div></li>`).join("") || "<li class='muted'>Voices appear as the simulation runs.</li>"}</ul>`;
+  el.querySelectorAll(".who").forEach((x) => x.addEventListener("click", () => selectAgent(+x.dataset.id)));
+}
+function renderDistributions(el) {
+  const ops = S.summary.opinions, poles = S.meta.issue_poles;
+  if (!ops) return;
+  const cons = (S.summary.metrics || {}).consensus_by_issue || {};
+  el.innerHTML = `<div class="dists">${S.meta.issues.map((k) => {
+    const h = ops[k], mx = Math.max(...h, 1), tot = h.reduce((a, b) => a + b, 0) || 1;
+    const bars = h.map((c, i) => `<i style="height:${(c / mx) * 100}%;background:hsl(${215 + (i / (h.length - 1)) * 140},65%,55%)" title="${((c / tot) * 100).toFixed(0)}%"></i>`).join("");
+    return `<div class="dist"><div class="dhead"><b>${k}</b><span class="muted small">consensus ${(cons[k] ?? 0).toFixed(2)}</span></div>
+      <div class="bars">${bars}</div><div class="poles"><span>${poles[k][0]}</span><span>${poles[k][1]}</span></div></div>`;
+  }).join("")}</div>`;
+}
+
+// ------------------------------------------------------------------ front page & toasts
+function renderFrontPage() {
+  const s = S.summary;
+  const major = S.events.filter((e) => (e.level || 1) >= 3);
+  const head = major[major.length - 1];
+  const recent = S.events.filter((e) => (e.level || 1) >= 2 && e !== head).slice(-5).reverse();
+  const papers = (s.media && s.media.front) || [];
+  const th = s.thoughts || [];
+  const voice = th.filter((t) => t.source === "llm").slice(-1)[0] || th.slice(-1)[0];
+  $("#frontpage").innerHTML = `<div class="fp-top"><span class="masthead">📰 ${escapeHtml(s.country)} Today</span><span class="d">${s.date}</span></div>
+    <div class="fp-sit">${escapeHtml(s.situation || "")}</div>
+    ${head ? `<div class="fp-head"><span class="when">${head.date}</span>${escapeHtml(head.text)}</div>` : ""}
+    <ul class="fp-recent">${recent.map((e) => `<li><span class="when">${e.date}</span>${escapeHtml(e.text)}</li>`).join("")}</ul>
+    ${voice ? `<div class="fp-voice">${MOOD_EMOJI[voice.mood] || "🗣"} “${escapeHtml(voice.thought)}” <span class="muted">— ${escapeHtml(voice.name)}, ${voice.age}, ${escapeHtml(voice.region)}</span></div>` : ""}
+    ${papers.length ? `<div class="fp-papers">${papers.map((p) => `<div class="paper" title="${escapeHtml(p.lean)}"><div class="name"><span>${escapeHtml(p.outlet)}</span><span>${p.date}</span></div><div class="hl">${escapeHtml(p.headline)}</div></div>`).join("")}</div>` : ""}`;
+}
+function toast(ev, runner) {
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.innerHTML = `<span class="when">${ev.date} · ${ev.kind}</span>${escapeHtml(ev.text)}${runner && !runner.running && runner.pause_on_major ? '<span class="paused">⏸ Paused so you can read this. Press Play to continue.</span>' : ""}`;
+  $("#toasts").appendChild(el);
+  while ($("#toasts").children.length > 4) $("#toasts").firstChild.remove();
+  setTimeout(() => el.remove(), 9000);
+}
+
 // ------------------------------------------------------------------ politics (campaigns & government)
 function renderPolitics() {
   if ($("#tab-politics").classList.contains("hidden") || !S.summary.campaign) return;
@@ -665,7 +784,10 @@ function renderPolitics() {
       <div class="muted">${b.passed ? "✓ passed" : "✗ defeated"} ${b.yes}–${b.no}. ${escapeHtml(b.justification)}</div>
       <div class="tags">${b.readable.map((x) => `<span>${escapeHtml(x)}</span>`).join("")}</div></div>`).join("");
   const empty = mans || sp || agt || bud ? "" : "<p class='muted'>Campaigns start 8 months before each election. Press Play.</p>";
-  $("#politicsPanel").innerHTML = head + sec("Manifestos", mans) + sec("TV debate", deb) + sec("Focus group", fg) + sec("Speeches", sp) +
+  const md = S.summary.media;
+  const media = md ? `<div class="card2">${md.outlets.map((o, i) => `<div class="quote"><span class="dot" style="background:${MEDIA_COLORS[i]}"></span> <b>${escapeHtml(o.name)}</b> <span class="muted">${escapeHtml(o.lean)} · ${(o.share * 100).toFixed(0)}% of adults${o.open ? "" : " · CLOSED"}${o.captured ? " · state-controlled" : ""}</span></div>`).join("")}</div>` +
+    (md.archive || []).slice().reverse().slice(0, 3).map((a) => `<div class="card2"><div class="top"><b>${a.date}: ${escapeHtml(a.event)}</b></div>${a.stories.map((st) => `<div class="quote"><b>${escapeHtml(st.outlet)}</b> <span class="muted">[${st.angle.replace("_", " ")}, ${st.issue}]</span> ${escapeHtml(st.headline)}${st.source === "llm" ? "" : ' <span class="srcb rules">rules</span>'}</div>`).join("")}</div>`).join("") : "";
+  $("#politicsPanel").innerHTML = head + sec("📰 Media", media) + sec("Manifestos", mans) + sec("TV debate", deb) + sec("Focus group", fg) + sec("Speeches", sp) +
     sec("Coalition agreement", agt) + sec("Budgets", bud) + empty;
   $$("#politicsPanel .quote b[data-id]").forEach((el) => el.addEventListener("click", () => selectAgent(+el.dataset.id)));
 }
@@ -751,8 +873,9 @@ $("#btnRelease").addEventListener("click", () => api("/api/policy/release", {}))
 // ------------------------------------------------------------------ news
 function renderNews(full) {
   const f = $("#newsFilter").value;
-  const items = S.events.filter((e) => !f || e.kind === f).slice(-200).reverse();
-  $("#news").innerHTML = items.map((e) => `<li><span class="d">${e.date}</span><span class="badge ${e.kind}">${e.kind}</span>${escapeHtml(e.text)}</li>`).join("");
+  const keep = (e) => (f === "important" ? (e.level || 1) >= 2 : !f || e.kind === f);
+  const items = S.events.filter(keep).slice(-200).reverse();
+  $("#news").innerHTML = items.map((e) => `<li class="l${e.level || 1}"><span class="d">${e.date}</span><span class="badge ${e.kind}">${e.kind}</span>${escapeHtml(e.text)}</li>`).join("");
 }
 $("#newsFilter").addEventListener("change", () => renderNews(true));
 function escapeHtml(s) { return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
@@ -783,7 +906,7 @@ async function loadAgent(id, quiet) {
     ["Education", a.education], ["Wage (real, k/yr)", a.wage], ["Disposable income", a.income],
     ["Income percentile", Math.round(a.income_pct * 100)], ["Taxes paid", a.taxes], ["Benefits received", a.benefits],
     ["Wealth (real, k)", a.wealth], ["Health", a.health], ["Trust in government", a.trust], ["Satisfaction", a.satisfaction],
-    ["Party (loyalty)", `${a.party ?? "–"} (${a.loyalty})`], ["Last vote", a.last_vote ?? "–"],
+    ["Party (loyalty)", `${a.party ?? "–"} (${a.loyalty})`], ["Last vote", a.last_vote ?? "–"], ["Reads", a.reads ?? "–"],
     ["Unemployed months", a.unemployed_months], ["Social ties", a.neighbors.length], ["Conversations", a.conversations],
     ["Generation", a.generation], ["Religiosity", a.religiosity], ["Online life", a.online], ["Civic engagement", a.civic],
     ["Happiness", a.happiness], ["Grievance", a.grievance], ["Protesting", a.protesting ? "yes — " + a.protesting : "no"],
@@ -792,6 +915,7 @@ async function loadAgent(id, quiet) {
   $("#tab-agent").innerHTML = `<div class="insp">
     <h2>${escapeHtml(a.name)} <span class="muted small">#${a.id}</span></h2>
     <div class="persona">${escapeHtml(a.persona)}</div>
+    ${a.thought ? `<div class="thought">${MOOD_EMOJI[a.thought.mood] || "💭"} “${escapeHtml(a.thought.thought)}” <span class="muted small">(${a.thought.date})</span></div>` : ""}
     <table>${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</table>
     <h3>Positions <span class="muted small">(white = view, orange = self-interest pull, ★ = salient)</span></h3>${issues}
     <h3>Trends they follow</h3><div class="chips">${trendChips || "<span class='muted'>none</span>"}</div>
@@ -821,7 +945,8 @@ $("#btnPlay").addEventListener("click", () => api("/api/control", { action: "pla
 $("#btnPause").addEventListener("click", () => api("/api/control", { action: "pause" }));
 $("#btnStep").addEventListener("click", () => api("/api/control", { action: "step" }));
 $("#btnElection").addEventListener("click", () => api("/api/control", { action: "election" }));
-$("#speed").addEventListener("input", (e) => { $("#speedLbl").textContent = sliderToMs(+e.target.value) + " ms"; });
+$("#speed").addEventListener("input", (e) => { $("#speedLbl").textContent = fmtSpeed(sliderToMs(+e.target.value)); });
+$("#pauseMajor").addEventListener("change", (e) => api("/api/speed", { pause_on_major: e.target.checked }));
 $("#speed").addEventListener("change", (e) => api("/api/speed", { interval_ms: sliderToMs(+e.target.value) }));
 $("#mpt").addEventListener("change", (e) => api("/api/speed", { months_per_tick: +e.target.value }));
 $$("#colorMode button").forEach((b) => b.addEventListener("click", () => {
@@ -855,7 +980,7 @@ $("#resetDlg").addEventListener("close", async () => {
   await api("/api/reset", { population: +$("#resetPop").value, seed: $("#resetSeed").value });
 });
 window.addEventListener("keydown", (e) => {
-  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  if (["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName) || e.target.isContentEditable) return;
   if (e.code === "Space") { e.preventDefault(); api("/api/control", { action: $("#btnPause").classList.contains("primary") ? "pause" : "play" }); }
   if (e.code === "ArrowRight") api("/api/control", { action: "step" });
 });

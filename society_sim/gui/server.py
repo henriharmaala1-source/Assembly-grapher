@@ -100,6 +100,8 @@ def create_app(cfg: dict, llm_transport=None, servers=None) -> FastAPI:
             runner.interval = min(max(float(body["interval_ms"]), 20), 10000) / 1000
         if "months_per_tick" in body:
             runner.months_per_tick = min(max(int(body["months_per_tick"]), 1), 24)
+        if "pause_on_major" in body:
+            runner.pause_on_major = bool(body["pause_on_major"])
         await runner.push_state()
         return ok()
 
@@ -181,8 +183,26 @@ def create_app(cfg: dict, llm_transport=None, servers=None) -> FastAPI:
         await runner.push_state()
         return {"applied": True, **out}
 
+    @app.post("/api/gm")
+    async def gm_settings(body: dict = Body(...)):
+        gm = runner.sim.gamemaster
+        if "autonomous" in body:
+            gm.autonomous = bool(body["autonomous"])
+        if "months_between" in body:
+            gm.months_between = min(max(float(body["months_between"]), 2), 120)
+        if body.get("now"):
+            async with runner.lock:
+                gm.last_event_month = runner.sim.month
+                gm.queue("gm_event")
+                if not runner.sim.async_jobs or not runner.llm.enabled:
+                    gm.process_sync(runner.sim)
+        await runner.push_state()
+        return ok()
+
     @app.post("/api/llm")
     async def llm_settings(body: dict = Body(...)):
+        if "thoughts_per_tick" in body:
+            runner.thoughts_per_tick = min(max(int(body["thoughts_per_tick"]), 0), 32)
         if "conversations_per_tick" in body:
             runner.conversations_per_tick = min(max(int(body["conversations_per_tick"]), 0), 64)
         if "enabled" in body:

@@ -31,6 +31,7 @@
       </select>
     </label>
     <button id="btnElection" title="Call an early election">🗳 Snap election</button>
+    <label class="ctl small" title="Automatically pause when something big happens"><input type="checkbox" id="pauseMajor"> ⏸ Pause on big events</label>
   </div>
   <div class="io">
     <button id="btnSave">💾 Save</button>
@@ -59,6 +60,7 @@
           <button data-mode="online">Online</button>
           <button data-mode="gen">Generation</button>
           <button data-mode="protest">Protest</button>
+          <button data-mode="media">Media</button>
           <button data-mode="trend">Trend</button>
         </div>
         <select id="trendSel" class="hidden"></select>
@@ -86,9 +88,12 @@
   </section>
 
   <section class="col col-charts">
+    <div class="card frontpage" id="frontpage"></div>
     <div class="seg chart-tabs" id="chartTabs">
-      <button data-page="econ" class="active">📈 Economy &amp; politics</button>
-      <button data-page="society">🫂 Society &amp; trends</button>
+      <button data-page="econ" class="active">📈 Economy</button>
+      <button data-page="politics">🏛 Politics</button>
+      <button data-page="society">🫂 Society</button>
+      <button data-page="opinions">🧠 Opinions &amp; voices</button>
     </div>
     <div class="charts" id="charts"></div>
   </section>
@@ -119,6 +124,11 @@
           <label class="ctl small">freq <input type="range" id="shockFreq" min="0" max="5" step="0.25" value="1"><span id="shockFreqLbl">1×</span></label>
         </div>
         <ul id="activeShocks" class="active-shocks"></ul>
+        <div class="gm-ctl">
+          <label class="ctl small"><input type="checkbox" id="gmAuto"> 🎲 Game Master invents events</label>
+          <label class="ctl small">about every <input type="range" id="gmEvery" min="3" max="48" step="1"><span id="gmEveryLbl"></span> months</label>
+          <button id="gmNow" title="Let the Game Master create an event right now">Surprise me</button>
+        </div>
         <div id="modSummary" class="mod-summary"></div>
         <h3>Inject a shock</h3>
         <div id="shockCatalog" class="shock-grid"></div>
@@ -150,7 +160,8 @@
       <div class="card-head">
         <h2>News</h2>
         <select id="newsFilter">
-          <option value="">All</option>
+          <option value="important" selected>Important</option>
+          <option value="">Everything</option>
           <option value="election">Elections</option>
           <option value="government">Government</option>
           <option value="policy">Policy</option>
@@ -178,6 +189,7 @@
   </form>
 </dialog>
 
+<div id="toasts" class="toasts"></div>
 <script src="/static/app.js"></script>
 </body>
 </html>

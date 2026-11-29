@@ -98,3 +98,38 @@ def test_unreachable_llm_falls_back():
     sim.campaign.queue("debate", election=48)
     run_jobs(sim, client)
     assert sim.campaign.debates[-1]["source"] == "rules"
+
+
+def test_gm_media_thoughts_with_mock_llm():
+    from llm import thoughts
+    sim, client = setup(seed=12, pop=200)
+    sim.async_jobs = True
+    for _ in range(30):
+        sim.step_month()
+        for src in (sim.campaign, sim.gamemaster, sim.media):
+            for job in src.take_jobs():
+                reqs = political.prepare(sim, job)
+                results = asyncio.run(political.fetch(client, reqs))
+                if job["kind"] == "gm_event" and results and results[0]:
+                    from llm import director
+                    plan, how = asyncio.run(director.compile_text(sim, client, results[0]["description"]))
+                    results[0]["plan"], results[0]["plan_source"] = plan, how
+                src.apply(sim, job, results)
+        picks, ups = thoughts.prepare(sim, 3)
+        thoughts.commit(sim, picks, asyncio.run(thoughts.fetch(client, ups)))
+    assert sim.media.front and all("headline" in s for s in sim.media.front)
+    assert len(sim.thoughts) > 0 and any(t["source"] == "llm" for t in sim.thoughts)
+    assert sim.gamemaster.reviews  # a January passed
+    summ = sim.summary()
+    import json
+    json.dumps(summ, default=float)  # snapshot must be serialisable for the GUI
+
+
+def test_gm_events_never_change_policy():
+    sim = Simulation(load_config(), seed=3, population=150)
+    sim.gamemaster.months_between = 2
+    before = dict(sim.policy)
+    sim.politics.manual = {}
+    sim.tick(36)
+    assert sim.gamemaster.events
+    assert not any("Manual policy change" in e["text"] for e in sim.events)

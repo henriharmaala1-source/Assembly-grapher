@@ -10,7 +10,8 @@ population:
 
 time:
   months_per_tick: 1        # simulated months per tick (GUI can change this: 1, 3, 6, 12)
-  tick_interval_ms: 400     # real time between ticks while playing
+  tick_interval_ms: 1500    # real time between ticks while playing (1.5 s per month)
+  pause_on_major_events: true  # auto-pause on elections, new governments, crises, Game Master events...
 
 paths:
   saves: data/saves
@@ -105,6 +106,10 @@ policy:                       # initial policy levers
   spend_infrastructure: 0.03
   immigration_quota: 5.0
 
+gamemaster:
+  autonomous: true           # the Game Master invents events that follow from the situation
+  months_between_events: 12  # average months between its events
+
 society:
   trend_frequency: 1.0       # how often social trends emerge on their own (0 = only when you inject them)
   protest_threshold: 0.02    # share of adults on the streets before it counts as a protest
@@ -125,6 +130,7 @@ llm:
   cache_size: 5000
   log_calls: true             # every call is appended to data/logs/llm_calls.jsonl
   conversations_per_tick: 12  # LLM conversations per tick (the call budget); 0 = numbers only
+  thoughts_per_tick: 4        # agents voicing a private thought each tick (Opinions page, inspector)
   wait_for_conversations: false  # false: the sim keeps ticking while the LLM talks (results applied when ready)
   citizen:
     base_url: http://127.0.0.1:8081/v1

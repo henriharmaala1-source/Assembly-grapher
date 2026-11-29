@@ -4,7 +4,7 @@ import asyncio
 import logging
 import time
 
-from llm import conversations, political
+from llm import conversations, director, political, thoughts
 from llm.client import LLMClient
 from sim.config import data_dir
 from sim.world import Simulation
@@ -30,7 +30,10 @@ class SimRunner:
         self._conv_task: asyncio.Task | None = None
         self._job_tasks: set = set()
         self._focus_task: asyncio.Task | None = None
+        self.pause_on_major = bool(cfg["time"].get("pause_on_major_events", True))
         self.wait_for_llm = bool(cfg.get("llm", {}).get("wait_for_conversations", False))
+        self.thoughts_per_tick = int(cfg.get("llm", {}).get("thoughts_per_tick", 4))
+        self._thought_task: asyncio.Task | None = None
         self.running = False
         self.interval = cfg["time"]["tick_interval_ms"] / 1000
         self.months_per_tick = int(cfg["time"]["months_per_tick"])
@@ -83,18 +86,38 @@ class SimRunner:
         except Exception:
             log.exception("conversation batch failed")
 
-    async def _run_job(self, sim, job, requests) -> None:
+    async def _think(self, sim, picks, user_prompts) -> None:
+        try:
+            results = await thoughts.fetch(self.llm, user_prompts)
+            async with self.lock:
+                if sim is self.sim:
+                    thoughts.commit(sim, picks, results)
+        except Exception:
+            log.exception("thought batch failed")
+
+    async def _run_job(self, sim, source, job, requests) -> None:
         try:
             results = await political.fetch(self.llm, requests)
+            if job["kind"] == "gm_event" and results and results[0]:
+                # agentic two-step: the GM decided what happens; now compile it into effects
+                plan, how = await director.compile_text(sim, self.llm, results[0]["description"])
+                results[0]["plan"], results[0]["plan_source"] = plan, how
         except Exception:
-            log.exception("political job failed")
+            log.exception("LLM job failed")
             results = None
         async with self.lock:
             if sim is self.sim:
+                before = sim.event_seq
                 try:
-                    sim.campaign.apply(sim, job, results)
+                    source.apply(sim, job, results)
                 except Exception:
-                    log.exception("applying political job failed")
+                    log.exception("applying LLM job failed")
+                self._check_major(before)
+
+    def _check_major(self, before_seq: int) -> None:
+        if self.pause_on_major and self.running and any(
+                ev["id"] > before_seq and ev.get("level", 1) >= 3 for ev in self.sim.events):
+            self.running = False
 
     async def tick(self, wait_llm: bool = False) -> None:
         t0 = time.perf_counter()
@@ -110,16 +133,35 @@ class SimRunner:
         async with self.lock:
             try:
                 self.sim.async_jobs = self.llm.enabled
+                before = self.sim.event_seq
                 self.sim.tick(self.months_per_tick)
+                self._check_major(before)
+                think = None
+                if self.thoughts_per_tick > 0:
+                    if not self.llm.enabled:
+                        picks = thoughts.select(self.sim, max(1, self.thoughts_per_tick // 2))
+                        thoughts.commit(self.sim, picks, [None] * len(picks))
+                    elif self._thought_task is None or self._thought_task.done():
+                        picks, ups = thoughts.prepare(self.sim, self.thoughts_per_tick)
+                        think = (self.sim, picks, ups)
                 busy = sum(1 for t in self._job_tasks if not t.done())
-                for job in self.sim.campaign.take_jobs():
+                jobs = [(self.sim.campaign, j) for j in self.sim.campaign.take_jobs()]
+                jobs += [(self.sim.gamemaster, j) for j in self.sim.gamemaster.take_jobs()]
+                media_busy = any(not t.done() for t in self._job_tasks if getattr(t, "kind", "") == "frame")
+                for j in self.sim.media.take_jobs():
+                    if media_busy:
+                        self.sim.media.apply(self.sim, j, None)  # GM busy: frame with templates
+                    else:
+                        jobs.append((self.sim.media, j))
+                for source, job in jobs:
                     if job["kind"] == "speech" and busy >= 3:
                         # keep the Game Master queue short: extra speeches use the rule-based writer
-                        self.sim.campaign.apply(self.sim, job, None)
+                        source.apply(self.sim, job, None)
                         continue
                     busy += 1
                     reqs = political.prepare(self.sim, job)
-                    task = asyncio.create_task(self._run_job(self.sim, job, reqs))
+                    task = asyncio.create_task(self._run_job(self.sim, source, job, reqs))
+                    task.kind = job["kind"]
                     self._job_tasks.add(task)
                     task.add_done_callback(self._job_tasks.discard)
                     if job["kind"] == "focus":
@@ -135,6 +177,8 @@ class SimRunner:
                 self.errors = self.errors[-5:]
         if launch:
             self._conv_task = asyncio.create_task(self._converse(*launch))
+        if think and think[1]:
+            self._thought_task = asyncio.create_task(self._think(*think))
         if (wait_llm or self.wait_for_llm) and self._conv_task is not None:
             await self._conv_task
         if wait_llm and self._job_tasks:
@@ -177,10 +221,12 @@ class SimRunner:
     def runner_state(self) -> dict:
         llm = self.llm.snapshot()
         llm["conversations_per_tick"] = self.conversations_per_tick
+        llm["thoughts_per_tick"] = self.thoughts_per_tick
         llm["servers"] = self.servers.message if self.servers else ""
         if self.servers and self.servers.crashed():
             llm["servers"] = "llama-server stopped unexpectedly: see data/logs/llama-*.log"
         return dict(running=self.running, interval_ms=int(self.interval * 1000), months_per_tick=self.months_per_tick,
+                    pause_on_major=self.pause_on_major,
                     last_tick_ms=round(self.last_tick_ms, 1), errors=self.errors, llm=llm)
 
     async def broadcast(self, msg: dict) -> None:

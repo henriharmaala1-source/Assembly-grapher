@@ -15,9 +15,28 @@ from economy.macro import Economy
 from politics.government import Politics
 from politics.policy import clamp
 from sim.shocks import ShockManager
+from llm import thoughts as thoughts_mod
 from society.core import Society, generation_of, GENERATIONS
 from sim.constants import TREND_KEYS
 from sim.constants import BIG5, EDU_NAMES, ISSUES, STATUS_NAMES, I_TAX, I_WEL, I_IMM, I_PRO, I_SEC, EMPLOYED
+
+MAJOR_WORDS = ("New government", "falls", "Revolution", "⚠️", "🔎", "🔥", "suspended", "refuses", "Recession:",
+               "Unemployment passes", "Inflation surges", "exceeds 100%", "Coalition partners walk out", "crack down")
+NOTABLE_WORDS = ("goes mainstream", "Protests", "strike", "Budget", "Programme", "Coalition agreement", "manifesto",
+                 "TV debate", "Focus group", "faded away", "bubble bursts", "Manual policy", "becomes leader")
+
+
+def event_level(kind: str, text: str) -> int:
+    if kind == "shock" and (text.endswith("is over.") or "ended early" in text):
+        return 1
+    if kind in ("election", "shock", "gm"):
+        return 3
+    if any(w in text for w in MAJOR_WORDS):
+        return 3
+    if kind in ("review", "policy") or any(w in text for w in NOTABLE_WORDS):
+        return 2
+    return 1
+
 
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 FATES = ["alive", "died", "emigrated"]
@@ -54,7 +73,11 @@ class Simulation:
         self.regime = Regime(self)
         self.politics = Politics(self)
         from politics.campaign import Campaign
+        from sim.gamemaster import GameMaster
         self.campaign = Campaign(self)
+        self.gamemaster = GameMaster(self)
+        from sim.media import Media
+        self.media = Media(self)
         self.async_jobs = False
         self.net = SocialNetwork(cfg)
         self.society = Society(self)
@@ -85,8 +108,13 @@ class Simulation:
         opinions.step(self)
         self._update_metrics()
         self.politics.step(self)
+        self.gamemaster.step(self)
         if not self.async_jobs:
             self.campaign.process_sync(self)
+            self.gamemaster.process_sync(self)
+        self.media.step(self)
+        if not self.async_jobs:
+            self.media.process_sync(self)
         self.month += 1
         self.history.record(self)
         self._detect_events()
@@ -100,10 +128,15 @@ class Simulation:
         self.metrics["population"] = int(len(alive))
         self.metrics["immigrant_share"] = float(self.pop.immigrant[alive].mean()) if len(alive) else 0.0
         self.metrics.update(opinions.polarization(self))
+        if getattr(self, "thoughts", None):
+            self.metrics["mood_index"] = thoughts_mod.mood_summary(self).get("index")
 
-    def add_event(self, kind: str, text: str) -> None:
+    def add_event(self, kind: str, text: str, level: int | None = None) -> None:
+        """level 3 = major (toast + optional auto-pause), 2 = notable, 1 = minor."""
         self.event_seq += 1
-        self.events.append(dict(id=self.event_seq, month=self.month, date=self.date_str(), kind=kind, text=text))
+        if level is None:
+            level = event_level(kind, text)
+        self.events.append(dict(id=self.event_seq, month=self.month, date=self.date_str(), kind=kind, text=text, level=level))
 
     def _detect_events(self) -> None:
         e, f = self.econ, self._flags
@@ -161,6 +194,7 @@ class Simulation:
             gen=[generation_of(self.cfg["start_year"] + b / 12) for b in pop.birth_month[idx]],
             trends=(pop.trends[idx] @ (1 << np.arange(len(TREND_KEYS)))).astype(int).tolist(),
             protest=pop.protesting[idx].tolist(),
+            outlet=pop.outlet[idx].tolist(),
             sat=np.round(pop.satisfaction[idx], 3).tolist(),
             age=np.round(pop.age[idx], 1).tolist(),
         )
@@ -200,6 +234,8 @@ class Simulation:
             neighbors=[int(j) for j in self.net.neighbors(i)],
             conversations=int(pop.conversations[i]),
             memory=pop.memory[i],
+            thought=getattr(self, "last_thought", {}).get(int(i)),
+            reads=self.media.outlets[pop.outlet[i]]["name"] if pop.outlet[i] >= 0 else None,
             generation=GENERATIONS[generation_of(self.cfg["start_year"] + pop.birth_month[i] / 12)][0],
             religiosity=round(float(pop.religiosity[i]), 2), online=round(float(pop.online[i]), 2),
             civic=round(float(pop.civic[i]), 2), happiness=round(float(pop.happiness[i]), 2),
@@ -216,8 +252,37 @@ class Simulation:
             politics=self.politics.snapshot(), metrics=dict(self.metrics),
             sector_employment=self._sector_employment(), shocks=self.shocks.snapshot(self),
             society=self.society.snapshot(), regime=self.regime.snapshot(), reveal=self.reveal_secrets,
-            campaign=self.campaign.snapshot(self),
+            campaign=self.campaign.snapshot(self), gamemaster=self.gamemaster.snapshot(), media=self.media.snapshot(self),
+            situation=self.situation(), opinions=self.opinion_histograms(),
+            thoughts=list(getattr(self, "thoughts", []))[-30:], mood=thoughts_mod.mood_summary(self),
         )
+
+    def opinion_histograms(self, bins: int = 10) -> dict:
+        adults = self.pop.adults_idx(self.cfg["politics"]["voting_age"])
+        X = self.pop.issues[adults]
+        edges = np.linspace(-1, 1, bins + 1)
+        return {issue: np.histogram(X[:, k], bins=edges)[0].tolist() for k, issue in enumerate(ISSUES)}
+
+    def situation(self) -> str:
+        """One plain-language line: where things stand right now."""
+        e, pol = self.econ, self.politics
+        gov = " + ".join(pol.parties[c].short for c in pol.coalition) or "no government"
+        econ = (f"economy {'growing' if e.growth > 0.005 else 'shrinking' if e.growth < -0.005 else 'flat'} "
+                f"{e.growth * 100:+.1f}%, unemployment {e.unemployment * 100:.1f}%, inflation {e.inflation * 100:.1f}%")
+        bits = [f"{gov} in power ({pol.approval * 100:.0f}% approval)", econ]
+        if self.shocks.active:
+            bits.append("crisis: " + ", ".join(s.label.lower() for s in self.shocks.active[:2]))
+        if self.society.protest:
+            bits.append(f"protests {self.society.protest['label']}")
+        trends = sorted((s for s in self.society.trends.values() if s.active and s.share > 0.05), key=lambda s: -s.share)
+        if trends:
+            bits.append("trending: " + ", ".join(self.society.spec(s.key)["label"].lower() for s in trends[:2]))
+        t = pol.next_election - self.month
+        if 0 < t <= 8 and not self.regime.elections_suspended:
+            bits.append(f"election in {t} months")
+        if not self.regime.is_democratic():
+            bits.append(self.regime.label().lower())
+        return " · ".join(bits)
 
     def _sector_employment(self) -> dict:
         pop = self.pop
@@ -239,5 +304,12 @@ class Simulation:
         if not hasattr(sim, "campaign"):  # saves from before phase 3
             from politics.campaign import Campaign
             sim.campaign = Campaign(sim)
+        sim.pop.upgrade()
+        if not hasattr(sim, "media"):
+            from sim.media import Media
+            sim.media = Media(sim)
+        if not hasattr(sim, "gamemaster"):
+            from sim.gamemaster import GameMaster
+            sim.gamemaster = GameMaster(sim)
         sim.async_jobs = False
         return sim

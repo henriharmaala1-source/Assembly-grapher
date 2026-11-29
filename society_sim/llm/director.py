@@ -147,7 +147,7 @@ def keyword_plan(sim, text: str) -> dict:
 
 
 # ------------------------------------------------------------------ apply
-def apply_plan(sim, plan: dict, source: str) -> dict:
+def apply_plan(sim, plan: dict, source: str, tag: str = "") -> dict:
     eff = plan.get("effects") or {}
     region = plan.get("region", "national")
     r_idx = next((i for i, r in enumerate(sim.regions) if r["name"] == region), -1)
@@ -206,21 +206,24 @@ def apply_plan(sim, plan: dict, source: str) -> dict:
             spec["spend"] = 1 + float(ae["spending"])
         trend_key = sim.society.start_custom_trend(sim, spec)
     where = f" ({region})" if r_idx >= 0 else ""
-    sim.add_event("gm", f"{icon} {plan['headline']}{where}. {plan.get('summary', '')}"[:400])
+    prefix = f"{tag}: " if tag else ""
+    sim.add_event("gm", f"{icon} {prefix}{plan['headline']}{where}. {plan.get('summary', '')}"[:420])
     return dict(plan=plan, source=source, shock_id=shock_id, trend=trend_key, policy=applied_policy)
+
+
+async def compile_text(sim, client, text: str) -> tuple[dict, str]:
+    """Description -> validated plan, by the GM model or (fallback) keywords."""
+    if client is not None and client.available("gm"):
+        plan = await client.chat_json("gm", SYSTEM, gm_prompt(sim, text), schema(sim), purpose="describe")
+        if plan is not None:
+            return plan, "llm"
+        client.fallbacks += 1
+    return keyword_plan(sim, text), "keywords"
 
 
 async def describe(sim, client, text: str, preview: bool = False) -> dict:
     """Compile a description with the GM model (fallback: keywords). Apply unless preview."""
-    plan, source = None, "keywords"
-    if client is not None and client.available("gm"):
-        plan = await client.chat_json("gm", SYSTEM, gm_prompt(sim, text), schema(sim), purpose="describe")
-        if plan is not None:
-            source = "llm"
-        else:
-            client.fallbacks += 1
-    if plan is None:
-        plan = keyword_plan(sim, text)
+    plan, source = await compile_text(sim, client, text)
     plan.setdefault("effects", {})
     plan.setdefault("policy_changes", {})
     plan.setdefault("spreading", None)

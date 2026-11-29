@@ -51,6 +51,33 @@ class History:
         for k, v in sim.society.indicators.items():
             if k != "mean_trust":
                 row[k] = v
+        d = e.demand
+        total = sum(d.get(k, 0) for k in ("consumption", "investment", "government", "exports")) - d.get("imports", 0)
+        if total > 0:
+            row["share_consumption"] = d["consumption"] / total
+            row["share_investment"] = d["investment"] / total
+            row["share_government"] = d["government"] / total
+            row["share_net_exports"] = (d["exports"] - d["imports"]) / total
+        if not hasattr(self, "gdp0"):
+            self.gdp0 = max(e.gdp, 1e-9)
+        row["gdp_index"] = e.gdp / self.gdp0 * 100
+        row["gdp_nominal"] = e.gdp * e.price_level
+        emp = sim._sector_employment()
+        n_emp = max(sum(emp.values()), 1)
+        for s, c in emp.items():
+            row[f"emp_{s}"] = c / n_emp
+        row["consensus"] = 1 - sim.metrics.get("dispersion", 0.0)
+        for k, v in sim.metrics.get("consensus_by_issue", {}).items():
+            row[f"consensus_{k}"] = v
+        for k, v in sim.metrics.get("concern_by_issue", {}).items():
+            row[f"concern_{k}"] = v
+        media = getattr(sim, "media", None)
+        if media is not None:
+            for k, v in media.audience_shares(sim).items():
+                row[f"media_{k}"] = v
+        mood = sim.metrics.get("mood_index")
+        if mood is not None:
+            row["mood_index"] = mood
         for p in sim.politics.parties:
             row[f"poll_{p.short}"] = p.poll
         for k, v in sim.policy.items():

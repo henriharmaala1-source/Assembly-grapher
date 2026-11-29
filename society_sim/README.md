@@ -133,6 +133,39 @@ rigged or suspended, and only a sustained mass uprising can end in revolution.
 
 ---
 
+## Following what happens
+
+- **📰 Front page** (top of the middle column): a one-line situation summary (government, economy,
+  crises, protests, trends, upcoming election), the latest big headline, recent important events, a
+  citizen's quote, and today's front pages of the five newspapers.
+- **Pop-up notices** for big events. With **⏸ Pause on big events** ticked (default), the simulation
+  pauses so you can read them; press Play to continue. The default speed is 1.5 s per simulated month.
+- **News feed** shows *Important* items by default; switch to *Everything* for the full log.
+- **📅 Year in review** every January.
+- **Chart pages:** 📈 Economy (key-figures table: now, 1 year ago, 10 years ago; real GDP index and per
+  person; growth; what GDP is made of; jobs by sector; wages and productivity; inequality; public
+  finances), 🏛 Politics (polls, approval, polarization, democracy, protests, media audiences),
+  🫂 Society (trends, social fabric, wellbeing, generations, family, education), and
+  🧠 Opinions & voices (what people are thinking with their mood; live opinion distributions per
+  issue; consensus by issue; what people care about; average values; public mood).
+
+## Game Master, media and agents' thoughts
+
+- **🎲 Autonomous Game Master.** About once a year (adjustable, or press *Surprise me*), the Game Master
+  looks at the situation and recent news and invents a plausible next event: a factory closure when
+  unemployment is high, a leak when the government is unpopular, a viral startup, a storm, good news
+  too. It then compiles that event into effects. Its events never change policy directly.
+- **📰 Media.** Five outlets with different slants (centre-right broadsheet, left union paper,
+  nationalist tabloid, progressive online site, public broadcaster). People read what agrees with
+  them, so the young go online and older people watch the broadcaster. Each month the most important
+  event is framed by every outlet. This raises the issue's salience for its readers, pulls readers who
+  are already close toward its slant, and makes them trust the government more or less. If press
+  freedom collapses, the broadcaster becomes a government mouthpiece and critical papers are shut down.
+  Colour the map by *Media* to see the audiences.
+- **🗣 Thoughts.** Each tick, a few agents (more often those hit by events) voice a private thought with
+  a mood and a main concern. Their moods feed back into grievance and trust. You'll find them in the
+  🧠 page, on the front page and in the agent inspector.
+
 ## Configuration (`config.yaml`)
 
 The most useful settings:

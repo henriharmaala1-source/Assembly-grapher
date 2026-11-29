@@ -25,6 +25,7 @@ That's it. The first run sets everything up by itself (a few minutes, mostly dow
 
 - finds Python 3.10–3.14 on your PC, or installs Python 3.12 automatically (via `winget`),
 - creates a private environment in `.venv\` and installs the packages,
+- downloads llama.cpp and the two local language models (about 4.5 GB),
 - starts the simulation and opens the dashboard in your browser.
 
 Later runs start in a few seconds and work fully offline. To stop, close the black console window.

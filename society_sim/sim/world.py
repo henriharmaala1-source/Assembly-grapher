@@ -53,6 +53,9 @@ class Simulation:
         from politics.regime import Regime
         self.regime = Regime(self)
         self.politics = Politics(self)
+        from politics.campaign import Campaign
+        self.campaign = Campaign(self)
+        self.async_jobs = False
         self.net = SocialNetwork(cfg)
         self.society = Society(self)
         demographics.create_initial_population(self)
@@ -82,6 +85,8 @@ class Simulation:
         opinions.step(self)
         self._update_metrics()
         self.politics.step(self)
+        if not self.async_jobs:
+            self.campaign.process_sync(self)
         self.month += 1
         self.history.record(self)
         self._detect_events()
@@ -211,6 +216,7 @@ class Simulation:
             politics=self.politics.snapshot(), metrics=dict(self.metrics),
             sector_employment=self._sector_employment(), shocks=self.shocks.snapshot(self),
             society=self.society.snapshot(), regime=self.regime.snapshot(), reveal=self.reveal_secrets,
+            campaign=self.campaign.snapshot(self),
         )
 
     def _sector_employment(self) -> dict:
@@ -229,4 +235,9 @@ class Simulation:
     @staticmethod
     def load(path: Path) -> "Simulation":
         with gzip.open(path, "rb") as f:
-            return pickle.load(f)
+            sim = pickle.load(f)
+        if not hasattr(sim, "campaign"):  # saves from before phase 3
+            from politics.campaign import Campaign
+            sim.campaign = Campaign(sim)
+        sim.async_jobs = False
+        return sim

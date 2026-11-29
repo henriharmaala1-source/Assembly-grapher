@@ -31,6 +31,9 @@ def vote_utilities(sim, voters: np.ndarray, noise: float = 0.15) -> tuple[np.nda
     U -= 0.4 * np.array([p.leader.exposed for p in pol.parties], dtype=float)[None, :]
     if pol.coalition:
         U[:, pol.coalition] += sim.regime.fraud_bonus()
+    camp = getattr(sim, "campaign", None)
+    if camp is not None:
+        U += camp.utility_bonus()[None, :]
     if noise > 0:
         U += sim.rng.gumbel(0, noise, U.shape)
     return U, dist

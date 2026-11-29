@@ -73,6 +73,7 @@ class Politics:
         for p, share in zip(self.parties, self.polls):
             p.poll = float(share)
         self._move_policy(sim)
+        sim.campaign.step(sim)
         if sim.month >= self.next_election and not sim.regime.elections_suspended:
             self.hold_election(sim)
 
@@ -104,6 +105,7 @@ class Politics:
             fraud = " Observers report widespread fraud." if sim.regime.fraud_bonus() > 0.1 else ""
             sim.add_event("election", f"Election: {names}. Turnout {res['turnout'] * 100:.0f}%.{fraud}")
             adapt_platforms(sim, res["shares"], prev)
+            sim.campaign.after_election(sim)
             for i, p in enumerate(self.parties):
                 lost = prev[i] - res["shares"][i]
                 if lost > 0.03 and i not in self.coalition and sim.rng.random() < 0.5:

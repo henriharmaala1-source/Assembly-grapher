@@ -98,6 +98,7 @@
       <div class="tabs">
         <button data-tab="mods" class="active">⚡ Modifiers</button>
         <button data-tab="policy">⚖ Policy</button>
+        <button data-tab="politics">🏛 Politics</button>
         <button data-tab="talk">💬 Talk</button>
         <button data-tab="agent">👤 Agent</button>
       </div>
@@ -132,6 +133,7 @@
           <button id="btnRelease" class="link">Return control to government</button></p>
         <div id="policyList"></div>
       </div>
+      <div class="tab hidden" id="tab-politics"><div id="politicsPanel"></div></div>
       <div class="tab hidden" id="tab-talk">
         <div id="llmStatus" class="llm-status"></div>
         <div class="sub-head">
@@ -156,6 +158,7 @@
           <option value="shock">Shocks</option>
           <option value="society">Society</option>
           <option value="gm">Game Master</option>
+          <option value="campaign">Campaign</option>
         </select>
       </div>
       <ul id="news" class="news"></ul>

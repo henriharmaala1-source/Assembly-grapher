@@ -75,6 +75,7 @@ python run.py
 | **Charts, Economy & politics** | GDP per capita, unemployment/inflation/rate, inequality, approval and trust, party vote intention, polarization (dispersion and bimodality), public finances, population and crime, democracy and corruption. |
 | **Charts, Society & trends** | Trend adoption, religiosity/online/civic life, happiness and loneliness, generations, average values on all 7 issues, fertility and age, education/cities/migrants, protests. |
 | **✨ Describe anything** | Top of the Modifiers tab: type any event, product, idea or policy; the Game Master LLM turns it into effects (see *Local LLMs*). |
+| **🏛 Politics** | Campaign phase and momentum, manifestos, speeches, TV debate, focus-group votes with quotes, coalition agreement and budgets (each tagged LLM or rules). |
 | **💬 Talk** | Live conversations between agents, LLM server status, the conversations-per-tick budget and an LLM on/off switch. |
 | **⚡ Modifiers** | Inject shocks with adjustable strength and duration: pandemic, market crash, energy/inflation shock, major war, global recession, natural disaster, refugee wave, government scandal, technology boom, crime wave. Toggle random events. Start or suppress social trends. |
 | **⚖ Policy** | Sliders for every policy lever. Manual changes override the government until the next election. |
@@ -195,6 +196,19 @@ roughly 8 GB of the RTX 4070's 12 GB.
   Game Master compiles it into a validated plan: temporary effects on the economy, health, migration,
   crime and opinion; shifts in sector demand; a one-off wealth hit for a region; policy changes; and/or
   a product or movement that spreads through the social network. Use *Preview* to see the plan first.
+
+- **Elections and government.** Eight months before each election, every party writes a manifesto
+  (slogan, pitch, priorities, concrete promises). Its positions can shift the party platform, but only a
+  little, so parties keep their identity, and a leader's secret agenda quietly colours it. In the last
+  six months leaders give speeches aimed at a region or voter group. Speeches raise the issue's
+  importance for that audience, win over nearby voters, can attack a rival, and build momentum; angry
+  rhetoric pushes distant voters away. A TV debate is judged by the Game Master and blended with each
+  leader's charisma. A month before the vote, a **focus group** of about 40 real agents reads the
+  manifestos and debate and votes in character, with quotes shown in the 🏛 Politics tab. Where they
+  differ from the rule model, a small, capped correction is applied to the national vote. After the
+  election the Game Master writes the coalition agreement, and every year a budget that responds to the
+  economy goes to a parliamentary vote. Both stay within a band around what the coalition's platforms
+  imply. Without an LLM, all of this runs on rule-based templates.
 
 **Robustness.** Replies are constrained to a JSON schema, validated and clamped, retried once, and
 otherwise replaced by rule-based fallbacks (template conversations, a keyword event compiler). If a

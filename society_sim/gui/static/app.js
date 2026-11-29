@@ -90,6 +90,7 @@ function applyState(msg) {
   renderParliament();
   renderModifiers();
   renderTalk();
+  renderPolitics();
   renderTrends();
   renderRegime();
   renderPolicy();
@@ -626,6 +627,49 @@ $("#llmEnabled").addEventListener("change", (e) => api("/api/llm", { enabled: e.
 $("#convN").addEventListener("input", (e) => { $("#convNLbl").textContent = e.target.value; });
 $("#convN").addEventListener("change", (e) => api("/api/llm", { conversations_per_tick: +e.target.value }));
 
+// ------------------------------------------------------------------ politics (campaigns & government)
+function renderPolitics() {
+  if ($("#tab-politics").classList.contains("hidden") || !S.summary.campaign) return;
+  const c = S.summary.campaign, parties = S.summary.politics.parties;
+  const P = (short) => parties.find((p) => p.short === short) || { color: "#888", name: short };
+  const src = (s) => `<span class="srcb ${s}">${s === "llm" ? "LLM" : "rules"}</span>`;
+  const sec = (title, body) => (body ? `<div class="pol-sec"><h3>${title}</h3>${body}</div>` : "");
+  const lev = (k, v) => `${S.meta.levers[k].label}: ${S.meta.levers[k].unit === "%" ? (v * 100).toFixed(1) + "%" : v.toFixed(1)}`;
+  const maxM = Math.max(0.05, ...c.momentum.map(Math.abs));
+  const mom = parties.map((p, i) => {
+    const v = c.momentum[i], w = (Math.abs(v) / maxM) * 50;
+    const pos = v >= 0 ? `left:50%;width:${w}%` : `left:${50 - w}%;width:${w}%`;
+    return `<span>${p.short}</span><div class="t"><i style="background:${p.color};${pos}"></i></div><span>${v >= 0 ? "+" : ""}${v.toFixed(2)}</span>`;
+  }).join("");
+  const title = { campaign: "🗳 Election campaign", manifestos: "📜 Manifesto season", "elections suspended": "⛔ Elections suspended" }[c.phase] || "🏛 Governing";
+  const sub = (c.months_to_election != null ? `election in ${c.months_to_election} months` : "") + (c.pending ? ` · ${c.pending} LLM jobs running` : "");
+  const head = `<div class="pol-head"><b>${title}</b><span class="muted small">${sub}</span></div>
+    <div class="mom" title="Campaign momentum: vote bonus from speeches, the debate and the focus group">${mom}</div>`;
+  const mans = c.manifestos.filter(Boolean).map((m) => `<div class="card2"><div class="top"><span class="dot" style="background:${P(m.short).color}"></span><b>${m.short}</b>
+      <span class="slogan">“${escapeHtml(m.slogan)}”</span>${src(m.source)}</div><div>${escapeHtml(m.pitch)}</div>
+      <div class="tags">${m.priorities.map((x) => `<span>★ ${x}</span>`).join("")}${Object.entries(m.promises).map(([k, v]) => `<span>${lev(k, v)}</span>`).join("")}</div></div>`).join("");
+  const sp = c.speeches.slice().reverse().slice(0, 8).map((s) => `<div class="card2"><div class="top"><span class="dot" style="background:${P(s.short).color}"></span><b>${escapeHtml(s.headline)}</b>${src(s.source)}</div>
+      <div class="ex">“${escapeHtml(s.excerpt)}”</div><div class="tags"><span>${s.date}</span><span>to ${escapeHtml(s.target)}</span><span>${s.issue}</span><span>${s.tone}</span>${s.attack !== "none" ? `<span>attacks ${s.attack}</span>` : ""}<span>${s.audience} listeners</span></div></div>`).join("");
+  const d = c.debate;
+  const deb = d ? `<div class="card2"><div class="top"><b>📺 ${d.date}: ${d.winner} wins</b>${src(d.source)}</div><div>${escapeHtml(d.summary)}</div>
+      ${Object.entries(d.lines || {}).map(([s, l]) => `<div class="quote"><span class="dot" style="background:${P(s).color}"></span> <b>${s}</b> (${d.scores[s]}/10): ${escapeHtml(l)}</div>`).join("")}</div>` : "";
+  const f = c.focus;
+  const bars = f ? parties.map((p) => `<span>${p.short}</span><div class="b" title="focus group (LLM)"><i style="width:${(f.llm_share[p.short] || 0) * 100}%;background:${p.color}"></i></div><div class="b" title="rule model"><i style="width:${(f.rule_share[p.short] || 0) * 100}%;background:${p.color};opacity:.45"></i></div>`).join("") : "";
+  const quotes = f ? f.votes.slice(0, 8).map((v) => `<div class="quote"><b data-id="${v.agent}">${escapeHtml(v.name)}</b> → ${v.vote}${v.rule_vote && v.rule_vote !== v.vote ? ` <span class="muted">(model said ${v.rule_vote})</span>` : ""}: ${escapeHtml(v.reason)}</div>`).join("") : "";
+  const fg = f ? `<div class="card2"><div class="top"><b>🗣️ ${f.date}: ${f.votes.length} voters, LLM vs rule model</b></div><div class="fg">${bars}</div>
+      <div class="muted small">left: focus group (LLM) · right: rule model · the difference shifts the national vote (capped)</div>${quotes}</div>` : "";
+  const ag = c.agreement;
+  const agt = ag ? `<div class="card2"><div class="top"><b>🤝 ${escapeHtml(ag.headline)}</b>${src(ag.source)}</div><div>${escapeHtml(ag.summary)}</div>
+      <div class="tags">${ag.changes.map((x) => `<span>${escapeHtml(x)}</span>`).join("")}</div></div>` : "";
+  const bud = c.budgets.slice().reverse().map((b) => `<div class="card2"><div class="top"><b>💶 Budget ${b.year}: ${escapeHtml(b.headline)}</b>${src(b.source)}</div>
+      <div class="muted">${b.passed ? "✓ passed" : "✗ defeated"} ${b.yes}–${b.no}. ${escapeHtml(b.justification)}</div>
+      <div class="tags">${b.readable.map((x) => `<span>${escapeHtml(x)}</span>`).join("")}</div></div>`).join("");
+  const empty = mans || sp || agt || bud ? "" : "<p class='muted'>Campaigns start 8 months before each election. Press Play.</p>";
+  $("#politicsPanel").innerHTML = head + sec("Manifestos", mans) + sec("TV debate", deb) + sec("Focus group", fg) + sec("Speeches", sp) +
+    sec("Coalition agreement", agt) + sec("Budgets", bud) + empty;
+  $$("#politicsPanel .quote b[data-id]").forEach((el) => el.addEventListener("click", () => selectAgent(+el.dataset.id)));
+}
+
 // ------------------------------------------------------------------ social trends
 function renderTrends() {
   const soc = S.summary.society;
@@ -768,6 +812,7 @@ function showTab(name) {
   $$(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   $$(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== `tab-${name}`));
   if (name === "talk") renderTalk();
+  if (name === "politics") renderPolitics();
 }
 $$(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
 

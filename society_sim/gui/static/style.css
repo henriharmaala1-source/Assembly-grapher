@@ -213,3 +213,26 @@ dialog::backdrop { background: rgba(0,0,0,.5); }
 .talk .rules { font-size: 9px; background: #5a4a1f; padding: 0 4px; border-radius: 3px; }
 .badge.gm { background: #6b1f5a; } .badge.system { background: #2a3140; }
 .pill.warn { color: var(--warn); border-color: #7a5a1f; }
+
+.pol-sec { margin-bottom: 10px; }
+.pol-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+.pol-head b { font-size: 14px; }
+.mom { display: grid; grid-template-columns: 44px 1fr 48px; gap: 3px 8px; align-items: center; font-size: 11px; }
+.mom .t { height: 6px; background: var(--panel-2); border-radius: 3px; position: relative; }
+.mom .t i { position: absolute; top: 0; height: 100%; border-radius: 3px; }
+.mom .t::after { content: ""; position: absolute; left: 50%; top: -2px; height: 10px; width: 1px; background: var(--muted); }
+.card2 { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; margin-bottom: 6px; font-size: 12px; line-height: 1.4; }
+.card2 .top { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.card2 .dot, .quote .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.card2 .slogan { font-weight: 600; }
+.card2 .ex { font-style: italic; color: #cfd6e4; }
+.card2 .tags { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 3px; }
+.card2 .tags span { font-size: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 999px; padding: 0 6px; color: var(--muted); }
+.srcb { font-size: 9px; padding: 0 5px; border-radius: 3px; background: #24406a; color: #c9d7ff; }
+.srcb.rules { background: #5a4a1f; color: #ffe2a8; }
+.fg { display: grid; grid-template-columns: 44px 1fr 1fr; gap: 2px 8px; font-size: 11px; align-items: center; }
+.fg .b { height: 6px; background: var(--panel); border-radius: 3px; overflow: hidden; }
+.fg .b i { display: block; height: 100%; }
+.quote { font-size: 11px; margin: 3px 0; }
+.quote b { color: var(--accent); cursor: pointer; }
+.badge.campaign { background: #1f5a6b; }

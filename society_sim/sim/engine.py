@@ -4,7 +4,7 @@ import asyncio
 import logging
 import time
 
-from llm import conversations
+from llm import conversations, political
 from llm.client import LLMClient
 from sim.config import data_dir
 from sim.world import Simulation
@@ -28,6 +28,8 @@ class SimRunner:
         self.servers = servers
         self._llm_was_ok = False
         self._conv_task: asyncio.Task | None = None
+        self._job_tasks: set = set()
+        self._focus_task: asyncio.Task | None = None
         self.wait_for_llm = bool(cfg.get("llm", {}).get("wait_for_conversations", False))
         self.running = False
         self.interval = cfg["time"]["tick_interval_ms"] / 1000
@@ -81,12 +83,47 @@ class SimRunner:
         except Exception:
             log.exception("conversation batch failed")
 
+    async def _run_job(self, sim, job, requests) -> None:
+        try:
+            results = await political.fetch(self.llm, requests)
+        except Exception:
+            log.exception("political job failed")
+            results = None
+        async with self.lock:
+            if sim is self.sim:
+                try:
+                    sim.campaign.apply(sim, job, results)
+                except Exception:
+                    log.exception("applying political job failed")
+
     async def tick(self, wait_llm: bool = False) -> None:
         t0 = time.perf_counter()
         launch = None
+        # an election is due: give the LLM focus group (up to 90 s) the chance to report first
+        pol = self.sim.politics
+        if (self._focus_task is not None and not self._focus_task.done()
+                and self.sim.month + self.months_per_tick >= pol.next_election):
+            try:
+                await asyncio.wait_for(asyncio.shield(self._focus_task), timeout=90)
+            except asyncio.TimeoutError:
+                pass
         async with self.lock:
             try:
+                self.sim.async_jobs = self.llm.enabled
                 self.sim.tick(self.months_per_tick)
+                busy = sum(1 for t in self._job_tasks if not t.done())
+                for job in self.sim.campaign.take_jobs():
+                    if job["kind"] == "speech" and busy >= 3:
+                        # keep the Game Master queue short: extra speeches use the rule-based writer
+                        self.sim.campaign.apply(self.sim, job, None)
+                        continue
+                    busy += 1
+                    reqs = political.prepare(self.sim, job)
+                    task = asyncio.create_task(self._run_job(self.sim, job, reqs))
+                    self._job_tasks.add(task)
+                    task.add_done_callback(self._job_tasks.discard)
+                    if job["kind"] == "focus":
+                        self._focus_task = task
                 if self.llm.enabled and self.conversations_per_tick > 0 and (self._conv_task is None or self._conv_task.done()):
                     pairs, user_prompts = conversations.prepare(self.sim, self.conversations_per_tick)
                     if pairs:
@@ -100,6 +137,8 @@ class SimRunner:
             self._conv_task = asyncio.create_task(self._converse(*launch))
         if (wait_llm or self.wait_for_llm) and self._conv_task is not None:
             await self._conv_task
+        if wait_llm and self._job_tasks:
+            await asyncio.gather(*list(self._job_tasks), return_exceptions=True)
         self.last_tick_ms = (time.perf_counter() - t0) * 1000
         await self.broadcast(self.tick_message())
 

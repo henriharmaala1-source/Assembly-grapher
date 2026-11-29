@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Society Simulator</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/vendor/chart.umd.min.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">◎</span>
+    <span id="country">Society</span>
+    <span class="date" id="date">—</span>
+  </div>
+  <div class="controls">
+    <button id="btnPlay" class="primary" title="Play">▶ Play</button>
+    <button id="btnPause" title="Pause">⏸ Pause</button>
+    <button id="btnStep" title="Advance one tick">⏭ Step</button>
+    <label class="ctl">Speed
+      <input type="range" id="speed" min="0" max="100" value="50">
+      <span id="speedLbl" class="muted"></span>
+    </label>
+    <label class="ctl">Time / tick
+      <select id="mpt">
+        <option value="1">1 month</option>
+        <option value="3">3 months</option>
+        <option value="6">6 months</option>
+        <option value="12">1 year</option>
+      </select>
+    </label>
+    <button id="btnElection" title="Call an early election">🗳 Snap election</button>
+  </div>
+  <div class="io">
+    <button id="btnSave">💾 Save</button>
+    <select id="loadSel" title="Saved worlds"><option value="">Load…</option></select>
+    <a id="btnCsv" class="btn" href="/api/export/history.csv">⬇ CSV</a>
+    <button id="btnReset">New world…</button>
+    <span class="pill" id="llmPill" title="Local LLM status">LLM: off</span>
+    <span class="pill" id="tickPill"></span>
+  </div>
+</header>
+<div id="banner" class="banner hidden"></div>
+
+<main class="layout">
+  <section class="col col-map">
+    <div class="card map-card">
+      <div class="card-head">
+        <h2>Map</h2>
+        <div class="seg" id="colorMode">
+          <button data-mode="party" class="active">Party</button>
+          <button data-mode="ideology">Ideology</button>
+          <button data-mode="status">Status</button>
+          <button data-mode="trust">Trust</button>
+          <button data-mode="sat">Satisfaction</button>
+        </div>
+        <label class="ctl small"><input type="checkbox" id="showLinks"> Links</label>
+      </div>
+      <div class="map-wrap" id="mapWrap">
+        <canvas id="map"></canvas>
+        <div id="tooltip" class="tooltip hidden"></div>
+        <div class="map-hint">Scroll to zoom · drag to pan · double-click to reset · click an agent to inspect</div>
+      </div>
+      <div id="legend" class="legend"></div>
+    </div>
+    <div class="kpis" id="kpis"></div>
+    <div class="card">
+      <div class="card-head"><h2>Parliament</h2><span id="nextElection" class="muted"></span></div>
+      <div id="parliament" class="parliament"></div>
+      <div id="govLine" class="gov-line"></div>
+    </div>
+  </section>
+
+  <section class="col col-charts">
+    <div class="charts" id="charts"></div>
+  </section>
+
+  <section class="col col-side">
+    <div class="card side-card">
+      <div class="tabs">
+        <button data-tab="mods" class="active">⚡ Modifiers</button>
+        <button data-tab="policy">⚖ Policy</button>
+        <button data-tab="agent">👤 Agent</button>
+      </div>
+      <div class="tab" id="tab-mods">
+        <div class="sub-head">
+          <h3>Active</h3>
+          <label class="ctl small"><input type="checkbox" id="randomShocks"> Random events</label>
+          <label class="ctl small">freq <input type="range" id="shockFreq" min="0" max="5" step="0.25" value="1"><span id="shockFreqLbl">1×</span></label>
+        </div>
+        <ul id="activeShocks" class="active-shocks"></ul>
+        <div id="modSummary" class="mod-summary"></div>
+        <h3>Inject</h3>
+        <div id="shockCatalog" class="shock-grid"></div>
+      </div>
+      <div class="tab hidden" id="tab-policy">
+        <p class="muted small">Manual changes override the government until the next election.
+          <button id="btnRelease" class="link">Return control to government</button></p>
+        <div id="policyList"></div>
+      </div>
+      <div class="tab hidden" id="tab-agent">
+        <p class="muted">Click an agent on the map to inspect them.</p>
+      </div>
+    </div>
+    <div class="card news-card">
+      <div class="card-head">
+        <h2>News</h2>
+        <select id="newsFilter">
+          <option value="">All</option>
+          <option value="election">Elections</option>
+          <option value="government">Government</option>
+          <option value="policy">Policy</option>
+          <option value="economy">Economy</option>
+          <option value="shock">Shocks</option>
+          <option value="society">Society</option>
+        </select>
+      </div>
+      <ul id="news" class="news"></ul>
+    </div>
+  </section>
+</main>
+
+<dialog id="resetDlg">
+  <form method="dialog" class="dlg">
+    <h2>New world</h2>
+    <label>Population <input type="number" id="resetPop" min="50" max="10000" step="50" value="200"></label>
+    <label>Seed <input type="number" id="resetSeed" placeholder="random"></label>
+    <div class="dlg-actions">
+      <button value="cancel">Cancel</button>
+      <button value="ok" class="primary" id="resetGo">Create</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

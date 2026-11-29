@@ -1,0 +1,205 @@
+from __future__ import annotations
+
+import asyncio
+import re
+from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
+
+from fastapi import Body, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+
+from agents.personas import ARCHETYPES
+from politics.policy import LEVERS
+from sim.config import data_dir
+from sim.constants import ISSUE_POLES, ISSUES, STATUS_NAMES
+from sim.engine import SimRunner
+from sim.shocks import catalog
+from sim.world import Simulation
+
+STATIC = Path(__file__).resolve().parent / "static"
+
+
+def create_app(cfg: dict) -> FastAPI:
+    runner = SimRunner(cfg)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        task = asyncio.create_task(runner.run_forever())
+        yield
+        task.cancel()
+
+    app = FastAPI(title="Society Simulator", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.state.runner = runner
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    def ok(**extra):
+        return {"ok": True, **extra}
+
+    @app.get("/")
+    async def index():
+        return FileResponse(STATIC / "index.html")
+
+    @app.get("/api/meta")
+    async def meta():
+        sim = runner.sim
+        return dict(
+            country=cfg["country_name"], issues=ISSUES, issue_poles=ISSUE_POLES, status_names=STATUS_NAMES,
+            regions=[dict(name=r["name"], x=r["x"], y=r["y"], r=r["r"], urban=r["urban"]) for r in sim.regions],
+            sectors=sim.sector_names, levers=LEVERS, shocks=catalog(),
+            archetypes=[a["label"] for a in ARCHETYPES],
+        )
+
+    @app.websocket("/ws")
+    async def ws_endpoint(ws: WebSocket):
+        await ws.accept()
+        runner.clients.add(ws)
+        try:
+            await ws.send_json(runner.init_message())
+            while True:
+                await ws.receive_text()
+        except WebSocketDisconnect:
+            pass
+        finally:
+            runner.clients.discard(ws)
+
+    # ---------------------------------------------------------------- controls
+    @app.post("/api/control")
+    async def control(body: dict = Body(...)):
+        action = body.get("action")
+        if action == "play":
+            runner.play()
+        elif action == "pause":
+            runner.pause()
+        elif action == "step":
+            runner.pause()
+            await runner.tick()
+            return ok()
+        elif action == "election":
+            runner.sim.politics.hold_election(runner.sim)
+        else:
+            raise HTTPException(400, f"unknown action {action}")
+        await runner.push_state()
+        return ok()
+
+    @app.post("/api/speed")
+    async def speed(body: dict = Body(...)):
+        if "interval_ms" in body:
+            runner.interval = min(max(float(body["interval_ms"]), 20), 10000) / 1000
+        if "months_per_tick" in body:
+            runner.months_per_tick = min(max(int(body["months_per_tick"]), 1), 24)
+        await runner.push_state()
+        return ok()
+
+    @app.post("/api/reset")
+    async def reset(body: dict = Body(default={})):
+        seed = body.get("seed")
+        seed = int(seed) if seed not in (None, "") else None
+        pop = int(body.get("population") or cfg["population"]["initial"])
+        pop = min(max(pop, 50), 10000)
+        cfg["population"]["initial"] = pop
+        cfg_seed = cfg.get("seed")
+        if seed is None:
+            cfg["seed"] = None
+        sim = Simulation(cfg, seed=seed)
+        cfg["seed"] = cfg_seed
+        runner.replace_sim(sim)
+        await runner.broadcast(runner.init_message())
+        return ok(seed=sim.seed)
+
+    # ---------------------------------------------------------------- policy
+    @app.post("/api/policy")
+    async def set_policy(body: dict = Body(...)):
+        applied = runner.sim.politics.set_manual(runner.sim, body)
+        await runner.push_state()
+        return ok(applied=applied)
+
+    @app.post("/api/policy/release")
+    async def release_policy():
+        runner.sim.politics.manual = {}
+        runner.sim.add_event("policy", "Manual overrides lifted; the government sets policy again.")
+        await runner.push_state()
+        return ok()
+
+    # ---------------------------------------------------------------- shocks
+    @app.post("/api/shock")
+    async def shock(body: dict = Body(...)):
+        try:
+            s = runner.sim.shocks.trigger(
+                runner.sim, body["kind"], float(body.get("intensity", 1.0)),
+                int(body["duration"]) if body.get("duration") else None, int(body.get("region", -1)))
+        except KeyError:
+            raise HTTPException(400, "unknown shock")
+        await runner.push_state()
+        return ok(id=s.id)
+
+    @app.post("/api/shock/cancel")
+    async def shock_cancel(body: dict = Body(...)):
+        found = runner.sim.shocks.cancel(runner.sim, int(body["id"]))
+        await runner.push_state()
+        return ok(found=found)
+
+    @app.post("/api/shocks/random")
+    async def shocks_random(body: dict = Body(...)):
+        sm = runner.sim.shocks
+        if "enabled" in body:
+            sm.random_enabled = bool(body["enabled"])
+        if "frequency" in body:
+            sm.frequency = min(max(float(body["frequency"]), 0.0), 10.0)
+        await runner.push_state()
+        return ok()
+
+    # ---------------------------------------------------------------- inspection
+    @app.get("/api/agent/{agent_id}")
+    async def agent(agent_id: int):
+        try:
+            return runner.sim.agent_detail(agent_id)
+        except KeyError:
+            raise HTTPException(404, "no such agent")
+
+    @app.get("/api/edges")
+    async def edges():
+        return dict(version=runner.sim.net.version, edges=runner.sim.net.edges())
+
+    # ---------------------------------------------------------------- persistence
+    def safe_name(name: str) -> str:
+        name = re.sub(r"[^A-Za-z0-9_-]+", "_", name or "").strip("_")
+        return name or datetime.now().strftime("save_%Y%m%d_%H%M%S")
+
+    @app.get("/api/saves")
+    async def saves():
+        d = data_dir(cfg, "saves")
+        files = sorted(d.glob("*.sim.gz"), key=lambda p: p.stat().st_mtime, reverse=True)
+        return [dict(name=p.name[:-len(".sim.gz")], size_kb=round(p.stat().st_size / 1024),
+                     modified=datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d %H:%M")) for p in files]
+
+    @app.post("/api/save")
+    async def save(body: dict = Body(default={})):
+        name = safe_name(body.get("name", ""))
+        path = data_dir(cfg, "saves") / f"{name}.sim.gz"
+        runner.sim.save(path)
+        runner.sim.add_event("system", f"Saved as '{name}'.")
+        await runner.push_state()
+        return ok(name=name)
+
+    @app.post("/api/load")
+    async def load(body: dict = Body(...)):
+        path = data_dir(cfg, "saves") / f"{safe_name(body.get('name', ''))}.sim.gz"
+        if not path.exists():
+            raise HTTPException(404, "save not found")
+        sim = Simulation.load(path)
+        sim.add_event("system", f"Loaded '{path.name}'.")
+        runner.replace_sim(sim)
+        await runner.broadcast(runner.init_message())
+        return ok()
+
+    @app.get("/api/export/history.csv")
+    async def export_csv():
+        text = runner.sim.history.to_csv()
+        out = data_dir(cfg, "exports") / f"history_seed{runner.sim.seed}_{datetime.now():%Y%m%d_%H%M%S}.csv"
+        out.write_text(text, encoding="utf-8")
+        return PlainTextResponse(text, media_type="text/csv",
+                                 headers={"Content-Disposition": f'attachment; filename="{out.name}"'})
+
+    return app

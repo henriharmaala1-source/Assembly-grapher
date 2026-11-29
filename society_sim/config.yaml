@@ -1,0 +1,108 @@
+# Society Simulator configuration. Paths are relative to this file's folder.
+
+seed: 42                    # fixed seed for reproducible runs; set to null for a random seed
+country_name: Veldmark
+start_year: 2025
+
+population:
+  initial: 200              # 200 for fast runs, 2000+ works too
+  partner_share: 0.6        # share of adults 22-80 that start in a couple
+
+time:
+  months_per_tick: 1        # simulated months per tick (GUI can change this: 1, 3, 6, 12)
+  tick_interval_ms: 400     # real time between ticks while playing
+
+paths:
+  saves: data/saves
+  exports: data/exports
+  logs: data/logs
+
+gui:
+  host: 127.0.0.1           # forced to loopback; the dashboard is never exposed to the network
+  port: 8765
+  open_browser: true
+
+network:
+  k: 6                      # neighbours per agent in the small-world ring
+  rewire_p: 0.12            # Watts-Strogatz rewiring probability
+  cross_region_share: 0.25  # share of rewired links that go to another region
+
+opinion:
+  conversation_rate: 1.0    # average conversations per adult per month
+  base_epsilon: 0.38        # bounded-confidence radius (scaled by openness)
+  base_mu: 0.07             # step size toward the other view (scaled by agreeableness)
+  backfire_threshold: 1.1   # views further apart than this can push agents apart
+  backfire_prob: 0.25
+  backfire_mu: 0.03
+  anchor_rate: 0.02         # monthly pull toward the agent's self-interest position
+  core_rate: 0.02           # monthly pull back toward values formed in youth (stronger for low openness)
+  cohort_drift: 0.003       # yearly progressive drift of each new generation (education/tech effect)
+
+economy:
+  nairu: 0.06
+  inflation_target: 0.02
+  neutral_rate: 0.02
+  admin_spending: 0.04      # fixed share of trend GDP for general administration
+  import_share: 0.22
+  wealth_consumption: 0.045
+  investment_rate: 0.6      # share of after-tax profits reinvested at neutral conditions
+  separation_rate: 0.006    # monthly random job separations
+  retirement_age: 65
+  initial_debt_ratio: 0.5
+  edu_mult: [0.75, 0.95, 1.05, 1.35]   # basic, secondary, vocational, university
+
+sectors:                    # productivity = real output per standard worker-year (thousands)
+  agriculture:   {productivity: 48,  labor_share: 0.55, min_edu: 0, tech_growth: 0.016, demand_share: 0.06, demand_trend: -0.015, pollution: 0.6}
+  manufacturing: {productivity: 78,  labor_share: 0.56, min_edu: 1, tech_growth: 0.018, demand_share: 0.24, demand_trend: -0.006, pollution: 1.0}
+  services:      {productivity: 58,  labor_share: 0.62, min_edu: 0, tech_growth: 0.008, demand_share: 0.55, demand_trend: 0.0,    pollution: 0.2}
+  tech:          {productivity: 115, labor_share: 0.52, min_edu: 2, tech_growth: 0.028, demand_share: 0.15, demand_trend: 0.025,  pollution: 0.1}
+  public:        {productivity: 62,  labor_share: 1.0,  min_edu: 1, tech_growth: 0.006, demand_share: 0.0,  demand_trend: 0.0,    pollution: 0.1}
+
+regions:                    # map position (x, y in 0..1), radius, population share, urbanisation, sector mix
+  - {name: Aurenstad,  x: 0.52, y: 0.52, r: 0.12, pop_share: 0.30, urban: 0.95, mix: {agriculture: 0.01, manufacturing: 0.08, services: 0.50, tech: 0.22, public: 0.19}}
+  - {name: Kessenholm, x: 0.64, y: 0.21, r: 0.11, pop_share: 0.20, urban: 0.65, mix: {agriculture: 0.04, manufacturing: 0.40, services: 0.33, tech: 0.05, public: 0.18}}
+  - {name: Lindmoor,   x: 0.27, y: 0.80, r: 0.12, pop_share: 0.18, urban: 0.25, mix: {agriculture: 0.30, manufacturing: 0.12, services: 0.38, tech: 0.02, public: 0.18}}
+  - {name: Saltvik,    x: 0.15, y: 0.37, r: 0.11, pop_share: 0.20, urban: 0.60, mix: {agriculture: 0.08, manufacturing: 0.15, services: 0.50, tech: 0.07, public: 0.20}}
+  - {name: Orrfjell,   x: 0.84, y: 0.66, r: 0.11, pop_share: 0.12, urban: 0.15, mix: {agriculture: 0.28, manufacturing: 0.15, services: 0.36, tech: 0.01, public: 0.20}}
+
+# Issue order: taxes, welfare, immigration, environment, security, progress, autonomy
+# +1 means: higher taxes/redistribution, more welfare, more open immigration, stronger environmental
+# protection, tougher law and order, progressive (vs traditional), more regional autonomy.
+parties:
+  - {name: Social Democratic Union, short: SDU, color: "#e0454f", platform: [0.60, 0.70, 0.25, 0.35, -0.05, 0.30, -0.15]}
+  - {name: Liberal Conservative Party, short: LCP, color: "#3d7fd9", platform: [-0.50, -0.40, 0.05, -0.05, 0.40, -0.10, 0.00]}
+  - {name: Homeland Movement, short: HOM, color: "#9a6b2f", platform: [0.05, 0.25, -0.80, -0.40, 0.70, -0.70, 0.55]}
+  - {name: Green Alliance, short: GRA, color: "#3aa655", platform: [0.40, 0.45, 0.65, 0.90, -0.40, 0.80, 0.20]}
+
+politics:
+  seats: 100
+  election_interval_months: 48
+  threshold: 0.04            # minimum vote share for seats
+  voting_age: 18
+  citizenship_months: 60     # immigrants can vote after this many months
+  policy_adjust_rate: 0.08   # monthly fraction of the gap between current and target policy closed
+  fiscal_ceiling: 0.9        # debt/GDP above which any government consolidates
+
+policy:                       # initial policy levers
+  income_tax_low: 0.18
+  income_tax_high: 0.36
+  corporate_tax: 0.22
+  vat: 0.20
+  unemployment_benefit: 0.55
+  pension: 0.50
+  child_benefit: 0.05
+  min_wage: 0.45
+  spend_education: 0.055
+  spend_health: 0.07
+  spend_security: 0.02
+  spend_environment: 0.01
+  spend_infrastructure: 0.03
+  immigration_quota: 4.0
+
+shocks:
+  random: false              # let the Game Master inject random shocks (pandemic, crash, war, ...)
+  frequency: 1.0             # 1.0 = realistic rates (a war every ~70 years, a crash every ~14)
+
+# Phase 2 will fill this in (llama-server endpoints, model paths, call budget).
+llm:
+  enabled: false

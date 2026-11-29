@@ -13,55 +13,53 @@ API key or telemetry. Chart.js is bundled in `gui/static/vendor/`.
 
 ---
 
-## Quick start (Windows 11, PowerShell)
+## Install & run (Windows 11)
 
-### 1. Install Python 3.12
+1. **Download** the project:
+   [Download ZIP](https://github.com/henriharmaala1-source/Assembly-grapher/archive/refs/heads/ccr-f86bc37b-ces5kf.zip)
+   (or *Code → Download ZIP* on GitHub). Right-click the ZIP, choose *Extract All…*, and open the
+   `society_sim` folder inside.
+2. **Double-click `start.bat`.**
+
+That's it. The first run sets everything up by itself (about 1–2 minutes, internet needed only once):
+
+- finds Python 3.10–3.14 on your PC, or installs Python 3.12 automatically (via `winget`),
+- creates a private environment in `.venv\` and installs the packages,
+- starts the simulation and opens the dashboard in your browser.
+
+Later runs start in a few seconds and work fully offline. To stop, close the black console window.
+
+> If Windows shows **“Windows protected your PC”** (SmartScreen, common for downloaded `.bat`
+> files), click **More info → Run anyway**.
+>
+> If automatic Python installation fails (for example, `winget` is missing), the script opens
+> python.org. Install Python 3.12 there, tick **“Add python.exe to PATH”**, then double-click
+> `start.bat` again.
+
+Everything is created inside the `society_sim` folder. To uninstall, delete the folder (and Python,
+if the script installed it, from *Settings → Apps*).
+
+### Options
+
+`start.bat` passes options through, for example from a terminal in the folder:
 
 ```powershell
-winget install -e --id Python.Python.3.12
+.\start.bat --population 2000 --seed 7   # bigger world, different seed
+.\start.bat --headless 600               # 50 years without GUI, prints a summary and writes a CSV
 ```
 
-Close and reopen PowerShell afterwards. `py -3.12 --version` should print `Python 3.12.x`.
-(You can also use the installer from python.org; tick “Add python.exe to PATH”.)
+If port 8765 is busy, the next free port is used automatically. Saves go to `data\saves\`,
+CSV exports to `data\exports\`, and logs to `data\logs\`.
 
-### 2. Get the project and create a virtual environment
+<details><summary>Manual setup (optional, for developers)</summary>
 
 ```powershell
-cd $HOME\Documents
-git clone https://github.com/henriharmaala1-source/Assembly-grapher.git
-cd Assembly-grapher\society_sim
-
 py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
+.\.venv\Scripts\Activate.ps1          # if blocked: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 pip install -r requirements.txt
-```
-
-If `Activate.ps1` is blocked with “running scripts is disabled on this system”, run this once and try again:
-
-```powershell
-Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
-```
-
-### 3. Run
-
-Double-click **`start.bat`**, or run from PowerShell (with the venv active):
-
-```powershell
 python run.py
 ```
-
-Your browser opens <http://127.0.0.1:8765/>. Press **Play**.
-
-Useful options:
-
-```powershell
-python run.py --population 2000 --seed 7     # bigger world, different seed
-python run.py --headless 600                 # 50 years without GUI, prints a summary and writes a CSV
-python run.py --port 8800 --no-browser
-```
-
-Saves go to `data\saves\`, CSV exports to `data\exports\`, and logs to `data\logs\`.
+</details>
 
 ---
 
@@ -154,7 +152,8 @@ The most useful settings:
 society_sim/
   run.py               entry point (dashboard or --headless)
   config.yaml          all settings
-  start.bat            Windows launcher
+  start.bat            Windows launcher (sets itself up on first run)
+  setup.ps1            one-time setup used by start.bat
   sim/                 world state, engine, shocks, history, config
   agents/              population store, personas, demography, social network, opinion dynamics
   economy/             sectors, labour market, taxes & transfers, macro loop
@@ -167,27 +166,22 @@ society_sim/
 
 ---
 
-## Local LLMs (phase 2 preview)
+## Local LLMs (phase 2, coming next)
 
-Phase 2 connects two `llama-server` instances from llama.cpp's Windows CUDA build. The
-endpoints, ports and model paths will go in `config.yaml`, so Ollama or LM Studio can be swapped in
-later. To prepare:
-
-1. From <https://github.com/ggml-org/llama.cpp/releases>, download the Windows CUDA build
-   (`llama-…-bin-win-cuda-12.x-x64.zip`) and the matching `cudart-llama-bin-win-cuda-12.x-x64.zip`.
-   Extract both into `society_sim\llama\`.
-2. Download the GGUF models into `society_sim\models\`:
-   - Citizens: `Qwen3-1.7B-Q8_0.gguf` from <https://huggingface.co/Qwen/Qwen3-1.7B-GGUF>
-     (or `Qwen3-0.6B-Q8_0.gguf` from <https://huggingface.co/Qwen/Qwen3-0.6B-GGUF> for more speed).
-   - Game Master: `Qwen3-4B-Q4_K_M.gguf` from <https://huggingface.co/Qwen/Qwen3-4B-GGUF>.
-3. Both fit easily in 12 GB alongside their KV caches (about 1.8 GB + 2.5 GB of weights). `start.bat`
-   already has the two server lines, commented out; phase 2 enables them.
+Phase 2 adds two local `llama-server` instances (llama.cpp's Windows CUDA build): Qwen3-1.7B for
+citizens and Qwen3-4B (Q4) for the Game Master. Together they use about 4–5 GB of the RTX 4070's
+12 GB. Setup will stay a double-click: on first run, `start.bat` will download llama.cpp and the
+two GGUF models (about 4 GB, once) into `society_sim\llama\` and `society_sim\models\`, start both
+servers, and then the simulation. Endpoints, ports and model paths will live in `config.yaml`, so
+you can switch to Ollama or LM Studio without code changes. If the LLM servers are missing or
+unreachable, the simulation keeps running on numbers alone.
 
 ---
 
 ## Troubleshooting
 
-- **Port already in use:** `python run.py --port 8800`.
+- **Setup failed halfway:** just double-click `start.bat` again; it repairs or redoes the setup.
+- **Start from scratch:** delete the `.venv` folder and double-click `start.bat`.
 - **Dashboard shows “Disconnected”:** the Python process stopped; check the console or `data\logs\sim.log`.
 - **Windows Firewall prompt:** not needed. The server only binds to 127.0.0.1, so you can deny it.
 - **Slow at large populations:** use a longer tick interval or fewer months per tick. Phase 5 adds

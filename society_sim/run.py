@@ -23,6 +23,18 @@ from sim.config import data_dir, load_config  # noqa: E402
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
 
+def free_port(start: int, tries: int = 20) -> int:
+    import socket
+    for port in range(start, start + tries):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(("127.0.0.1", port))
+                return port
+            except OSError:
+                continue
+    raise SystemExit(f"No free port found between {start} and {start + tries - 1}.")
+
+
 def headless(cfg: dict, months: int) -> None:
     from sim.world import Simulation
 
@@ -77,7 +89,10 @@ def main() -> None:
     if host not in LOOPBACK:
         logging.warning("gui.host=%s ignored: the dashboard only listens on 127.0.0.1", host)
     host = "127.0.0.1"
-    port = args.port or int(cfg["gui"]["port"])
+    wanted = args.port or int(cfg["gui"]["port"])
+    port = free_port(wanted)
+    if port != wanted:
+        print(f"Port {wanted} is busy, using {port} instead.")
     url = f"http://{host}:{port}/"
     if cfg["gui"].get("open_browser", True) and not args.no_browser:
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()

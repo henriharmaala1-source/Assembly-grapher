@@ -107,3 +107,16 @@ def test_non_democracy_represses_instead_of_falling():
     assert sim.regime.fear() > 0
     sim.tick(24)
     assert not any("Government falls" in e["text"] for e in sim.events)
+
+
+def test_spotlight_follows_two_lives():
+    sim = make(pop=200, seed=21)
+    sim.tick(60)
+    people = sim.spotlight.snapshot(sim)
+    assert len(people) == 2 and people[0]["id"] != people[1]["id"]
+    assert all(p["diary"] for p in people)
+    other = int(sim.pop.adults_idx()[0])
+    sim.spotlight.follow(sim, other, 0)
+    assert sim.spotlight.ids[0] == other
+    import json
+    json.dumps(sim.summary())

@@ -91,16 +91,16 @@ def gm_prompt(sim, text: str) -> str:
 KEYWORDS = [
     (r"\bwar\b|invasion|invade|attack|bomb", dict(category="security", duration_months=36, effects=dict(
         business_confidence=-0.2, export_demand=-0.25, productivity=-0.05, inflation=0.04, emergency_spending=0.06,
-        mortality=0.3, emigration=1.5, issue_salience={"security": 2.0}, opinion_push={"security": 0.01}))),
+        mortality=0.2, emigration=1.5, issue_salience={"security": 2.0}, opinion_push={"security": 0.01}))),
     (r"virus|pandemic|epidemic|disease|outbreak|flu\b|plague", dict(category="health", duration_months=18, effects=dict(
-        mortality=0.5, productivity=-0.06, business_confidence=-0.15, emergency_spending=0.02, happiness=-0.1,
+        mortality=0.25, productivity=-0.05, business_confidence=-0.12, emergency_spending=0.02, happiness=-0.1,
         issue_salience={"welfare": 0.8}))),
     (r"crash|collapse|bubble|bank run|bankrupt", dict(category="economic", duration_months=24, effects=dict(
         business_confidence=-0.3, wealth_shock=-0.25, approval=-0.15, issue_salience={"taxes": 0.5, "welfare": 0.5}))),
     (r"inflation|oil|energy|gas price|fuel|price spike", dict(category="economic", duration_months=24, effects=dict(
         inflation=0.07, business_confidence=-0.08, approval=-0.2, issue_salience={"taxes": 0.8}))),
     (r"flood|earthquake|storm|hurricane|wildfire|fire|dam|tsunami|drought", dict(category="disaster", duration_months=12, effects=dict(
-        wealth_shock=-0.2, productivity=-0.03, emergency_spending=0.025, mortality=0.2,
+        wealth_shock=-0.15, productivity=-0.03, emergency_spending=0.025, mortality=0.05,
         issue_salience={"environment": 1.5}, opinion_push={"environment": 0.006}))),
     (r"refugee|migrant|asylum", dict(category="international", duration_months=18, effects=dict(
         immigration=5.0, emergency_spending=0.006, issue_salience={"immigration": 2.5}))),
@@ -110,8 +110,12 @@ KEYWORDS = [
         issue_salience={"welfare": 0.5}))),
     (r"crime|gang|riot|shooting|terror", dict(category="security", duration_months=12, effects=dict(
         crime=0.7, issue_salience={"security": 2.0}, opinion_push={"security": 0.006}))),
-    (r"boom|discover|gold|oil field|investment|tourism", dict(category="economic", duration_months=36, effects=dict(
+    (r"boom|discover|gold|oil field|investment|tourism|harvest|breakthrough", dict(category="economic", duration_months=36, effects=dict(
         business_confidence=0.15, export_demand=0.15, happiness=0.05))),
+    (r"peace|prices fall|cheaper energy|ceasefire", dict(category="international", duration_months=24, effects=dict(
+        inflation=-0.02, business_confidence=0.08, happiness=0.04))),
+    (r"wins|championship|festival|celebrat", dict(category="cultural", duration_months=6, effects=dict(
+        happiness=0.08, approval=0.05))),
 ]
 PRODUCT_RE = r"launch|app\b|phone|car\b|product|game|platform|device|gadget|drink|fashion|trend|movement|craze|religion|diet"
 
@@ -119,7 +123,7 @@ PRODUCT_RE = r"launch|app\b|phone|car\b|product|game|platform|device|gadget|drin
 def keyword_plan(sim, text: str) -> dict:
     t = text.lower()
     region = next((r["name"] for r in sim.regions if r["name"].lower() in t), "national")
-    plan = dict(headline=text.strip()[:110], summary=f"(keyword interpretation) {text.strip()[:300]}",
+    plan = dict(headline=text.strip()[:110], summary="",
                 category="other", duration_months=12, region=region, effects={}, policy_changes={}, spreading=None)
     for pattern, preset in KEYWORDS:
         if re.search(pattern, t):
@@ -133,7 +137,10 @@ def keyword_plan(sim, text: str) -> dict:
     if re.search(r"basic income|\bubi\b", t):
         plan["policy_changes"].update(unemployment_benefit=0.8, child_benefit=0.08, income_tax_low=sim.policy["income_tax_low"] + 0.04)
     if re.search(PRODUCT_RE, t):
-        name = re.sub(r"^(a|an|the)\s+", "", text.strip(), flags=re.I)[:40]
+        m = re.search(r"(?:launch(?:es)?|unveils?|releases?|introduces?|opens?)\s+(?:an?\s+|the\s+)?(.{3,40}?)(?:\s+that|\s+which|,|\.|$)", text, re.I)
+        name = m.group(1) if m else re.split(r"\s+(?:that|which|goes|is|are)\s+|,", re.sub(r"^(a|an|the)\s+", "", text.strip(), flags=re.I))[0]
+        name = name.strip()[:40] or "New craze"
+        name = name[0].upper() + name[1:]
         plan["category"] = "product" if plan["category"] == "other" else plan["category"]
         plan["spreading"] = dict(name=name, emoji="✨", who_adopts={"young": 1.0, "online": 0.8, "urban": 0.5},
                                  speed=0.6, is_fad=bool(re.search(r"craze|fad|game|fashion|app", t)),
@@ -207,7 +214,9 @@ def apply_plan(sim, plan: dict, source: str, tag: str = "") -> dict:
         trend_key = sim.society.start_custom_trend(sim, spec)
     where = f" ({region})" if r_idx >= 0 else ""
     prefix = f"{tag}: " if tag else ""
-    sim.add_event("gm", f"{icon} {prefix}{plan['headline']}{where}. {plan.get('summary', '')}"[:420])
+    summary = plan.get("summary", "") or ""
+    tail = f" {summary}" if summary and summary[:40].lower() not in plan["headline"].lower() else ""
+    sim.add_event("gm", f"{icon} {prefix}{plan['headline']}{where}.{tail}"[:420])
     return dict(plan=plan, source=source, shock_id=shock_id, trend=trend_key, policy=applied_policy)
 
 

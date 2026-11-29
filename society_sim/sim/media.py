@@ -190,9 +190,13 @@ def fallback_frame(sim, outlet: dict, ev: dict, gov: np.ndarray) -> dict:
     friendly = np.abs(outlet["slant"] - gov).mean() < 0.35
     text = re.sub(r"^[^\w“]+", "", ev["text"])
     text = re.sub(r"^(Game Master|Manual policy change|Programme):\s*", "", text)
-    text = re.sub(r"\s*\(keyword interpretation\).*$", "", text).split(". ")[0].rstrip(". ")
+    text = re.sub(r"\s*\(keyword interpretation\).*$", "", text)
+    text = re.sub(r"\s*\([^)]*\)", "", text).split(". ")[0].split(" — ")[0].rstrip(". ")
+    if len(text) > 95:
+        text = text[:92].rsplit(" ", 1)[0] + "…"
     k = guess_issue(text)
-    bad = bool(re.search(r"crisis|recession|falls|crash|scandal|protest|strike|flood|war|unemploy|inflation|closes|shut|shooting", text, re.I))
+    bad = ev.get("kind") not in ("policy", "election") and bool(
+        re.search(r"crisis|recession|falls|crash|scandal|protest|strike|flood|war|unemploy|inflation|closes|shut|shooting", text, re.I))
     if outlet.get("public") and not outlet.get("captured"):
         angle, head = "neutral", text
     elif bad:

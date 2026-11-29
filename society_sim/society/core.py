@@ -99,7 +99,7 @@ class Society:
             return
         pos = np.full(pop.n, -1, dtype=np.int64)
         pos[adults] = np.arange(len(adults))
-        edges = np.array(sim.net.edges(), dtype=np.int64).reshape(-1, 2)
+        edges = sim.net.edge_array()
         if len(edges):
             eu, ev = pos[edges[:, 0]], pos[edges[:, 1]]
             ok = (eu >= 0) & (ev >= 0)

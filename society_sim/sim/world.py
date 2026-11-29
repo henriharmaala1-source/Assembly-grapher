@@ -77,7 +77,9 @@ class Simulation:
         self.campaign = Campaign(self)
         self.gamemaster = GameMaster(self)
         from sim.media import Media
+        from sim.spotlight import Spotlight
         self.media = Media(self)
+        self.spotlight = Spotlight(self)
         self.async_jobs = False
         self.net = SocialNetwork(cfg)
         self.society = Society(self)
@@ -87,6 +89,7 @@ class Simulation:
         self._update_metrics()
         self.econ.step(self)
         self.politics.initialise(self)
+        self.spotlight.ensure(self)
         self.society.step(self)
         self.politics.step(self)
         self._update_metrics()
@@ -113,8 +116,10 @@ class Simulation:
             self.campaign.process_sync(self)
             self.gamemaster.process_sync(self)
         self.media.step(self)
+        self.spotlight.step(self)
         if not self.async_jobs:
             self.media.process_sync(self)
+            self.spotlight.process_sync(self)
         self.month += 1
         self.history.record(self)
         self._detect_events()
@@ -253,6 +258,7 @@ class Simulation:
             sector_employment=self._sector_employment(), shocks=self.shocks.snapshot(self),
             society=self.society.snapshot(), regime=self.regime.snapshot(), reveal=self.reveal_secrets,
             campaign=self.campaign.snapshot(self), gamemaster=self.gamemaster.snapshot(), media=self.media.snapshot(self),
+            spotlight=self.spotlight.snapshot(self),
             situation=self.situation(), opinions=self.opinion_histograms(),
             thoughts=list(getattr(self, "thoughts", []))[-30:], mood=thoughts_mod.mood_summary(self),
         )
@@ -305,6 +311,10 @@ class Simulation:
             from politics.campaign import Campaign
             sim.campaign = Campaign(sim)
         sim.pop.upgrade()
+        if not hasattr(sim, "spotlight"):
+            from sim.spotlight import Spotlight
+            sim.spotlight = Spotlight(sim)
+            sim.spotlight.ensure(sim)
         if not hasattr(sim, "media"):
             from sim.media import Media
             sim.media = Media(sim)

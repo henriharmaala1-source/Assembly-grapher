@@ -84,45 +84,52 @@ def step(sim) -> None:
     update_salience(sim, adults)
 
     talk_p = np.clip(oc["conversation_rate"] * (0.4 + 1.2 * pop.big5[adults, E]), 0, 1)
-    talkers = adults[rng.random(len(adults)) < talk_p]
-    G = sim.net.G
     eps_b, mu_b = oc["base_epsilon"], oc["base_mu"]
     bf_t, bf_p, bf_mu = oc["backfire_threshold"], oc["backfire_prob"], oc["backfire_mu"]
-    n_talks = n_moves = n_backfire = 0
     online_p = oc.get("online_share", 0.35)
-    for i in rng.permutation(talkers):
-        i = int(i)
-        if not G.has_node(i):
-            continue
-        # Online, people also argue with strangers: wider reach, but views far apart backfire more often.
-        is_online = rng.random() < pop.online[i] * online_p
-        if is_online:
-            j = int(adults[rng.integers(len(adults))])
-            if j == i:
-                continue
-        else:
-            nbrs = list(G.adj[i])
-            if not nbrs:
-                continue
-            j = nbrs[rng.integers(len(nbrs))]
-        sal = pop.salience[i] + pop.salience[j]
-        k = int(rng.choice(K, p=sal / sal.sum()))
-        n_talks += 1
-        pop.conversations[i] += 1
-        pop.conversations[j] += 1
-        xi, xj = pop.issues[i, k], pop.issues[j, k]
-        d = xj - xi
-        for a, sign in ((i, 1.0), (j, -1.0)):
-            eps = eps_b * (0.5 + pop.big5[a, O])
-            mu = mu_b * (0.5 + pop.big5[a, A])
-            if is_online:
-                eps *= 0.7
-            if abs(d) < eps:
-                pop.issues[a, k] += sign * mu * d
-                n_moves += 1
-            elif abs(d) > (bf_t * 0.75 if is_online else bf_t) and rng.random() < (bf_p * 2 if is_online else bf_p):
-                pop.issues[a, k] -= sign * bf_mu * d
-                n_backfire += 1
+
+    # Vectorised: all of this month's conversations are resolved together from the start-of-month state.
+    n = len(adults)
+    pos = np.full(pop.n, -1, dtype=np.int64)
+    pos[adults] = np.arange(n)
+    e = sim.net.edge_array()
+    if len(e):
+        a_, b_ = pos[e[:, 0]], pos[e[:, 1]]
+        ok = (a_ >= 0) & (b_ >= 0)
+        src = np.concatenate([a_[ok], b_[ok]])
+        dst = np.concatenate([b_[ok], a_[ok]])
+        order = np.argsort(src, kind="stable")
+        src, dst = src[order], dst[order]
+        indptr = np.searchsorted(src, np.arange(n + 1))
+    else:
+        dst = np.zeros(0, dtype=np.int64)
+        indptr = np.zeros(n + 1, dtype=np.int64)
+    T = np.flatnonzero(rng.random(n) < talk_p)
+    online = rng.random(len(T)) < pop.online[adults[T]] * online_p
+    deg = indptr[T + 1] - indptr[T]
+    pick = indptr[T] + np.floor(rng.random(len(T)) * np.maximum(deg, 1)).astype(np.int64)
+    partner = np.where(deg > 0, dst[np.minimum(pick, max(len(dst) - 1, 0))] if len(dst) else -1, -1)
+    partner = np.where(online, rng.integers(0, n, len(T)), partner)
+    keep = (partner >= 0) & (partner != T)
+    T, partner, online = T[keep], partner[keep], online[keep]
+    I, J = adults[T], adults[partner]
+    sal = pop.salience[I] + pop.salience[J]
+    cum = np.cumsum(sal, axis=1)
+    k = np.minimum((cum < (rng.random(len(I)) * cum[:, -1])[:, None]).sum(axis=1), K - 1)
+    d = pop.issues[J, k] - pop.issues[I, k]
+    n_moves = n_backfire = 0
+    for me, sign in ((I, 1.0), (J, -1.0)):
+        eps = eps_b * (0.5 + pop.big5[me, O]) * np.where(online, 0.7, 1.0)
+        mu = mu_b * (0.5 + pop.big5[me, A])
+        move = np.abs(d) < eps
+        back = ~move & (np.abs(d) > np.where(online, bf_t * 0.75, bf_t)) & (rng.random(len(me)) < np.where(online, bf_p * 2, bf_p))
+        delta = np.where(move, sign * mu * d, np.where(back, -sign * bf_mu * d, 0.0))
+        np.add.at(pop.issues, (me, k), delta)
+        n_moves += int(move.sum())
+        n_backfire += int(back.sum())
+    np.add.at(pop.conversations, I, 1)
+    np.add.at(pop.conversations, J, 1)
+    n_talks = len(I)
 
     rate = oc["anchor_rate"]
     pop.issues[adults] += rate * pop.anchor_w[adults] * (pop.anchor[adults] - pop.issues[adults])

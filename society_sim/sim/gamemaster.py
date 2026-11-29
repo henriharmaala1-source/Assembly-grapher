@@ -14,7 +14,7 @@ class GameMaster:
     def __init__(self, sim):
         gc = sim.cfg.get("gamemaster", {})
         self.autonomous = bool(gc.get("autonomous", True))
-        self.months_between = float(gc.get("months_between_events", 12))
+        self.months_between = float(gc.get("months_between_events", 18))
         self.jobs: list = []
         self.inflight: set = set()
         self.next_job = 1
@@ -114,8 +114,12 @@ def fallback_event(sim, history: list | None = None) -> tuple[str, str]:
         (1.0 * max(e.sectors.tech.mean() - 1.1, 0) * 5 + 0.3, f"A startup in {capital} launches an AI assistant app that goes viral",
          "technology keeps advancing"),
         (0.5, f"A storm floods towns in {rural}", "bad luck"),
-        (0.4, "Veldmark wins the European football championship; a boom in national pride", "good luck"),
-        (0.4, "A tourism boom brings record visitors and investment", "good luck"),
+        (0.5, "Veldmark wins the European football championship; a boom in national pride", "good luck"),
+        (0.5, "A tourism boom brings record visitors and investment", "good luck"),
+        (0.5, f"A bumper harvest in {rural} lifts farm incomes", "good weather"),
+        (0.5, "A peace deal abroad means prices fall for gas and fuel", "events abroad"),
+        (0.4, f"A breakthrough at the university in {capital} attracts foreign investment", "research pays off"),
+        (0.3, "The national summer festival draws huge crowds and celebrations", "the season"),
         (0.3, "A flu outbreak spreads in winter", "the season"),
         (0.3, "Refugees arrive after a war in a neighbouring country", "events abroad"),
     ]

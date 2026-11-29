@@ -240,7 +240,12 @@ def frame(sim, job):
     return [("gm", GM_SYSTEM, user, schema, 600)]
 
 
-BUILDERS = dict(frame=frame, manifesto=manifesto, speech=speech, debate=debate, focus=focus, agreement=agreement, budget=budget,
+def diary(sim, job):
+    from sim.spotlight import DIARY_SCHEMA, DIARY_SYSTEM, diary_prompt
+    return [("citizen", DIARY_SYSTEM, diary_prompt(sim, job["agent"]), DIARY_SCHEMA, 220)]
+
+
+BUILDERS = dict(diary=diary, frame=frame, manifesto=manifesto, speech=speech, debate=debate, focus=focus, agreement=agreement, budget=budget,
                 gm_event=gm_event, review=review)
 
 

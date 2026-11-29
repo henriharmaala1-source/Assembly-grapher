@@ -133,6 +133,19 @@ rigged or suspended, and only a sustained mass uprising can end in revolution.
 
 ---
 
+## 👥 Two lives
+
+At the top left, two contrasting citizens are followed through everyday life. Each has a **pixel-art
+portrait drawn by the program itself** (no image files): age and grey hair, clothes that match their job
+(hi-vis vest and hard hat at the factory, suit and tie, flannel and cap, apron, cardigan…), little personal
+touches (a cross, a leaf badge, glasses, a phone), a party pin, a face that shows their mood, and a
+background showing where today's diary entry happens (home, factory, farm, café, church, protest…).
+Every couple of months they write a short **diary entry about ordinary life** — work, family, money,
+health, small joys and worries (citizen LLM, or templates). **Life events** are picked up automatically:
+a new job or a layoff, moving in together, a child born, a move, retirement, a partner's death, joining a
+protest, a new hobby or trend. If one of them dies or emigrates, the panel switches to their grown child
+or someone new. Use **🔀 Someone else**, or **📌 Follow** in any agent's inspector.
+
 ## Following what happens
 
 - **📰 Front page** (top of the middle column): a one-line situation summary (government, economy,
@@ -171,7 +184,7 @@ rigged or suspended, and only a sustained mass uprising can end in revolution.
 The most useful settings:
 
 - `seed`: fixed seed for reproducible runs (`null` for random).
-- `population.initial`: 200 by default; 2,000+ works (about 40 ms per simulated month).
+- `population.initial`: 200 by default; 2,000+ works (about 17 ms per simulated month for the numbers).
 - `time.months_per_tick`, `time.tick_interval_ms`: default speed.
 - `opinion.*`: bounded-confidence radius, step size, backfire, self-interest and core-value pulls,
   generational drift.
@@ -272,5 +285,5 @@ For LM Studio, use `http://127.0.0.1:1234/v1` and the model names it shows. Run 
   `models\` and llama.cpp into `llama\`.
 - **Dashboard shows “Disconnected”:** the Python process stopped; check the console or `data\logs\sim.log`.
 - **Windows Firewall prompt:** not needed. The server only binds to 127.0.0.1, so you can deny it.
-- **Slow at large populations:** use a longer tick interval or fewer months per tick. Phase 5 adds
-  performance tuning.
+- **Slow with the LLMs on:** lower *conversations / tick* in the 💬 Talk tab, or `thoughts_per_tick` in `config.yaml`.
+- **❓ in the top bar** explains every part of the screen.

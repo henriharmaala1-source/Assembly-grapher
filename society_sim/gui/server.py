@@ -199,6 +199,26 @@ def create_app(cfg: dict, llm_transport=None, servers=None) -> FastAPI:
         await runner.push_state()
         return ok()
 
+    @app.post("/api/spotlight")
+    async def spotlight(body: dict = Body(...)):
+        sim = runner.sim
+        slot = int(body.get("slot", 1))
+        async with runner.lock:
+            sp = sim.spotlight
+            if body.get("action") == "shuffle":
+                other = sp.ids[1 - slot] if len(sp.ids) == 2 else None
+                agent = sp.pick_contrast(sim, other)
+            else:
+                agent = int(body["agent"])
+            if agent is None or not (0 <= agent < sim.pop.n) or not sim.pop.alive[agent] or sim.pop.age[agent] < 16:
+                raise HTTPException(400, "can only follow living adults")
+            sp.follow(sim, agent, slot)
+            sp.queue("diary", agent=agent)
+            if not runner.llm.enabled:
+                sp.process_sync(sim)
+        await runner.push_state()
+        return ok()
+
     @app.post("/api/llm")
     async def llm_settings(body: dict = Body(...)):
         if "thoughts_per_tick" in body:

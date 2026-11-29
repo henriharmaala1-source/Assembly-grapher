@@ -90,6 +90,7 @@ function applyState(msg) {
   renderKpis();
   renderParliament();
   renderModifiers();
+  renderLives();
   renderFrontPage();
   renderTalk();
   renderPolitics();
@@ -721,6 +722,37 @@ function renderDistributions(el) {
   }).join("")}</div>`;
 }
 
+
+// ------------------------------------------------------------------ two lives (spotlight)
+const LIFE_MOOD = { happy: "😄", content: "🙂", tired: "🥱", worried: "😟", sad: "😢", angry: "😠" };
+function renderLives() {
+  const people = S.summary.spotlight || [];
+  const box = $("#lives");
+  const sig = JSON.stringify(people.map((p) => [p.id, p.age, p.mood, p.scene, p.status, p.diary[0]?.date, p.life[0]?.date, Math.round(p.happiness * 50), Math.round(p.health * 50), p.party]));
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  const bar = (label, v, color) => `<span>${label}</span><div class="t"><i style="width:${Math.max(0, Math.min(1, v)) * 100}%;background:${color}"></i></div>`;
+  box.innerHTML = people.map((p, slot) => {
+    const d = p.diary[0];
+    const fam = [p.partner ? `partner ${escapeHtml(p.partner.split(" ")[0])}` : "single", p.children.length ? `${p.children.length} child${p.children.length > 1 ? "ren" : ""}` : ""].filter(Boolean).join(", ");
+    const job = p.status === "Employed" ? `works in ${p.sector}` : p.status.toLowerCase();
+    const older = p.diary.slice(1).map((x) => `<p><span class="muted">${x.date} ${LIFE_MOOD[x.mood] || ""}</span> ${escapeHtml(x.text)}</p>`).join("");
+    return `<div class="life">
+      <div class="top"><canvas data-slot="${slot}"></canvas>
+        <div><div class="nm"><span class="dot" style="background:${p.party_color}"></span>${escapeHtml(p.name)} <span title="${p.mood}">${LIFE_MOOD[p.mood] || ""}</span></div>
+          <div class="sub">${p.age}, ${escapeHtml(p.archetype_label.toLowerCase())}${p.immigrant ? " (born abroad)" : ""}<br>${job} · ${escapeHtml(p.region)}${p.party ? " · votes " + p.party : ""}<br>${fam}</div>
+          <div class="bars">${bar("income", p.income_pct, "#ffd166")}${bar("health", p.health, "#3ccf8e")}${bar("happiness", p.happiness, "#4cc9f0")}</div></div></div>
+      ${d ? `<div class="bubble"><span class="act">${d.date} · ${escapeHtml(d.activity || d.scene)}${d.source === "rules" ? " · template" : ""}</span>${escapeHtml(d.text)}</div>` : `<div class="bubble"><span class="act">diary</span>Their first diary entry is coming…</div>`}
+      <ul class="events">${p.life.slice(0, 3).map((e) => `<li><span class="when">${e.date}</span>${escapeHtml(e.text)}</li>`).join("")}</ul>
+      ${older ? `<details><summary>Earlier diary entries</summary>${older}</details>` : ""}
+      <div class="acts"><button data-inspect="${p.id}">👤 Inspect</button><button data-shuffle="${slot}">🔀 Someone else</button></div>
+    </div>`;
+  }).join("") || "<p class='muted'>Loading…</p>";
+  box.querySelectorAll("canvas").forEach((cv) => PX.draw(cv, { ...people[+cv.dataset.slot], month: S.summary.month }));
+  box.querySelectorAll("[data-inspect]").forEach((b) => b.addEventListener("click", () => selectAgent(+b.dataset.inspect)));
+  box.querySelectorAll("[data-shuffle]").forEach((b) => b.addEventListener("click", () => api("/api/spotlight", { action: "shuffle", slot: +b.dataset.shuffle })));
+}
+
 // ------------------------------------------------------------------ front page & toasts
 function renderFrontPage() {
   const s = S.summary;
@@ -737,13 +769,18 @@ function renderFrontPage() {
     ${voice ? `<div class="fp-voice">${MOOD_EMOJI[voice.mood] || "🗣"} “${escapeHtml(voice.thought)}” <span class="muted">— ${escapeHtml(voice.name)}, ${voice.age}, ${escapeHtml(voice.region)}</span></div>` : ""}
     ${papers.length ? `<div class="fp-papers">${papers.map((p) => `<div class="paper" title="${escapeHtml(p.lean)}"><div class="name"><span>${escapeHtml(p.outlet)}</span><span>${p.date}</span></div><div class="hl">${escapeHtml(p.headline)}</div></div>`).join("")}</div>` : ""}`;
 }
+let lastToast = 0;
 function toast(ev, runner) {
+  const now = Date.now();
+  const paused = runner && !runner.running && runner.pause_on_major;
+  if (!paused && now - lastToast < 2000) return;
+  lastToast = now;
   const el = document.createElement("div");
   el.className = "toast";
   el.innerHTML = `<span class="when">${ev.date} · ${ev.kind}</span>${escapeHtml(ev.text)}${runner && !runner.running && runner.pause_on_major ? '<span class="paused">⏸ Paused so you can read this. Press Play to continue.</span>' : ""}`;
   $("#toasts").appendChild(el);
-  while ($("#toasts").children.length > 4) $("#toasts").firstChild.remove();
-  setTimeout(() => el.remove(), 9000);
+  while ($("#toasts").children.length > 2) $("#toasts").firstChild.remove();
+  setTimeout(() => el.remove(), paused ? 12000 : 6000);
 }
 
 // ------------------------------------------------------------------ politics (campaigns & government)
@@ -915,6 +952,7 @@ async function loadAgent(id, quiet) {
   $("#tab-agent").innerHTML = `<div class="insp">
     <h2>${escapeHtml(a.name)} <span class="muted small">#${a.id}</span></h2>
     <div class="persona">${escapeHtml(a.persona)}</div>
+    ${a.alive && a.age >= 16 ? `<div class="follow-btns"><button data-follow="0">📌 Follow (left)</button><button data-follow="1">📌 Follow (right)</button></div>` : ""}
     ${a.thought ? `<div class="thought">${MOOD_EMOJI[a.thought.mood] || "💭"} “${escapeHtml(a.thought.thought)}” <span class="muted small">(${a.thought.date})</span></div>` : ""}
     <table>${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</table>
     <h3>Positions <span class="muted small">(white = view, orange = self-interest pull, ★ = salient)</span></h3>${issues}
@@ -930,6 +968,7 @@ async function loadAgent(id, quiet) {
     $$("#agentTalk .who").forEach((el) => el.addEventListener("click", () => selectAgent(+el.dataset.id)));
   });
   $$("#tab-agent .rel a").forEach((el) => el.addEventListener("click", () => selectAgent(+el.dataset.id)));
+  $$("#tab-agent [data-follow]").forEach((b) => b.addEventListener("click", () => api("/api/spotlight", { agent: a.id, slot: +b.dataset.follow })));
 }
 
 function showTab(name) {
@@ -973,6 +1012,7 @@ $("#loadSel").addEventListener("change", async (e) => {
   e.target.value = "";
 });
 $("#loadSel").addEventListener("focus", refreshSaves);
+$("#btnHelp").addEventListener("click", () => $("#helpDlg").showModal());
 $("#btnReset").addEventListener("click", () => { $("#resetPop").value = S.summary.population; $("#resetDlg").showModal(); });
 $("#resetDlg").addEventListener("close", async () => {
   if ($("#resetDlg").returnValue !== "ok") return;

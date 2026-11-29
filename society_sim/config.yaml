@@ -106,9 +106,12 @@ policy:                       # initial policy levers
   spend_infrastructure: 0.03
   immigration_quota: 5.0
 
+spotlight:
+  diary_every_months: 2      # how often each of the two followed citizens writes a diary entry
+
 gamemaster:
   autonomous: true           # the Game Master invents events that follow from the situation
-  months_between_events: 12  # average months between its events
+  months_between_events: 18  # average months between its events
 
 society:
   trend_frequency: 1.0       # how often social trends emerge on their own (0 = only when you inject them)

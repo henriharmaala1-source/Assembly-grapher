@@ -48,7 +48,7 @@ def select_pairs(sim, n: int) -> list[tuple[int, int, int]]:
     pop, rng = sim.pop, sim.rng
     if n <= 0:
         return []
-    edges = np.array(sim.net.edges(), dtype=np.int64).reshape(-1, 2)
+    edges = sim.net.edge_array()
     if len(edges) == 0:
         return []
     ok = (pop.age[edges[:, 0]] >= 18) & (pop.age[edges[:, 1]] >= 18)

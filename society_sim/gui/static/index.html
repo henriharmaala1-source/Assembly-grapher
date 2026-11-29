@@ -41,12 +41,17 @@
     <span class="pill" id="regimePill" title="Democracy index">—</span>
     <span class="pill" id="llmPill" title="Local LLM status">LLM: off</span>
     <span class="pill" id="tickPill"></span>
+    <button id="btnHelp" title="What am I looking at?">❓</button>
   </div>
 </header>
 <div id="banner" class="banner hidden"></div>
 
 <main class="layout">
   <section class="col col-map">
+    <div class="card lives-card">
+      <div class="card-head"><h2>👥 Two lives</h2><span class="muted small">two citizens we follow through everyday life</span></div>
+      <div id="lives" class="lives"></div>
+    </div>
     <div class="card map-card">
       <div class="card-head">
         <h2>Map</h2>
@@ -177,6 +182,19 @@
   </section>
 </main>
 
+<dialog id="helpDlg">
+  <form method="dialog" class="dlg help">
+    <h2>What am I looking at?</h2>
+    <p><b>👥 Two lives</b> — two contrasting citizens followed through everyday life: diary, life events and a pixel portrait that changes with their mood and where they are. Click 🔀 to follow someone else, or 📌 Follow in any agent's inspector.</p>
+    <p><b>📰 Front page</b> — the situation in one line, the latest big headline, recent events and what five newspapers with different slants put on their front page.</p>
+    <p><b>Map</b> — every dot is a person, sized by wealth. Colour them by party, ideology, job status, trust, religion, generation, protest, trend or which media they follow. Click one to inspect.</p>
+    <p><b>Charts</b> — 📈 Economy (with a key-figures table), 🏛 Politics, 🫂 Society, 🧠 Opinions &amp; voices.</p>
+    <p><b>Right panel</b> — ⚡ Modifiers (describe anything, shocks, Game Master, trends), ⚖ Policy sliders, 🏛 Politics (media, campaigns, budgets), 💬 Talk (conversations, LLM status), 👤 Agent inspector.</p>
+    <p><b>Speed</b> — big events pause the simulation (⏸ checkbox). Space = play/pause, → = one step.</p>
+    <div class="dlg-actions"><button value="close" class="primary">Got it</button></div>
+  </form>
+</dialog>
+
 <dialog id="resetDlg">
   <form method="dialog" class="dlg">
     <h2>New world</h2>
@@ -190,6 +208,7 @@
 </dialog>
 
 <div id="toasts" class="toasts"></div>
+<script src="/static/pixel.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

@@ -112,3 +112,10 @@ class SocialNetwork:
 
     def edges(self) -> list[tuple[int, int]]:
         return list(self.G.edges())
+
+    def edge_array(self) -> np.ndarray:
+        """Edges as an (m, 2) int array, cached until the network changes."""
+        if getattr(self, "_cache_version", None) != self.version or getattr(self, "_cache", None) is None:
+            self._cache = np.array(list(self.G.edges()), dtype=np.int64).reshape(-1, 2)
+            self._cache_version = self.version
+        return self._cache

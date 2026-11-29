@@ -69,7 +69,7 @@ python run.py
 | Area | What it does |
 |---|---|
 | **Top bar** | Play / pause / step (Space and → also work), speed, *time per tick* (1, 3, 6 or 12 months), snap election, save/load, CSV export, new world (population and seed), regime status. |
-| **Map** | Agents as dots in five regions, sized by wealth. Colour by party, ideology, employment status, trust, satisfaction, religiosity, online life, generation, protest participation or a chosen trend. Scroll to zoom, drag to pan; zoom in or tick *Links* to see the social network; hover over an agent to see their friends. Click an agent to inspect them. |
+| **Map** | Bottom of the left column, compact (⤢ to enlarge). Agents as dots in five regions, sized by wealth. Colour by party, ideology, employment status, trust, satisfaction, religiosity, online life, generation, protest participation or a chosen trend. Scroll to zoom, drag to pan; zoom in or tick *Links* to see the social network; hover over an agent to see their friends. Click an agent to inspect them. |
 | **KPIs and parliament** | Population, growth, unemployment, inflation, approval, Gini, debt, polarization, policy rate and crime, plus the seat bar showing the governing coalition. |
 | **Leaders & regime** | Democracy index and its four institutions (press, courts, fair elections, civil liberties), corruption, and each party leader. Leaders' agendas are **secret** until exposed. Tick **👁 Reveal secrets** (god mode) to see them, change them, force an exposé or replace a leader. |
 | **Charts, Economy & politics** | GDP per capita, unemployment/inflation/rate, inequality, approval and trust, party vote intention, polarization (dispersion and bimodality), public finances, population and crime, democracy and corruption. |
@@ -132,6 +132,15 @@ authoritarian regimes, protests are repressed (fear raises the cost of joining),
 rigged or suspended, and only a sustained mass uprising can end in revolution.
 
 ---
+
+## 📣 Live
+
+At the very top left, the **Live** stage shows **one message at a time**, about 3 seconds each (2, 3, 5
+or 8 s; ⏸ pauses, ⏭ skips): a citizen's private thought, a conversation line followed by the reply, a
+diary entry from the two lives, or big news. Each message shows the speaker's pixel portrait; click the
+name to inspect them. It cycles fairly between thoughts, conversations and diaries, puts big news in
+between, and keeps only a few messages waiting, so it never falls behind or floods the screen. Big
+news goes here instead of pop-ups.
 
 ## 👥 Two lives
 

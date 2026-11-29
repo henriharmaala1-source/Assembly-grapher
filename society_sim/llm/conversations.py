@@ -13,6 +13,7 @@ from collections import deque
 import numpy as np
 
 from llm import prompts
+from sim.spotlight import portrait
 from sim.constants import ISSUES, O, A, UNEMPLOYED
 
 REACTIONS = ["hardened", "unmoved", "slightly_persuaded", "persuaded"]
@@ -141,7 +142,8 @@ def apply(sim, a: int, b: int, k: int, r: dict, source: str) -> dict:
     rec = dict(month=sim.month, date=sim.date_str(), a=a, b=b, a_name=pop.names[a], b_name=pop.names[b],
                issue=ISSUES[k], a_says=r["a_says"], b_says=r["b_says"], a_reaction=r["a_reaction"],
                b_reaction=r["b_reaction"], tone=r["tone"], source=source,
-               a_shift=round(shifts[0], 3), b_shift=round(shifts[1], 3))
+               a_shift=round(shifts[0], 3), b_shift=round(shifts[1], 3),
+               a_portrait=portrait(sim, a, "street" if r["tone"] == "hostile" else None), b_portrait=portrait(sim, b))
     sim.talk_seq = getattr(sim, "talk_seq", 0) + 1
     rec["seq"] = sim.talk_seq
     sim.talk_log.append(rec)

@@ -48,9 +48,28 @@
 
 <main class="layout">
   <section class="col col-map">
+    <div class="card stage-card">
+      <div class="card-head"><h2>📣 Live</h2><span id="stageMeta" class="muted small"></span>
+        <label class="ctl small" title="Seconds per message">⏱ <select id="stageSec"><option value="2">2 s</option><option value="3" selected>3 s</option><option value="5">5 s</option><option value="8">8 s</option></select></label>
+        <button id="stagePause" class="small" title="Pause the messages">⏸</button><button id="stageNext" class="small" title="Next message">⏭</button></div>
+      <div class="stage" id="stage"><canvas id="stageCanvas"></canvas><div class="stage-body"><div class="stage-who" id="stageWho">Waiting for the first voices…</div>
+        <div class="bubble stage-bubble" id="stageText">Press Play.</div><div class="stage-kind" id="stageKind"></div><div class="stage-prog"><i id="stageProg"></i></div></div></div>
+    </div>
     <div class="card lives-card">
       <div class="card-head"><h2>👥 Two lives</h2><span class="muted small">two citizens we follow through everyday life</span></div>
       <div id="lives" class="lives"></div>
+    </div>
+    <div class="kpis" id="kpis"></div>
+    <div class="card">
+      <div class="card-head"><h2>Parliament</h2><span id="nextElection" class="muted"></span></div>
+      <div id="parliament" class="parliament"></div>
+      <div id="govLine" class="gov-line"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Leaders &amp; regime</h2>
+        <label class="ctl small" title="God mode: see secret agendas and edit them"><input type="checkbox" id="reveal"> 👁 Reveal secrets</label></div>
+      <div id="regime" class="regime"></div>
+      <div id="leaders" class="leaders"></div>
     </div>
     <div class="card map-card">
       <div class="card-head">
@@ -70,6 +89,7 @@
         </div>
         <select id="trendSel" class="hidden"></select>
         <label class="ctl small"><input type="checkbox" id="showLinks"> Links</label>
+        <button id="mapSize" class="small" title="Bigger / smaller map">⤢</button>
       </div>
       <div class="map-wrap" id="mapWrap">
         <canvas id="map"></canvas>
@@ -77,18 +97,6 @@
         <div class="map-hint">Scroll to zoom · drag to pan · double-click to reset · click an agent to inspect</div>
       </div>
       <div id="legend" class="legend"></div>
-    </div>
-    <div class="kpis" id="kpis"></div>
-    <div class="card">
-      <div class="card-head"><h2>Parliament</h2><span id="nextElection" class="muted"></span></div>
-      <div id="parliament" class="parliament"></div>
-      <div id="govLine" class="gov-line"></div>
-    </div>
-    <div class="card">
-      <div class="card-head"><h2>Leaders &amp; regime</h2>
-        <label class="ctl small" title="God mode: see secret agendas and edit them"><input type="checkbox" id="reveal"> 👁 Reveal secrets</label></div>
-      <div id="regime" class="regime"></div>
-      <div id="leaders" class="leaders"></div>
     </div>
   </section>
 
@@ -185,9 +193,10 @@
 <dialog id="helpDlg">
   <form method="dialog" class="dlg help">
     <h2>What am I looking at?</h2>
+    <p><b>📣 Live</b> — one message at a time (3 s each, adjustable): a citizen's thought, a conversation and its reply, a diary entry from the two lives, or big news, each with the speaker's pixel portrait. ⏸ pauses the messages, ⏭ skips. Click a name to inspect that person.</p>
     <p><b>👥 Two lives</b> — two contrasting citizens followed through everyday life: diary, life events and a pixel portrait that changes with their mood and where they are. Click 🔀 to follow someone else, or 📌 Follow in any agent's inspector.</p>
     <p><b>📰 Front page</b> — the situation in one line, the latest big headline, recent events and what five newspapers with different slants put on their front page.</p>
-    <p><b>Map</b> — every dot is a person, sized by wealth. Colour them by party, ideology, job status, trust, religion, generation, protest, trend or which media they follow. Click one to inspect.</p>
+    <p><b>Map</b> (bottom left, ⤢ to enlarge) — every dot is a person, sized by wealth. Colour them by party, ideology, job status, trust, religion, generation, protest, trend or which media they follow. Click one to inspect.</p>
     <p><b>Charts</b> — 📈 Economy (with a key-figures table), 🏛 Politics, 🫂 Society, 🧠 Opinions &amp; voices.</p>
     <p><b>Right panel</b> — ⚡ Modifiers (describe anything, shocks, Game Master, trends), ⚖ Policy sliders, 🏛 Politics (media, campaigns, budgets), 💬 Talk (conversations, LLM status), 👤 Agent inspector.</p>
     <p><b>Speed</b> — big events pause the simulation (⏸ checkbox). Space = play/pause, → = one step.</p>

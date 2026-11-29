@@ -53,6 +53,9 @@ function onInit(msg) {
   applyState(msg);
   buildCharts();
   renderNews(true);
+  ST.queue = [];
+  ST.seen = { thought: -1, talk: -1, event: -1, diary: {} };
+  stageFeed(true);
 }
 
 function onTick(msg) {
@@ -77,7 +80,7 @@ function onTick(msg) {
   applyState(msg);
   appendCharts(Math.min(len, start));
   if (fresh.length) renderNews(false);
-  for (const ev of fresh.filter((x) => (x.level || 1) >= 3).slice(-3)) toast(ev, msg.runner);
+  stageFeed(false);
 }
 
 function applyState(msg) {
@@ -722,6 +725,127 @@ function renderDistributions(el) {
   }).join("")}</div>`;
 }
 
+
+
+// ------------------------------------------------------------------ live stage: one message at a time
+const STAGE_MOOD = { hopeful: "happy", content: "content", indifferent: "content", worried: "worried", fearful: "worried", angry: "angry",
+  happy: "happy", tired: "tired", sad: "sad", friendly: "happy", civil: "content", heated: "angry", hostile: "angry" };
+const ST = { queue: [], cur: null, until: 0, start: 0, paused: false, sec: 3, seen: { thought: -1, talk: -1, event: -1, diary: {} }, primed: false };
+// one small waiting list per kind, served round-robin so every kind gets its turn
+const STAGE_CAP = { news: 3, thought: 2, talk: 4, diary: 2 };
+function stagePush(item) {
+  ST.queue.push(item);
+  const same = ST.queue.filter((x) => x.cat === item.cat);
+  let over = same.length - STAGE_CAP[item.cat];
+  for (const x of same) {
+    if (over <= 0) break;
+    if (item.cat === "talk" && x.reply) continue;
+    ST.queue.splice(ST.queue.indexOf(x), 1);
+    over--;
+    if (item.cat === "talk") {  // drop the reply together with its opening line
+      const j = ST.queue.findIndex((y) => y.pair === x.pair);
+      if (j >= 0) { ST.queue.splice(j, 1); over--; }
+    }
+  }
+}
+const STAGE_ROTATION = ["thought", "talk", "diary"];
+function stagePick() {
+  if (ST.cur && ST.cur.pair != null && !ST.cur.reply) {  // a reply follows its opening line
+    const j = ST.queue.findIndex((x) => x.pair === ST.cur.pair && x.reply);
+    if (j >= 0) return ST.queue.splice(j, 1)[0];
+  }
+  const n = ST.queue.findIndex((x) => x.cat === "news");
+  const people = ST.queue.some((x) => x.cat !== "news" && !x.reply);
+  if (n >= 0 && (ST.cur?.cat !== "news" || !people)) return ST.queue.splice(n, 1)[0];
+  ST.rot = ST.rot || 0;
+  for (let k = 0; k < STAGE_ROTATION.length; k++) {
+    const cat = STAGE_ROTATION[(ST.rot + k) % STAGE_ROTATION.length];
+    const i = ST.queue.findIndex((x) => x.cat === cat && !x.reply);
+    if (i >= 0) { ST.rot = (ST.rot + k + 1) % STAGE_ROTATION.length; return ST.queue.splice(i, 1)[0]; }
+  }
+  return ST.queue.shift();
+}
+function stageFeed(isInit) {
+  const s = S.summary;
+  const th = s.thoughts || [];
+  if (ST.seen.thought < 0) ST.seen.thought = isInit && th.length ? th[th.length - 1].seq - 2 : 0;
+  const freshTh = th.filter((t) => t.seq > ST.seen.thought);
+  if (freshTh.length) ST.seen.thought = freshTh[freshTh.length - 1].seq;
+  const llmTh = freshTh.filter((t) => t.source === "llm");
+  for (const t of (llmTh.length ? llmTh : freshTh).slice(-1)) {
+    stagePush({ cat: "thought", kind: "💭 thought", prio: t.source === "llm" ? 2 : 1, portrait: t.portrait, mood: STAGE_MOOD[t.mood], id: t.agent,
+      who: t.name, meta: `${t.age}, ${t.archetype.toLowerCase()}, ${t.region}${t.party ? " · " + t.party : ""}`, text: t.thought });
+  }
+  const talk = S.talk || [];
+  if (ST.seen.talk < 0) ST.seen.talk = isInit && talk.length ? talk[talk.length - 1].seq - 1 : 0;
+  let added = 0;
+  for (const c of talk) if (c.seq > ST.seen.talk) {
+    ST.seen.talk = c.seq;
+    if (added++ >= 1) continue; // at most one conversation per update
+    const p = c.source === "llm" ? 2 : 1;
+    stagePush({ cat: "talk", pair: c.seq, kind: `💬 conversation about ${c.issue}`, prio: p, portrait: c.a_portrait, mood: STAGE_MOOD[c.tone], id: c.a, who: c.a_name, meta: `talking with ${c.b_name.split(" ")[0]}`, text: c.a_says });
+    stagePush({ cat: "talk", pair: c.seq, reply: true, kind: `💬 reply · ${c.b_reaction.replace("_", " ")}`, prio: p, portrait: c.b_portrait, mood: STAGE_MOOD[c.tone], id: c.b, who: c.b_name, meta: `answering ${c.a_name.split(" ")[0]}`, text: c.b_says });
+  }
+  for (const p of s.spotlight || []) {
+    const d = p.diary[0];
+    if (!d) continue;
+    const key = `${d.date}|${d.text.slice(0, 20)}`;
+    if (ST.seen.diary[p.id] === key) continue;
+    const first = ST.seen.diary[p.id] === undefined;
+    ST.seen.diary[p.id] = key;
+    if (first && !isInit) continue;
+    stagePush({ cat: "diary", kind: `📔 diary · ${d.activity || d.scene}`, prio: 3, portrait: { ...p, scene: d.scene }, mood: d.mood, id: p.id, who: p.name,
+      meta: `${p.age}, one of the two lives`, text: d.text });
+  }
+  for (const e of S.events) if (e.id > ST.seen.event) {
+    if (ST.seen.event >= 0 && (e.level || 1) >= 3) stagePush({ cat: "news", kind: `📰 ${e.kind}`, prio: 4, news: true, who: s.country + " news", meta: e.date, text: e.text });
+    ST.seen.event = Math.max(ST.seen.event, e.id);
+  }
+}
+function drawNewspaper(cv) {
+  cv.width = 32; cv.height = 32;
+  const g = cv.getContext("2d");
+  const r = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
+  r(0, 0, 32, 32, "#2b3a55");
+  r(5, 4, 22, 25, "#f3efe6"); r(7, 28, 22, 2, "#1b2538"); r(27, 6, 2, 23, "#1b2538");
+  r(7, 6, 18, 3, "#1d1d1d"); r(7, 10, 18, 1, "#b5323a");
+  r(7, 12, 8, 7, "#9aa3b5"); r(8, 13, 3, 3, "#ffd166");
+  for (let y = 12; y < 19; y += 2) r(16, y, 9, 1, "#555");
+  for (let y = 21; y < 27; y += 2) r(7, y, 18, 1, "#555");
+}
+function stageShow(item) {
+  ST.cur = item;
+  const box = $("#stage");
+  box.classList.toggle("news", !!item.news);
+  const cv = $("#stageCanvas");
+  if (item.portrait) PX.draw(cv, { ...item.portrait, mood: item.mood || "content", month: S.summary.month });
+  else drawNewspaper(cv);
+  $("#stageWho").innerHTML = item.id != null ? `<a data-id="${item.id}">${escapeHtml(item.who)}</a> <span class="muted small">${escapeHtml(item.meta || "")}</span>`
+    : `${escapeHtml(item.who)} <span class="muted small">${escapeHtml(item.meta || "")}</span>`;
+  $("#stageText").textContent = item.text;
+  $("#stageKind").textContent = item.kind;
+  const a = $("#stageWho a");
+  if (a) a.addEventListener("click", () => selectAgent(+a.dataset.id));
+  const extra = Math.min(4, Math.max(0, item.text.length - 120) / 60);
+  ST.start = Date.now();
+  ST.until = ST.start + (ST.sec + extra) * 1000;
+}
+function stageTick() {
+  $("#stageMeta").textContent = ST.queue.length ? `${ST.queue.length} waiting` : "";
+  if (ST.paused) return;
+  const now = Date.now();
+  if (ST.cur && now < ST.until) {
+    $("#stageProg").style.width = `${((now - ST.start) / (ST.until - ST.start)) * 100}%`;
+    return;
+  }
+  if (!ST.queue.length) { $("#stageProg").style.width = "100%"; return; }
+  stageShow(stagePick());
+}
+setInterval(stageTick, 200);
+$("#stageSec").addEventListener("change", (e) => { ST.sec = +e.target.value; });
+$("#stagePause").addEventListener("click", (e) => { ST.paused = !ST.paused; e.target.textContent = ST.paused ? "▶" : "⏸"; });
+$("#stageNext").addEventListener("click", () => { ST.until = 0; ST.paused = false; $("#stagePause").textContent = "⏸"; stageTick(); });
+$("#mapSize").addEventListener("click", () => { $("#mapWrap").classList.toggle("big"); });
 
 // ------------------------------------------------------------------ two lives (spotlight)
 const LIFE_MOOD = { happy: "😄", content: "🙂", tired: "🥱", worried: "😟", sad: "😢", angry: "😠" };

@@ -305,3 +305,19 @@ dialog::backdrop { background: rgba(0,0,0,.5); }
 .help p { max-width: 560px; line-height: 1.45; margin: 4px 0; }
 .follow-btns { display: flex; gap: 6px; margin: 4px 0 8px; }
 .follow-btns button { font-size: 11px; padding: 2px 8px; }
+
+.stage-card { border-color: #3a4a6b; }
+.stage { display: grid; grid-template-columns: 112px 1fr; gap: 10px; align-items: center; min-height: 118px; }
+.stage canvas { width: 112px; height: 112px; image-rendering: pixelated; border-radius: 8px; border: 2px solid #0b0e13; background: #1a2030; }
+.stage-who { font-weight: 700; font-size: 13px; margin-bottom: 4px; }
+.stage-who a { color: var(--accent); cursor: pointer; text-decoration: none; }
+.stage-who .muted { font-weight: 400; }
+.stage-bubble { font-size: 14px; min-height: 44px; }
+.stage-bubble::before { left: -7px; top: 14px; border: 7px solid transparent; border-left: 0; border-right-color: #f3efe6; }
+.stage-kind { font-size: 10px; color: var(--muted); margin-top: 4px; text-transform: uppercase; letter-spacing: .05em; }
+.stage-prog { height: 3px; background: #2a3140; border-radius: 2px; margin-top: 5px; overflow: hidden; }
+.stage-prog i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s linear; }
+.stage.news .stage-bubble { background: #ffe9b3; }
+.map-wrap { width: min(100%, 420px); margin: 0 auto; }
+.map-wrap.big { width: 100%; }
+button.small { padding: 2px 7px; font-size: 11px; }

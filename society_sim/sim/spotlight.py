@@ -22,6 +22,31 @@ SCENES = ["home", "kitchen", "office", "factory", "farm", "shop", "cafe", "park"
 SEASONS = ["winter", "winter", "spring", "spring", "spring", "summer", "summer", "summer", "autumn", "autumn", "autumn", "winter"]
 
 
+def portrait(sim, i: int, scene: str | None = None) -> dict:
+    """Everything the GUI needs to draw someone's pixel portrait."""
+    pop = sim.pop
+    arch = P.ARCHETYPES[pop.archetype[i]]["key"] if pop.archetype[i] >= 0 else ""
+    status = STATUS_NAMES[pop.status[i]]
+    sector = sim.sector_names[pop.sector[i]] if pop.status[i] == EMPLOYED and pop.sector[i] >= 0 else None
+    if scene is None:
+        if pop.protesting[i] >= 0:
+            scene = "protest"
+        elif pop.status[i] == EMPLOYED:
+            scene = {"manufacturing": "factory", "agriculture": "farm", "services": "shop", "tech": "office",
+                     "public": "office"}.get(sector, "office")
+        elif pop.status[i] == RETIRED:
+            scene = "park" if pop.religiosity[i] < 0.6 else "church"
+        elif pop.status[i] == STUDENT:
+            scene = "school"
+        else:
+            scene = "home"
+    party = int(pop.party[i])
+    return dict(id=int(i), sex="female" if pop.sex[i] == 1 else "male", age=int(pop.age[i]), archetype=arch,
+                status=status, sector=sector, scene=scene, immigrant=bool(pop.immigrant[i]),
+                party_color=sim.politics.parties[party].color if party >= 0 else "#888",
+                trends=[TREND_KEYS[t] for t in np.flatnonzero(pop.trends[i] > 0)])
+
+
 class Spotlight:
     def __init__(self, sim):
         sc = sim.cfg.get("spotlight", {})

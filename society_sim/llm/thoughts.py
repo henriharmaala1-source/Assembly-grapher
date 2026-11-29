@@ -16,6 +16,7 @@ import numpy as np
 from llm import prompts
 from sim.constants import ISSUES, UNEMPLOYED
 from agents import personas as P
+from sim.spotlight import portrait
 
 MOODS = ["hopeful", "content", "indifferent", "worried", "fearful", "angry"]
 MOOD_SCORE = {"hopeful": 1.0, "content": 0.5, "indifferent": 0.0, "worried": -0.5, "fearful": -0.8, "angry": -1.0}
@@ -95,7 +96,8 @@ def commit(sim, picks: list[int], results: list) -> list[dict]:
         rec = dict(seq=sim.thought_seq, month=sim.month, date=sim.date_str(), agent=int(i), name=pop.names[i],
                    age=int(pop.age[i]), archetype=arch, region=sim.regions[pop.region[i]]["name"],
                    party=sim.politics.parties[pop.party[i]].short if pop.party[i] >= 0 else None,
-                   thought=r["thought"], mood=mood, concern=r["concern"], source=src)
+                   thought=r["thought"], mood=mood, concern=r["concern"], source=src,
+                   portrait=portrait(sim, i))
         sim.thoughts.append(rec)
         sim.last_thought[int(i)] = rec
         out.append(rec)

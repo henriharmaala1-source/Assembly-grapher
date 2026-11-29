@@ -21,7 +21,7 @@ API key or telemetry. Chart.js is bundled in `gui/static/vendor/`.
    `society_sim` folder inside.
 2. **Double-click `start.bat`.**
 
-That's it. The first run sets everything up by itself (about 1–2 minutes, internet needed only once):
+That's it. The first run sets everything up by itself (a few minutes, mostly downloading; internet needed only once):
 
 - finds Python 3.10–3.14 on your PC, or installs Python 3.12 automatically (via `winget`),
 - creates a private environment in `.venv\` and installs the packages,
@@ -73,6 +73,8 @@ python run.py
 | **Leaders & regime** | Democracy index and its four institutions (press, courts, fair elections, civil liberties), corruption, and each party leader. Leaders' agendas are **secret** until exposed. Tick **👁 Reveal secrets** (god mode) to see them, change them, force an exposé or replace a leader. |
 | **Charts, Economy & politics** | GDP per capita, unemployment/inflation/rate, inequality, approval and trust, party vote intention, polarization (dispersion and bimodality), public finances, population and crime, democracy and corruption. |
 | **Charts, Society & trends** | Trend adoption, religiosity/online/civic life, happiness and loneliness, generations, average values on all 7 issues, fertility and age, education/cities/migrants, protests. |
+| **✨ Describe anything** | Top of the Modifiers tab: type any event, product, idea or policy; the Game Master LLM turns it into effects (see *Local LLMs*). |
+| **💬 Talk** | Live conversations between agents, LLM server status, the conversations-per-tick budget and an LLM on/off switch. |
 | **⚡ Modifiers** | Inject shocks with adjustable strength and duration: pandemic, market crash, energy/inflation shock, major war, global recession, natural disaster, refugee wave, government scandal, technology boom, crime wave. Toggle random events. Start or suppress social trends. |
 | **⚖ Policy** | Sliders for every policy lever. Manual changes override the government until the next election. |
 | **👤 Agent** | Persona, numbers, opinions (with self-interest pulls), personality, trends followed, family (clickable). |
@@ -159,22 +161,57 @@ society_sim/
   economy/             sectors, labour market, taxes & transfers, macro loop
   politics/            parties, elections, government/coalitions, policy levers, leaders, regime
   society/             social trends, culture, wellbeing, protests, generations
-  llm/                 (phase 2) local LLM client
+  llm/                 LLM client, server download/launch, prompts, conversations, Game Master
   gui/                 FastAPI + WebSocket server, static dashboard with bundled Chart.js
   tests/               smoke tests (pip install pytest; python -m pytest tests)
 ```
 
 ---
 
-## Local LLMs (phase 2, coming next)
+## Local LLMs
 
-Phase 2 adds two local `llama-server` instances (llama.cpp's Windows CUDA build): Qwen3-1.7B for
-citizens and Qwen3-4B (Q4) for the Game Master. Together they use about 4–5 GB of the RTX 4070's
-12 GB. Setup will stay a double-click: on first run, `start.bat` will download llama.cpp and the
-two GGUF models (about 4 GB, once) into `society_sim\llama\` and `society_sim\models\`, start both
-servers, and then the simulation. Endpoints, ports and model paths will live in `config.yaml`, so
-you can switch to Ollama or LM Studio without code changes. If the LLM servers are missing or
-unreachable, the simulation keeps running on numbers alone.
+Two local `llama-server` instances (llama.cpp) run alongside the simulation:
+
+| Role | Model | Used for |
+|---|---|---|
+| Citizens | Qwen3-1.7B (Q8_0, 1.8 GB), 8 parallel slots | conversations between agents |
+| Game Master | Qwen3-4B (Q4_K_M, 2.5 GB), 2 slots | turning your descriptions into effects |
+
+**First run:** `start.bat` downloads the llama.cpp Windows CUDA build from GitHub and both models from
+Hugging Face (about 4.5 GB, once, with resume if interrupted) into `llama\` and `models\`. It then
+starts both servers in the background and stops them when you close the simulation. Together they use
+roughly 8 GB of the RTX 4070's 12 GB.
+
+**How the LLMs are used** (the numbers are always plain Python):
+- **Conversations.** Each tick, up to `conversations_per_tick` pairs of friends talk about an issue
+  where they disagree or something just happened to them. The prompt gives each person their own
+  numbers, grievances, memory and an explicit self-interest line (for example, "a 5-point tax rise would
+  cost YOU 2.1k a year"). The model writes both lines and labels each reaction (*hardened, unmoved,
+  slightly persuaded, persuaded*). The labels move opinions through bounded-confidence rules, so far-apart
+  views barely move. Each person keeps a short rolling memory. Conversations run in the background, so
+  the simulation never waits for the GPU.
+- **✨ Describe anything** (Modifiers tab). Type an event, product, idea or policy in plain words. The
+  Game Master compiles it into a validated plan: temporary effects on the economy, health, migration,
+  crime and opinion; shifts in sector demand; a one-off wealth hit for a region; policy changes; and/or
+  a product or movement that spreads through the social network. Use *Preview* to see the plan first.
+
+**Robustness.** Replies are constrained to a JSON schema, validated and clamped, retried once, and
+otherwise replaced by rule-based fallbacks (template conversations, a keyword event compiler). If a
+server is unreachable, the GUI says so and the simulation keeps running on numbers. Identical prompts
+are cached, and every call is logged to `data\logs\llm_calls.jsonl`.
+
+**Switching to Ollama or LM Studio** (no code changes), in `config.yaml`:
+
+```yaml
+llm:
+  citizen: { base_url: http://127.0.0.1:11434/v1, model: "qwen3:1.7b" }   # Ollama
+  gm:      { base_url: http://127.0.0.1:11434/v1, model: "qwen3:4b" }
+  servers: { autostart: false }
+```
+
+For LM Studio, use `http://127.0.0.1:1234/v1` and the model names it shows. Run with `--no-llm`
+(or untick *Use local LLMs* in the 💬 Talk tab) for numbers only. On a GPU with less memory, set
+`llm.servers.citizen.file/url` to Qwen3-0.6B, or lower the `ctx` and `parallel` values.
 
 ---
 
@@ -182,6 +219,9 @@ unreachable, the simulation keeps running on numbers alone.
 
 - **Setup failed halfway:** just double-click `start.bat` again; it repairs or redoes the setup.
 - **Start from scratch:** delete the `.venv` folder and double-click `start.bat`.
+- **LLM pill is red ("unreachable"):** see `data\logs\llama-citizen.log` / `llama-gm.log`. A download
+  that keeps failing can be done by hand: put the files from `config.yaml` (`llm.servers`) into
+  `models\` and llama.cpp into `llama\`.
 - **Dashboard shows “Disconnected”:** the Python process stopped; check the console or `data\logs\sim.log`.
 - **Windows Firewall prompt:** not needed. The server only binds to 127.0.0.1, so you can deny it.
 - **Slow at large populations:** use a longer tick interval or fewer months per tick. Phase 5 adds

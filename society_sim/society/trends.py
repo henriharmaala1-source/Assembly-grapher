@@ -60,7 +60,18 @@ TRENDS = {
                          desc="Neighbourhood help and clubs: adopters become more civic, trusting and happy.",
                          civic=0.006, trust=0.002, happy=0.012),
 }
+for _slot in TREND_KEYS[len(TRENDS):]:
+    TRENDS[_slot] = dict(label="(free slot)", icon="✨", rate=0.4, decay=0.006, fad=0.0, media=0.6, years=10 ** 9,
+                         appeal=dict(bias=-1.0), desc="", custom=True)
 assert list(TRENDS) == TREND_KEYS
+
+FEATURE_ALIASES = {  # friendly names the Game Master may use -> feature keys
+    "young": "young", "urban": "urban", "educated": "edu", "rich": "income", "online": "online",
+    "religious": "rel", "trusting": "trust", "civic": "civic", "male": "male", "employed": "employed",
+    "unemployed": "unemployed", "retired": "retired", "student": "student", "green": "env",
+    "progressive": "prog", "tough_on_crime": "sec", "pro_immigration": "imm", "pro_redistribution": "tax",
+    "openness": "O", "conscientiousness": "C", "extraversion": "E", "agreeableness": "A", "neuroticism": "N",
+}
 
 
 def features(sim, idx: np.ndarray) -> dict:
@@ -131,4 +142,6 @@ def context_boost(sim, key: str) -> float:
         "crypto": 1 + (1.5 if e.policy_rate < 0.01 else 0),
         "startup_culture": 1 + 2 * max(m["tech_growth"], 0) * 50,
     }
+    if key.startswith("custom"):
+        return 0.0
     return boost.get(key, 1.0)

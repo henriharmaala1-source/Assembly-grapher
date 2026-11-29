@@ -42,6 +42,7 @@ class Simulation:
         self.stats: dict = defaultdict(int)
         self.metrics: dict = {}
         self.events: deque = deque(maxlen=400)
+        self.talk_log: deque = deque(maxlen=300)
         self.event_seq = 0
         self.shocks = ShockManager(cfg)
         self._flags: dict = {}

@@ -38,6 +38,7 @@ class Society:
         self.protest_threshold = float(sc.get("protest_threshold", 0.02))
         self.real_population = int(sc.get("real_population", 5_500_000))
         self.trends = {k: TrendState(k) for k in TREND_KEYS}
+        self.custom_specs: dict = {}
         self.n_seen = 0
         self.births_12m = [0] * 36
         self.protest = None
@@ -48,6 +49,21 @@ class Society:
         self.salience_bonus: dict = {}
         self.happy_bonus = None
         self.indicators: dict = {}
+
+    def spec(self, key: str) -> dict:
+        return self.custom_specs.get(key, TRENDS[key])
+
+    def start_custom_trend(self, sim, spec: dict, strength: float = 1.0) -> str:
+        """Register a Game-Master-designed product or movement in a free custom slot and seed it."""
+        slots = [k for k in TREND_KEYS if k.startswith("custom")]
+        free = [k for k in slots if not self.trends[k].active]
+        key = free[0] if free else min(slots, key=lambda k: self.trends[k].start_month)
+        if self.trends[key].active:
+            self.stop_trend(sim, key)
+        self.custom_specs[key] = dict(TRENDS[key], **spec, custom=True)
+        self.trends[key] = TrendState(key)
+        self.start_trend(sim, key, strength=strength)
+        return key
 
     # ------------------------------------------------------------------ agent initialisation
     def _init_new_agents(self, sim) -> None:
@@ -134,7 +150,9 @@ class Society:
         self.happy_bonus = np.zeros(n)
         agg = {}
         for t, key in enumerate(TREND_KEYS):
-            spec, st = TRENDS[key], self.trends[key]
+            spec, st = self.spec(key), self.trends[key]
+            if spec.get("custom") and not st.active:
+                continue
             ap = appeal(spec, f, n)
             if not st.active:
                 p = self.trend_frequency * context_boost(sim, key) / (spec["years"] * 12)
@@ -228,7 +246,7 @@ class Society:
 
     def start_trend(self, sim, key: str, strength: float = 1.0, spontaneous: bool = False, _adults=None, _appeal=None) -> None:
         pop, rng = sim.pop, sim.rng
-        spec, st = TRENDS[key], self.trends[key]
+        spec, st = self.spec(key), self.trends[key]
         t = TREND_KEYS.index(key)
         adults = _adults if _adults is not None else pop.adults_idx(sim.cfg["politics"]["voting_age"])
         if len(adults) == 0:
@@ -252,7 +270,7 @@ class Society:
         st.active = False
         sim.pop.trends[:, TREND_KEYS.index(key)] = 0
         st.share = 0.0
-        sim.add_event("society", f"{TRENDS[key]['icon']} {TRENDS[key]['label']} was suppressed.")
+        sim.add_event("society", f"{self.spec(key)['icon']} {self.spec(key)['label']} was suppressed.")
 
     def _describe_adopters(self, sim, idx) -> str:
         pop = sim.pop
@@ -276,7 +294,8 @@ class Society:
              - 0.9 * (pop.status[adults] == UNEMPLOYED) + 0.35 * partnered + 0.3 * np.minimum(self._deg, 8) / 8
              + 0.6 * (pop.trust[adults] - 0.5) + 0.5 * pop.civic[adults] + 0.25 * pop.religiosity[adults]
              - 0.5 * np.maximum(crime - 1, 0) - 0.3 * np.maximum(pop.online[adults] - 0.7, 0)
-             + 0.4 * (econ.env_quality - 0.6) + (self.happy_bonus if self.happy_bonus is not None else 0) + 0.25)
+             + 0.4 * (econ.env_quality - 0.6) + (self.happy_bonus if self.happy_bonus is not None else 0) + 0.25
+             + 3 * sim.shocks.mods.get("happiness", 0.0))
         target = 1 / (1 + np.exp(-z))
         pop.happiness[adults] += 0.15 * (target - pop.happiness[adults])
 
@@ -400,8 +419,11 @@ class Society:
     def snapshot(self) -> dict:
         trends = []
         for key in TREND_KEYS:
-            st, spec = self.trends[key], TRENDS[key]
+            st, spec = self.trends[key], self.spec(key)
+            if spec.get("custom") and key not in self.custom_specs:
+                continue
             trends.append(dict(key=key, label=spec["label"], icon=spec["icon"], desc=spec["desc"], active=st.active,
-                               phase=st.phase(), share=round(st.share, 4), peak=round(st.peak, 4)))
+                               phase=st.phase(), share=round(st.share, 4), peak=round(st.peak, 4),
+                               custom=bool(spec.get("custom"))))
         return dict(trends=trends, protest=self.protest, indicators={k: round(v, 4) for k, v in self.indicators.items()},
                     generations=[g[0] for g in GENERATIONS], trend_frequency=self.trend_frequency)

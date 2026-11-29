@@ -188,3 +188,28 @@ dialog::backdrop { background: rgba(0,0,0,.5); }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .chips span { font-size: 11px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px; }
 #trendSel { padding: 3px 6px; }
+
+.describe { background: #1b2233; border: 1px solid #2d3a55; border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; }
+.describe h3 { margin-top: 0; color: #c9d7ff; }
+.describe textarea { width: 100%; resize: vertical; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+.describe-actions { display: flex; gap: 8px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
+.plan { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 8px; font-size: 12px; }
+.plan .hl { font-weight: 600; font-size: 13px; }
+.plan .src { font-size: 10px; padding: 1px 6px; border-radius: 4px; background: #24406a; margin-left: 6px; }
+.plan .src.keywords { background: #5a4a1f; }
+.plan .chips { margin-top: 6px; }
+.llm-status { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px; }
+.llm-role { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; font-size: 11px; color: var(--muted); }
+.llm-role b { color: var(--text); font-size: 12px; }
+.llm-role .st { font-weight: 600; }
+.st.ok { color: var(--good); } .st.unreachable, .st.error { color: var(--bad); } .st.loading, .st.unknown { color: var(--warn); }
+.llm-note { grid-column: 1 / -1; font-size: 11px; color: var(--muted); }
+.talk-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.talk { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; font-size: 12px; line-height: 1.4; }
+.talk .meta { font-size: 10px; color: var(--muted); display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 3px; }
+.talk .who { color: var(--accent); cursor: pointer; font-weight: 600; }
+.talk .r { font-size: 10px; color: var(--muted); }
+.talk .tone-heated, .talk .tone-hostile { color: var(--bad); } .talk .tone-friendly { color: var(--good); }
+.talk .rules { font-size: 9px; background: #5a4a1f; padding: 0 4px; border-radius: 3px; }
+.badge.gm { background: #6b1f5a; } .badge.system { background: #2a3140; }
+.pill.warn { color: var(--warn); border-color: #7a5a1f; }

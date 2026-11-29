@@ -66,9 +66,12 @@ def main() -> None:
     ap.add_argument("--seed", type=int)
     ap.add_argument("--no-browser", action="store_true")
     ap.add_argument("--headless", type=int, metavar="MONTHS", help="run without GUI for N months")
+    ap.add_argument("--no-llm", action="store_true", help="numbers only: do not download or start local LLMs")
     args = ap.parse_args()
 
     cfg = load_config(args.config)
+    if args.no_llm:
+        cfg.setdefault("llm", {})["enabled"] = False
     if args.population:
         cfg["population"]["initial"] = args.population
     if args.seed is not None:
@@ -77,6 +80,7 @@ def main() -> None:
     log_file = data_dir(cfg, "logs") / "sim.log"
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s",
                         handlers=[logging.FileHandler(log_file, encoding="utf-8"), logging.StreamHandler()])
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
     if args.headless:
         headless(cfg, args.headless)
@@ -84,6 +88,12 @@ def main() -> None:
 
     import uvicorn
     from gui.server import create_app
+
+    servers = None
+    if cfg.get("llm", {}).get("enabled"):
+        from llm.servers import ServerManager
+        servers = ServerManager(cfg)
+        print(servers.prepare_and_start())
 
     host = cfg["gui"].get("host", "127.0.0.1")
     if host not in LOOPBACK:
@@ -98,7 +108,11 @@ def main() -> None:
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()
     print(f"Society Simulator dashboard: {url}  (Ctrl+C to stop)")
     # loop="asyncio" keeps behaviour identical on Windows (no uvloop there)
-    uvicorn.run(create_app(cfg), host=host, port=port, loop="asyncio", log_level="warning")
+    try:
+        uvicorn.run(create_app(cfg, servers=servers), host=host, port=port, loop="asyncio", log_level="warning")
+    finally:
+        if servers is not None:
+            servers.stop()
 
 
 if __name__ == "__main__":

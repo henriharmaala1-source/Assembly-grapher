@@ -114,6 +114,51 @@ shocks:
   random: false              # let the Game Master inject random shocks (pandemic, crash, war, ...)
   frequency: 1.0             # 1.0 = realistic rates (a war every ~70 years, a crash every ~14)
 
-# Phase 2 will fill this in (llama-server endpoints, model paths, call budget).
+# Local LLMs. Any OpenAI-compatible server works: llama-server (default, started automatically),
+# Ollama (base_url http://127.0.0.1:11434/v1, model "qwen3:1.7b", servers.autostart false)
+# or LM Studio (base_url http://127.0.0.1:1234/v1, servers.autostart false).
 llm:
-  enabled: false
+  enabled: true
+  json_mode: json_schema      # json_schema (llama-server, LM Studio, Ollama>=0.5) | json_object | none
+  disable_thinking: true      # Qwen3: skip <think> reasoning for short, fast replies
+  timeout_s: 90
+  cache_size: 5000
+  log_calls: true             # every call is appended to data/logs/llm_calls.jsonl
+  conversations_per_tick: 12  # LLM conversations per tick (the call budget); 0 = numbers only
+  wait_for_conversations: false  # false: the sim keeps ticking while the LLM talks (results applied when ready)
+  citizen:
+    base_url: http://127.0.0.1:8081/v1
+    model: qwen3-1.7b
+    parallel: 8               # concurrent requests = llama-server slots (-np)
+    max_tokens: 260
+    temperature: 0.9
+  gm:
+    base_url: http://127.0.0.1:8082/v1
+    model: qwen3-4b
+    parallel: 2
+    max_tokens: 900
+    temperature: 0.4
+  servers:                    # auto-download + autostart of llama-server (Windows)
+    autostart: true
+    build: auto               # auto (cuda if an NVIDIA GPU is found) | cuda | vulkan | cpu
+    llama_dir: llama
+    models_dir: models
+    server_binary: null       # set a path here to use your own llama-server build
+    # VRAM budget on a 12 GB RTX 4070 (f16 KV cache):
+    #   citizen 1.8 GB weights + 16384 ctx (~1.8 GB KV, 2048 tokens per slot x 8 slots)
+    #   gm      2.5 GB weights +  8192 ctx (~1.2 GB KV, 4096 tokens per slot x 2 slots)
+    #   + compute buffers  =>  roughly 8 GB total, leaving headroom for the desktop.
+    citizen:
+      file: Qwen3-1.7B-Q8_0.gguf
+      url: https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q8_0.gguf
+      size_gb: 1.8
+      ctx: 16384
+      gpu_layers: 99
+      extra_args: []
+    gm:
+      file: Qwen3-4B-Q4_K_M.gguf
+      url: https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf
+      size_gb: 2.5
+      ctx: 8192
+      gpu_layers: 99
+      extra_args: []

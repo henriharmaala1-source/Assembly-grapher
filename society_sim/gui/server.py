@@ -14,6 +14,7 @@ from agents.personas import ARCHETYPES
 from politics.policy import LEVERS
 from sim.config import data_dir
 from sim.constants import ISSUE_POLES, ISSUES, STATUS_NAMES
+from llm import director
 from sim.engine import SimRunner
 from sim.shocks import catalog
 from sim.constants import TREND_KEYS
@@ -24,14 +25,18 @@ from society.core import GENERATIONS
 STATIC = Path(__file__).resolve().parent / "static"
 
 
-def create_app(cfg: dict) -> FastAPI:
-    runner = SimRunner(cfg)
+def create_app(cfg: dict, llm_transport=None, servers=None) -> FastAPI:
+    runner = SimRunner(cfg, llm_transport=llm_transport, servers=servers)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        task = asyncio.create_task(runner.run_forever())
+        tasks = [asyncio.create_task(runner.run_forever()), asyncio.create_task(runner.health_loop())]
         yield
-        task.cancel()
+        for t in tasks:
+            t.cancel()
+        await runner.llm.close()
+        if servers is not None:
+            servers.stop()
 
     app = FastAPI(title="Society Simulator", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.runner = runner
@@ -79,10 +84,11 @@ def create_app(cfg: dict) -> FastAPI:
             runner.pause()
         elif action == "step":
             runner.pause()
-            await runner.tick()
+            await runner.tick(wait_llm=True)
             return ok()
         elif action == "election":
-            runner.sim.politics.hold_election(runner.sim)
+            async with runner.lock:
+                runner.sim.politics.hold_election(runner.sim)
         else:
             raise HTTPException(400, f"unknown action {action}")
         await runner.push_state()
@@ -107,9 +113,10 @@ def create_app(cfg: dict) -> FastAPI:
         cfg_seed = cfg.get("seed")
         if seed is None:
             cfg["seed"] = None
-        sim = Simulation(cfg, seed=seed)
-        cfg["seed"] = cfg_seed
-        runner.replace_sim(sim)
+        async with runner.lock:
+            sim = Simulation(cfg, seed=seed)
+            cfg["seed"] = cfg_seed
+            runner.replace_sim(sim)
         await runner.broadcast(runner.init_message())
         return ok(seed=sim.seed)
 
@@ -154,6 +161,41 @@ def create_app(cfg: dict) -> FastAPI:
             sm.frequency = min(max(float(body["frequency"]), 0.0), 10.0)
         await runner.push_state()
         return ok()
+
+    # ---------------------------------------------------------------- agentic Game Master & LLM
+    @app.post("/api/describe")
+    async def describe(body: dict = Body(...)):
+        text = (body.get("text") or "").strip()
+        if not text:
+            raise HTTPException(400, "describe something")
+        sim = runner.sim
+        if body.get("preview"):
+            return await director.describe(sim, runner.llm, text[:1000], preview=True)
+        if body.get("plan"):  # apply a previewed (possibly edited) plan as-is
+            async with runner.lock:
+                out = director.apply_plan(sim, body["plan"], body.get("source", "llm"))
+        else:
+            res = await director.describe(sim, runner.llm, text[:1000], preview=True)
+            async with runner.lock:
+                out = director.apply_plan(runner.sim, res["plan"], res["source"])
+        await runner.push_state()
+        return {"applied": True, **out}
+
+    @app.post("/api/llm")
+    async def llm_settings(body: dict = Body(...)):
+        if "conversations_per_tick" in body:
+            runner.conversations_per_tick = min(max(int(body["conversations_per_tick"]), 0), 64)
+        if "enabled" in body:
+            runner.llm.enabled = bool(body["enabled"])
+        await runner.push_state()
+        return ok()
+
+    @app.get("/api/talk")
+    async def talk(agent: int | None = None):
+        items = list(runner.sim.talk_log)
+        if agent is not None:
+            items = [c for c in items if agent in (c["a"], c["b"])]
+        return items[-50:]
 
     # ---------------------------------------------------------------- society & secrets
     @app.post("/api/trend")
@@ -238,9 +280,10 @@ def create_app(cfg: dict) -> FastAPI:
         path = data_dir(cfg, "saves") / f"{safe_name(body.get('name', ''))}.sim.gz"
         if not path.exists():
             raise HTTPException(404, "save not found")
-        sim = Simulation.load(path)
-        sim.add_event("system", f"Loaded '{path.name}'.")
-        runner.replace_sim(sim)
+        async with runner.lock:
+            sim = Simulation.load(path)
+            sim.add_event("system", f"Loaded '{path.name}'.")
+            runner.replace_sim(sim)
         await runner.broadcast(runner.init_message())
         return ok()
 

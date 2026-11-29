@@ -98,9 +98,20 @@
       <div class="tabs">
         <button data-tab="mods" class="active">⚡ Modifiers</button>
         <button data-tab="policy">⚖ Policy</button>
+        <button data-tab="talk">💬 Talk</button>
         <button data-tab="agent">👤 Agent</button>
       </div>
       <div class="tab" id="tab-mods">
+        <div class="describe">
+          <h3>✨ Describe anything</h3>
+          <textarea id="descText" rows="3" placeholder="An event, product, idea or policy in plain words, e.g. 'A cheap electric car launches', 'A dam breaks in Lindmoor', 'Universal basic income is introduced', 'A viral app makes everyone anxious'..."></textarea>
+          <div class="describe-actions">
+            <button id="descPreview">Preview</button>
+            <button id="descGo" class="primary">Make it happen</button>
+            <span id="descStatus" class="muted small"></span>
+          </div>
+          <div id="descResult"></div>
+        </div>
         <div class="sub-head">
           <h3>Active</h3>
           <label class="ctl small"><input type="checkbox" id="randomShocks"> Random events</label>
@@ -121,6 +132,14 @@
           <button id="btnRelease" class="link">Return control to government</button></p>
         <div id="policyList"></div>
       </div>
+      <div class="tab hidden" id="tab-talk">
+        <div id="llmStatus" class="llm-status"></div>
+        <div class="sub-head">
+          <label class="ctl small"><input type="checkbox" id="llmEnabled"> Use local LLMs</label>
+          <label class="ctl small">conversations / tick <input type="range" id="convN" min="0" max="48" step="1"><span id="convNLbl"></span></label>
+        </div>
+        <ul id="talkList" class="talk-list"></ul>
+      </div>
       <div class="tab hidden" id="tab-agent">
         <p class="muted">Click an agent on the map to inspect them.</p>
       </div>
@@ -136,6 +155,7 @@
           <option value="economy">Economy</option>
           <option value="shock">Shocks</option>
           <option value="society">Society</option>
+          <option value="gm">Game Master</option>
         </select>
       </div>
       <ul id="news" class="news"></ul>

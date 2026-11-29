@@ -11,7 +11,9 @@ const S = {
   colorMode: "party", view: { scale: 1, ox: 0, oy: 0 }, hover: -1, selected: -1,
   charts: {}, ws: null, dirty: true, wealthRef: 100, chartPage: "econ", trendKey: "green_living",
 };
-const TREND_COLORS = ["#3aa655", "#4cc9f0", "#b5838d", "#f4a261", "#ffd166", "#9d4edd", "#e63946", "#a68a64", "#ff70a6", "#06d6a0", "#90be6d"];
+const TREND_COLORS = ["#3aa655", "#4cc9f0", "#b5838d", "#f4a261", "#ffd166", "#9d4edd", "#e63946", "#a68a64", "#ff70a6", "#06d6a0", "#90be6d",
+  "#f15bb5", "#00bbf9", "#fee440", "#00f5d4", "#fb5607", "#8338ec"];
+const trendColor = (key) => TREND_COLORS[Math.max(S.meta.trend_keys.indexOf(key), 0)];
 const GEN_COLORS = ["#6c757d", "#adb5bd", "#e9c46a", "#f4a261", "#e76f51", "#c77dff", "#4cc9f0", "#06d6a0", "#ffd166", "#ff70a6"];
 
 async function api(path, body) {
@@ -28,7 +30,9 @@ function connect() {
   ws.onopen = () => setBanner(null);
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
-    if (msg.type === "init") onInit(msg); else onTick(msg);
+    if (msg.type === "init") onInit(msg);
+    else if (msg.type === "status") renderHeader(msg.runner);
+    else onTick(msg);
   };
   ws.onclose = () => {
     setBanner("Disconnected from the simulation server — retrying…");
@@ -43,6 +47,7 @@ function setBanner(text) {
 }
 
 function onInit(msg) {
+  S.talk = msg.talk || [];
   S.history = msg.history;
   S.events = msg.events.slice();
   applyState(msg);
@@ -64,6 +69,11 @@ function onTick(msg) {
   const lastId = S.events.length ? S.events[S.events.length - 1].id : 0;
   const fresh = msg.events.filter((e) => e.id > lastId);
   if (fresh.length) { S.events.push(...fresh); if (S.events.length > 400) S.events.splice(0, S.events.length - 400); }
+  if (msg.talk && msg.talk.length) {
+    const seen = new Set(S.talk.map((c) => c.seq));
+    for (const c of msg.talk) if (!seen.has(c.seq)) S.talk.push(c);
+    if (S.talk.length > 200) S.talk.splice(0, S.talk.length - 200);
+  }
   applyState(msg);
   appendCharts(Math.min(len, start));
   if (fresh.length) renderNews(false);
@@ -79,6 +89,7 @@ function applyState(msg) {
   renderKpis();
   renderParliament();
   renderModifiers();
+  renderTalk();
   renderTrends();
   renderRegime();
   renderPolicy();
@@ -99,9 +110,18 @@ function renderHeader(runner) {
   if (document.activeElement !== $("#speed")) $("#speed").value = msToSlider(runner.interval_ms);
   $("#speedLbl").textContent = `${runner.interval_ms} ms`;
   $("#tickPill").textContent = `seed ${s.seed} · ${runner.last_tick_ms} ms/tick`;
-  const llm = $("#llmPill");
-  llm.textContent = runner.llm.enabled ? `LLM: ${runner.llm.status}` : "LLM: off (phase 2)";
-  llm.className = "pill" + (runner.llm.enabled ? " ok" : "");
+  S.runner = runner;
+  const llm = $("#llmPill"), L = runner.llm, roles = Object.values(L.roles);
+  if (!L.enabled) { llm.textContent = "LLM: off (numbers only)"; llm.className = "pill"; }
+  else {
+    const states = roles.map((r) => r.state);
+    const allOk = states.every((s) => s === "ok");
+    const down = states.some((s) => s === "unreachable" || s === "error");
+    llm.textContent = allOk ? `LLM: online · ${roles.reduce((a, r) => a + r.ok, 0)} calls` : down ? "LLM: unreachable — numbers only" : "LLM: starting…";
+    llm.className = "pill " + (allOk ? "ok" : down ? "err" : "warn");
+    llm.title = roles.map((r) => `${r.name}: ${r.state} ${r.message}`).join("\n") + (L.servers ? "\n" + L.servers : "");
+  }
+  if (S.meta) renderLlmStatus();
   const rg = s.regime, rp = $("#regimePill");
   rp.textContent = `${rg.label} · ${rg.index.toFixed(2)}${rg.elections_suspended ? " · no elections" : ""}`;
   rp.className = "pill " + (rg.index >= 0.75 ? "dem-full" : rg.index >= 0.55 ? "dem-flawed" : rg.index >= 0.35 ? "dem-hybrid" : "dem-auth");
@@ -174,7 +194,7 @@ const currentCharts = () => (S.chartPage === "econ" ? ECON_CHARTS : SOCIETY_CHAR
 
 function chartSeries(def) {
   if (def.parties) return S.summary.politics.parties.map((p) => [`poll_${p.short}`, p.short, p.color]);
-  if (def.trends) return S.summary.society.trends.map((t, i) => [`trend_${t.key}`, `${t.icon} ${t.label}`, TREND_COLORS[i]]);
+  if (def.trends) return S.summary.society.trends.map((t) => [`trend_${t.key}`, `${t.icon} ${t.label}`, trendColor(t.key)]);
   if (def.gens) return S.meta.generations.map((g, i) => [`gen_${g}`, g, GEN_COLORS[i]]);
   if (def.values) return S.meta.issues.map((k, i) => [`value_${k}`, k, VALUE_COLORS[i]]);
   return def.series;
@@ -305,7 +325,7 @@ function agentColor(i) {
   if (mode === "gen") return GEN_COLORS[A.gen[i]];
   if (mode === "protest") return A.protest[i] >= 0 ? "#ff3b4e" : "#39404f";
   const t = S.meta.trend_keys.indexOf(S.trendKey);
-  return (A.trends[i] >> t) & 1 ? TREND_COLORS[t] : "#39404f";
+  return (A.trends[i] >> t) & 1 ? trendColor(S.trendKey) : "#39404f";
 }
 
 function draw() {
@@ -472,9 +492,8 @@ function renderLegend() {
     const p = S.summary.society.protest;
     L.innerHTML = `<span><i class="sw" style="background:#ff3b4e"></i>${p ? `protesting ${escapeHtml(p.label)} (${fmtPct(p.size)})` : "no protest right now"}</span>`;
   } else if (m === "trend") {
-    const t = S.summary.society.trends.find((x) => x.key === S.trendKey);
-    const i = S.meta.trend_keys.indexOf(S.trendKey);
-    L.innerHTML = `<span><i class="sw" style="background:${TREND_COLORS[i]}"></i>${t.icon} ${t.label}: ${fmtPct(t.share)} of adults (${t.phase})</span>`;
+    const t = S.summary.society.trends.find((x) => x.key === S.trendKey) || S.summary.society.trends[0];
+    L.innerHTML = `<span><i class="sw" style="background:${trendColor(t.key)}"></i>${t.icon} ${t.label}: ${fmtPct(t.share)} of adults (${t.phase})</span>`;
   } else if (m === "status") {
     L.innerHTML = S.meta.status_names.map((n, i) => `<span><i class="sw" style="background:${STATUS_COLORS[i]}"></i>${n}</span>`).join("");
   } else {
@@ -545,21 +564,84 @@ $("#randomShocks").addEventListener("change", (e) => api("/api/shocks/random", {
 $("#shockFreq").addEventListener("input", (e) => { $("#shockFreqLbl").textContent = e.target.value + "×"; });
 $("#shockFreq").addEventListener("change", (e) => api("/api/shocks/random", { frequency: +e.target.value }));
 
+// ------------------------------------------------------------------ agentic Game Master
+const EFFECT_LABELS = { business_confidence: "Business confidence", export_demand: "Export demand", productivity: "Productivity",
+  inflation: "Inflation", tech_growth: "Tech growth", emergency_spending: "Emergency spending", mortality: "Mortality",
+  immigration: "Immigration", emigration: "Emigration", crime: "Crime", approval: "Gov. approval", happiness: "Happiness", wealth_shock: "Wealth (one-off)" };
+function renderPlan(res) {
+  const p = res.plan, e = p.effects || {};
+  const chips = [];
+  for (const [k, l] of Object.entries(EFFECT_LABELS)) {
+    const v = e[k];
+    if (v && Math.abs(v) > 1e-4) chips.push(`<span class="${v > 0 === !["mortality", "emigration", "crime", "inflation"].includes(k) ? "pos" : "neg"}">${l} ${v > 0 ? "+" : ""}${(v * 100).toFixed(k === "approval" ? 0 : 1)}%</span>`);
+  }
+  for (const [s, v] of Object.entries(e.sector_demand || {})) if (Math.abs(v) > 1e-4) chips.push(`<span>${s} demand ${v > 0 ? "+" : ""}${(v * 100).toFixed(0)}%</span>`);
+  for (const [s, v] of Object.entries(e.issue_salience || {})) if (v > 0.05) chips.push(`<span>${s} salience ↑</span>`);
+  for (const [s, v] of Object.entries(e.opinion_push || {})) if (Math.abs(v) > 1e-4) chips.push(`<span>${s} opinion ${v > 0 ? "↗" : "↘"}</span>`);
+  for (const [s, v] of Object.entries(p.policy_changes || {})) chips.push(`<span>policy: ${S.meta.levers[s]?.label ?? s} → ${S.meta.levers[s]?.unit === "%" ? (v * 100).toFixed(1) + "%" : (+v).toFixed(1)}</span>`);
+  const spr = p.spreading;
+  const sprTxt = spr && spr.name ? `<div style="margin-top:6px">${spr.emoji || "✨"} <b>${escapeHtml(spr.name)}</b> will spread through social networks${spr.is_fad ? " (a fad)" : ""} — adopters: ${Object.entries(spr.who_adopts || {}).filter(([, v]) => Math.abs(v) > 0.2).map(([k, v]) => (v > 0 ? "" : "not ") + k).join(", ") || "everyone"}.</div>` : "";
+  $("#descResult").innerHTML = `<div class="plan"><div class="hl">${escapeHtml(p.headline)}<span class="src ${res.source}">${res.source === "llm" ? "Game Master LLM" : "keyword fallback"}</span></div>
+    <div class="muted">${escapeHtml(p.summary || "")} · ${p.duration_months} months · ${escapeHtml(p.region)}</div>
+    <div class="mod-summary chips">${chips.join("") || "<span>no numeric effects</span>"}</div>${sprTxt}
+    ${res.applied ? `<div class="muted small" style="margin-top:6px">✓ Applied.</div>` : `<button id="descApply" class="primary" style="margin-top:6px">Apply this plan</button>`}</div>`;
+  if (!res.applied) $("#descApply").addEventListener("click", () => runDescribe({ plan: p, source: res.source }));
+}
+async function runDescribe(extra) {
+  const text = $("#descText").value.trim();
+  if (!text) return;
+  $("#descStatus").textContent = "The Game Master is thinking…";
+  $$(".describe button").forEach((b) => (b.disabled = true));
+  try { renderPlan(await api("/api/describe", { text, ...extra })); $("#descStatus").textContent = ""; }
+  catch (err) { $("#descStatus").textContent = "Failed: " + err.message; }
+  finally { $$(".describe button").forEach((b) => (b.disabled = false)); }
+}
+$("#descPreview").addEventListener("click", () => runDescribe({ preview: true }));
+$("#descGo").addEventListener("click", () => runDescribe({}));
+$("#descText").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) runDescribe({}); });
+
+// ------------------------------------------------------------------ talk & LLM status
+function renderLlmStatus() {
+  const L = S.runner?.llm;
+  if (!L) return;
+  $("#llmStatus").innerHTML = Object.values(L.roles).map((r) => `<div class="llm-role"><b>${r.name === "gm" ? "Game Master" : "Citizens"}</b> <span class="st ${r.state}">${r.state}</span><br>
+      ${r.ok} ok · ${r.failures} failed · ${r.retries} retries · ${r.cached} cached<br>${r.latency_ms} ms avg · ${r.tokens.toLocaleString()} tokens
+      ${r.message ? `<br><span style="color:var(--warn)">${escapeHtml(r.message)}</span>` : ""}</div>`).join("") +
+    `<div class="llm-note">${L.fallbacks} rule-based fallbacks · ${L.cache} prompts in cache${L.servers ? " · " + escapeHtml(L.servers) : ""} · calls logged to data/logs/llm_calls.jsonl</div>`;
+  if (document.activeElement !== $("#llmEnabled")) $("#llmEnabled").checked = L.enabled;
+  if (document.activeElement !== $("#convN")) { $("#convN").value = L.conversations_per_tick; $("#convNLbl").textContent = L.conversations_per_tick; }
+}
+function talkItem(c) {
+  return `<li class="talk"><div class="meta"><span>${c.date}</span><span>${c.issue}</span><span class="tone-${c.tone}">${c.tone}</span>${c.source === "rules" ? '<span class="rules">rule-based</span>' : ""}</div>
+    <div><span class="who" data-id="${c.a}">${escapeHtml(c.a_name)}</span>: ${escapeHtml(c.a_says)} <span class="r">(${c.a_reaction.replace("_", " ")})</span></div>
+    <div><span class="who" data-id="${c.b}">${escapeHtml(c.b_name)}</span>: ${escapeHtml(c.b_says)} <span class="r">(${c.b_reaction.replace("_", " ")})</span></div></li>`;
+}
+function renderTalk() {
+  if ($("#tab-talk").classList.contains("hidden")) return;
+  const items = (S.talk || []).slice(-60).reverse();
+  $("#talkList").innerHTML = items.length ? items.map(talkItem).join("") : `<li class="muted">No conversations yet. Press Play${S.runner?.llm.enabled ? "" : " (LLMs are off; enable them above)"}.</li>`;
+  $$("#talkList .who").forEach((el) => el.addEventListener("click", () => selectAgent(+el.dataset.id)));
+}
+$("#llmEnabled").addEventListener("change", (e) => api("/api/llm", { enabled: e.target.checked }));
+$("#convN").addEventListener("input", (e) => { $("#convNLbl").textContent = e.target.value; });
+$("#convN").addEventListener("change", (e) => api("/api/llm", { conversations_per_tick: +e.target.value }));
+
 // ------------------------------------------------------------------ social trends
 function renderTrends() {
   const soc = S.summary.society;
-  $("#trendList").innerHTML = soc.trends.map((t, i) => `
+  $("#trendList").innerHTML = soc.trends.map((t) => `
     <div class="trend" title="${escapeHtml(t.desc)}">
       <span class="ic">${t.icon}</span>
       <span>${t.label} <span class="ph ${t.phase}">${t.phase}</span></span>
       <span class="muted small">${t.active ? fmtPct(t.share, 0) : ""}</span>
       ${t.active ? `<button data-k="${t.key}" data-a="stop" title="Suppress">✕</button>` : `<button data-k="${t.key}" data-a="start" title="Seed this trend">Start</button>`}
-      <div class="bar"><i style="width:${Math.min(t.share * 100 * 2, 100)}%;background:${TREND_COLORS[i]}"></i></div>
+      <div class="bar"><i style="width:${Math.min(t.share * 100 * 2, 100)}%;background:${trendColor(t.key)}"></i></div>
     </div>`).join("");
   $$("#trendList button").forEach((b) => b.addEventListener("click", () => api("/api/trend", { key: b.dataset.k, action: b.dataset.a })));
   if (document.activeElement !== $("#trendFreq")) { $("#trendFreq").value = soc.trend_frequency; $("#trendFreqLbl").textContent = soc.trend_frequency + "×"; }
   const sel = $("#trendSel");
-  if (!sel.options.length) sel.innerHTML = soc.trends.map((t) => `<option value="${t.key}">${t.icon} ${t.label}</option>`).join("");
+  const opts = soc.trends.map((t) => `<option value="${t.key}">${t.icon} ${escapeHtml(t.label)}</option>`).join("");
+  if (sel.dataset.opts !== opts) { sel.innerHTML = opts; sel.dataset.opts = opts; sel.value = S.trendKey; }
 }
 $("#trendFreq").addEventListener("input", (e) => { $("#trendFreqLbl").textContent = e.target.value + "×"; });
 $("#trendFreq").addEventListener("change", (e) => api("/api/society", { trend_frequency: +e.target.value }));
@@ -671,14 +753,21 @@ async function loadAgent(id, quiet) {
     <h3>Trends they follow</h3><div class="chips">${trendChips || "<span class='muted'>none</span>"}</div>
     <h3>Personality</h3><div class="b5">${b5}</div>
     <h3>Family</h3><div class="rel">${[rel(a.partner, "partner"), rel(a.mother, "mother"), rel(a.father, "father"), ...a.children.map((c) => rel(c, "child"))].filter(Boolean).join(" ") || "<span class='muted'>none</span>"}</div>
-    <h3>Memory</h3><div class="muted">${a.memory ? escapeHtml(a.memory) : "Conversation memory arrives with the LLM layer (phase 2)."}</div>
+    <h3>Memory</h3><div class="muted">${a.memory ? escapeHtml(a.memory).split(" | ").join("<br>") : "Nothing memorable yet."}</div>
+    <h3>Recent conversations</h3><ul class="talk-list" id="agentTalk"><li class="muted">…</li></ul>
   </div>`;
+  api(`/api/talk?agent=${id}`).then((items) => {
+    if (S.selected !== id || !$("#agentTalk")) return;
+    $("#agentTalk").innerHTML = items.length ? items.slice(-6).reverse().map(talkItem).join("") : "<li class='muted'>None yet.</li>";
+    $$("#agentTalk .who").forEach((el) => el.addEventListener("click", () => selectAgent(+el.dataset.id)));
+  });
   $$("#tab-agent .rel a").forEach((el) => el.addEventListener("click", () => selectAgent(+el.dataset.id)));
 }
 
 function showTab(name) {
   $$(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   $$(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== `tab-${name}`));
+  if (name === "talk") renderTalk();
 }
 $$(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
 

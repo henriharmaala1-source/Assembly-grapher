@@ -4,6 +4,9 @@ import asyncio
 import logging
 import time
 
+from llm import conversations
+from llm.client import LLMClient
+from sim.config import data_dir
 from sim.world import Simulation
 
 log = logging.getLogger("society_sim")
@@ -16,9 +19,16 @@ class SimRunner:
     around the numeric state. Phase 2 LLM calls will be awaited inside the tick.
     """
 
-    def __init__(self, cfg: dict):
+    def __init__(self, cfg: dict, llm_transport=None, servers=None):
         self.cfg = cfg
         self.sim = Simulation(cfg)
+        self.lock = asyncio.Lock()
+        self.llm = LLMClient(cfg, data_dir(cfg, "logs") / "llm_calls.jsonl", transport=llm_transport)
+        self.conversations_per_tick = int(cfg.get("llm", {}).get("conversations_per_tick", 12))
+        self.servers = servers
+        self._llm_was_ok = False
+        self._conv_task: asyncio.Task | None = None
+        self.wait_for_llm = bool(cfg.get("llm", {}).get("wait_for_conversations", False))
         self.running = False
         self.interval = cfg["time"]["tick_interval_ms"] / 1000
         self.months_per_tick = int(cfg["time"]["months_per_tick"])
@@ -26,11 +36,16 @@ class SimRunner:
         self._wake = asyncio.Event()
         self._hist_sent = self.sim.history.length
         self._event_sent = self.sim.event_seq
+        self._talk_sent = 0
         self.last_tick_ms = 0.0
         self.errors: list[str] = []
 
     def replace_sim(self, sim: Simulation) -> None:
         self.sim = sim
+        if not hasattr(sim, "talk_log"):
+            from collections import deque
+            sim.talk_log = deque(maxlen=300)
+        self._talk_sent = sim.talk_log[-1].get("seq", 0) if sim.talk_log else 0
         self.running = False
         self._hist_sent = sim.history.length
         self._event_sent = sim.event_seq
@@ -56,39 +71,78 @@ class SimRunner:
     def pause(self) -> None:
         self.running = False
 
-    async def tick(self) -> None:
-        t0 = time.perf_counter()
+    async def _converse(self, sim, pairs, user_prompts) -> None:
+        """Runs in the background: the numeric simulation keeps ticking while the LLM works."""
         try:
-            self.sim.tick(self.months_per_tick)
-        except Exception as exc:  # keep the server alive; show the error in the GUI
-            log.exception("simulation tick failed")
-            self.running = False
-            self.errors.append(f"{type(exc).__name__}: {exc}")
-            self.errors = self.errors[-5:]
+            results = await conversations.fetch(self.llm, user_prompts)
+            async with self.lock:
+                if sim is self.sim:
+                    conversations.commit(sim, self.llm, pairs, results)
+        except Exception:
+            log.exception("conversation batch failed")
+
+    async def tick(self, wait_llm: bool = False) -> None:
+        t0 = time.perf_counter()
+        launch = None
+        async with self.lock:
+            try:
+                self.sim.tick(self.months_per_tick)
+                if self.llm.enabled and self.conversations_per_tick > 0 and (self._conv_task is None or self._conv_task.done()):
+                    pairs, user_prompts = conversations.prepare(self.sim, self.conversations_per_tick)
+                    if pairs:
+                        launch = (self.sim, pairs, user_prompts)
+            except Exception as exc:  # keep the server alive; show the error in the GUI
+                log.exception("simulation tick failed")
+                self.running = False
+                self.errors.append(f"{type(exc).__name__}: {exc}")
+                self.errors = self.errors[-5:]
+        if launch:
+            self._conv_task = asyncio.create_task(self._converse(*launch))
+        if (wait_llm or self.wait_for_llm) and self._conv_task is not None:
+            await self._conv_task
         self.last_tick_ms = (time.perf_counter() - t0) * 1000
         await self.broadcast(self.tick_message())
+
+    async def health_loop(self) -> None:
+        """Poll the LLM servers so the GUI can show their state; announce when they come online."""
+        while True:
+            if self.llm.enabled:
+                states = [await self.llm.health(r) for r in ("citizen", "gm")]
+                ok = all(s == "ok" for s in states)
+                if ok and not self._llm_was_ok:
+                    self.sim.add_event("system", "Local LLMs are online: conversations and the Game Master are active.")
+                self._llm_was_ok = ok
+                if not self.running:
+                    await self.broadcast(dict(type="status", runner=self.runner_state()))
+            await asyncio.sleep(10 if self._llm_was_ok else 3)
 
     # -------------------------------------------------------------- messages
     def init_message(self) -> dict:
         sim = self.sim
         return dict(type="init", summary=sim.summary(), history=sim.history.since(0),
                     events=list(sim.events), agents=sim.agents_payload(), net_version=sim.net.version,
-                    runner=self.runner_state())
+                    runner=self.runner_state(), talk=list(sim.talk_log)[-60:])
 
     def tick_message(self) -> dict:
         sim = self.sim
         start = self._hist_sent
+        talk = [c for c in sim.talk_log if c.get("seq", 0) > self._talk_sent]
         msg = dict(type="tick", summary=sim.summary(), history_start=start, history=sim.history.since(start),
                    events=[e for e in sim.events if e["id"] > self._event_sent], agents=sim.agents_payload(),
-                   net_version=sim.net.version, runner=self.runner_state())
+                   net_version=sim.net.version, runner=self.runner_state(), talk=talk[-40:])
+        self._talk_sent = sim.talk_log[-1].get("seq", 0) if sim.talk_log else 0
         self._hist_sent = sim.history.length
         self._event_sent = sim.event_seq
         return msg
 
     def runner_state(self) -> dict:
+        llm = self.llm.snapshot()
+        llm["conversations_per_tick"] = self.conversations_per_tick
+        llm["servers"] = self.servers.message if self.servers else ""
+        if self.servers and self.servers.crashed():
+            llm["servers"] = "llama-server stopped unexpectedly: see data/logs/llama-*.log"
         return dict(running=self.running, interval_ms=int(self.interval * 1000), months_per_tick=self.months_per_tick,
-                    last_tick_ms=round(self.last_tick_ms, 1), errors=self.errors,
-                    llm=dict(enabled=bool(self.cfg.get("llm", {}).get("enabled")), status="not configured (phase 2)"))
+                    last_tick_ms=round(self.last_tick_ms, 1), errors=self.errors, llm=llm)
 
     async def broadcast(self, msg: dict) -> None:
         dead = []

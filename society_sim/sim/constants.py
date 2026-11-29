@@ -19,5 +19,7 @@ BIG5 = ["openness", "conscientiousness", "extraversion", "agreeableness", "neuro
 O, C, E, A, N = range(5)
 
 TREND_KEYS = ["green_living", "remote_work", "religious_revival", "fitness", "crypto", "conspiracy",
-              "labor_movement", "patriotic_revival", "new_platform", "startup_culture", "volunteering"]
+              "labor_movement", "patriotic_revival", "new_platform", "startup_culture", "volunteering",
+              "custom1", "custom2", "custom3", "custom4", "custom5", "custom6"]  # custom = products/movements from the Game Master
+BUILTIN_TRENDS = 11
 N_TRENDS = len(TREND_KEYS)

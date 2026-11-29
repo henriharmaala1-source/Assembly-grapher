@@ -189,6 +189,11 @@ class Economy:
         # labour demand per sector
         targets = np.zeros(sec.S)
         shares = sec.shares()
+        sd = mods.get("sector_demand", {})
+        if sd:
+            shares = shares * np.array([max(1 + sd.get(name, 0.0), 0.05) for name in sec.names])
+            shares[sec.public] = 0
+            shares = shares / shares.sum()
         prod_by_sector = {}
         for s in range(sec.S):
             m = emp_sec == s

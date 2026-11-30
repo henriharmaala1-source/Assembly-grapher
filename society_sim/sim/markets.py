@@ -397,6 +397,15 @@ class Markets:
         self.happy_bonus = bonus
 
     # ------------------------------------------------------------------ views
+    def bonus_for(self, sim, idx: np.ndarray) -> np.ndarray:
+        b = getattr(self, "happy_bonus", None)
+        if b is None or len(b) < sim.pop.capacity:
+            nb = np.zeros(sim.pop.capacity)
+            if b is not None:
+                nb[: len(b)] = b
+            self.happy_bonus = b = nb
+        return b[idx]
+
     def owned_by(self, sim, i: int) -> dict:
         self.ensure_owns(sim)
         out = {}

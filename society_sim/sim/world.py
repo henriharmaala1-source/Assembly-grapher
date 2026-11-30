@@ -206,10 +206,14 @@ class Simulation:
             trends=(pop.trends[idx] @ (1 << np.arange(len(TREND_KEYS)))).astype(int).tolist(),
             protest=pop.protesting[idx].tolist(),
             outlet=pop.outlet[idx].tolist(),
-            owns={m: self.markets.owns[m][idx].tolist() for m in self.markets.owns},
+            owns=self._owns_payload(idx),
             sat=np.round(pop.satisfaction[idx], 3).tolist(),
             age=np.round(pop.age[idx], 1).tolist(),
         )
+
+    def _owns_payload(self, idx) -> dict:
+        self.markets.ensure_owns(self)
+        return {m: self.markets.owns[m][idx].tolist() for m in self.markets.owns}
 
     def agent_detail(self, i: int) -> dict:
         pop = self.pop

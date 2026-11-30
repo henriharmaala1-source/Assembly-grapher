@@ -137,3 +137,23 @@ def test_markets_and_innovation():
     assert sim.agent_detail(int(sim.pop.adults_idx()[0]))["owns"]
     import json
     json.dumps(sim.summary())
+
+
+def test_population_outgrows_initial_capacity():
+    """Regression: arrays sized at start-up must follow the population when it grows past capacity."""
+    from agents import demographics
+    sim = make(pop=120, seed=40)
+    cap = sim.pop.capacity
+    sim.policy["immigration_quota"] = 15.0
+    sim.politics.manual["immigration_quota"] = 15.0
+    while sim.pop.n <= cap + 5:
+        demographics._immigration(sim)
+        sim.policy["immigration_quota"] = 15.0
+        for _ in range(20):
+            demographics._immigration(sim)
+    assert sim.pop.capacity > cap
+    sim.tick(3)
+    import json
+    json.dumps(sim.agents_payload())
+    json.dumps(sim.summary())
+    sim.agent_detail(sim.pop.n - 1)

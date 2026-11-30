@@ -122,6 +122,7 @@ class SimRunner:
     async def tick(self, wait_llm: bool = False) -> None:
         t0 = time.perf_counter()
         launch = None
+        think = None
         # an election is due: give the LLM focus group (up to 90 s) the chance to report first
         pol = self.sim.politics
         if (self._focus_task is not None and not self._focus_task.done()
@@ -136,7 +137,6 @@ class SimRunner:
                 before = self.sim.event_seq
                 self.sim.tick(self.months_per_tick)
                 self._check_major(before)
-                think = None
                 if self.thoughts_per_tick > 0:
                     if not self.llm.enabled:
                         picks = thoughts.select(self.sim, max(1, self.thoughts_per_tick // 2))

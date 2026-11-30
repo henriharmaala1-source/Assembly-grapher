@@ -296,7 +296,7 @@ class Society:
              - 0.5 * np.maximum(crime - 1, 0) - 0.3 * np.maximum(pop.online[adults] - 0.7, 0)
              + 0.4 * (econ.env_quality - 0.6) + (self.happy_bonus if self.happy_bonus is not None else 0) + 0.25
              + 3 * sim.shocks.mods.get("happiness", 0.0)
-             + 0.6 * getattr(getattr(sim, "markets", None), "happy_bonus", np.zeros(sim.pop.capacity))[adults])
+             + (0.6 * sim.markets.bonus_for(sim, adults) if getattr(sim, "markets", None) is not None else 0.0))
         target = 1 / (1 + np.exp(-z))
         pop.happiness[adults] += 0.15 * (target - pop.happiness[adults])
 

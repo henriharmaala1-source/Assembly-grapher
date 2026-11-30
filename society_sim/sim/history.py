@@ -71,6 +71,11 @@ class History:
             row[f"consensus_{k}"] = v
         for k, v in sim.metrics.get("concern_by_issue", {}).items():
             row[f"concern_{k}"] = v
+        wl = getattr(sim, "wealth", None)
+        if wl is not None:
+            row.update(wl.metrics)
+        for k, v in getattr(e, "income_sources", {}).items():
+            row[f"income_{k}"] = v
         mk = getattr(sim, "markets", None)
         if mk is not None:
             for p in mk.products:

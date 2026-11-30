@@ -9,6 +9,16 @@ from economy.sectors import Sectors
 from sim.constants import CHILD, EMPLOYED, UNEMPLOYED, STUDENT
 
 
+def gini_signed(x: np.ndarray) -> float:
+    """Standard Gini (mean absolute difference / 2*mean); valid with debts as long as the mean is positive."""
+    x = np.sort(np.asarray(x, dtype=float))
+    n = len(x)
+    if n < 2 or x.mean() <= 0:
+        return 0.0
+    i = np.arange(1, n + 1)
+    return float(min(1.5, (2 * ((2 * i - n - 1) * x).sum() / (n * (n - 1))) / (2 * x.mean())))
+
+
 def gini(x: np.ndarray) -> float:
     x = np.sort(np.asarray(x, dtype=float))
     n = len(x)
@@ -132,10 +142,12 @@ class Economy:
             order = np.argsort(np.argsort(disp[adults_mask]))
             pct[adults_mask] = order / (adults_mask.sum() - 1)
         pop.income_pct[alive] = pct
-        mpc = np.clip(0.97 - 0.36 * pct, 0.6, 0.97) * (1 - 1.5 * rate_gap) * conf ** 0.5
+        mpc = np.clip(1.02 - 0.45 * pct, 0.55, 1.0) * (1 - 1.5 * rate_gap) * conf ** 0.5  # low earners save ~nothing
         mpc *= 1 - 0.6 * max(self.unemployment - ec["nairu"], 0)
         wealth = pop.wealth[alive]
-        cons = (mpc * disp + ec["wealth_consumption"] * np.maximum(wealth, 0)) * pop.spend_mult[alive]
+        w_rank = np.argsort(np.argsort(wealth)) / max(len(wealth) - 1, 1)
+        wc = ec["wealth_consumption"] * (1.3 - 1.0 * w_rank)  # the richest spend a much smaller share of their wealth
+        cons = (mpc * disp + wc * np.maximum(wealth, 0)) * pop.spend_mult[alive]
         constrained = wealth < -0.5 * self.avg_wage
         cons = np.where(constrained, np.minimum(cons, disp * 0.98), cons)
         cons = np.where(adults_mask, np.maximum(cons, 0), 0)
@@ -145,6 +157,11 @@ class Economy:
         pop.consumption[alive] = cons
         pop.benefits[alive] = h["ub"] + h["pension"] + h["stipend"] + h["child"]
         pop.taxes_paid[alive] = h["tax"]
+        tot_inc = max(float((h["labor"] + h["capital"] + h["ub"] + h["pension"] + h["child"] + h["stipend"]).sum()), 1e-9)
+        self.income_sources = dict(labor=float(h["labor"].sum()) / tot_inc, capital=float(h["capital"].sum()) / tot_inc,
+                                   transfers=float((h["ub"] + h["pension"] + h["child"] + h["stipend"]).sum()) / tot_inc)
+        if getattr(sim, "wealth", None) is not None:
+            sim.wealth.step(sim)
         C = float(cons.sum())
 
         # government budget
@@ -268,7 +285,7 @@ class Economy:
         # inequality, crime, social trust
         adults = alive[pop.status[alive] != CHILD]
         self.gini_income = gini(pop.income[adults])
-        self.gini_wealth = gini(pop.wealth[adults])
+        self.gini_wealth = gini_signed(pop.wealth[adults])
         youth = ((pop.age[adults] >= 16) & (pop.age[adults] < 30)).mean() if len(adults) else 0.2
         crime_target = ((1 + 4 * (self.unemployment - 0.06) + 2.5 * (self.gini_income - 0.3) + 1.5 * (youth - 0.2))
                         * (0.02 / max(pol["spend_security"], 0.002)) ** 0.4 * (1.15 - 0.3 * self.social_trust))

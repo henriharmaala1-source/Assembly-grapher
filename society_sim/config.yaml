@@ -106,6 +106,8 @@ policy:                       # initial policy levers
   spend_environment: 0.01
   spend_infrastructure: 0.03
   immigration_quota: 5.0
+  wealth_tax: 0.0            # annual tax on wealth above 10x the average wage
+  inheritance_tax: 0.2       # tax on estates above 2x the average wage (spouses exempt)
 
 spotlight:
   diary_every_months: 2      # how often each of the two followed citizens writes a diary entry

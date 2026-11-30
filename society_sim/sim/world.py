@@ -69,6 +69,8 @@ class Simulation:
         self.pop = Population(capacity=max(256, int(cfg["population"]["initial"] * 2)))
         self.reveal_secrets = False
         self.econ = Economy(self)
+        from economy.wealth import Wealth
+        self.wealth = Wealth(self)
         from politics.regime import Regime
         self.regime = Regime(self)
         self.politics = Politics(self)
@@ -235,6 +237,7 @@ class Simulation:
             education=EDU_NAMES[pop.education[i]],
             wage=round(float(pop.wage[i] / P_), 1), income=round(float(pop.income[i] / P_), 1),
             wealth=round(float(pop.wealth[i] / P_), 1), taxes=round(float(pop.taxes_paid[i] / P_), 1),
+            home_owner=bool(pop.home[i]),
             benefits=round(float(pop.benefits[i] / P_), 1), income_pct=round(float(pop.income_pct[i]), 2),
             health=round(float(pop.health[i]), 2), trust=round(float(pop.trust[i]), 2),
             satisfaction=round(float(pop.satisfaction[i]), 2), loyalty=round(float(pop.loyalty[i]), 2),
@@ -271,6 +274,7 @@ class Simulation:
             society=self.society.snapshot(), regime=self.regime.snapshot(), reveal=self.reveal_secrets,
             campaign=self.campaign.snapshot(self), gamemaster=self.gamemaster.snapshot(), media=self.media.snapshot(self),
             spotlight=self.spotlight.snapshot(self), markets=self.markets.snapshot(self),
+            wealth=self.wealth.report(self), income_sources=getattr(self.econ, "income_sources", {}),
             situation=self.situation(), opinions=self.opinion_histograms(),
             thoughts=list(getattr(self, "thoughts", []))[-30:], mood=thoughts_mod.mood_summary(self),
         )
@@ -323,6 +327,12 @@ class Simulation:
             from politics.campaign import Campaign
             sim.campaign = Campaign(sim)
         sim.pop.upgrade()
+        for k, v in (("wealth_tax", 0.0), ("inheritance_tax", 0.2)):
+            sim.policy.setdefault(k, v)
+            sim.politics.target_policy.setdefault(k, v)
+        if not hasattr(sim, "wealth"):
+            from economy.wealth import Wealth
+            sim.wealth = Wealth(sim)
         if not hasattr(sim, "markets"):
             from sim.markets import Markets
             sim.markets = Markets(sim)

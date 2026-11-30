@@ -54,7 +54,7 @@ def create_initial_population(sim) -> None:
             sector = P.sample_sector(rng, arch, reg["mix"], sim.sector_names, edu, sim.min_edu)
         skill = float(rng.lognormal(0, 0.2) * (1 + 0.04 * edu))
         years = max(age - 20, 0)
-        wealth = avg_wage * min(years, 45) / 45 * 2.0 * P.ARCHETYPES[arch]["wealth"] * (1 + 0.2 * edu) * rng.lognormal(0, 0.8)
+        wealth = avg_wage * min(years, 45) / 45 * 2.0 * P.ARCHETYPES[arch]["wealth"] * (1 + 0.2 * edu) * rng.lognormal(0, 1.15)
         x, y = P.point_in_region(rng, reg)
         i = pop.add(
             P.random_name(rng, sex), age=age, sex=sex, region=r, education=edu, edu_target=edu_target,
@@ -182,8 +182,17 @@ def remove_agent(sim, i: int, fate: int) -> None:
     if fate == FATE_DIED:
         sim.stats["deaths"] += 1
         estate = pop.wealth[i]
+        rate = sim.policy.get("inheritance_tax", 0.0)
+        if estate > 0 and not (partner >= 0 and pop.alive[partner]):  # spouses inherit tax-free
+            tax = rate * max(estate - 2 * sim.econ.avg_wage, 0)
+            estate -= tax
+            sim.econ.estate_revenue += tax
+            if getattr(sim, "wealth", None) is not None:
+                sim.wealth.inheritance_tax_revenue += tax
         if partner >= 0 and pop.alive[partner]:
             pop.wealth[partner] += estate
+            if pop.home[i] == 1:
+                pop.home[partner] = 1
         else:
             kids = np.flatnonzero(((pop.view("mother") == i) | (pop.view("father") == i)) & (pop.view("alive") == 1))
             if len(kids):
@@ -379,6 +388,8 @@ def _emigration(sim) -> None:
     p = 0.00015 * (1 + 25 * np.maximum(u_r - 0.06, 0) + 8 * max(sim.policy["income_tax_high"] - 0.4, 0)
                    + 2 * (1 - pop.trust[idx]) + 3 * (pop.status[idx] == UNEMPLOYED) + 2 * pop.immigrant[idx])
     p *= sim.shocks.mods["emigration"] * (1 + 3 * max(0.6 - sim.regime.index, 0))
+    rich = pop.wealth[idx] > 20 * econ.avg_wage
+    p = p + rich * 0.004 * sim.policy.get("wealth_tax", 0.0) * 100
     for i in idx[rng.random(len(idx)) < p]:
         kids = np.flatnonzero(((pop.view("mother") == i) | (pop.view("father") == i))
                               & (pop.view("alive") == 1) & (pop.view("status") == CHILD))

@@ -26,7 +26,8 @@ def household_incomes(sim, idx: np.ndarray, capital_pool: float) -> dict:
     stipend = np.where(status == STUDENT, 0.22 * avg_w, 0.0)
 
     w_pos = np.maximum(pop.wealth[idx], 0) * (status != CHILD)
-    cap = capital_pool * w_pos / w_pos.sum() if w_pos.sum() > 0 else np.zeros(len(idx))
+    w_ret = w_pos ** 1.6  # richer households hold more equity/business: higher return per unit
+    cap = capital_pool * w_ret / w_ret.sum() if w_ret.sum() > 0 else np.zeros(len(idx))
 
     child_ben = np.zeros(len(idx))
     kids = np.flatnonzero((pop.view("alive") == 1) & (pop.view("status") == CHILD))

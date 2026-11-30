@@ -18,6 +18,8 @@ LEVERS = {
     "spend_security": dict(label="Security spending (% GDP)", lo=0.005, hi=0.05, step=0.0025, unit="%"),
     "spend_environment": dict(label="Environment spending (% GDP)", lo=0.0, hi=0.04, step=0.0025, unit="%"),
     "spend_infrastructure": dict(label="Infrastructure spending (% GDP)", lo=0.01, hi=0.07, step=0.0025, unit="%"),
+    "wealth_tax": dict(label="Wealth tax (annual, above 10x avg wage)", lo=0.0, hi=0.04, step=0.0025, unit="%"),
+    "inheritance_tax": dict(label="Inheritance tax (above 2x avg wage)", lo=0.0, hi=0.7, step=0.05, unit="%"),
     "immigration_quota": dict(label="Immigration quota (per 1000 / yr)", lo=0.0, hi=15.0, step=0.5, unit=""),
 }
 
@@ -44,6 +46,8 @@ def platform_to_policy(x: np.ndarray) -> dict:
         "spend_environment": 0.01 + 0.012 * e,
         "spend_infrastructure": 0.03 + 0.008 * a,
         "immigration_quota": 4 + 4 * m,
+        "wealth_tax": max(0.0, 0.012 * t + 0.004 * w),
+        "inheritance_tax": 0.2 + 0.2 * t,
     })
 
 

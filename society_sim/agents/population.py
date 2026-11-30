@@ -16,7 +16,7 @@ INT_COLS = {
     "alive": 1, "sex": 0, "region": 0, "archetype": -1, "partner": -1, "mother": -1, "father": -1,
     "n_children": 0, "education": 0, "edu_target": 1, "status": 0, "sector": -1, "party": -1,
     "unemp_months": 0, "birth_month": 0, "immigrant": 0, "arrival_month": 0, "last_vote": -1,
-    "conversations": 0, "fate": 0, "protesting": -1, "outlet": -1,
+    "conversations": 0, "fate": 0, "protesting": -1, "outlet": -1, "home": 0,
 }
 MATRIX_COLS = {"big5": 5, "issues": K, "core": K, "salience_base": K, "salience": K, "anchor": K, "anchor_w": K, "trends": N_TRENDS}
 

@@ -245,11 +245,24 @@ const WEALTH_CHARTS = [
   { id: "wgroups", title: "Who owns what", wide: true, html: "renderWealthGroups" },
   { id: "mobility", title: "Social mobility: wealth fifth then → now", wide: true, html: "renderMobility" },
 ];
-const CHART_PAGES = { econ: ECON_CHARTS, politics: POLITICS_CHARTS, society: SOCIETY_CHARTS, opinions: OPINION_CHARTS, markets: MARKET_CHARTS, wealth: WEALTH_CHARTS };
+const DISTRICT_CHARTS = [
+  { id: "city", title: "The country, district by district", wide: true, html: "renderCity" },
+  { id: "district", title: "District", wide: true, html: "renderDistrict" },
+  { id: "power", title: "Who has the say: money and political power", wide: true, html: "renderPower" },
+  { id: "pwsay", title: "Share of political power", pct: true, series: [["pw_power_top10", "Richest 10%", "#ffb000"], ["pw_power_bottom50", "Poorer half", "#4fd1ff"]] },
+  { id: "pwdon", title: "Where political donations come from", pct: true, series: [["pw_donations_top1", "Richest 1%", "#ff5f57"], ["pw_donations_top10", "Richest 10%", "#ffb000"], ["pw_donations_bottom50", "Poorer half", "#4fd1ff"]] },
+  { id: "funds", title: "Party war chests (share of money raised)", pct: true, funds: true },
+  { id: "capture", title: "Money power: lobbying strength & weight of money in councils", series: [["pw_capture", "Lobbying pull on policy", "#ff5f57"], ["d_money_power", "Money's weight in local votes", "#ffb000", "y1"]] },
+  { id: "seg", title: "Segregation: rich and poor in different districts", series: [["d_segregation", "Segregation (0 mixed – 1 apart)", "#ffb000"], ["d_amenity_gap", "Amenity gap rich vs poor", "#39ff88", "y1"]] },
+  { id: "rent", title: "Rents and displacement", series: [["d_rent_burden", "Median rent / income (renters)", "#4fd1ff"], ["d_displaced_year", "Pushed out by rent this year", "#ff5f57", "y1"]] },
+  { id: "dlog", title: "Recent local decisions", wide: true, html: "renderDistrictLog" },
+];
+const CHART_PAGES = { econ: ECON_CHARTS, politics: POLITICS_CHARTS, society: SOCIETY_CHARTS, opinions: OPINION_CHARTS, markets: MARKET_CHARTS, wealth: WEALTH_CHARTS, districts: DISTRICT_CHARTS };
 const currentCharts = () => CHART_PAGES[S.chartPage] || ECON_CHARTS;
 
 function chartSeries(def) {
   if (def.parties) return S.summary.politics.parties.map((p) => [`poll_${p.short}`, p.short, p.color]);
+  if (def.funds) return S.summary.politics.parties.map((p) => [`funds_${p.short}`, p.short, p.color]);
   if (def.trends) return S.summary.society.trends.map((t) => [`trend_${t.key}`, `${t.icon} ${t.label}`, trendColor(t.key)]);
   if (def.gens) return S.meta.generations.map((g, i) => [`gen_${g}`, g, GEN_COLORS[i]]);
   if (def.values) return S.meta.issues.map((k, i) => [`value_${k}`, k, VALUE_COLORS[i]]);
@@ -395,6 +408,7 @@ function agentColor(i) {
   if (mode === "protest") return A.protest[i] >= 0 ? "#ff3b4e" : "#39404f";
   if (mode === "media") return A.outlet[i] >= 0 ? MEDIA_COLORS[A.outlet[i]] : "#39404f";
   if (mode === "wealth") { if (!S.wealthRank) return "#39404f"; return lerpColor(S.wealthRank[i]); }
+  if (mode === "district") { const d = S.summary.districts?.districts[A.dist?.[i]]; return d ? lerpColor(Math.min(Math.max((d.land - 0.7) / 0.9, 0), 1)) : "#39404f"; }
   if (mode === "product") { const pid = (A.owns?.[S.productMarket] || [])[i]; return pid >= 0 ? (S.productColor?.[pid] || "#888") : "#39404f"; }
   const t = S.meta.trend_keys.indexOf(S.trendKey);
   return (A.trends[i] >> t) & 1 ? trendColor(S.trendKey) : "#39404f";
@@ -422,6 +436,19 @@ function draw() {
     ctx.font = "600 12px Segoe UI, system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.fillText(r.name, cx, cy - ry - 6);
+  }
+  const DS = S.summary?.districts?.districts;
+  if (DS) {
+    ctx.setLineDash([2, 3]);
+    ctx.strokeStyle = "rgba(57,255,136,0.18)";
+    ctx.textAlign = "center";
+    for (const d of DS) {
+      const [cx, cy] = toScreen(d.cx, d.cy);
+      const rx = d.r * W * sc, ry = d.r * 1.35 * H * sc;
+      ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
+      if (sc > 1.5) { ctx.fillStyle = "rgba(198,240,210,0.6)"; ctx.font = "10px monospace"; ctx.fillText(d.name, cx, cy - ry - 2); }
+    }
+    ctx.setLineDash([]);
   }
   const A = S.agents, n = A.id.length;
   const pos = new Array(n);
@@ -560,6 +587,8 @@ function renderLegend() {
     const ind = S.summary.society.indicators;
     L.innerHTML = m === "rel" ? `<span>secular</span><i class="grad" style="background:linear-gradient(90deg,hsl(330,20%,30%),hsl(330,80%,75%))"></i><span>devout · national average ${fmtPct(ind.religiosity, 0)}</span>`
       : `<span>offline</span><i class="grad" style="background:linear-gradient(90deg,hsl(195,20%,25%),hsl(195,90%,75%))"></i><span>always online · average ${fmtPct(ind.online, 0)}</span>`;
+  } else if (m === "district") {
+    L.innerHTML = `<span>cheap district</span><i class="grad" style="background:linear-gradient(90deg,#ff5d6c,#ffd666,#3ccf8e)"></i><span>expensive (land value)</span>`;
   } else if (m === "wealth") {
     L.innerHTML = `<span>poorest</span><i class="grad" style="background:linear-gradient(90deg,#ff5d6c,#ffd666,#3ccf8e)"></i><span>richest (wealth rank)</span>`;
   } else if (m === "product") {
@@ -932,6 +961,7 @@ function stageFeed(isInit) {
   }
   for (const e of S.events) if (e.id > ST.seen.event) {
     if (ST.seen.event >= 0 && e.kind === "market" && (e.level || 1) >= 2 && e.text.includes("New ")) stagePush({ cat: "news", kind: "💡 innovation", prio: 3, news: true, who: "Market news", meta: e.date, text: e.text });
+    else if (ST.seen.event >= 0 && e.kind === "district" && (e.level || 1) >= 2) stagePush({ cat: "news", kind: "🏘 local politics", prio: 3, news: true, who: "Local news", meta: e.date, text: e.text });
     else if (ST.seen.event >= 0 && (e.level || 1) >= 3) stagePush({ cat: "news", kind: `📰 ${e.kind}`, prio: 4, news: true, who: s.country + " news", meta: e.date, text: e.text });
     ST.seen.event = Math.max(ST.seen.event, e.id);
   }
@@ -1080,6 +1110,154 @@ function renderMobility(el) {
     <table class="ttable mob"><tr><th>then ↓ / now →</th>${names.map((n) => `<th>${n}</th>`).join("")}</tr>
     ${mob.matrix.map((row, i) => `<tr><td>${names[i]}</td>${row.map((v, j) => `<td style="background:rgba(57,255,136,${(v * 0.85).toFixed(2)});color:${v > 0.45 ? "#021" : "inherit"}">${(v * 100).toFixed(0)}%</td>`).join("")}</tr>`).join("")}</table>
     <div class="muted small">Diagonal = stayed put. ${(mob.matrix[0][0] * 100).toFixed(0)}% of the poorest fifth are still the poorest fifth; ${((mob.matrix[0][3] + mob.matrix[0][4]) * 100).toFixed(0)}% rose to the top two fifths.</div>`;
+}
+
+
+// ------------------------------------------------------------------ districts: pixel city, local votes, power
+const BSPR = {
+  // tiny procedural pixel buildings on a 12x12 grid; r(x, y, w, h, colour)
+  social_housing: (r) => { r(1, 3, 10, 9, "#7d8590"); for (let y = 4; y < 11; y += 2) for (let x = 2; x < 11; x += 2) r(x, y, 1, 1, "#ffe28a"); r(1, 2, 10, 1, "#5a616b"); },
+  school: (r) => { r(1, 5, 10, 7, "#b5523b"); r(0, 4, 12, 1, "#7a2e22"); r(5, 8, 2, 4, "#3b2a1a"); r(2, 7, 2, 2, "#9fd6ff"); r(8, 7, 2, 2, "#9fd6ff"); r(6, 0, 1, 4, "#ddd"); r(7, 0, 3, 2, "#39ff88"); },
+  clinic: (r) => { r(1, 3, 10, 9, "#e9eef2"); r(5, 4, 2, 6, "#ff4d4d"); r(3, 6, 6, 2, "#ff4d4d"); r(1, 2, 10, 1, "#b8c2cc"); },
+  park: (r) => { r(0, 10, 12, 2, "#2f7d32"); r(1, 4, 4, 4, "#3fbf5a"); r(2, 8, 2, 2, "#6b4a2b"); r(7, 2, 4, 5, "#2fa84f"); r(8, 7, 2, 3, "#6b4a2b"); r(5, 9, 2, 1, "#f4d35e"); },
+  transit: (r) => { r(0, 10, 12, 1, "#888"); r(0, 11, 12, 1, "#555"); r(1, 5, 10, 5, "#f4d35e"); r(2, 6, 2, 2, "#9fd6ff"); r(5, 6, 2, 2, "#9fd6ff"); r(8, 6, 2, 2, "#9fd6ff"); r(5, 3, 2, 2, "#444"); r(6, 1, 1, 2, "#444"); },
+  police: (r) => { r(1, 4, 10, 8, "#2b4c9b"); r(5, 2, 2, 2, "#ff3b3b"); r(3, 6, 2, 2, "#9fd6ff"); r(7, 6, 2, 2, "#9fd6ff"); r(5, 9, 2, 3, "#111"); },
+  community: (r) => { r(2, 5, 8, 7, "#c9b79c"); r(5, 1, 2, 4, "#c9b79c"); r(5, 0, 2, 1, "#ffd166"); r(1, 4, 10, 1, "#8a7a62"); r(5, 8, 2, 4, "#5a4632"); r(3, 6, 1, 2, "#ffd166"); r(8, 6, 1, 2, "#ffd166"); },
+  luxury: (r) => { r(3, 0, 6, 12, "#4fd1ff"); for (let y = 1; y < 12; y += 2) r(4, y, 4, 1, "#c8f3ff"); r(3, 0, 6, 1, "#ffd166"); r(1, 6, 2, 6, "#2aa7d6"); r(9, 4, 2, 8, "#2aa7d6"); },
+  gated: (r) => { r(0, 8, 12, 4, "#6e6e6e"); r(4, 9, 4, 3, "#222"); r(5, 9, 1, 3, "#ffd166"); r(2, 3, 8, 5, "#e8d8b0"); r(1, 2, 10, 1, "#a0522d"); r(5, 5, 2, 3, "#9fd6ff"); },
+  private_school: (r) => { r(1, 4, 10, 8, "#7a2e22"); r(0, 3, 12, 1, "#ffd166"); r(5, 0, 2, 3, "#ffd166"); r(3, 6, 2, 2, "#ffd166"); r(7, 6, 2, 2, "#ffd166"); r(5, 9, 2, 3, "#2b1a10"); },
+  private_clinic: (r) => { r(1, 3, 10, 9, "#f5f0e6"); r(5, 4, 2, 6, "#2ec27e"); r(3, 6, 6, 2, "#2ec27e"); r(1, 2, 10, 1, "#ffd166"); },
+  golf: (r) => { r(0, 6, 12, 6, "#53c653"); r(7, 9, 4, 2, "#4fd1ff"); r(3, 1, 1, 7, "#eee"); r(4, 1, 3, 2, "#ff4d4d"); r(2, 8, 1, 1, "#fff"); },
+  offices: (r) => { r(2, 0, 8, 12, "#2c3440"); for (let y = 1; y < 12; y += 2) for (let x = 3; x < 10; x += 2) r(x, y, 1, 1, (x + y) % 3 ? "#ffe28a" : "#4a5566"); },
+  mall: (r) => { r(0, 5, 12, 7, "#d9a6ff"); r(0, 4, 12, 1, "#8338ec"); r(2, 2, 8, 2, "#ff70a6"); r(1, 8, 10, 2, "#9fd6ff"); r(5, 10, 2, 2, "#333"); },
+  factory: (r) => { r(0, 6, 12, 6, "#8c6b5a"); r(0, 5, 3, 1, "#6d5245"); r(3, 4, 3, 2, "#6d5245"); r(6, 5, 3, 1, "#6d5245"); r(9, 1, 2, 5, "#5a4035"); r(8, 0, 2, 1, "#aaa"); r(10, 0, 2, 1, "#ccc"); r(2, 8, 2, 2, "#ffb000"); r(6, 8, 2, 2, "#ffb000"); },
+};
+S.selDistrict = 0;
+const DQ_COLORS = ["#ff5f57", "#ffb000", "#e9e46a", "#7be08a", "#39ff88"];
+const dInfo = () => S.summary.districts;
+const dLabel = (t) => (t === "cut_taxes" ? "💸 cut local taxes" : `${dInfo().types[t].icon} ${dInfo().types[t].label}`);
+
+function renderCity(el) {
+  const D = dInfo();
+  if (!D) return;
+  const regs = [...new Set(D.districts.map((d) => d.region))];
+  const perRow = Math.max(...regs.map((r) => D.districts.filter((d) => d.region === r).length));
+  if (!el.querySelector("canvas")) el.innerHTML = `<div class="city-wrap"><canvas class="city"></canvas></div><div class="muted small">Each tile is a district; each pixel building is something residents voted for or the wealthy paid for. Brighter ground = pricier land. Bottom strip = residents by wealth fifth (red poorest → green richest). Click a district.</div>`;
+  const cv = el.querySelector("canvas");
+  const avail = Math.max(320, el.clientWidth - 4), gap = 6, cols = 5;
+  const tileW = Math.floor((avail - gap * (perRow - 1)) / perRow);
+  const plot = Math.floor((tileW - 8) / cols), u = Math.max(1, Math.floor((plot - 1) / 12));
+  const tileH = 2 * plot + 30, labH = 14;
+  const W = perRow * tileW + gap * (perRow - 1), H = regs.length * (tileH + labH + 6);
+  cv.width = W; cv.height = H; cv.style.width = W + "px"; cv.style.height = H + "px";
+  const g = cv.getContext("2d");
+  g.imageSmoothingEnabled = false;
+  g.fillStyle = "#030604"; g.fillRect(0, 0, W, H);
+  S.cityRects = [];
+  const maxLand = Math.max(...D.districts.map((d) => d.land)), minLand = Math.min(...D.districts.map((d) => d.land));
+  regs.forEach((reg, ri) => {
+    const y0 = ri * (tileH + labH + 6) + labH;
+    g.fillStyle = "#6f9a7c"; g.font = "10px monospace"; g.textAlign = "left";
+    g.fillText("── " + reg.toUpperCase() + " " + "─".repeat(Math.max(0, Math.floor(W / 6.2) - reg.length - 4)), 0, y0 - 4);
+    D.districts.filter((d) => d.region === reg).forEach((d, k) => {
+      const x0 = k * (tileW + gap);
+      const t = (d.land - minLand) / Math.max(maxLand - minLand, 1e-6);
+      g.fillStyle = `rgb(${10 + 20 * t},${22 + 40 * t},${14 + 20 * t})`;
+      g.fillRect(x0, y0, tileW, tileH);
+      g.strokeStyle = d.id === S.selDistrict ? "#39ff88" : "#1e3a28"; g.lineWidth = d.id === S.selDistrict ? 2 : 1;
+      g.strokeRect(x0 + 0.5, y0 + 0.5, tileW - 1, tileH - 1);
+      g.fillStyle = "#c6f0d2"; g.font = "bold 10px monospace";
+      g.fillText(d.name, x0 + 4, y0 + 11);
+      g.fillStyle = d.land > 1.15 ? "#ffb000" : d.land < 0.85 ? "#ff8a80" : "#6f9a7c"; g.font = "9px monospace"; g.textAlign = "right";
+      g.fillText(`×${d.land.toFixed(2)}`, x0 + tileW - 4, y0 + 11); g.textAlign = "left";
+      for (let p = 0; p < D.plots; p++) {
+        const px = x0 + 4 + (p % cols) * plot + Math.floor((plot - 12 * u) / 2), py = y0 + 15 + Math.floor(p / cols) * plot;
+        const b = d.buildings[p];
+        if (!b) { g.fillStyle = "rgba(57,255,136,0.06)"; for (let q = 0; q < 12; q += 3) g.fillRect(px + q * u, py + 11 * u, u, u); continue; }
+        BSPR[b.type]?.((x, y, w, h, c) => { g.fillStyle = c; g.fillRect(px + x * u, py + y * u, w * u, h * u); });
+        if (b.by === "private") { g.fillStyle = "#ffb000"; g.fillRect(px + 11 * u, py, u, u); }
+        S.cityRects.push({ x: px, y: py, w: 12 * u, h: 12 * u, d: d.id, label: `${dInfo().types[b.type].label} · ${b.by === "private" ? "private, " + (b.investor || "") : b.by} · ${b.year}` });
+      }
+      let qx = x0 + 4;
+      const qw = tileW - 8;
+      d.quintiles.forEach((q, qi) => { g.fillStyle = DQ_COLORS[qi]; g.fillRect(qx, y0 + tileH - 7, q * qw, 4); qx += q * qw; });
+      S.cityRects.push({ x: x0, y: y0, w: tileW, h: tileH, d: d.id, label: `${d.name}: ${d.n} adults, median wealth ${kfmt(d.median_wealth)}` });
+    });
+  });
+  if (!cv.dataset.bound) {
+    cv.dataset.bound = 1;
+    const hit = (e) => { const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; return S.cityRects.find((q) => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h); };
+    cv.addEventListener("mousemove", (e) => { const h = hit(e); cv.title = h ? h.label : ""; });
+    cv.addEventListener("click", (e) => { const h = hit(e); if (!h) return; S.selDistrict = h.d; renderHtmlCards(); });
+  }
+}
+
+function renderDistrict(el) {
+  const D = dInfo();
+  if (!D) return;
+  if (el.contains(document.activeElement) && document.activeElement.tagName === "SELECT") return;
+  const d = D.districts[S.selDistrict] || D.districts[0];
+  const T = D.types;
+  const v = d.vote;
+  const voteHtml = v ? `<div class="muted small">Last council vote (${v.date}): share of residents vs share of the say (money buys say)</div>
+    <table class="ttable"><tr><th>option</th><th>residents</th><th></th><th>say</th><th></th></tr>
+    ${v.options.map((o) => `<tr class="${o.type === v.winner ? "win" : ""}"><td>${dLabel(o.type)}</td><td>${(o.equal * 100).toFixed(0)}%</td><td class="bar cyan">${BLOCKS(o.equal, 10)}</td><td>${(o.weighted * 100).toFixed(0)}%</td><td class="bar">${BLOCKS(o.weighted, 10)}</td></tr>`).join("")}</table>
+    ${v.money_decided ? `<div class="warnline">💰 Money decided: most residents wanted ${dLabel(v.majority)}, the council chose ${dLabel(v.winner)}.</div>` : ""}` : `<div class="muted small">No council vote yet this cycle.</div>`;
+  const opts = Object.entries(T).map(([k, t]) => `<option value="${k}">${t.icon} ${t.label}${t.public ? "" : " (private)"}</option>`).join("");
+  el.innerHTML = `<div class="dhead"><b>${escapeHtml(d.name)}</b> <span class="muted">${escapeHtml(d.region)}</span>
+      <select id="dSel">${D.districts.map((x) => `<option value="${x.id}" ${x.id === d.id ? "selected" : ""}>${escapeHtml(x.name)} · ${escapeHtml(x.region)}</option>`).join("")}</select></div>
+    <div class="wgrid">
+      <div class="wcell"><span>ADULTS</span><b>${d.n}</b></div>
+      <div class="wcell"><span>LAND / PRICES</span><b class="${d.land > 1.15 ? "amber" : d.land < 0.85 ? "red" : ""}">×${d.land.toFixed(2)}</b></div>
+      <div class="wcell"><span>MEDIAN WEALTH</span><b>${kfmt(d.median_wealth)}</b></div>
+      <div class="wcell"><span>RENT / YR</span><b>${kfmt(d.rent)}</b></div>
+      <div class="wcell"><span>HOME OWNERS</span><b>${(d.owners * 100).toFixed(0)}%</b></div>
+      <div class="wcell"><span>AVG INCOME</span><b>${kfmt(d.income)}</b></div>
+      <div class="wcell"><span>LOCAL BUDGET</span><b>${kfmt(d.budget)}</b></div>
+      <div class="wcell"><span>LOCAL TAX</span><b>${d.tax_cut ? "cut (" + d.tax_cut + " mo)" : "normal"}</b></div>
+    </div>
+    <div class="qbar" title="residents by national wealth fifth">${d.quintiles.map((q, i) => `<i style="width:${q * 100}%;background:${DQ_COLORS[i]}"></i>`).join("")}</div>
+    <div class="muted small">residents by wealth fifth: poorest ← → richest</div>
+    <h4>Buildings (${d.buildings.length}/${D.plots} plots)</h4>
+    <table class="ttable blist">${d.buildings.map((b, k) => `<tr title="${T[b.type].desc}"><td>${T[b.type].icon} ${T[b.type].label}</td><td class="muted small">${T[b.type].desc}</td><td>${b.by === "private" ? `<span class="amber">private</span>${b.investor ? " · " + escapeHtml(b.investor) : ""}` : b.by}</td><td>${b.year}</td><td><button class="small" data-dem="${k}" title="demolish">✕</button></td></tr>`).join("")}</table>
+    <div class="row"><select id="dBuildType">${opts}</select><button id="dBuild" class="small">🏗 Build here (state pays)</button> <span id="dMsg" class="red small"></span></div>
+    <h4>Local democracy</h4>${voteHtml}`;
+  if (S.dBuildType) el.querySelector("#dBuildType").value = S.dBuildType;
+  el.querySelector("#dBuildType").onchange = (e) => { S.dBuildType = e.target.value; };
+  el.querySelector("#dSel").onchange = (e) => { S.selDistrict = +e.target.value; renderHtmlCards(); };
+  el.querySelector("#dBuild").onclick = async () => {
+    const t = el.querySelector("#dBuildType").value;
+    S.dBuildType = t;
+    try { await api("/api/district", { district: d.id, type: t }); } catch (e) { el.querySelector("#dMsg").textContent = "Cannot build: no free plot, or already 3 of these."; }
+  };
+  el.querySelectorAll("button[data-dem]").forEach((b) => (b.onclick = () => api("/api/district", { district: d.id, action: "demolish", index: +b.dataset.dem })));
+}
+
+function renderPower(el) {
+  const P = S.summary.power, Dst = dInfo()?.stats;
+  if (!P?.metrics?.power_top10) { el.textContent = "…"; return; }
+  const m = P.metrics;
+  const row = (name, pop, keys) => `<tr><td>${name}</td><td>${pop}</td>${keys.map((k) => `<td>${(m[k] * 100).toFixed(0)}%</td>`).join("")}</tr>`;
+  const x10 = m.power_top10 / 0.1, x50 = m.power_bottom50 / 0.5;
+  const maxF = Math.max(1, ...P.funds.map((f) => f.raised));
+  el.innerHTML = `<div class="bigline">The richest 10% hold <b class="amber">${(m.power_top10 * 100).toFixed(0)}%</b> of political power (<b class="amber">${x10.toFixed(1)}×</b> their numbers); the poorer half hold <b>${(m.power_bottom50 * 100).toFixed(0)}%</b> (${x50.toFixed(2)}×).</div>
+    <table class="ttable"><tr><th>group</th><th>people</th><th>votes cast</th><th>donations</th><th>council say</th><th>overall</th></tr>
+      <tr><td>richest 10%</td><td>10%</td><td>${(m.vote_top10 * 100).toFixed(0)}%</td><td>${(m.donations_top10 * 100).toFixed(0)}%</td><td>${((Dst?.voice_top10 || 0) * 100).toFixed(0)}%</td><td class="amber">${(m.power_top10 * 100).toFixed(0)}%</td></tr>
+      <tr><td>poorer half</td><td>50%</td><td>${(m.vote_bottom50 * 100).toFixed(0)}%</td><td>${(m.donations_bottom50 * 100).toFixed(0)}%</td><td>${((Dst?.voice_bottom50 || 0) * 100).toFixed(0)}%</td><td>${(m.power_bottom50 * 100).toFixed(0)}%</td></tr></table>
+    <h4>Party war chests (raised per year, real k) → vote edge</h4>
+    <pre class="tbars">${P.funds.map((f, i) => `${f.party.padEnd(5)} ${kfmt(f.raised).padStart(6)} │${BLOCKS(f.raised / maxF, 18).padEnd(18)}│ ${P.money_bonus[i] >= 0 ? "+" : ""}${P.money_bonus[i].toFixed(2)}`).join("\n")}</pre>
+    <h4>Lobbying: policy pulled toward what the richest want (strength ${(P.capture * 100).toFixed(0)}%)</h4>
+    <div class="muted small">${P.pull.length ? P.pull.map((p) => `${escapeHtml(p.lever)}: ${p.delta > 0 ? "+" : ""}${p.unit === "%" ? (p.delta * 100).toFixed(1) + "pp" : p.delta.toFixed(2)}`).join(" · ") : "no measurable pull right now"}</div>
+    <div class="muted small" style="margin-top:6px">Money buys a say through donations (campaign spending shifts votes), lobbying (pulls government policy), higher turnout and wealth-weighted influence in district councils. Campaign finance limits (⚖ Policy) cap donations and add public funding; corruption and weak democracy make money count more.</div>`;
+}
+
+function renderDistrictLog(el) {
+  const D = dInfo();
+  if (!D) return;
+  const nm = (k) => D.districts[k]?.name || "?";
+  el.innerHTML = D.log.length ? `<table class="ttable dlog">${D.log.map((e) => e.kind === "council"
+    ? `<tr><td>${e.date}</td><td>${escapeHtml(nm(e.district))}</td><td>🗳 council: ${dLabel(e.winner)}${e.built ? "" : " (saving up)"}</td><td>${e.money_decided ? `<span class="amber">💰 majority wanted ${dLabel(e.majority)}</span>` : ""}</td></tr>`
+    : `<tr><td>${e.date}</td><td>${escapeHtml(nm(e.district))}</td><td>🏗 planning: ${dLabel(e.type)} — ${(e.equal_yes * 100).toFixed(0)}% of residents for, ${(e.weighted_yes * 100).toFixed(0)}% of the say → ${e.approved ? "approved" : "blocked"}${e.investor ? " · financed by " + escapeHtml(e.investor) : ""}${e.demolished ? " · demolished " + dInfo().types[e.demolished].label.toLowerCase() : ""}</td><td>${e.money_decided ? '<span class="amber">💰 money decided</span>' : ""}</td></tr>`).join("")}</table>` : `<span class="muted">No local decisions yet — councils vote once a year.</span>`;
 }
 
 // ------------------------------------------------------------------ front page & toasts
@@ -1273,7 +1451,9 @@ async function loadAgent(id, quiet) {
     ["Age / sex", `${a.age} · ${a.sex}`], ["Region", a.region + (a.immigrant ? " (immigrant)" : "")],
     ["Education", a.education], ["Wage (real, k/yr)", a.wage], ["Disposable income", a.income],
     ["Income percentile", Math.round(a.income_pct * 100)], ["Taxes paid", a.taxes], ["Benefits received", a.benefits],
-    ["Wealth (real, k)", a.wealth], ["Home owner", a.home_owner ? "yes" : "no (renting)"], ["Health", a.health], ["Trust in government", a.trust], ["Satisfaction", a.satisfaction],
+    ["Wealth (real, k)", a.wealth], ["Home owner", a.home_owner ? "yes" : "no (renting)"],
+    ["District", a.district ? `<a href="#" class="dlink" data-d="${a.district_id}">${escapeHtml(a.district)}</a>` : "–"],
+    ["Political influence", a.influence != null ? `${a.influence}× average` : "–"], ["Health", a.health], ["Trust in government", a.trust], ["Satisfaction", a.satisfaction],
     ["Party (loyalty)", `${a.party ?? "–"} (${a.loyalty})`], ["Last vote", a.last_vote ?? "–"], ["Reads", a.reads ?? "–"],
     ...Object.entries(a.owns || {}).map(([m, n]) => [`Owns (${m})`, escapeHtml(n)]),
     ["Unemployed months", a.unemployed_months], ["Social ties", a.neighbors.length], ["Conversations", a.conversations],
@@ -1301,6 +1481,7 @@ async function loadAgent(id, quiet) {
   });
   $$("#tab-agent .rel a").forEach((el) => el.addEventListener("click", () => selectAgent(+el.dataset.id)));
   $$("#tab-agent [data-follow]").forEach((b) => b.addEventListener("click", () => api("/api/spotlight", { agent: a.id, slot: +b.dataset.follow })));
+  $$("#tab-agent .dlink").forEach((l) => l.addEventListener("click", (e) => { e.preventDefault(); S.selDistrict = +l.dataset.d; $('#chartTabs button[data-page="districts"]').click(); }));
 }
 
 function showTab(name) {

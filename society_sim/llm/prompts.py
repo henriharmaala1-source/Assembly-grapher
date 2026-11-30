@@ -81,6 +81,8 @@ def grievances(sim, i: int) -> list[str]:
         out.append(f"marching in protests about {ISSUES[pop.protesting[i]]}")
     if pop.wealth[i] < 0:
         out.append(f"in debt ({-pop.wealth[i] / P_:.0f}k)")
+    from society import districts
+    out += districts.grievance(sim, i)
     return out
 
 
@@ -98,6 +100,10 @@ def persona(sim, i: int, issue: str) -> str:
         f"Income {pop.income[i] / P_:.0f}k/yr (richer than {pop.income_pct[i] * 100:.0f}% of people), savings {pop.wealth[i] / P_:.0f}k.",
         f"On {issue}: {stance(issue, pop.issues[i, ISSUES.index(issue)])}. {stake(sim, i, issue)}",
     ]
+    from society import districts
+    local = districts.describe_for(sim, i)
+    if local:
+        lines.append(local)
     g = grievances(sim, i)
     if g:
         lines.append("Grievances: " + "; ".join(g) + ".")

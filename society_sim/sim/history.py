@@ -74,6 +74,18 @@ class History:
         wl = getattr(sim, "wealth", None)
         if wl is not None:
             row.update(wl.metrics)
+        ds = getattr(sim, "districts", None)
+        if ds is not None:
+            for k, v in ds.stats.items():
+                row[f"d_{k}"] = float(v)
+            row["displaced"] = sim.stats.get("displaced", 0)
+        pw = getattr(sim, "power", None)
+        if pw is not None:
+            row.update({f"pw_{k}": v for k, v in pw.metrics.items()})
+            tot = float(pw.raised_year.sum())
+            for i, p in enumerate(sim.politics.parties):
+                if i < len(pw.raised_year):
+                    row[f"funds_{p.short}"] = float(pw.raised_year[i] / tot) if tot > 0 else 0.0
         for k, v in getattr(e, "income_sources", {}).items():
             row[f"income_{k}"] = v
         mk = getattr(sim, "markets", None)

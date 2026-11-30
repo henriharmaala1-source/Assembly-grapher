@@ -21,6 +21,8 @@ LEVERS = {
     "wealth_tax": dict(label="Wealth tax (annual, above 10x avg wage)", lo=0.0, hi=0.04, step=0.0025, unit="%"),
     "inheritance_tax": dict(label="Inheritance tax (above 2x avg wage)", lo=0.0, hi=0.7, step=0.05, unit="%"),
     "immigration_quota": dict(label="Immigration quota (per 1000 / yr)", lo=0.0, hi=15.0, step=0.5, unit=""),
+    "campaign_finance_limits": dict(label="Campaign finance limits (0 none, 100% strict)", lo=0.0, hi=1.0, step=0.05, unit="%"),
+    "district_equalisation": dict(label="District funding pooled nationally", lo=0.0, hi=1.0, step=0.05, unit="%"),
 }
 
 
@@ -48,6 +50,8 @@ def platform_to_policy(x: np.ndarray) -> dict:
         "immigration_quota": 4 + 4 * m,
         "wealth_tax": max(0.0, 0.012 * t + 0.004 * w),
         "inheritance_tax": 0.2 + 0.2 * t,
+        "campaign_finance_limits": 0.45 + 0.3 * t + 0.1 * w,
+        "district_equalisation": 0.4 + 0.25 * w + 0.15 * t,
     })
 
 

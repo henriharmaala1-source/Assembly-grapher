@@ -53,20 +53,22 @@ class Wealth:
         old = self.house_index
         self.house_index = max(0.2, old + 0.03 * (fundamental - old) + rng.normal(0, 0.004) * old
                                + (0.15 * old * (sim.shocks.mods["confidence"] - 1) / 12))
+        land = _land(sim, adults)
         owners = adults[pop.home[adults] == 1]
-        pop.wealth[owners] += self.house_unit * (self.house_index - old)
+        pop.wealth[owners] += self.house_unit * (self.house_index - old) * land[pop.home[adults] == 1]
 
         # buying a first home once a deposit is saved (age 25-75); some older owners sell and downsize
         price = self.house_unit * self.house_index
-        renters = adults[(pop.home[adults] == 0) & (pop.age[adults] >= 25) & (pop.age[adults] <= 75)]
-        can = renters[pop.wealth[renters] >= DEPOSIT * price]
+        rmask = (pop.home[adults] == 0) & (pop.age[adults] >= 25) & (pop.age[adults] <= 75)
+        renters = adults[rmask]
+        can = renters[pop.wealth[renters] >= DEPOSIT * price * land[rmask]]
         pop.home[can[rng.random(len(can)) < 0.02]] = 1
         old_owners = owners[(pop.age[owners] > 78) & (rng.random(len(owners)) < 0.004)]
         pop.home[old_owners] = 0
 
         # risky returns on financial wealth: the richer, the more equity and business risk
         w = pop.wealth[adults]
-        house_eq = np.where(pop.home[adults] == 1, price, 0.0)
+        house_eq = np.where(pop.home[adults] == 1, price * land, 0.0)
         fin = np.maximum(w - house_eq, 0)
         rank = np.argsort(np.argsort(w)) / max(len(w) - 1, 1)
         sigma = 0.1 * np.clip((rank - 0.5) / 0.5, 0, 1) ** 1.5
@@ -169,6 +171,14 @@ class Wealth:
                     metrics={k: round(v, 4) for k, v in self.metrics.items()},
                     wealth_tax_revenue=round(self.wealth_tax_revenue / PL, 1),
                     house_price=round(self.house_unit * self.house_index / PL, 1) if self.house_unit else None)
+
+
+def _land(sim, idx) -> np.ndarray:
+    ds = getattr(sim, "districts", None)
+    if ds is None:
+        return np.ones(len(idx))
+    d = sim.pop.district[idx]
+    return np.where(d >= 0, ds.land[np.maximum(d, 0)], 1.0)
 
 
 def _row(w, mask, home) -> dict:

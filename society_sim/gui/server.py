@@ -264,6 +264,22 @@ def create_app(cfg: dict, llm_transport=None, servers=None) -> FastAPI:
         await runner.push_state()
         return ok(id=p.id)
 
+    @app.post("/api/district")
+    async def district_action(body: dict = Body(...)):
+        sim = runner.sim
+        d = int(body.get("district", -1))
+        if not 0 <= d < sim.districts.D:
+            raise HTTPException(400, "unknown district")
+        async with runner.lock:
+            if body.get("action") == "demolish":
+                sim.districts.demolish(sim, d, int(body.get("index", -1)))
+            else:
+                err = sim.districts.build(sim, d, str(body.get("type", "")))
+                if err:
+                    raise HTTPException(400, err)
+        await runner.push_state()
+        return ok()
+
     @app.post("/api/markets")
     async def markets_settings(body: dict = Body(...)):
         if "frequency" in body:

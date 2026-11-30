@@ -81,6 +81,7 @@ python run.py
 | **⚖ Policy** | Sliders for every policy lever. Manual changes override the government until the next election. |
 | **👤 Agent** | Persona, numbers, opinions (with self-interest pulls), personality, trends followed, family (clickable). |
 | **💰 Wealth** | Chart page: wealth shares (top 1/10%, middle 40%, bottom 50%), Lorenz curve, text histogram, who-owns-what by age/archetype/region/education, median vs average, Gini and debt, home ownership and real house prices, income sources, and a 5×5 mobility table. The map has a *Wealth* colour mode too. |
+| **🏘 Districts & power** | Chart page: a pixel-art city with every district and what is built there, district details (land prices, rent, residents by wealth, local budget, last council vote: share of residents vs share of the say), build or demolish anything, who has the say (votes, donations, councils, lobbying) for the richest 10% vs the poorer half, party war chests, segregation, rents and displacement, and a log of local decisions. The map has a *District* colour mode (land value). |
 | **News** | Elections, governments, policy programmes, shocks, trends, protests, power grabs, exposés, all filterable. |
 
 ---
@@ -200,6 +201,46 @@ about 40% and the bottom half about 10%. 6–12% of adults are in debt and about
 wealth tax plus a 50% inheritance tax cuts the top 1% share to about 9%. Left-leaning governments raise
 both taxes and right-leaning ones cut them.
 
+## 🏘 Districts, local democracy and money power
+
+Each region has four districts. Citizens shape them with their votes and their money:
+
+* **Where people live.** Every district has a land-value index (house prices and rents relative to the
+  national average). It rises when residents earn more, when attractive things are built and when the
+  district is crowded. Owners gain or lose with it. Renters pay more in expensive districts, and when rent
+  eats too much of their income they are **pushed out**. People move toward districts that suit their
+  wealth, family and tastes (and toward vacancies); young adults leave home. Richer households cluster,
+  which shows up as **segregation**.
+* **Local democracy.** Residents pay a small local tax into the district budget; part of it is pooled
+  nationally and shared per head (⚖ *District funding pooled nationally*). Once a year each council votes:
+  a public school, clinic, park, tram stop, police station, community centre or affordable housing, or
+  cutting local taxes. Everyone's preference comes from their own situation: parents want schools,
+  the elderly and sick want clinics, renters want affordable housing, environmentalists want parks, the
+  rich want lower taxes. Buildings cost upkeep; if a budget runs dry, one closes.
+* **Money buys a say.** Votes are weighted by influence: one person, one vote, plus extra weight that grows
+  with wealth (donations, time, connections), scaled by civic engagement. The weight of money falls with
+  **campaign finance limits** and rises with corruption and weak democracy. When the majority wanted one
+  thing and the wealth-weighted vote chose another, the news says so (💰).
+* **Building with wealth.** The richest 10% finance private projects: luxury flats, gated communities,
+  private schools and clinics, golf clubs, office towers, malls and factories. Developers go where it pays
+  (rich or gentrifying districts for luxury, cheap industrial districts for factories). Residents vote on
+  planning permission, owners for (land goes up) and renters against (rents go up), again weighted by
+  influence. When a district is full, a park or affordable housing block can be demolished for the new project.
+* **What buildings do.** Clinics raise health, private clinics only for those who can pay. Schools raise
+  local children's chance of university, private schools only for rich families' children. Parks, malls,
+  community centres and golf clubs raise happiness (golf only for the rich). Gated communities make the
+  rich feel safer and everyone else trust less. Tram stops, factories and offices help residents find jobs.
+  Factories cost health and happiness, and affordable housing lets poorer families stay.
+* **National power.** Supporters donate to their party, mostly the rich, up to the limit. War chests pay
+  for campaigning, which shifts votes; strict limits add public funding by vote share. The richest 10%
+  lobby, pulling government targets for taxes, benefits, the minimum wage, finance limits and district
+  pooling toward their wishes. The pull grows with wealth concentration and corruption. Richer people
+  also vote more often.
+
+The power panel adds this up. With default settings, the richest 10% typically hold about 25% of political
+power (about 2.5× their numbers): about 60% of donations, about 16% of council say and 12% of votes cast.
+The poorer half hold about 33% (0.67×).
+
 ## Terminal look
 
 The dashboard uses a green-phosphor terminal theme with monospace text, box-drawing headers and
@@ -296,8 +337,8 @@ society_sim/
   sim/                 world state, engine, shocks, history, config
   agents/              population store, personas, demography, social network, opinion dynamics
   economy/             sectors, labour market, taxes & transfers, macro loop
-  politics/            parties, elections, government/coalitions, policy levers, leaders, regime
-  society/             social trends, culture, wellbeing, protests, generations
+  politics/            parties, elections, government/coalitions, policy levers, leaders, regime, money & power
+  society/             social trends, culture, wellbeing, protests, generations, districts
   llm/                 LLM client, server download/launch, prompts, conversations, Game Master
   gui/                 FastAPI + WebSocket server, static dashboard with bundled Chart.js
   tests/               smoke tests (pip install pytest; python -m pytest tests)

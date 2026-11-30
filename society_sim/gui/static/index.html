@@ -87,6 +87,7 @@
           <button data-mode="media">Media</button>
           <button data-mode="product">Product</button>
           <button data-mode="wealth">Wealth</button>
+          <button data-mode="district">District</button>
           <button data-mode="trend">Trend</button>
         </div>
         <select id="trendSel" class="hidden"></select>
@@ -112,6 +113,7 @@
       <button data-page="opinions">🧠 Opinions &amp; voices</button>
       <button data-page="markets">🛒 Markets</button>
       <button data-page="wealth">💰 Wealth</button>
+      <button data-page="districts">🏘 Districts &amp; power</button>
     </div>
     <div class="charts" id="charts"></div>
   </section>
@@ -236,6 +238,7 @@
           <option value="gm">Game Master</option>
           <option value="campaign">Campaign</option>
           <option value="market">Markets</option>
+          <option value="district">Districts</option>
         </select>
       </div>
       <ul id="news" class="news"></ul>
@@ -253,6 +256,7 @@
     <p><b>Charts</b> — 📈 Economy (with a key-figures table), 🏛 Politics, 🫂 Society, 🧠 Opinions &amp; voices, 🛒 Markets, 💰 Wealth.</p>
     <p><b>🌱 Plant a politician</b> (🏛 Politics tab) — write campaign ideas in plain words, choose a party to lead or found a new one, set charisma, competence and (secretly) their true agenda. Preview the platform, then plant.</p>
     <p><b>💰 Wealth</b> (chart tab) — who owns what: top 1% / top 10% / bottom 50% shares, a Lorenz curve, a text histogram of wealth bands, a breakdown by age, archetype, region or education, home ownership and house prices, where income comes from, and a mobility table (where each wealth fifth ended up 10 years later). Colour the map by <i>Wealth</i> to see it spatially. Wealth tax and inheritance tax are in ⚖ Policy.</p>
+    <p><b>🏘 Districts &amp; power</b> (chart tab) — every region has four districts, drawn as a pixel city. Each year district councils vote on what to build (schools, clinics, parks, affordable housing…) or to cut local taxes, and the richest citizens finance private projects (luxury flats, gated communities, private schools, offices, factories). Votes are weighted by influence, and money buys influence: watch for 💰 where the majority wanted one thing and money chose another. The power panel shows how much of the say the richest 10% have through votes, donations, lobbying and councils. You can build or demolish in any district. Levers: campaign finance limits and district funding pooling (⚖ Policy).</p>
     <p><b>🛒 Markets</b> — six consumer markets where every adult owns one product per market (groceries, home energy, transport, phones, entertainment, fashion). New products are invented over time; launch your own with 💡 Launch a product.</p>
     <p><b>Right panel</b> — ⚡ Modifiers (describe anything, shocks, Game Master, trends), ⚖ Policy sliders, 🏛 Politics (media, campaigns, budgets), 💬 Talk (conversations, LLM status), 👤 Agent inspector.</p>
     <p><b>Speed</b> — the simulation keeps running; tick "Brief pause on big news" to stop for a few seconds on big events (it continues by itself). Space = play/pause, → = one step.</p>

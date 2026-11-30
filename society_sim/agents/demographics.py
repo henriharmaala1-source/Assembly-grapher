@@ -221,7 +221,9 @@ def _coming_of_age(sim) -> None:
         # Worldview group is chosen from the age-neutral mix, so every generation is as diverse as the
         # first; "student" is a status, not a worldview. Long-run value change comes from cohort_drift.
         arch = P.choose_archetype(rng, 45, urban, allow_student=False)
-        p_uni = np.clip(p_uni + 0.4 * (P.ARCHETYPES[arch]["edu"][3] - 0.25), 0.03, 0.85)
+        ds = getattr(sim, "districts", None)
+        p_uni = np.clip(p_uni + 0.4 * (P.ARCHETYPES[arch]["edu"][3] - 0.25)
+                        + (ds.edu_bonus(sim, int(i)) if ds is not None else 0.0), 0.03, 0.88)
         roll = rng.random()
         if roll < p_uni:
             pop.status[i], pop.edu_target[i] = STUDENT, 3

@@ -59,6 +59,9 @@ def adjust_employment(sim, targets: np.ndarray, prod_by_agent: dict, wage_floor:
             w = (mix[pop.region[pool]] + 0.03) * mult ** 2
             w *= np.where(value * sec.labor_share[s] < wage_floor * 0.98, 0.15, 1.0)
             w *= np.exp(-pop.unemp_months[pool] / 36)
+            ds = getattr(sim, "districts", None)
+            if ds is not None:
+                w *= ds.job_access(sim, pool, sec.names[s])
             k = min(n_hire, len(pool))
             chosen = rng.choice(pool, size=k, replace=False, p=w / w.sum())
             pop.status[chosen] = EMPLOYED

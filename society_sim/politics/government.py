@@ -163,6 +163,9 @@ class Politics:
                 target["corporate_tax"] -= 0.07 * w
                 target["min_wage"] -= 0.05 * w
                 target["unemployment_benefit"] -= 0.05 * w
+        pw = getattr(sim, "power", None)
+        if pw is not None:
+            pw.lobby(sim, target)
         target.update(self.manual)
         target = clamp(target)
         rate = self.pc["policy_adjust_rate"]

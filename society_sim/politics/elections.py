@@ -33,6 +33,9 @@ def vote_utilities(sim, voters: np.ndarray, noise: float = 0.15) -> tuple[np.nda
     U -= np.array([0.35 * max(0.0, 1 - (sim.month - getattr(p, "founded_month", -999)) / 18) for p in pol.parties])[None, :]
     if pol.coalition:
         U[:, pol.coalition] += sim.regime.fraud_bonus()
+    pw = getattr(sim, "power", None)
+    if pw is not None:
+        U += pw.money_bonus(sim)[None, :]
     camp = getattr(sim, "campaign", None)
     if camp is not None:
         U += camp.utility_bonus()[None, :]
@@ -90,7 +93,8 @@ def run_election(sim) -> dict:
     U, dist = vote_utilities(sim, voters)
     choice = U.argmax(axis=1)
     min_dist = dist.min(axis=1)
-    turnout_p = np.clip(0.35 + 0.3 * pop.trust[voters] + 0.06 * pop.education[voters]
+    wrank = np.argsort(np.argsort(pop.wealth[voters])) / max(len(voters) - 1, 1)
+    turnout_p = np.clip(0.35 + 0.1 * (wrank - 0.5) + 0.3 * pop.trust[voters] + 0.06 * pop.education[voters]
                         + 0.25 * np.minimum(pop.age[voters], 70) / 70 + 0.15 * pop.loyalty[voters]
                         - 0.2 * (min_dist > 0.8), 0.15, 0.97)
     votes_mask = rng.random(len(voters)) < turnout_p

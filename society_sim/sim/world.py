@@ -74,6 +74,8 @@ class Simulation:
         from politics.regime import Regime
         self.regime = Regime(self)
         self.politics = Politics(self)
+        from politics.power import Power
+        self.power = Power(self)
         from politics.campaign import Campaign
         from sim.gamemaster import GameMaster
         self.campaign = Campaign(self)
@@ -88,6 +90,9 @@ class Simulation:
         from sim.markets import Markets
         self.markets = Markets(self)
         demographics.create_initial_population(self)
+        from society.districts import Districts
+        self.districts = Districts(self)
+        self.districts.initial_assign(self)
         self.net.build(self)
         self.society._init_new_agents(self)
         self._update_metrics()
@@ -115,6 +120,8 @@ class Simulation:
         self.econ.step(self)
         self.society.step(self)
         self.markets.step(self)
+        self.districts.step(self)
+        self.power.step(self)
         opinions.step(self)
         self._update_metrics()
         self.politics.step(self)
@@ -209,6 +216,7 @@ class Simulation:
             protest=pop.protesting[idx].tolist(),
             outlet=pop.outlet[idx].tolist(),
             owns=self._owns_payload(idx),
+            dist=pop.district[idx].tolist(),
             sat=np.round(pop.satisfaction[idx], 3).tolist(),
             age=np.round(pop.age[idx], 1).tolist(),
         )
@@ -216,6 +224,18 @@ class Simulation:
     def _owns_payload(self, idx) -> dict:
         self.markets.ensure_owns(self)
         return {m: self.markets.owns[m][idx].tolist() for m in self.markets.owns}
+
+    def _district_info(self, i: int) -> dict:
+        from society.districts import TYPES, influence_weights
+        d = int(self.pop.district[i])
+        if d < 0 or self.pop.status[i] == 0 and self.pop.age[i] < 18:
+            return dict(district=self.districts.name[d] if d >= 0 else None, district_id=d, influence=None)
+        alive = self.pop.alive_idx()
+        adults = alive[self.pop.status[alive] != 0]
+        mean_w = float(influence_weights(self, adults).mean()) if len(adults) else 1.0
+        return dict(district=self.districts.name[d], district_id=d,
+                    influence=round(float(influence_weights(self, np.array([i]))[0]) / max(mean_w, 1e-9), 2),
+                    nearby=[TYPES[b["type"]]["icon"] + " " + TYPES[b["type"]]["label"] for b in self.districts.buildings[d]])
 
     def agent_detail(self, i: int) -> dict:
         pop = self.pop
@@ -237,7 +257,7 @@ class Simulation:
             education=EDU_NAMES[pop.education[i]],
             wage=round(float(pop.wage[i] / P_), 1), income=round(float(pop.income[i] / P_), 1),
             wealth=round(float(pop.wealth[i] / P_), 1), taxes=round(float(pop.taxes_paid[i] / P_), 1),
-            home_owner=bool(pop.home[i]),
+            home_owner=bool(pop.home[i]), **self._district_info(i),
             benefits=round(float(pop.benefits[i] / P_), 1), income_pct=round(float(pop.income_pct[i]), 2),
             health=round(float(pop.health[i]), 2), trust=round(float(pop.trust[i]), 2),
             satisfaction=round(float(pop.satisfaction[i]), 2), loyalty=round(float(pop.loyalty[i]), 2),
@@ -274,7 +294,8 @@ class Simulation:
             society=self.society.snapshot(), regime=self.regime.snapshot(), reveal=self.reveal_secrets,
             campaign=self.campaign.snapshot(self), gamemaster=self.gamemaster.snapshot(), media=self.media.snapshot(self),
             spotlight=self.spotlight.snapshot(self), markets=self.markets.snapshot(self),
-            wealth=self.wealth.report(self), income_sources=getattr(self.econ, "income_sources", {}),
+            wealth=self.wealth.report(self), districts=self.districts.report(self), power=self.power.report(self),
+            income_sources=getattr(self.econ, "income_sources", {}),
             situation=self.situation(), opinions=self.opinion_histograms(),
             thoughts=list(getattr(self, "thoughts", []))[-30:], mood=thoughts_mod.mood_summary(self),
         )
@@ -347,5 +368,15 @@ class Simulation:
         if not hasattr(sim, "gamemaster"):
             from sim.gamemaster import GameMaster
             sim.gamemaster = GameMaster(sim)
+        for k, v in (("campaign_finance_limits", 0.5), ("district_equalisation", 0.4)):
+            sim.policy.setdefault(k, v)
+            sim.politics.target_policy.setdefault(k, v)
+        if not hasattr(sim, "districts"):
+            from society.districts import Districts
+            sim.districts = Districts(sim)
+            sim.districts.initial_assign(sim)
+        if not hasattr(sim, "power"):
+            from politics.power import Power
+            sim.power = Power(sim)
         sim.async_jobs = False
         return sim

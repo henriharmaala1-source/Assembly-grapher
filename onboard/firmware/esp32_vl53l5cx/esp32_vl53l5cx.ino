@@ -17,8 +17,12 @@
 //
 // WHAT IT SENDS
 //   Text lines starting "# " while it starts up (the viewer shows them in its log),
-//   then binary frames, 15 per second, in the format in tof_frame.h.
+//   then binary frames in the format in tof_frame.h.
 //   Zones the sensor marks invalid are sent as -1: unknown, not far.
+//
+// WHAT IT TAKES -- the sensor's two resolutions, as text lines on the same port:
+//   R8   8x8 = 64 pixels at up to 15 Hz (the default)
+//   R4   4x4 = 16 pixels at up to 60 Hz
 #include <Wire.h>
 #include <SparkFun_VL53L5CX_Library.h>
 #include <math.h>
@@ -29,7 +33,10 @@ static const int      SDA_PIN     = 21;
 static const int      SCL_PIN     = 22;
 static const uint32_t BAUD        = 460800;   // McuTofSource's default
 static const float    MAX_RANGE_M = 4.0f;     // the VL53L5CX's rated range
-static const int      HZ          = 15;       // the 8x8 mode's maximum
+static const int      HZ8         = 15;       // the 8x8 mode's maximum
+static const int      HZ4         = 60;       // the 4x4 mode's maximum
+
+static void setMode(int w);
 
 SparkFun_VL53L5CX   imager;
 VL53L5CX_ResultsData res;
@@ -55,15 +62,45 @@ void setup() {
         say("no VL53L5CX at 0x29: check SDA=21, SCL=22, 3V3, GND, LPn high");
         delay(2000);
     }
-    imager.setResolution(8 * 8);
+    setMode(8);
+}
+
+// Resolution changes need ranging stopped first.
+static void setMode(int w) {
+    imager.stopRanging();
+    imager.setResolution(w * w);
     width = (int)lround(sqrt((double)imager.getResolution()));
-    if (!imager.setRangingFrequency(HZ)) say("could not set 15 Hz; using the sensor's default");
+    const int hz = width == 4 ? HZ4 : HZ8;
+    const bool hzOk = imager.setRangingFrequency(hz);
     imager.startRanging();
-    say("ranging 8x8");
+    char msg[64];
+    snprintf(msg, sizeof msg, "ranging %dx%d at %d Hz%s", width, width, hz,
+             hzOk ? "" : " (rate refused; sensor default)");
+    say(msg);
+}
+
+// "R4" / "R8" lines from the viewer.
+static void pollCommands() {
+    static char line[16];
+    static int n = 0;
+    while (Serial.available() > 0) {
+        const char ch = (char)Serial.read();
+        if (ch == '\n' || ch == '\r') {
+            line[n] = 0;
+            if (n == 2 && line[0] == 'R' && (line[1] == '4' || line[1] == '8'))
+                setMode(line[1] - '0');
+            else if (n > 0)
+                say("unknown command (R4 or R8)");
+            n = 0;
+        } else if (n < (int)sizeof line - 1) {
+            line[n++] = ch;
+        }
+    }
 }
 
 void loop() {
-    if (!imager.isDataReady()) { delay(2); return; }
+    pollCommands();
+    if (!imager.isDataReady()) { delay(1); return; }
     if (!imager.getRangingData(&res)) return;
 
     // The ST driver returns zones transposed from the datasheet's map.

@@ -5,14 +5,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ToF Viewer</title>
 <!--
-  A PC viewer for the VL53L5CX 8x8 ToF sensor on an ESP32
+  A PC viewer for the VL53L5CX ToF sensor on an ESP32
   (onboard/firmware/esp32_vl53l5cx). One file, nothing to install: open it in
   Chrome or Edge (they have Web Serial; Firefox and Safari do not), press
   Connect, pick the ESP32's COM port.
 
+  THE VIEW IS THE SENSOR'S OWN IMAGE: one square per zone, at the resolution
+  the sensor runs (8x8 or 4x4), edge to edge with no smoothing and no
+  interpolation -- nothing on screen that the sensor did not measure.
+
   It parses the same frame the Pi's McuTofSource parses (tof_frame.h):
     0xAA 0x55 rows cols maxRangeM:f32 data:i16[rows*cols] crc:u8
-  and shows the "# ..." text lines the sketch prints in the log.
+  shows the "# ..." text lines the sketch prints in the log, and sends it
+  "R8" / "R4" to change resolution.
 
   UNKNOWN IS NOT FREE. A zone with no valid return is drawn as hatched fog,
   never as a far, open colour. That is the rule everywhere in this repository.
@@ -21,19 +26,19 @@
 :root {
   --bg: #f4f5f7; --surface: #ffffff; --surface2: #eef0f3; --ink: #1b1f24; --dim: #5d6670;
   --edge: #d9dde3; --accent: #2f6fdb; --good: #2e8b57; --warn: #b7791f; --bad: #c0392b;
-  --fog: #9aa1ab; --fog-line: #c8cdd4;
+  --fog: #8d949e; --fog-line: #b9bfc7; --frame: #0f1114;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #15181c; --surface: #1e2227; --surface2: #262b31; --ink: #e9ecef; --dim: #9aa3ad;
     --edge: #343a42; --accent: #6b9cff; --good: #4cc38a; --warn: #e0a447; --bad: #ef6b5b;
-    --fog: #50565e; --fog-line: #6a717a;
+    --fog: #4a5058; --fog-line: #6c737c; --frame: #0b0c0e;
   }
 }
 :root[data-theme="dark"] {
   --bg: #15181c; --surface: #1e2227; --surface2: #262b31; --ink: #e9ecef; --dim: #9aa3ad;
   --edge: #343a42; --accent: #6b9cff; --good: #4cc38a; --warn: #e0a447; --bad: #ef6b5b;
-  --fog: #50565e; --fog-line: #6a717a;
+  --fog: #4a5058; --fog-line: #6c737c; --frame: #0b0c0e;
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--ink);
@@ -54,6 +59,11 @@ button:hover:not(:disabled), select:hover { border-color: var(--accent); }
 button:disabled { opacity: .45; cursor: default; }
 button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
 button.on { background: color-mix(in srgb, var(--accent) 16%, var(--surface)); border-color: var(--accent); }
+.seg { display: inline-flex; }
+.seg button { border-radius: 0; margin-left: -1px; }
+.seg button:first-child { border-radius: 8px 0 0 8px; margin-left: 0; }
+.seg button:last-child { border-radius: 0 8px 8px 0; }
+.seg button.on { position: relative; z-index: 1; }
 main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px;
   padding: 0 20px 20px; max-width: 1040px; }
 @media (max-width: 760px) { main { grid-template-columns: 1fr; padding: 0 16px 16px; }
@@ -62,20 +72,29 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px;
 .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim);
   margin: 0 0 10px; font-weight: 650; }
 #view { display: flex; flex-direction: column; align-items: center; gap: 10px; }
-canvas#grid { width: 100%; max-width: 560px; aspect-ratio: 1; border-radius: 8px; display: block; }
+.cam { position: relative; width: 100%; max-width: 560px; }
+.camhead { display: flex; justify-content: space-between; width: 100%; max-width: 560px;
+  color: var(--dim); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.camhead b { color: var(--ink); font-weight: 650; }
+canvas#grid { width: 100%; aspect-ratio: 1; display: block; background: var(--frame);
+  border-radius: 3px; cursor: crosshair; }
+#tip { position: absolute; pointer-events: none; padding: 5px 9px; border-radius: 6px;
+  background: var(--surface); border: 1px solid var(--edge); font-size: 12.5px; white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(0,0,0,.18); display: none; font-variant-numeric: tabular-nums; }
 .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .stat .k { color: var(--dim); font-size: 12px; }
 .stat .v { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .side { display: flex; flex-direction: column; gap: 16px; }
-.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+.row .lbl { color: var(--dim); font-size: 12.5px; width: 100%; margin-bottom: -4px; }
 label.slider { display: flex; flex-direction: column; gap: 4px; width: 100%; color: var(--dim); font-size: 12.5px; }
 input[type=range] { width: 100%; accent-color: var(--accent); }
-.legend canvas { width: 100%; height: 14px; border-radius: 4px; display: block; }
+.legend canvas { width: 100%; height: 14px; border-radius: 3px; display: block; }
 .ticks { display: flex; justify-content: space-between; color: var(--dim); font-size: 11.5px; margin-top: 3px; }
 .fogkey { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--dim); font-size: 12.5px; }
-.fogkey span { width: 22px; height: 14px; border-radius: 3px; flex: none;
+.fogkey span { width: 22px; height: 14px; border-radius: 2px; flex: none;
   background: repeating-linear-gradient(45deg, var(--fog) 0 4px, var(--fog-line) 4px 6px); }
-#log { grid-column: 1 / -1; font: 12.5px/1.5 ui-monospace, Consolas, monospace; color: var(--dim);
+#log { font: 12.5px/1.5 ui-monospace, Consolas, monospace; color: var(--dim);
   max-height: 150px; overflow-y: auto; white-space: pre-wrap; margin: 0; }
 #log .err { color: var(--bad); } #log .dev { color: var(--ink); }
 .hint { color: var(--dim); font-size: 12.5px; margin: 0; }
@@ -84,7 +103,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 <body>
 <header>
   <h1>ToF Viewer</h1>
-  <span class="sub">VL53L5CX 8×8 · ESP32 over USB</span>
+  <span class="sub">VL53L5CX · ESP32 over USB</span>
   <span id="pill" class="pill">Not connected</span>
 </header>
 
@@ -100,8 +119,12 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 
 <main>
   <section class="card" id="view">
-    <canvas id="grid" width="560" height="560" aria-label="8 by 8 distance grid"></canvas>
-    <p class="hint" id="orient">Row 0 at the top, as the sensor's own map. Use mirror / flip to match how it is mounted.</p>
+    <div class="camhead"><span id="resTxt"><b>–</b></span><span id="fovTxt"></span></div>
+    <div class="cam">
+      <canvas id="grid" width="560" height="560" aria-label="ToF depth image"></canvas>
+      <div id="tip"></div>
+    </div>
+    <p class="hint">One square per zone, exactly as measured: no smoothing, no interpolation. Hover a pixel for its reading.</p>
   </section>
 
   <div class="side">
@@ -109,19 +132,33 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
       <h2>Now</h2>
       <div class="stats">
         <div class="stat"><div class="k">Nearest</div><div class="v" id="near">–</div></div>
-        <div class="stat"><div class="k">Valid zones</div><div class="v" id="valid">–</div></div>
+        <div class="stat"><div class="k">Valid pixels</div><div class="v" id="valid">–</div></div>
         <div class="stat"><div class="k">Frame rate</div><div class="v" id="fps">–</div></div>
         <div class="stat"><div class="k">Last frame</div><div class="v" id="age">–</div></div>
       </div>
     </section>
 
     <section class="card">
+      <h2>Sensor</h2>
+      <div class="row">
+        <span class="lbl">Resolution</span>
+        <div class="seg"><button id="res8" class="on">8×8 · 15 Hz</button><button id="res4">4×4 · 60 Hz</button></div>
+      </div>
+      <p class="hint" id="resHint">The VL53L5CX's two modes. 8×8 is the most it resolves.</p>
+    </section>
+
+    <section class="card">
       <h2>View</h2>
       <div class="row">
+        <span class="lbl">Palette</span>
+        <div class="seg"><button id="palDepth" class="on">Colour</button><button id="palGrey">Grey</button></div>
+      </div>
+      <div class="row">
+        <button id="numbers" class="on">Distances</button>
+        <button id="unit">mm</button>
+        <button id="marker">Nearest</button>
         <button id="mirror">Mirror ↔</button>
         <button id="flip">Flip ↕</button>
-        <button id="numbers" class="on">Numbers</button>
-        <button id="unit">mm</button>
         <button id="pause">Pause</button>
       </div>
       <label class="slider"><span>Colour scale: 0 – <b id="scaleTxt">4.0 m</b></span>
@@ -152,6 +189,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
+const FOV_DEG = 45;   // VL53L5CX: 45 x 45 degrees (63 diagonal), square zones
 
 // ------------------------------------------------------------------ frame
 // The parser: the same state machine as McuTofSource::feed. Bytes outside a
@@ -213,7 +251,8 @@ function packFrame(rows, cols, range, mm) {
 
 // ------------------------------------------------------------------ state
 const S = { frame: null, lastT: 0, times: [], mirror: false, flip: false, numbers: true,
-            unit: "mm", scaleM: 4, paused: false, source: "none", rec: null };
+            unit: "mm", scaleM: 4, paused: false, source: "none", rec: null,
+            palette: "depth", marker: false, hover: null, res: 8 };
 const stats = { bytes: 0, frames: 0, crcErrors: 0, text: 0 };
 
 function log(msg, cls) {
@@ -228,21 +267,29 @@ function log(msg, cls) {
 const feed = makeParser(f => {
   stats.frames++;
   const now = performance.now();
-  S.times.push(now); while (S.times.length > 30) S.times.shift();
+  if (S.frame && (S.frame.rows !== f.rows || S.frame.cols !== f.cols)) S.times = [];
+  S.times.push(now); while (S.times.length > 40) S.times.shift();
   S.lastT = now;
-  if (S.rec) S.rec.push([Math.round(now - S.rec.t0), ...f.mm].join(","));
+  if (S.rec) S.rec.push([Math.round(now - S.rec.t0), f.rows, f.cols, ...f.mm].join(","));
   if (!S.paused) { S.frame = f; draw(); }
-}, t => { stats.text++; log(t, "dev"); });
+}, t => {
+  stats.text++; log(t, "dev");
+  const m = /ranging (\d+)x(\d+)/.exec(t);   // the sketch confirms a mode change
+  if (m) setResButtons(Number(m[1]));
+});
 
 function feedBytes(bytes) { stats.bytes += bytes.length; feed(bytes); }
 
 // ------------------------------------------------------------------ colour
-// Near is warm, far is cool: a diverging ramp that reads in colour-blind
-// vision and in greyscale by lightness.
+// Colour: near is warm, far is cool -- a diverging ramp that reads in
+// colour-blind vision and in greyscale by lightness. Grey: near is bright,
+// like a depth camera's preview. Unknown is neither: it is hatched.
 const STOPS = [[215, 48, 39], [244, 109, 67], [253, 174, 97], [254, 224, 144],
                [171, 217, 233], [116, 173, 209], [69, 117, 180]];
 function ramp(t) {
-  t = Math.min(1, Math.max(0, t)) * (STOPS.length - 1);
+  t = Math.min(1, Math.max(0, t));
+  if (S.palette === "grey") { const v = Math.round(242 - 200 * t); return [v, v, v]; }
+  t *= STOPS.length - 1;
   const i = Math.min(STOPS.length - 2, Math.floor(t)), f = t - i, a = STOPS[i], b = STOPS[i + 1];
   return [0, 1, 2].map(k => Math.round(a[k] + (b[k] - a[k]) * f));
 }
@@ -259,8 +306,28 @@ function drawRamp() {
   $("farTick").textContent = S.scaleM.toFixed(1) + " m+";
 }
 
-function fmt(mm) {
-  return S.unit === "mm" ? String(mm) : (mm / 1000).toFixed(2);
+const fmt = mm => S.unit === "mm" ? String(mm) : (mm / 1000).toFixed(2);
+
+// The hatch for unknown pixels, one tile, repeated from the canvas origin so
+// neighbouring unknown pixels join into one continuous patch.
+let hatch = null, hatchKey = "";
+function fogPattern(g, dpr) {
+  const key = css("--fog") + css("--fog-line") + dpr;
+  if (hatch && hatchKey === key) return hatch;
+  const n = Math.round(8 * dpr), t = document.createElement("canvas");
+  t.width = t.height = n;
+  const h = t.getContext("2d");
+  h.fillStyle = css("--fog"); h.fillRect(0, 0, n, n);
+  h.strokeStyle = css("--fog-line"); h.lineWidth = 1.4 * dpr;
+  for (const o of [-n, 0, n]) { h.beginPath(); h.moveTo(o, n); h.lineTo(o + n, 0); h.stroke(); }
+  hatch = g.createPattern(t, "repeat"); hatchKey = key;
+  return hatch;
+}
+
+// Display pixel (r, c) -> the frame's own index, after mirror and flip.
+function srcIndex(f, r, c) {
+  const sr = S.flip ? f.rows - 1 - r : r, sc = S.mirror ? f.cols - 1 - c : c;
+  return sr * f.cols + sc;
 }
 
 // ------------------------------------------------------------------ draw
@@ -269,48 +336,91 @@ function draw() {
   const size = Math.round(cv.clientWidth * dpr) || 560;
   if (cv.width !== size) { cv.width = size; cv.height = size; }
   const g = cv.getContext("2d");
-  g.fillStyle = css("--surface2"); g.fillRect(0, 0, size, size);
+  g.imageSmoothingEnabled = false;
+  g.fillStyle = css("--frame"); g.fillRect(0, 0, size, size);
   const f = S.frame;
   if (!f) {
-    g.fillStyle = css("--dim"); g.textAlign = "center"; g.textBaseline = "middle";
+    g.fillStyle = "#9aa3ad"; g.textAlign = "center"; g.textBaseline = "middle";
     g.font = `${Math.round(15 * dpr)}px system-ui, sans-serif`;
     g.fillText("Connect the ESP32, or press Demo data", size / 2, size / 2);
+    $("resTxt").innerHTML = "<b>–</b>"; $("fovTxt").textContent = "";
     return;
   }
-  const cw = size / f.cols, ch = size / f.rows, gap = Math.max(1, Math.round(dpr));
+  // Pixel edges on whole device pixels, so every square is crisp and they
+  // meet with no seam and no gap.
+  const xs = [], ys = [];
+  for (let c = 0; c <= f.cols; ++c) xs.push(Math.round(c * size / f.cols));
+  for (let r = 0; r <= f.rows; ++r) ys.push(Math.round(r * size / f.rows));
   let near = null;
   for (let r = 0; r < f.rows; ++r) for (let c = 0; c < f.cols; ++c) {
-    const sr = S.flip ? f.rows - 1 - r : r, sc = S.mirror ? f.cols - 1 - c : c;
-    const mm = f.mm[sr * f.cols + sc];
-    const x = c * cw, y = r * ch, w = cw - gap, h = ch - gap;
-    if (mm <= 0) {
-      // UNKNOWN: hatched fog. Never a colour on the ramp.
-      g.fillStyle = css("--fog"); g.fillRect(x, y, w, h);
-      g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
-      g.strokeStyle = css("--fog-line"); g.lineWidth = 1.5 * dpr;
-      for (let d = -h; d < w; d += 7 * dpr) { g.beginPath(); g.moveTo(x + d, y + h); g.lineTo(x + d + h, y); g.stroke(); }
-      g.restore();
-      continue;
-    }
+    const mm = f.mm[srcIndex(f, r, c)];
+    const x = xs[c], y = ys[r], w = xs[c + 1] - x, h = ys[r + 1] - y;
+    if (mm <= 0) { g.fillStyle = fogPattern(g, dpr); g.fillRect(x, y, w, h); continue; }
     if (!near || mm < near.mm) near = { mm, r, c };
     const [R, G, B] = ramp(mm / (S.scaleM * 1000));
     g.fillStyle = `rgb(${R},${G},${B})`; g.fillRect(x, y, w, h);
-    if (S.numbers) {
-      const lum = 0.299 * R + 0.587 * G + 0.114 * B;
-      g.fillStyle = lum > 150 ? "#14181c" : "#ffffff";
-      g.textAlign = "center"; g.textBaseline = "middle";
-      g.font = `600 ${Math.round(Math.min(cw, ch) * 0.24)}px system-ui, sans-serif`;
-      g.fillText(fmt(mm), x + w / 2, y + h / 2);
+  }
+  if (S.numbers) {
+    const px = size / Math.max(f.cols, f.rows);
+    g.font = `600 ${Math.round(px * (S.unit === "mm" ? 0.2 : 0.22))}px ui-sans-serif, system-ui, sans-serif`;
+    g.textAlign = "center"; g.textBaseline = "middle";
+    for (let r = 0; r < f.rows; ++r) for (let c = 0; c < f.cols; ++c) {
+      const mm = f.mm[srcIndex(f, r, c)];
+      const cx = (xs[c] + xs[c + 1]) / 2, cy = (ys[r] + ys[r + 1]) / 2;
+      if (mm <= 0) {
+        g.fillStyle = "rgba(255,255,255,.55)";
+        g.fillText("?", cx, cy);
+        continue;
+      }
+      const [R, G, B] = ramp(mm / (S.scaleM * 1000));
+      const light = 0.299 * R + 0.587 * G + 0.114 * B > 140;
+      g.fillStyle = light ? "rgba(10,12,14,.88)" : "rgba(255,255,255,.95)";
+      g.fillText(fmt(mm), cx, cy);
     }
   }
-  if (near) {
-    g.strokeStyle = css("--ink"); g.lineWidth = 3 * dpr;
-    g.strokeRect(near.c * cw + 1.5 * dpr, near.r * ch + 1.5 * dpr, cw - gap - 3 * dpr, ch - gap - 3 * dpr);
-  }
+  const box = (r, c, color, lw) => {
+    g.strokeStyle = color; g.lineWidth = lw * dpr;
+    const i = lw * dpr / 2;
+    g.strokeRect(xs[c] + i, ys[r] + i, xs[c + 1] - xs[c] - 2 * i, ys[r + 1] - ys[r] - 2 * i);
+  };
+  if (S.marker && near) box(near.r, near.c, "#ffffff", 2.5);
+  if (S.hover && S.hover.r < f.rows && S.hover.c < f.cols) box(S.hover.r, S.hover.c, "rgba(255,255,255,.9)", 1.5);
+
   const nValid = f.mm.reduce((n, v) => n + (v > 0), 0);
   $("near").textContent = near ? (near.mm / 1000).toFixed(2) + " m" : "none";
   $("valid").textContent = `${nValid}/${f.mm.length}`;
+  // What one pixel spans: the field of view split evenly.
+  const deg = FOV_DEG / f.cols, at1m = 2 * Math.tan(deg / 2 * Math.PI / 180) * 100;
+  $("resTxt").innerHTML = `<b>${f.cols} × ${f.rows}</b> px · ${f.mm.length} pixels`;
+  $("fovTxt").textContent = `${FOV_DEG}° view · 1 px = ${deg.toFixed(1)}° ≈ ${at1m.toFixed(0)} cm at 1 m`;
+  updateTip();
 }
+
+// The reading under the pointer.
+function updateTip() {
+  const tip = $("tip"), f = S.frame, h = S.hover;
+  if (!f || !h || h.r >= f.rows || h.c >= f.cols) { tip.style.display = "none"; return; }
+  const i = srcIndex(f, h.r, h.c), mm = f.mm[i];
+  const sr = Math.floor(i / f.cols), sc = i % f.cols;
+  tip.textContent = mm > 0 ? `${mm} mm  ·  row ${sr}, col ${sc}`
+                           : `unknown (no valid return)  ·  row ${sr}, col ${sc}`;
+  tip.style.display = "block";
+  const cam = $("grid").getBoundingClientRect(), pw = cam.width / f.cols, ph = cam.height / f.rows;
+  let x = (h.c + 0.5) * pw - tip.offsetWidth / 2, y = h.r * ph - tip.offsetHeight - 6;
+  if (y < 0) y = (h.r + 1) * ph + 6;
+  tip.style.left = Math.max(0, Math.min(cam.width - tip.offsetWidth, x)) + "px";
+  tip.style.top = y + "px";
+}
+function pointerAt(e) {
+  const f = S.frame; if (!f) return;
+  const b = $("grid").getBoundingClientRect();
+  const c = Math.floor((e.clientX - b.left) / b.width * f.cols), r = Math.floor((e.clientY - b.top) / b.height * f.rows);
+  const nh = (r >= 0 && c >= 0 && r < f.rows && c < f.cols) ? { r, c } : null;
+  if (JSON.stringify(nh) !== JSON.stringify(S.hover)) { S.hover = nh; draw(); }
+}
+$("grid").addEventListener("pointermove", pointerAt);
+$("grid").addEventListener("pointerdown", pointerAt);
+$("grid").addEventListener("pointerleave", () => { S.hover = null; draw(); });
 
 // Frame rate, frame age and the status pill, four times a second. A frame
 // more than a second old is shown as stale, not as the present.
@@ -339,29 +449,53 @@ function tick() {
   }
 }
 
+// ------------------------------------------------------------------ resolution
+function setResButtons(n) {
+  S.res = n;
+  $("res8").classList.toggle("on", n === 8); $("res4").classList.toggle("on", n === 4);
+}
+async function setRes(n) {
+  if (S.source === "serial" && port && port.writable) {
+    const w = port.writable.getWriter();
+    try { await w.write(new TextEncoder().encode(`R${n}\n`)); log(`Asked the sensor for ${n}×${n}.`); }
+    catch (e) { log("Could not send: " + e.message, "err"); }
+    finally { w.releaseLock(); }
+    // The buttons follow the sketch's "# ranging NxN" reply, not the click.
+  } else {
+    setResButtons(n);
+    if (S.source === "demo") { stopDemo(); startDemo(); }
+  }
+}
+
 // ------------------------------------------------------------------ demo
 // A wall 2.6 m off, angled; a pole sweeping across at about a metre; the floor
 // closing in along the bottom rows; and zones with no return -- the far
-// corner, and a few dropouts -- which must show as fog.
+// corner, and a few dropouts -- which must show as fog. Same scene at either
+// resolution: 4x4 samples the 8x8 scene, as the sensor's bigger zones would.
 let demoTimer = null, demoT = 0;
+function demoScene(u, v) {   // u, v in [0, 8): column, row in 8x8 units
+  const pole = 3.5 + 3.2 * Math.sin(demoT * 0.7);
+  let d = 2600 + (u - 3.5) * 120 + (v - 3.5) * 30;
+  if (v >= 6) d = Math.min(d, 900 + (7 - v) * 500);
+  if (Math.abs(u - pole) < 0.9 && v < 6) d = 950 + 40 * Math.sin(demoT * 3);
+  return d;
+}
 function demoFrame() {
-  demoT += 1 / 15;
-  const mm = new Int16Array(64), pole = 3.5 + 3.2 * Math.sin(demoT * 0.7);
-  for (let r = 0; r < 8; ++r) for (let c = 0; c < 8; ++c) {
-    let d = 2600 + (c - 3.5) * 120 + (r - 3.5) * 30;
-    if (r >= 6) d = Math.min(d, 900 + (7 - r) * 500);
-    if (Math.abs(c - pole) < 0.9 && r < 6) d = 950 + 40 * Math.sin(demoT * 3);
-    d += (Math.random() - 0.5) * 30;
-    const unknown = (r < 2 && c > 5) || Math.random() < 0.03;
-    mm[r * 8 + c] = unknown ? -1 : Math.round(d);
+  const n = S.res;
+  demoT += n === 4 ? 1 / 60 : 1 / 15;
+  const mm = new Int16Array(n * n), k = 8 / n;
+  for (let r = 0; r < n; ++r) for (let c = 0; c < n; ++c) {
+    const u = (c + 0.5) * k - 0.5, v = (r + 0.5) * k - 0.5;
+    const d = demoScene(u, v) + (Math.random() - 0.5) * 30;
+    const unknown = (v < 1.5 && u > 5.5) || Math.random() < 0.03;
+    mm[r * n + c] = unknown ? -1 : Math.round(d);
   }
-  feedBytes(packFrame(8, 8, 4.0, mm));
+  feedBytes(packFrame(n, n, 4.0, mm));
 }
 function startDemo() {
   if (S.source === "serial") return;
   S.source = "demo"; $("demo").classList.add("on"); $("demo").textContent = "Stop demo";
-  log("Demo: synthetic frames through the same parser as the serial port.");
-  demoTimer = setInterval(demoFrame, 1000 / 15);
+  demoTimer = setInterval(demoFrame, 1000 / (S.res === 4 ? 60 : 15));
 }
 function stopDemo() {
   if (demoTimer) clearInterval(demoTimer);
@@ -427,6 +561,7 @@ async function resetEsp() {
     await port.setSignals({ dataTerminalReady: false, requestToSend: true });   // EN low
     await new Promise(r => setTimeout(r, 120));
     await port.setSignals({ dataTerminalReady: false, requestToSend: false });  // run
+    setResButtons(8);   // the sketch starts at 8x8
     log("ESP32 reset: the sketch restarts and reloads the sensor (a few seconds).");
   } catch (e) { log("Reset failed: " + e.message, "err"); }
 }
@@ -436,17 +571,18 @@ if ("serial" in navigator)
   });
 
 // ------------------------------------------------------------------ record
+// One row per frame: time, rows, cols, then the pixels row-major in the
+// SENSOR's orientation (not the mirrored/flipped view), so a resolution
+// change mid-recording stays readable.
 function toggleRec() {
   if (!S.rec) {
-    const head = ["t_ms"];
-    for (let r = 0; r < 8; ++r) for (let c = 0; c < 8; ++c) head.push(`r${r}c${c}`);
-    S.rec = [head.join(",")]; S.rec.t0 = performance.now();
+    S.rec = ["t_ms,rows,cols,mm (row-major; -1 = unknown)"]; S.rec.t0 = performance.now();
     $("rec").textContent = "Stop and save"; $("rec").classList.add("on");
     return;
   }
   const rows = S.rec; S.rec = null;
   $("rec").textContent = "Start CSV"; $("rec").classList.remove("on");
-  $("recInfo").textContent = `Saved ${rows.length - 1} frames. Sensor orientation, not the view's.`;
+  $("recInfo").textContent = `Saved ${rows.length - 1} frames.`;
   const d = new Date(), p = n => String(n).padStart(2, "0");
   const name = `tof_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.csv`;
   const a = document.createElement("a");
@@ -457,9 +593,20 @@ function toggleRec() {
 
 // ------------------------------------------------------------------ wiring
 function toggle(id, key) {
+  $(id).classList.toggle("on", S[key]);
   $(id).addEventListener("click", () => { S[key] = !S[key]; $(id).classList.toggle("on", S[key]); draw(); });
 }
-toggle("mirror", "mirror"); toggle("flip", "flip"); toggle("numbers", "numbers"); toggle("pause", "paused");
+toggle("mirror", "mirror"); toggle("flip", "flip"); toggle("numbers", "numbers");
+toggle("pause", "paused"); toggle("marker", "marker");
+function setPalette(p) {
+  S.palette = p;
+  $("palDepth").classList.toggle("on", p === "depth"); $("palGrey").classList.toggle("on", p === "grey");
+  drawRamp(); draw();
+}
+$("palDepth").addEventListener("click", () => setPalette("depth"));
+$("palGrey").addEventListener("click", () => setPalette("grey"));
+$("res8").addEventListener("click", () => setRes(8));
+$("res4").addEventListener("click", () => setRes(4));
 $("unit").addEventListener("click", () => { S.unit = S.unit === "mm" ? "m" : "mm"; $("unit").textContent = S.unit; draw(); });
 $("scale").addEventListener("input", e => { S.scaleM = Number(e.target.value); drawRamp(); draw(); });
 $("connect").addEventListener("click", connect);
@@ -476,7 +623,7 @@ else log("Ready. Flash onboard/firmware/esp32_vl53l5cx, close the Serial Monitor
 drawRamp(); draw(); setInterval(tick, 250); tick();
 
 // For tests: the parser and packer, and what has been seen.
-window.tof = { feed: feedBytes, packFrame, stats, state: S, draw };
+window.tof = { feed: feedBytes, packFrame, stats, state: S, draw, setRes, setPalette };
 </script>
 </body>
 </html>

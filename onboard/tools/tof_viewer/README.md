@@ -35,15 +35,25 @@ I2C_RST → GND.
    Web Serial.
 2. Press **Connect…** and pick the ESP32's COM port.
 3. The log shows the sketch starting up. Loading the sensor's firmware takes
-   a few seconds, then the grid goes live at about 15 Hz.
+   a few seconds, then the image goes live.
 
 Use **Demo data** to try the app with no hardware.
 
+- **The image is the sensor's own pixels:** one square per zone, edge to
+  edge, with no smoothing and no interpolation. Each square shows its
+  distance; hover over one for its reading and row/column. Above the image:
+  the resolution, and what one pixel spans (8×8: 5.6°, about 10 cm at 1 m).
+- **Resolution:** the VL53L5CX's two modes, **8×8 at 15 Hz** (64 pixels, the
+  most it resolves) or **4×4 at 60 Hz**. The button sends `R8` / `R4` to the
+  sketch and lights up when the sketch confirms.
+- **Palette:** colour (near warm, far cool) or grey (near bright, like a depth
+  camera preview).
 - **Hatched grey** zones had no valid return. That means *unknown*, not
   empty: the sensor could not say, so the viewer does not pretend it saw open
   space.
 - **Mirror / Flip** match the picture to how the sensor is mounted.
-- **Start CSV** records every frame, in millimetres with −1 for unknown.
+- **Start CSV** records every frame as one row: time in ms, rows, cols, then
+  the pixels row-major in millimetres, −1 for unknown.
 
 ## If it doesn't work
 

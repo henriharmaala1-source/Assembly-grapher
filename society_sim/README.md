@@ -80,6 +80,7 @@ python run.py
 | **⚡ Modifiers** | Inject shocks with adjustable strength and duration: pandemic, market crash, energy/inflation shock, major war, global recession, natural disaster, refugee wave, government scandal, technology boom, crime wave. Toggle random events. Start or suppress social trends. |
 | **⚖ Policy** | Sliders for every policy lever. Manual changes override the government until the next election. |
 | **👤 Agent** | Persona, numbers, opinions (with self-interest pulls), personality, trends followed, family (clickable). |
+| **💰 Wealth** | Chart page: wealth shares (top 1/10%, middle 40%, bottom 50%), Lorenz curve, text histogram, who-owns-what by age/archetype/region/education, median vs average, Gini and debt, home ownership and real house prices, income sources, and a 5×5 mobility table. The map has a *Wealth* colour mode too. |
 | **News** | Elections, governments, policy programmes, shocks, trends, protests, power grabs, exposés, all filterable. |
 
 ---
@@ -172,6 +173,37 @@ or someone new. Use **🔀 Someone else**, or **📌 Follow** in any agent's ins
   🫂 Society (trends, social fabric, wellbeing, generations, family, education), and
   🧠 Opinions & voices (what people are thinking with their mood; live opinion distributions per
   issue; consensus by issue; what people care about; average values; public mood).
+
+## 💰 How wealth is simulated
+
+Every adult has a net wealth (it can be negative). Each month:
+
+1. **Saving.** Income minus consumption is added to wealth. Poorer households spend nearly all their
+   income; richer ones save a larger share. People also spend part of their wealth, and the rich spend
+   a smaller fraction of theirs.
+2. **Returns grow faster than wealth.** Capital income rises faster than proportionally with wealth
+   (∝ wealth^1.6), because the rich hold higher-yield assets.
+3. **Investment luck.** Richer households' financial wealth (excluding their home) gets random good and
+   bad years, so fortunes are made and lost. This multiplicative randomness produces the long tail at
+   the very top.
+4. **Housing.** Renters buy a first home once they have a 20% deposit. A house-price index follows wages
+   and real interest rates, with noise, and owners gain or lose with it. Elderly owners sell.
+5. **Bad luck and debt.** Unexpected expenses (car, health, repairs) hit poorer households harder. Negative
+   wealth is consumer debt at the policy rate plus 6%.
+6. **Death and inheritance.** A partner inherits tax-free. Otherwise estates pass on minus the
+   **inheritance tax** above 2× the average wage.
+7. **Wealth tax.** An annual tax on wealth above 10× the average wage (⚖ Policy, 0–4%). The rich are a little
+   more likely to emigrate while it is in force.
+
+With default settings it settles at a wealth Gini of about 0.56–0.61. The top 1% own 10–17%, the top 10%
+about 40% and the bottom half about 10%. 6–12% of adults are in debt and about 60–70% own a home. A 2%
+wealth tax plus a 50% inheritance tax cuts the top 1% share to about 9%. Left-leaning governments raise
+both taxes and right-leaning ones cut them.
+
+## Terminal look
+
+The dashboard uses a green-phosphor terminal theme with monospace text, box-drawing headers and
+text-mode bar charts. It uses Windows' built-in Cascadia Mono or Consolas font, so nothing is downloaded.
 
 ## 🛒 Consumer markets and innovation
 

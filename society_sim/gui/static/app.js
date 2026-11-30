@@ -87,6 +87,9 @@ function applyState(msg) {
   S.summary = msg.summary;
   S.agents = msg.agents;
   S.netVersion = msg.net_version;
+  const sortedW = S.agents.wealth.map((v, i) => [v, i]).sort((p, q) => p[0] - q[0]);
+  S.wealthRank = new Array(sortedW.length);
+  sortedW.forEach(([, i], r) => { S.wealthRank[i] = r / Math.max(sortedW.length - 1, 1); });
   const w = S.agents.wealth.filter((v) => v > 0).sort((a, b) => a - b);
   S.wealthRef = w.length ? w[Math.floor(w.length * 0.9)] || 1 : 1;
   renderHeader(msg.runner);
@@ -127,7 +130,8 @@ function renderHeader(runner) {
   if (document.activeElement !== $("#pauseMajor")) $("#pauseMajor").checked = runner.pause_on_major;
   S.resumeAt = runner.resume_in != null ? Date.now() + runner.resume_in * 1000 : null;
   updatePauseLabel();
-  $("#tickPill").textContent = `seed ${s.seed} · ${runner.last_tick_ms} ms/tick`;
+  $("#tickPill").textContent = `${runner.running ? "● RUN" : "■ PAUSE"} · seed ${s.seed} · ${runner.last_tick_ms} ms/tick`;
+  $("#tickPill").className = "pill " + (runner.running ? "ok" : "warn");
   S.runner = runner;
   const llm = $("#llmPill"), L = runner.llm, roles = Object.values(L.roles);
   if (!L.enabled) { llm.textContent = "LLM: off (numbers only)"; llm.className = "pill"; }
@@ -229,7 +233,19 @@ const SECTOR_COLORS = ["#a68a64", "#8d99ae", "#4cc9f0", "#c77dff", "#90be6d"];
 const MARKET_KEYS = ["food", "energy", "transport", "phones", "media", "fashion"];
 const MARKET_CHARTS = MARKET_KEYS.map((k) => ({ id: `mk_${k}`, title: "", pct: true, stacked: true, market: k }))
   .concat([{ id: "green", title: "Green adoption (energy & transport, eco-weighted)", pct: true, series: [["green_adoption", "Green adoption", "#6cc04a"], ["env_quality", "Environmental quality", "#4cc9f0"]] }]);
-const CHART_PAGES = { econ: ECON_CHARTS, politics: POLITICS_CHARTS, society: SOCIETY_CHARTS, opinions: OPINION_CHARTS, markets: MARKET_CHARTS };
+const WEALTH_CHARTS = [
+  { id: "wsum", title: "Wealth at a glance", wide: true, html: "renderWealthSummary" },
+  { id: "lorenz", title: "Lorenz curve: share of all wealth held by the poorest x% of adults", html: "renderLorenz" },
+  { id: "whist", title: "How many people hold how much (real wealth)", html: "renderWealthHist" },
+  { id: "wshares", title: "Who holds the wealth", pct: true, series: [["wealth_top1", "Top 1%", "#ff5f57"], ["wealth_top10", "Top 10%", "#ffb000"], ["wealth_mid40", "Middle 40%", "#39ff88"], ["wealth_bottom50", "Bottom 50%", "#4fd1ff"]] },
+  { id: "wmed", title: "Median vs average wealth (real, k)", series: [["wealth_median", "Median adult", "#39ff88"], ["wealth_mean", "Average adult", "#ffb000"]] },
+  { id: "wineq", title: "Inequality & debt", series: [["gini_wealth", "Gini wealth", "#ffb000"], ["gini_income", "Gini income", "#4fd1ff"], ["in_debt", "Adults in debt", "#ff5f57"]] },
+  { id: "house", title: "Housing: home ownership & real house prices", series: [["home_ownership", "Home ownership", "#39ff88"], ["house_price", "House price index (real)", "#ffb000", "y1"]] },
+  { id: "isrc", title: "Where household income comes from", pct: true, stacked: true, series: [["income_labor", "Wages", "#39ff88"], ["income_capital", "Capital & interest", "#ffb000"], ["income_transfers", "Benefits & pensions", "#4fd1ff"]] },
+  { id: "wgroups", title: "Who owns what", wide: true, html: "renderWealthGroups" },
+  { id: "mobility", title: "Social mobility: wealth fifth then → now", wide: true, html: "renderMobility" },
+];
+const CHART_PAGES = { econ: ECON_CHARTS, politics: POLITICS_CHARTS, society: SOCIETY_CHARTS, opinions: OPINION_CHARTS, markets: MARKET_CHARTS, wealth: WEALTH_CHARTS };
 const currentCharts = () => CHART_PAGES[S.chartPage] || ECON_CHARTS;
 
 function chartSeries(def) {
@@ -257,9 +273,10 @@ function buildCharts() {
   S.charts = {};
   for (const d of currentCharts()) if (d.market) { const m = (S.summary.markets?.markets || []).find((x) => x.key === d.market); d.title = m ? `${m.icon} ${m.label}: market shares` : d.market; }
   box.innerHTML = currentCharts().map((d) => `<div class="card chart-card" ${d.wide ? 'style="grid-column:1/-1"' : ""}><h3>${d.title}</h3>${d.html ? `<div class="html-card" id="html-${d.id}"></div>` : `<div class="chart-box"><canvas id="ch-${d.id}"></canvas></div>`}</div>`).join("");
-  Chart.defaults.color = "#8b93a5";
-  Chart.defaults.borderColor = "#232a37";
+  Chart.defaults.color = "#6f9a7c";
+  Chart.defaults.borderColor = "#12261a";
   Chart.defaults.font.size = 10;
+  Chart.defaults.font.family = getComputedStyle(document.documentElement).fontFamily;
   renderHtmlCards();
   for (const d of currentCharts()) {
     if (d.html) continue;
@@ -377,6 +394,7 @@ function agentColor(i) {
   if (mode === "gen") return GEN_COLORS[A.gen[i]];
   if (mode === "protest") return A.protest[i] >= 0 ? "#ff3b4e" : "#39404f";
   if (mode === "media") return A.outlet[i] >= 0 ? MEDIA_COLORS[A.outlet[i]] : "#39404f";
+  if (mode === "wealth") { if (!S.wealthRank) return "#39404f"; return lerpColor(S.wealthRank[i]); }
   if (mode === "product") { const pid = (A.owns?.[S.productMarket] || [])[i]; return pid >= 0 ? (S.productColor?.[pid] || "#888") : "#39404f"; }
   const t = S.meta.trend_keys.indexOf(S.trendKey);
   return (A.trends[i] >> t) & 1 ? trendColor(S.trendKey) : "#39404f";
@@ -394,13 +412,13 @@ function draw() {
     const [cx, cy] = toScreen(r.x, r.y);
     const rx = r.r * W * sc * 1.12, ry = r.r * 1.35 * H * sc * 1.12;
     const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(rx, ry));
-    g.addColorStop(0, `rgba(90,169,255,${0.05 + r.urban * 0.08})`);
-    g.addColorStop(1, "rgba(90,169,255,0.015)");
+    g.addColorStop(0, `rgba(57,255,136,${0.04 + r.urban * 0.06})`);
+    g.addColorStop(1, "rgba(57,255,136,0.01)");
     ctx.fillStyle = g;
-    ctx.strokeStyle = "rgba(90,169,255,0.25)";
+    ctx.strokeStyle = "rgba(57,255,136,0.3)";
     ctx.lineWidth = 1;
     ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = "rgba(200,210,230,0.75)";
+    ctx.fillStyle = "rgba(57,255,136,0.85)";
     ctx.font = "600 12px Segoe UI, system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.fillText(r.name, cx, cy - ry - 6);
@@ -542,6 +560,8 @@ function renderLegend() {
     const ind = S.summary.society.indicators;
     L.innerHTML = m === "rel" ? `<span>secular</span><i class="grad" style="background:linear-gradient(90deg,hsl(330,20%,30%),hsl(330,80%,75%))"></i><span>devout · national average ${fmtPct(ind.religiosity, 0)}</span>`
       : `<span>offline</span><i class="grad" style="background:linear-gradient(90deg,hsl(195,20%,25%),hsl(195,90%,75%))"></i><span>always online · average ${fmtPct(ind.online, 0)}</span>`;
+  } else if (m === "wealth") {
+    L.innerHTML = `<span>poorest</span><i class="grad" style="background:linear-gradient(90deg,#ff5d6c,#ffd666,#3ccf8e)"></i><span>richest (wealth rank)</span>`;
   } else if (m === "product") {
     const mk = (S.summary.markets?.markets || []).find((x) => x.key === S.productMarket);
     L.innerHTML = mk ? mk.products.map((p) => `<span><i class="sw" style="background:${p.color}"></i>${escapeHtml(p.name)} ${(p.share * 100).toFixed(0)}%</span>`).join("") : "";
@@ -916,6 +936,19 @@ function stageFeed(isInit) {
     ST.seen.event = Math.max(ST.seen.event, e.id);
   }
 }
+let typeTimer = null;
+function typewrite(el, text) {
+  clearInterval(typeTimer);
+  const step = Math.max(1, Math.ceil(text.length / 45));  // full text within ~0.7 s
+  let n = 0;
+  el.classList.add("stage-text-cursor");
+  el.textContent = "";
+  typeTimer = setInterval(() => {
+    n = Math.min(text.length, n + step);
+    el.textContent = text.slice(0, n);
+    if (n >= text.length) { clearInterval(typeTimer); setTimeout(() => el.classList.remove("stage-text-cursor"), 600); }
+  }, 15);
+}
 function drawNewspaper(cv) {
   cv.width = 32; cv.height = 32;
   const g = cv.getContext("2d");
@@ -936,7 +969,7 @@ function stageShow(item) {
   else drawNewspaper(cv);
   $("#stageWho").innerHTML = item.id != null ? `<a data-id="${item.id}">${escapeHtml(item.who)}</a> <span class="muted small">${escapeHtml(item.meta || "")}</span>`
     : `${escapeHtml(item.who)} <span class="muted small">${escapeHtml(item.meta || "")}</span>`;
-  $("#stageText").textContent = item.text;
+  typewrite($("#stageText"), item.text);
   $("#stageKind").textContent = item.kind;
   const a = $("#stageWho a");
   if (a) a.addEventListener("click", () => selectAgent(+a.dataset.id));
@@ -989,6 +1022,64 @@ function renderLives() {
   box.querySelectorAll("canvas").forEach((cv) => PX.draw(cv, { ...people[+cv.dataset.slot], month: S.summary.month }));
   box.querySelectorAll("[data-inspect]").forEach((b) => b.addEventListener("click", () => selectAgent(+b.dataset.inspect)));
   box.querySelectorAll("[data-shuffle]").forEach((b) => b.addEventListener("click", () => api("/api/spotlight", { action: "shuffle", slot: +b.dataset.shuffle })));
+}
+
+
+// ------------------------------------------------------------------ wealth views (text-mode cards)
+const BLOCKS = (v, width = 24) => { const n = Math.max(0, Math.min(width, v * width)); const full = Math.floor(n); return "█".repeat(full) + (n - full > 0.5 ? "▌" : "") ; };
+const kfmt = (v) => (Math.abs(v) >= 1000 ? (v / 1000).toFixed(2) + "M" : v.toFixed(0) + "k");
+function renderWealthSummary(el) {
+  const w = S.summary.wealth, m = w && w.metrics;
+  if (!m) { el.textContent = "…"; return; }
+  const cell = (l, v, c = "") => `<div class="wcell"><span>${l}</span><b class="${c}">${v}</b></div>`;
+  el.innerHTML = `<div class="wgrid">${cell("TOP 1% OWN", (m.wealth_top1 * 100).toFixed(1) + "%", "amber")}${cell("TOP 10% OWN", (m.wealth_top10 * 100).toFixed(1) + "%", "amber")}
+    ${cell("BOTTOM 50% OWN", (m.wealth_bottom50 * 100).toFixed(1) + "%")}${cell("MEDIAN ADULT", kfmt(m.wealth_median))}${cell("AVERAGE ADULT", kfmt(m.wealth_mean))}
+    ${cell("GINI (WEALTH)", S.summary.econ.gini_wealth.toFixed(2))}${cell("HOME OWNERS", (m.home_ownership * 100).toFixed(0) + "%")}
+    ${cell("TYPICAL HOME", w.house_price ? kfmt(w.house_price) : "–")}${cell("IN DEBT", (m.in_debt * 100).toFixed(0) + "%", "red")}
+    ${cell("WEALTH TAX / YR", w.wealth_tax_revenue ? kfmt(w.wealth_tax_revenue) : "none")}</div>
+    <div class="muted small" style="margin-top:6px">How it's simulated: saving from income, consumption out of wealth (the rich spend a smaller share), capital income paid more than proportionally to the wealthy, random good and bad years on investments, home ownership and house prices, unexpected expenses and consumer debt, inheritance, and wealth & inheritance taxes (⚖ Policy).</div>`;
+}
+function renderLorenz(el) {
+  const L = S.summary.wealth?.lorenz;
+  if (!L) return;
+  el.innerHTML = `<canvas class="lorenz"></canvas><div class="muted small">dashed = perfect equality · the further the curve sags, the more unequal</div>`;
+  const cv = el.querySelector("canvas"), r = cv.getBoundingClientRect();
+  const W = (cv.width = Math.max(260, r.width)), H = (cv.height = 190), g = cv.getContext("2d");
+  const pad = 26, X = (x) => pad + x * (W - pad * 1.5), Y = (y) => H - pad - Math.max(-0.1, Math.min(1, y)) * (H - pad * 1.6);
+  g.strokeStyle = "#1e3a28"; g.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) { g.beginPath(); g.moveTo(X(i / 4), Y(0)); g.lineTo(X(i / 4), Y(1)); g.moveTo(X(0), Y(i / 4)); g.lineTo(X(1), Y(i / 4)); g.stroke(); }
+  g.setLineDash([4, 4]); g.strokeStyle = "#6f9a7c"; g.beginPath(); g.moveTo(X(0), Y(0)); g.lineTo(X(1), Y(1)); g.stroke(); g.setLineDash([]);
+  g.fillStyle = "rgba(255,176,0,0.12)"; g.beginPath(); g.moveTo(X(0), Y(0)); L.forEach((v, i) => g.lineTo(X(i / 20), Y(v))); g.lineTo(X(1), Y(1)); g.closePath(); g.fill();
+  g.strokeStyle = "#ffb000"; g.lineWidth = 2; g.beginPath(); L.forEach((v, i) => (i ? g.lineTo(X(i / 20), Y(v)) : g.moveTo(X(0), Y(v)))); g.stroke();
+  g.fillStyle = "#6f9a7c"; g.font = "10px monospace";
+  [0, 50, 90, 100].forEach((p) => g.fillText(p + "%", X(p / 100) - (p === 100 ? 24 : 8), H - 8));
+  g.fillStyle = "#c6f0d2"; g.fillText(`bottom 50% own ${(L[10] * 100).toFixed(1)}%`, X(0.05), Y(0.92)); g.fillText(`bottom 90% own ${(L[18] * 100).toFixed(1)}%`, X(0.05), Y(0.8));
+}
+function renderWealthHist(el) {
+  const w = S.summary.wealth;
+  if (!w?.hist) return;
+  const tot = w.hist.reduce((a, b) => a + b, 0) || 1, mx = Math.max(...w.hist) / tot || 1;
+  el.innerHTML = `<pre class="tbars">${w.hist_labels.map((l, i) => { const v = w.hist[i] / tot;
+    return `${l.padStart(8)} ${(v * 100).toFixed(1).padStart(5)}% │${BLOCKS(v / mx, 20)}`; }).join("\n")}</pre>`;
+}
+S.wealthGroup = "age";
+function renderWealthGroups(el) {
+  const g = S.summary.wealth?.groups;
+  if (!g) return;
+  const rows = g[S.wealthGroup] || [], mx = Math.max(1, ...rows.map((r) => r.median));
+  const tabs = ["age", "archetype", "region", "education"].map((k) => `<button class="small ${k === S.wealthGroup ? "on" : ""}" data-g="${k}">${k}</button>`).join(" ");
+  el.innerHTML = `<div style="margin-bottom:6px">${tabs}</div><table class="ttable"><tr><th>group</th><th>people</th><th>median</th><th></th><th>average</th><th>share of wealth</th><th>own home</th></tr>
+    ${rows.map((r) => `<tr><td>${escapeHtml(r.group)}</td><td>${r.n}</td><td>${kfmt(r.median)}</td><td class="bar">${BLOCKS(Math.max(r.median, 0) / mx, 18)}</td><td>${kfmt(r.mean)}</td><td>${(r.share * 100).toFixed(1)}%</td><td>${(r.owners * 100).toFixed(0)}%</td></tr>`).join("")}</table>`;
+  el.querySelectorAll("button[data-g]").forEach((b) => b.addEventListener("click", () => { S.wealthGroup = b.dataset.g; renderWealthGroups(el); }));
+}
+function renderMobility(el) {
+  const mob = S.summary.wealth?.mobility;
+  if (!mob) { el.innerHTML = `<span class="muted">Needs at least 5 simulated years of data — keep running.</span>`; return; }
+  const names = ["poorest 20%", "lower-middle", "middle", "upper-middle", "richest 20%"];
+  el.innerHTML = `<div class="muted small">Of the adults in each wealth fifth ${mob.years} years ago (rows), where are they now (columns)?</div>
+    <table class="ttable mob"><tr><th>then ↓ / now →</th>${names.map((n) => `<th>${n}</th>`).join("")}</tr>
+    ${mob.matrix.map((row, i) => `<tr><td>${names[i]}</td>${row.map((v, j) => `<td style="background:rgba(57,255,136,${(v * 0.85).toFixed(2)});color:${v > 0.45 ? "#021" : "inherit"}">${(v * 100).toFixed(0)}%</td>`).join("")}</tr>`).join("")}</table>
+    <div class="muted small">Diagonal = stayed put. ${(mob.matrix[0][0] * 100).toFixed(0)}% of the poorest fifth are still the poorest fifth; ${((mob.matrix[0][3] + mob.matrix[0][4]) * 100).toFixed(0)}% rose to the top two fifths.</div>`;
 }
 
 // ------------------------------------------------------------------ front page & toasts
@@ -1182,7 +1273,7 @@ async function loadAgent(id, quiet) {
     ["Age / sex", `${a.age} · ${a.sex}`], ["Region", a.region + (a.immigrant ? " (immigrant)" : "")],
     ["Education", a.education], ["Wage (real, k/yr)", a.wage], ["Disposable income", a.income],
     ["Income percentile", Math.round(a.income_pct * 100)], ["Taxes paid", a.taxes], ["Benefits received", a.benefits],
-    ["Wealth (real, k)", a.wealth], ["Health", a.health], ["Trust in government", a.trust], ["Satisfaction", a.satisfaction],
+    ["Wealth (real, k)", a.wealth], ["Home owner", a.home_owner ? "yes" : "no (renting)"], ["Health", a.health], ["Trust in government", a.trust], ["Satisfaction", a.satisfaction],
     ["Party (loyalty)", `${a.party ?? "–"} (${a.loyalty})`], ["Last vote", a.last_vote ?? "–"], ["Reads", a.reads ?? "–"],
     ...Object.entries(a.owns || {}).map(([m, n]) => [`Owns (${m})`, escapeHtml(n)]),
     ["Unemployed months", a.unemployed_months], ["Social ties", a.neighbors.length], ["Conversations", a.conversations],

@@ -125,6 +125,8 @@ function renderHeader(runner) {
   if (document.activeElement !== $("#speed")) $("#speed").value = msToSlider(runner.interval_ms);
   $("#speedLbl").textContent = fmtSpeed(runner.interval_ms);
   if (document.activeElement !== $("#pauseMajor")) $("#pauseMajor").checked = runner.pause_on_major;
+  S.resumeAt = runner.resume_in != null ? Date.now() + runner.resume_in * 1000 : null;
+  updatePauseLabel();
   $("#tickPill").textContent = `seed ${s.seed} · ${runner.last_tick_ms} ms/tick`;
   S.runner = runner;
   const llm = $("#llmPill"), L = runner.llm, roles = Object.values(L.roles);
@@ -1013,7 +1015,7 @@ function toast(ev, runner) {
   lastToast = now;
   const el = document.createElement("div");
   el.className = "toast";
-  el.innerHTML = `<span class="when">${ev.date} · ${ev.kind}</span>${escapeHtml(ev.text)}${runner && !runner.running && runner.pause_on_major ? '<span class="paused">⏸ Paused so you can read this. Press Play to continue.</span>' : ""}`;
+  el.innerHTML = `<span class="when">${ev.date} · ${ev.kind}</span>${escapeHtml(ev.text)}${runner && runner.resume_in != null ? '<span class="paused">⏸ Paused briefly for this; continues by itself.</span>' : ""}`;
   $("#toasts").appendChild(el);
   while ($("#toasts").children.length > 2) $("#toasts").firstChild.remove();
   setTimeout(() => el.remove(), paused ? 12000 : 6000);
@@ -1225,6 +1227,14 @@ $("#btnPause").addEventListener("click", () => api("/api/control", { action: "pa
 $("#btnStep").addEventListener("click", () => api("/api/control", { action: "step" }));
 $("#btnElection").addEventListener("click", () => api("/api/control", { action: "election" }));
 $("#speed").addEventListener("input", (e) => { $("#speedLbl").textContent = fmtSpeed(sliderToMs(+e.target.value)); });
+function updatePauseLabel() {
+  const b = $("#btnPause");
+  if (S.resumeAt && S.resumeAt > Date.now()) {
+    b.textContent = `⏸ big news · ${Math.ceil((S.resumeAt - Date.now()) / 1000)}s`;
+    b.title = "Paused briefly for big news; continues by itself. Press Play to continue now.";
+  } else { b.textContent = "⏸ Pause"; b.title = "Pause"; }
+}
+setInterval(updatePauseLabel, 500);
 $("#pauseMajor").addEventListener("change", (e) => api("/api/speed", { pause_on_major: e.target.checked }));
 $("#speed").addEventListener("change", (e) => api("/api/speed", { interval_ms: sliderToMs(+e.target.value) }));
 $("#mpt").addEventListener("change", (e) => api("/api/speed", { months_per_tick: +e.target.value }));

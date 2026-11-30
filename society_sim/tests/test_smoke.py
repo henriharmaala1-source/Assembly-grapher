@@ -157,3 +157,28 @@ def test_population_outgrows_initial_capacity():
     json.dumps(sim.agents_payload())
     json.dumps(sim.summary())
     sim.agent_detail(sim.pop.n - 1)
+
+
+def test_brief_pause_on_big_news_resumes_by_itself():
+    import asyncio
+    from sim.engine import SimRunner
+    cfg = load_config()
+    cfg["llm"]["enabled"] = False
+    cfg["population"]["initial"] = 80
+    r = SimRunner(cfg)
+    assert r.pause_on_major is False  # default: never stops by itself
+    r.pause_on_major, r.major_pause_s, r.interval = True, 0.3, 0.01
+
+    async def go():
+        task = asyncio.create_task(r.run_forever())
+        r.play()
+        r.sim.add_event("election", "Test election")  # a major event
+        r._check_major(r.sim.event_seq - 1)
+        assert not r.running and r.resume_at is not None
+        month0 = r.sim.month
+        await asyncio.sleep(0.8)
+        assert r.sim.month > month0  # resumed and kept going without pressing Play
+        r.pause()
+        assert r.resume_at is None and not r.running
+        task.cancel()
+    asyncio.run(go())

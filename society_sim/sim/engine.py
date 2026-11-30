@@ -30,7 +30,9 @@ class SimRunner:
         self._conv_task: asyncio.Task | None = None
         self._job_tasks: set = set()
         self._focus_task: asyncio.Task | None = None
-        self.pause_on_major = bool(cfg["time"].get("pause_on_major_events", True))
+        self.pause_on_major = bool(cfg["time"].get("pause_on_major_events", False))
+        self.major_pause_s = float(cfg["time"].get("major_pause_seconds", 6))
+        self.resume_at: float | None = None
         self.wait_for_llm = bool(cfg.get("llm", {}).get("wait_for_conversations", False))
         self.thoughts_per_tick = int(cfg.get("llm", {}).get("thoughts_per_tick", 4))
         self._thought_task: asyncio.Task | None = None
@@ -63,17 +65,24 @@ class SimRunner:
                 spent = time.perf_counter() - started
                 await asyncio.sleep(max(self.interval - spent, 0.005))
             else:
+                if self.resume_at is not None and time.monotonic() >= self.resume_at:
+                    self.resume_at = None  # brief pause for big news is over: carry on by itself
+                    self.running = True
+                    await self.push_state()
+                    continue
                 self._wake.clear()
                 try:
-                    await asyncio.wait_for(self._wake.wait(), timeout=1.0)
+                    await asyncio.wait_for(self._wake.wait(), timeout=0.25)
                 except asyncio.TimeoutError:
                     pass
 
     def play(self) -> None:
+        self.resume_at = None
         self.running = True
         self._wake.set()
 
     def pause(self) -> None:
+        self.resume_at = None  # a manual pause stays paused
         self.running = False
 
     async def _converse(self, sim, pairs, user_prompts) -> None:
@@ -118,6 +127,7 @@ class SimRunner:
         if self.pause_on_major and self.running and any(
                 ev["id"] > before_seq and ev.get("level", 1) >= 3 for ev in self.sim.events):
             self.running = False
+            self.resume_at = time.monotonic() + self.major_pause_s
 
     async def tick(self, wait_llm: bool = False) -> None:
         t0 = time.perf_counter()
@@ -229,6 +239,7 @@ class SimRunner:
             llm["servers"] = "llama-server stopped unexpectedly: see data/logs/llama-*.log"
         return dict(running=self.running, interval_ms=int(self.interval * 1000), months_per_tick=self.months_per_tick,
                     pause_on_major=self.pause_on_major,
+                    resume_in=round(max(self.resume_at - time.monotonic(), 0), 1) if self.resume_at else None,
                     last_tick_ms=round(self.last_tick_ms, 1), errors=self.errors, llm=llm)
 
     async def broadcast(self, msg: dict) -> None:

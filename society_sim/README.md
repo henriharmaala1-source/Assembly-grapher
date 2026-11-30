@@ -160,8 +160,10 @@ or someone new. Use **🔀 Someone else**, or **📌 Follow** in any agent's ins
 - **📰 Front page** (top of the middle column): a one-line situation summary (government, economy,
   crises, protests, trends, upcoming election), the latest big headline, recent important events, a
   citizen's quote, and today's front pages of the five newspapers.
-- **Pop-up notices** for big events. With **⏸ Pause on big events** ticked (default), the simulation
-  pauses so you can read them; press Play to continue. The default speed is 1.5 s per simulated month.
+- **The simulation keeps running.** Big news plays on the 📣 Live stage. If you want time to read, tick
+  **Brief pause on big news**: it pauses for a few seconds on elections, new governments and crises, then
+  continues by itself (`time.major_pause_seconds` in `config.yaml`). Press ⏸ yourself to stop for good.
+  The default speed is 1.5 s per simulated month.
 - **News feed** shows *Important* items by default; switch to *Everything* for the full log.
 - **📅 Year in review** every January.
 - **Chart pages:** 📈 Economy (key-figures table: now, 1 year ago, 10 years ago; real GDP index and per

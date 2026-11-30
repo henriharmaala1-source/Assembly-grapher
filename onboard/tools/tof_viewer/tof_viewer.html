@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToF Viewer</title>
+<!--
+  A PC viewer for the VL53L5CX 8x8 ToF sensor on an ESP32
+  (onboard/firmware/esp32_vl53l5cx). One file, nothing to install: open it in
+  Chrome or Edge (they have Web Serial; Firefox and Safari do not), press
+  Connect, pick the ESP32's COM port.
+
+  It parses the same frame the Pi's McuTofSource parses (tof_frame.h):
+    0xAA 0x55 rows cols maxRangeM:f32 data:i16[rows*cols] crc:u8
+  and shows the "# ..." text lines the sketch prints in the log.
+
+  UNKNOWN IS NOT FREE. A zone with no valid return is drawn as hatched fog,
+  never as a far, open colour. That is the rule everywhere in this repository.
+-->
+<style>
+:root {
+  --bg: #f4f5f7; --surface: #ffffff; --surface2: #eef0f3; --ink: #1b1f24; --dim: #5d6670;
+  --edge: #d9dde3; --accent: #2f6fdb; --good: #2e8b57; --warn: #b7791f; --bad: #c0392b;
+  --fog: #9aa1ab; --fog-line: #c8cdd4;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15181c; --surface: #1e2227; --surface2: #262b31; --ink: #e9ecef; --dim: #9aa3ad;
+    --edge: #343a42; --accent: #6b9cff; --good: #4cc38a; --warn: #e0a447; --bad: #ef6b5b;
+    --fog: #50565e; --fog-line: #6a717a;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #15181c; --surface: #1e2227; --surface2: #262b31; --ink: #e9ecef; --dim: #9aa3ad;
+  --edge: #343a42; --accent: #6b9cff; --good: #4cc38a; --warn: #e0a447; --bad: #ef6b5b;
+  --fog: #50565e; --fog-line: #6a717a;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; align-items: center; gap: 12px; padding: 14px 20px;
+  border-bottom: 1px solid var(--edge); background: var(--surface); flex-wrap: wrap; }
+header h1 { font-size: 17px; margin: 0; font-weight: 650; }
+header .sub { color: var(--dim); font-size: 13px; }
+.pill { margin-left: auto; padding: 4px 12px; border-radius: 999px; font-size: 12.5px;
+  font-weight: 600; background: var(--surface2); color: var(--dim); white-space: nowrap; }
+.pill.live { background: color-mix(in srgb, var(--good) 18%, transparent); color: var(--good); }
+.pill.demo { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+.pill.stale { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
+.bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 12px 20px; }
+button, select { font: inherit; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--edge); border-radius: 8px; padding: 7px 13px; cursor: pointer; }
+button:hover:not(:disabled), select:hover { border-color: var(--accent); }
+button:disabled { opacity: .45; cursor: default; }
+button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+button.on { background: color-mix(in srgb, var(--accent) 16%, var(--surface)); border-color: var(--accent); }
+main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px;
+  padding: 0 20px 20px; max-width: 1040px; }
+@media (max-width: 760px) { main { grid-template-columns: 1fr; padding: 0 16px 16px; }
+  .bar { padding: 12px 16px; } header { padding: 12px 16px; } }
+.card { background: var(--surface); border: 1px solid var(--edge); border-radius: 12px; padding: 14px; }
+.card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim);
+  margin: 0 0 10px; font-weight: 650; }
+#view { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+canvas#grid { width: 100%; max-width: 560px; aspect-ratio: 1; border-radius: 8px; display: block; }
+.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.stat .k { color: var(--dim); font-size: 12px; }
+.stat .v { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.side { display: flex; flex-direction: column; gap: 16px; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+label.slider { display: flex; flex-direction: column; gap: 4px; width: 100%; color: var(--dim); font-size: 12.5px; }
+input[type=range] { width: 100%; accent-color: var(--accent); }
+.legend canvas { width: 100%; height: 14px; border-radius: 4px; display: block; }
+.ticks { display: flex; justify-content: space-between; color: var(--dim); font-size: 11.5px; margin-top: 3px; }
+.fogkey { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--dim); font-size: 12.5px; }
+.fogkey span { width: 22px; height: 14px; border-radius: 3px; flex: none;
+  background: repeating-linear-gradient(45deg, var(--fog) 0 4px, var(--fog-line) 4px 6px); }
+#log { grid-column: 1 / -1; font: 12.5px/1.5 ui-monospace, Consolas, monospace; color: var(--dim);
+  max-height: 150px; overflow-y: auto; white-space: pre-wrap; margin: 0; }
+#log .err { color: var(--bad); } #log .dev { color: var(--ink); }
+.hint { color: var(--dim); font-size: 12.5px; margin: 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ToF Viewer</h1>
+  <span class="sub">VL53L5CX 8×8 · ESP32 over USB</span>
+  <span id="pill" class="pill">Not connected</span>
+</header>
+
+<div class="bar">
+  <button id="connect" class="primary">Connect…</button>
+  <button id="disconnect" disabled>Disconnect</button>
+  <select id="baud" title="Must match the sketch (460800)">
+    <option>460800</option><option>921600</option><option>115200</option>
+  </select>
+  <button id="reset" disabled title="Pulse the ESP32's EN line: restarts the sketch and the sensor">Reset ESP32</button>
+  <button id="demo">Demo data</button>
+</div>
+
+<main>
+  <section class="card" id="view">
+    <canvas id="grid" width="560" height="560" aria-label="8 by 8 distance grid"></canvas>
+    <p class="hint" id="orient">Row 0 at the top, as the sensor's own map. Use mirror / flip to match how it is mounted.</p>
+  </section>
+
+  <div class="side">
+    <section class="card">
+      <h2>Now</h2>
+      <div class="stats">
+        <div class="stat"><div class="k">Nearest</div><div class="v" id="near">–</div></div>
+        <div class="stat"><div class="k">Valid zones</div><div class="v" id="valid">–</div></div>
+        <div class="stat"><div class="k">Frame rate</div><div class="v" id="fps">–</div></div>
+        <div class="stat"><div class="k">Last frame</div><div class="v" id="age">–</div></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>View</h2>
+      <div class="row">
+        <button id="mirror">Mirror ↔</button>
+        <button id="flip">Flip ↕</button>
+        <button id="numbers" class="on">Numbers</button>
+        <button id="unit">mm</button>
+        <button id="pause">Pause</button>
+      </div>
+      <label class="slider"><span>Colour scale: 0 – <b id="scaleTxt">4.0 m</b></span>
+        <input id="scale" type="range" min="0.5" max="4" step="0.1" value="4">
+      </label>
+      <div class="legend" style="margin-top:10px">
+        <canvas id="ramp" width="300" height="14"></canvas>
+        <div class="ticks"><span>near</span><span id="midTick">2.0 m</span><span id="farTick">4.0 m</span></div>
+        <div class="fogkey"><span></span>No valid return: unknown, not empty</div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Record</h2>
+      <div class="row">
+        <button id="rec">Start CSV</button>
+        <span class="hint" id="recInfo">Every frame, millimetres, −1 = unknown.</span>
+      </div>
+    </section>
+  </div>
+
+  <section class="card" style="grid-column:1/-1">
+    <h2>Log</h2>
+    <pre id="log"></pre>
+  </section>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+
+// ------------------------------------------------------------------ frame
+// The parser: the same state machine as McuTofSource::feed. Bytes outside a
+// frame are collected into text lines (the sketch's "# ..." messages).
+function makeParser(onFrame, onText) {
+  let st = 0, rows = 0, cols = 0, crc = 0, rc = 0, dc = 0, line = "";
+  const rb = new Uint8Array(4);
+  let data = null;
+  return function feed(bytes) {
+    for (let k = 0; k < bytes.length; ++k) {
+      const b = bytes[k];
+      switch (st) {
+        case 0:
+          if (b === 0xAA) st = 1;
+          else if (b === 10) { if (line.trim()) onText(line.replace(/\r$/, "")); line = ""; }
+          else if (b >= 32 && b < 127 && line.length < 240) line += String.fromCharCode(b);
+          break;
+        case 1: st = b === 0x55 ? 2 : b === 0xAA ? 1 : 0; break;
+        case 2: rows = b; crc = b; st = (rows > 0 && rows <= 64) ? 3 : 0; break;
+        case 3:
+          cols = b; crc ^= b;
+          if (!cols || cols > 64) { st = 0; break; }
+          rc = 0; st = 4; break;
+        case 4:
+          rb[rc++] = b; crc ^= b;
+          if (rc >= 4) { data = new Uint8Array(rows * cols * 2); dc = 0; st = 5; }
+          break;
+        case 5:
+          data[dc++] = b; crc ^= b;
+          if (dc >= data.length) st = 6;
+          break;
+        case 6:
+          if (b === crc) {
+            const range = new DataView(rb.buffer).getFloat32(0, true);
+            if (range > 0) {
+              const dv = new DataView(data.buffer), mm = new Int16Array(rows * cols);
+              for (let i = 0; i < mm.length; ++i) mm[i] = dv.getInt16(2 * i, true);
+              onFrame({ rows, cols, range, mm });
+            }
+          } else stats.crcErrors++;
+          st = 0; break;
+      }
+    }
+  };
+}
+
+// The packer, as tof_frame.h: used by the demo, so demo frames go through the
+// very parser real ones do.
+function packFrame(rows, cols, range, mm) {
+  const out = new Uint8Array(9 + 2 * rows * cols), dv = new DataView(out.buffer);
+  out[0] = 0xAA; out[1] = 0x55; out[2] = rows; out[3] = cols;
+  dv.setFloat32(4, range, true);
+  for (let i = 0; i < rows * cols; ++i) dv.setInt16(8 + 2 * i, mm[i], true);
+  let crc = 0;
+  for (let i = 2; i < out.length - 1; ++i) crc ^= out[i];
+  out[out.length - 1] = crc;
+  return out;
+}
+
+// ------------------------------------------------------------------ state
+const S = { frame: null, lastT: 0, times: [], mirror: false, flip: false, numbers: true,
+            unit: "mm", scaleM: 4, paused: false, source: "none", rec: null };
+const stats = { bytes: 0, frames: 0, crcErrors: 0, text: 0 };
+
+function log(msg, cls) {
+  const el = $("log"), line = document.createElement("div");
+  line.textContent = new Date().toLocaleTimeString() + "  " + msg;
+  if (cls) line.className = cls;
+  el.appendChild(line);
+  while (el.childNodes.length > 300) el.removeChild(el.firstChild);
+  el.scrollTop = el.scrollHeight;
+}
+
+const feed = makeParser(f => {
+  stats.frames++;
+  const now = performance.now();
+  S.times.push(now); while (S.times.length > 30) S.times.shift();
+  S.lastT = now;
+  if (S.rec) S.rec.push([Math.round(now - S.rec.t0), ...f.mm].join(","));
+  if (!S.paused) { S.frame = f; draw(); }
+}, t => { stats.text++; log(t, "dev"); });
+
+function feedBytes(bytes) { stats.bytes += bytes.length; feed(bytes); }
+
+// ------------------------------------------------------------------ colour
+// Near is warm, far is cool: a diverging ramp that reads in colour-blind
+// vision and in greyscale by lightness.
+const STOPS = [[215, 48, 39], [244, 109, 67], [253, 174, 97], [254, 224, 144],
+               [171, 217, 233], [116, 173, 209], [69, 117, 180]];
+function ramp(t) {
+  t = Math.min(1, Math.max(0, t)) * (STOPS.length - 1);
+  const i = Math.min(STOPS.length - 2, Math.floor(t)), f = t - i, a = STOPS[i], b = STOPS[i + 1];
+  return [0, 1, 2].map(k => Math.round(a[k] + (b[k] - a[k]) * f));
+}
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+function drawRamp() {
+  const c = $("ramp"), g = c.getContext("2d");
+  for (let x = 0; x < c.width; ++x) {
+    const [r, gg, b] = ramp(x / (c.width - 1));
+    g.fillStyle = `rgb(${r},${gg},${b})`; g.fillRect(x, 0, 1, c.height);
+  }
+  $("scaleTxt").textContent = S.scaleM.toFixed(1) + " m";
+  $("midTick").textContent = (S.scaleM / 2).toFixed(1) + " m";
+  $("farTick").textContent = S.scaleM.toFixed(1) + " m+";
+}
+
+function fmt(mm) {
+  return S.unit === "mm" ? String(mm) : (mm / 1000).toFixed(2);
+}
+
+// ------------------------------------------------------------------ draw
+function draw() {
+  const cv = $("grid"), dpr = window.devicePixelRatio || 1;
+  const size = Math.round(cv.clientWidth * dpr) || 560;
+  if (cv.width !== size) { cv.width = size; cv.height = size; }
+  const g = cv.getContext("2d");
+  g.fillStyle = css("--surface2"); g.fillRect(0, 0, size, size);
+  const f = S.frame;
+  if (!f) {
+    g.fillStyle = css("--dim"); g.textAlign = "center"; g.textBaseline = "middle";
+    g.font = `${Math.round(15 * dpr)}px system-ui, sans-serif`;
+    g.fillText("Connect the ESP32, or press Demo data", size / 2, size / 2);
+    return;
+  }
+  const cw = size / f.cols, ch = size / f.rows, gap = Math.max(1, Math.round(dpr));
+  let near = null;
+  for (let r = 0; r < f.rows; ++r) for (let c = 0; c < f.cols; ++c) {
+    const sr = S.flip ? f.rows - 1 - r : r, sc = S.mirror ? f.cols - 1 - c : c;
+    const mm = f.mm[sr * f.cols + sc];
+    const x = c * cw, y = r * ch, w = cw - gap, h = ch - gap;
+    if (mm <= 0) {
+      // UNKNOWN: hatched fog. Never a colour on the ramp.
+      g.fillStyle = css("--fog"); g.fillRect(x, y, w, h);
+      g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
+      g.strokeStyle = css("--fog-line"); g.lineWidth = 1.5 * dpr;
+      for (let d = -h; d < w; d += 7 * dpr) { g.beginPath(); g.moveTo(x + d, y + h); g.lineTo(x + d + h, y); g.stroke(); }
+      g.restore();
+      continue;
+    }
+    if (!near || mm < near.mm) near = { mm, r, c };
+    const [R, G, B] = ramp(mm / (S.scaleM * 1000));
+    g.fillStyle = `rgb(${R},${G},${B})`; g.fillRect(x, y, w, h);
+    if (S.numbers) {
+      const lum = 0.299 * R + 0.587 * G + 0.114 * B;
+      g.fillStyle = lum > 150 ? "#14181c" : "#ffffff";
+      g.textAlign = "center"; g.textBaseline = "middle";
+      g.font = `600 ${Math.round(Math.min(cw, ch) * 0.24)}px system-ui, sans-serif`;
+      g.fillText(fmt(mm), x + w / 2, y + h / 2);
+    }
+  }
+  if (near) {
+    g.strokeStyle = css("--ink"); g.lineWidth = 3 * dpr;
+    g.strokeRect(near.c * cw + 1.5 * dpr, near.r * ch + 1.5 * dpr, cw - gap - 3 * dpr, ch - gap - 3 * dpr);
+  }
+  const nValid = f.mm.reduce((n, v) => n + (v > 0), 0);
+  $("near").textContent = near ? (near.mm / 1000).toFixed(2) + " m" : "none";
+  $("valid").textContent = `${nValid}/${f.mm.length}`;
+}
+
+// Frame rate, frame age and the status pill, four times a second. A frame
+// more than a second old is shown as stale, not as the present.
+function tick() {
+  const now = performance.now(), age = S.lastT ? (now - S.lastT) / 1000 : null;
+  const t = S.times;
+  $("fps").textContent = t.length > 1 && age < 1.5
+    ? ((t.length - 1) / ((t[t.length - 1] - t[0]) / 1000)).toFixed(1) + " Hz" : "–";
+  $("age").textContent = age === null ? "–" : age < 1 ? "now" : age.toFixed(0) + " s ago";
+  const pill = $("pill");
+  let cls = "", txt = "Not connected";
+  if (S.source === "demo") { cls = "demo"; txt = "Demo data"; }
+  else if (S.source === "serial") {
+    if (age !== null && age < 1) { cls = "live"; txt = "Live"; }
+    else { cls = "stale"; txt = S.lastT ? "No frames for " + age.toFixed(0) + " s" : "Waiting for frames"; }
+  }
+  if (S.paused) txt += " · paused";
+  pill.className = "pill " + cls; pill.textContent = txt;
+  $("grid").style.opacity = S.source === "serial" && age !== null && age > 1 ? 0.45 : 1;
+  if (S.rec) $("recInfo").textContent = `${S.rec.length - 1} frames recorded`;
+  // Bytes but nothing parsed: almost always the wrong speed.
+  if (S.source === "serial" && S.connectedAt && now - S.connectedAt > 4000 && !S.warned &&
+      stats.bytes > 200 && stats.frames === 0 && stats.text === 0) {
+    S.warned = true;
+    log(`Receiving bytes but no frames or text. Baud mismatch? The sketch uses 460800; this is ${$("baud").value}.`, "err");
+  }
+}
+
+// ------------------------------------------------------------------ demo
+// A wall 2.6 m off, angled; a pole sweeping across at about a metre; the floor
+// closing in along the bottom rows; and zones with no return -- the far
+// corner, and a few dropouts -- which must show as fog.
+let demoTimer = null, demoT = 0;
+function demoFrame() {
+  demoT += 1 / 15;
+  const mm = new Int16Array(64), pole = 3.5 + 3.2 * Math.sin(demoT * 0.7);
+  for (let r = 0; r < 8; ++r) for (let c = 0; c < 8; ++c) {
+    let d = 2600 + (c - 3.5) * 120 + (r - 3.5) * 30;
+    if (r >= 6) d = Math.min(d, 900 + (7 - r) * 500);
+    if (Math.abs(c - pole) < 0.9 && r < 6) d = 950 + 40 * Math.sin(demoT * 3);
+    d += (Math.random() - 0.5) * 30;
+    const unknown = (r < 2 && c > 5) || Math.random() < 0.03;
+    mm[r * 8 + c] = unknown ? -1 : Math.round(d);
+  }
+  feedBytes(packFrame(8, 8, 4.0, mm));
+}
+function startDemo() {
+  if (S.source === "serial") return;
+  S.source = "demo"; $("demo").classList.add("on"); $("demo").textContent = "Stop demo";
+  log("Demo: synthetic frames through the same parser as the serial port.");
+  demoTimer = setInterval(demoFrame, 1000 / 15);
+}
+function stopDemo() {
+  if (demoTimer) clearInterval(demoTimer);
+  demoTimer = null;
+  if (S.source === "demo") { S.source = "none"; S.frame = null; S.lastT = 0; S.times = []; draw(); }
+  $("demo").classList.remove("on"); $("demo").textContent = "Demo data";
+}
+
+// ------------------------------------------------------------------ serial
+let port = null, reader = null, reading = false;
+async function connect() {
+  if (!("serial" in navigator)) {
+    log("This browser has no Web Serial. Open this file in Chrome or Edge.", "err"); return;
+  }
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: Number($("baud").value), bufferSize: 8192 });
+  } catch (e) {
+    if (e.name !== "NotFoundError")   // NotFoundError: the picker was cancelled
+      log("Could not open the port: " + e.message +
+          (e.name === "NetworkError" ? " Is the Arduino Serial Monitor still open on it?" : ""), "err");
+    port = null; return;
+  }
+  // Release DTR/RTS: on ESP32 dev boards they drive EN and GPIO0 through the
+  // auto-reset circuit, and the wrong combination holds the chip in reset.
+  try { await port.setSignals({ dataTerminalReady: false, requestToSend: false }); } catch (_) {}
+  stopDemo();
+  Object.assign(stats, { bytes: 0, frames: 0, crcErrors: 0, text: 0 });
+  S.source = "serial"; S.frame = null; S.lastT = 0; S.times = []; S.connectedAt = performance.now(); S.warned = false;
+  $("connect").disabled = true; $("disconnect").disabled = false; $("reset").disabled = false;
+  $("baud").disabled = true; $("demo").disabled = true;
+  log(`Connected at ${$("baud").value} baud. If nothing appears, press Reset ESP32.`);
+  draw();
+  readLoop();
+}
+async function readLoop() {
+  reading = true;
+  while (port && port.readable && reading) {
+    reader = port.readable.getReader();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value) feedBytes(value);
+      }
+    } catch (e) {
+      if (reading) log("Read error: " + e.message, "err");
+    } finally { reader.releaseLock(); reader = null; }
+  }
+}
+async function disconnect(why) {
+  reading = false;
+  try { if (reader) await reader.cancel(); } catch (_) {}
+  try { if (port) await port.close(); } catch (_) {}
+  port = null; S.source = "none";
+  $("connect").disabled = false; $("disconnect").disabled = true; $("reset").disabled = true;
+  $("baud").disabled = false; $("demo").disabled = false;
+  log(why || `Disconnected. ${stats.frames} frames, ${stats.crcErrors} checksum errors.`);
+}
+async function resetEsp() {
+  if (!port) return;
+  try {
+    await port.setSignals({ dataTerminalReady: false, requestToSend: true });   // EN low
+    await new Promise(r => setTimeout(r, 120));
+    await port.setSignals({ dataTerminalReady: false, requestToSend: false });  // run
+    log("ESP32 reset: the sketch restarts and reloads the sensor (a few seconds).");
+  } catch (e) { log("Reset failed: " + e.message, "err"); }
+}
+if ("serial" in navigator)
+  navigator.serial.addEventListener("disconnect", e => {
+    if (port && e.target === port) disconnect("The ESP32 was unplugged.");
+  });
+
+// ------------------------------------------------------------------ record
+function toggleRec() {
+  if (!S.rec) {
+    const head = ["t_ms"];
+    for (let r = 0; r < 8; ++r) for (let c = 0; c < 8; ++c) head.push(`r${r}c${c}`);
+    S.rec = [head.join(",")]; S.rec.t0 = performance.now();
+    $("rec").textContent = "Stop and save"; $("rec").classList.add("on");
+    return;
+  }
+  const rows = S.rec; S.rec = null;
+  $("rec").textContent = "Start CSV"; $("rec").classList.remove("on");
+  $("recInfo").textContent = `Saved ${rows.length - 1} frames. Sensor orientation, not the view's.`;
+  const d = new Date(), p = n => String(n).padStart(2, "0");
+  const name = `tof_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.csv`;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([rows.join("\n") + "\n"], { type: "text/csv" }));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// ------------------------------------------------------------------ wiring
+function toggle(id, key) {
+  $(id).addEventListener("click", () => { S[key] = !S[key]; $(id).classList.toggle("on", S[key]); draw(); });
+}
+toggle("mirror", "mirror"); toggle("flip", "flip"); toggle("numbers", "numbers"); toggle("pause", "paused");
+$("unit").addEventListener("click", () => { S.unit = S.unit === "mm" ? "m" : "mm"; $("unit").textContent = S.unit; draw(); });
+$("scale").addEventListener("input", e => { S.scaleM = Number(e.target.value); drawRamp(); draw(); });
+$("connect").addEventListener("click", connect);
+$("disconnect").addEventListener("click", () => disconnect());
+$("reset").addEventListener("click", resetEsp);
+$("demo").addEventListener("click", () => (demoTimer ? stopDemo() : startDemo()));
+$("rec").addEventListener("click", toggleRec);
+window.addEventListener("resize", draw);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { drawRamp(); draw(); });
+
+if (!("serial" in navigator))
+  log("No Web Serial in this browser: Connect needs Chrome or Edge. Demo data works anywhere.", "err");
+else log("Ready. Flash onboard/firmware/esp32_vl53l5cx, close the Serial Monitor, then Connect.");
+drawRamp(); draw(); setInterval(tick, 250); tick();
+
+// For tests: the parser and packer, and what has been seen.
+window.tof = { feed: feedBytes, packFrame, stats, state: S, draw };
+</script>
+</body>
+</html>

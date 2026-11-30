@@ -211,6 +211,8 @@ if(BUILD_TESTS)
                src/controller.cpp src/mission.cpp src/nav_map.cpp src/world_model.cpp
                src/script_mode.cpp src/mission_program.cpp)
   kestrel_test(test_nav_map src/nav_map.cpp)
+  # The ESP32 ToF firmware's frame packer against the Pi's parser.
+  kestrel_test(test_mcu_tof src/mcu_tof_source.cpp src/serial_port.cpp)
   kestrel_test(test_fc_link src/fc_link.cpp src/sim_fc_backend.cpp
                src/world_model.cpp src/realtime.cpp)
   kestrel_test(test_realtime src/realtime.cpp)

@@ -30,10 +30,11 @@
 //   - rows/cols bounded to MAX_DIM (64) to keep the parser's buffer bounded
 //     against a corrupted length byte.
 //
-// The MCU-side firmware (STM32/RP2040/whatever) is the one piece that lives
-// outside this repo: run the vendor ULD driver, pack its result into this
-// frame, write it to UART. That firmware is NOT included here — this class is
-// the Pi-side half of the link, ready the moment that firmware exists.
+// The MCU side for the VL53L5CX on an ESP32 is onboard/firmware/esp32_vl53l5cx
+// (SparkFun's port of ST's ULD driver); its packer, tof_frame.h, is tested
+// against this parser byte for byte. onboard/tools/tof_viewer/tof_viewer.html
+// shows the same stream on a PC. Other parts (VL53L9CX on an STM32) only need
+// to emit the same frame.
 class McuTofSource : public ITofSource {
 public:
     static constexpr int MAX_DIM = 64;
@@ -41,6 +42,11 @@ public:
     bool connect(const std::string& dev, int baud = 460800);
     const char* name()      const override { return "mcu-tof"; }
     float       maxRangeM() const override { return maxRangeM_; }
+
+    // The parser, without the port: bytes in, true if at least one complete,
+    // checksum-valid frame finished inside them. read() returns it. Public so
+    // the firmware's own packer can be tested against it (test_mcu_tof.cpp).
+    bool feed(const uint8_t* buf, int n);
 
     // Drains the UART and returns true if a full, checksum-valid frame arrived
     // since the last call (out is only updated on success).

@@ -36,6 +36,11 @@ def vote_utilities(sim, voters: np.ndarray, noise: float = 0.15) -> tuple[np.nda
     pw = getattr(sim, "power", None)
     if pw is not None:
         U += pw.money_bonus(sim)[None, :]
+    mv = getattr(sim, "movements", None)
+    if mv is not None:
+        B = mv.vote_bonus(sim, voters, U.shape[1])
+        if B is not None:
+            U += B
     camp = getattr(sim, "campaign", None)
     if camp is not None:
         U += camp.utility_bonus()[None, :]

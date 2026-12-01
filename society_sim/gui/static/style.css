@@ -519,3 +519,19 @@ canvas.city { display: block; image-rendering: pixelated; cursor: pointer; }
 .ttable.blist td.muted { white-space: normal; }
 @media (max-width: 1500px) { .ttable.blist td.muted { display: none; } }
 .ttable.blist button.small { padding: 0 5px; }
+
+/* ---------------------------------------------------------------- faith & movements */
+.mvcols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+@media (max-width: 1300px) { .mvcols { grid-template-columns: 1fr; } }
+.mvcard { border: 1px solid var(--border); border-left: 3px solid; padding: 6px 8px; margin-bottom: 6px; }
+.mvcard.dim { opacity: .55; }
+.mvhead { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.mvhead b { color: var(--text); }
+.mvicon { font-size: 15px; }
+.mvpct { margin-left: auto; color: var(--accent); }
+.mvbar { height: 3px; background: #0b1a10; margin: 4px 0; }
+.mvbar i { display: block; height: 100%; }
+.creed { color: var(--cyan); font-style: italic; margin: 3px 0; }
+.badge.bad { color: var(--bad) !important; }
+.mvform .row { display: flex; gap: 6px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
+.mvform textarea { width: 100%; }

@@ -261,7 +261,25 @@ def innovation(sim, job):
     return [("gm", GM_SYSTEM, user, schema, 150)]
 
 
-BUILDERS = dict(innovation=innovation, diary=diary, frame=frame, manifesto=manifesto, speech=speech, debate=debate, focus=focus, agreement=agreement, budget=budget,
+def movement(sim, job):
+    m = sim.movements.items[job["movement"]]
+    i = m.founder
+    what = "a new religion" if m.cat == "religion" else "a radical political movement"
+    user = (f"{state_text(sim)}\n\nTHE FOUNDER:\n{prompts.persona(sim, i, ISSUES[int(np.argmax(np.abs(m.doctrine)))])}\n\n"
+            f"This person is founding {what} ({m.spec['label'].lower()})"
+            + (f" in the region of {sim.regions[m.region]['name']}" if m.region >= 0 else "") + ". "
+            f"Its stance: {platform_text(m.doctrine)}."
+            + (f"\nThe founder's own words about what they believe: {m.beliefs}" if m.beliefs else "") +
+            "\n\nInvent a fictional name (max 5 words, not a real organisation), three short core tenets, the founder's "
+            "creed as one vivid sentence in their own voice, and the positions (-1..1) the group takes on each issue.")
+    schema = {"type": "object", "required": ["name", "tenets", "creed"], "properties": {
+        "name": {"type": "string", "maxLength": 40},
+        "tenets": {"type": "array", "items": {"type": "string", "maxLength": 100}, "minItems": 3, "maxItems": 3},
+        "creed": {"type": "string", "maxLength": 220}, "positions": issues_obj()}}
+    return [("gm", GM_SYSTEM, user, schema, 350)]
+
+
+BUILDERS = dict(movement=movement, innovation=innovation, diary=diary, frame=frame, manifesto=manifesto, speech=speech, debate=debate, focus=focus, agreement=agreement, budget=budget,
                 gm_event=gm_event, review=review)
 
 

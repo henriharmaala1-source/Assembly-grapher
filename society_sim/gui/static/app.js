@@ -109,6 +109,7 @@ function applyState(msg) {
   renderTalk();
   renderPolitics();
   renderTrends();
+  updateMovementForms();
   renderRegime();
   renderPolicy();
   renderLegend();
@@ -257,11 +258,20 @@ const DISTRICT_CHARTS = [
   { id: "rent", title: "Rents and displacement", series: [["d_rent_burden", "Median rent / income (renters)", "#4fd1ff"], ["d_displaced_year", "Pushed out by rent this year", "#ff5f57", "y1"]] },
   { id: "dlog", title: "Recent local decisions", wide: true, html: "renderDistrictLog" },
 ];
-const CHART_PAGES = { econ: ECON_CHARTS, politics: POLITICS_CHARTS, society: SOCIETY_CHARTS, opinions: OPINION_CHARTS, markets: MARKET_CHARTS, wealth: WEALTH_CHARTS, districts: DISTRICT_CHARTS };
+const FAITH_CHARTS = [
+  { id: "mvlist", title: "Faiths and radical movements founded by citizens", wide: true, html: "renderMovements" },
+  { id: "cohorts", title: "😢 Injected suffering: what became of them", wide: true, html: "renderCohorts" },
+  { id: "faiths", title: "Religious landscape (share of adults)", pct: true, mvcat: "religion" },
+  { id: "radicals", title: "Radical movements (share of adults)", pct: true, mvcat: "political" },
+  { id: "secular", title: "Secularisation", series: [["secular", "No faith", "#6f9a7c"], ["religiosity", "Average religiosity", "#ffd166"], ["new_faith_share", "In new faiths", "#c77dff"]] },
+  { id: "violence", title: "Radicalisation & political violence", series: [["radical_share", "In radical groups", "#ffb000"], ["militant_share", "In militant groups", "#ff5f57"], ["political_violence", "Violent incidents (per month)", "#ff5f57", "y1"]] },
+];
+const CHART_PAGES = { faith: FAITH_CHARTS, econ: ECON_CHARTS, politics: POLITICS_CHARTS, society: SOCIETY_CHARTS, opinions: OPINION_CHARTS, markets: MARKET_CHARTS, wealth: WEALTH_CHARTS, districts: DISTRICT_CHARTS };
 const currentCharts = () => CHART_PAGES[S.chartPage] || ECON_CHARTS;
 
 function chartSeries(def) {
   if (def.parties) return S.summary.politics.parties.map((p) => [`poll_${p.short}`, p.short, p.color]);
+  if (def.mvcat) return (S.summary.movements?.items || []).filter((m) => m.cat === def.mvcat).map((m) => [`mv_${m.id}`, `${m.icon} ${m.name}`, mvColor(m)]);
   if (def.funds) return S.summary.politics.parties.map((p) => [`funds_${p.short}`, p.short, p.color]);
   if (def.trends) return S.summary.society.trends.map((t) => [`trend_${t.key}`, `${t.icon} ${t.label}`, trendColor(t.key)]);
   if (def.gens) return S.meta.generations.map((g, i) => [`gen_${g}`, g, GEN_COLORS[i]]);
@@ -338,6 +348,11 @@ function renderHtmlCards() {
 }
 
 function appendCharts(from) {
+  // charts whose series come and go (new faiths, products, parties) are rebuilt when the set changes
+  for (const c of Object.values(S.charts)) {
+    const d = c.def;
+    if ((d.mvcat || d.market || d.funds || d.parties) && chartSeries(d).length !== c.chart.data.datasets.filter((x) => x.key).length) { buildCharts(); return; }
+  }
   renderHtmlCards();
   for (const c of Object.values(S.charts)) {
     for (const ds of c.chart.data.datasets) {
@@ -408,6 +423,11 @@ function agentColor(i) {
   if (mode === "protest") return A.protest[i] >= 0 ? "#ff3b4e" : "#39404f";
   if (mode === "media") return A.outlet[i] >= 0 ? MEDIA_COLORS[A.outlet[i]] : "#39404f";
   if (mode === "wealth") { if (!S.wealthRank) return "#39404f"; return lerpColor(S.wealthRank[i]); }
+  if (mode === "faith" || mode === "movement") {
+    const k = (mode === "faith" ? A.faith : A.mov)?.[i];
+    const m = k >= 0 ? S.mvById?.[k] : null;
+    return m ? mvColor(m) : "#1d2a22";
+  }
   if (mode === "district") { const d = S.summary.districts?.districts[A.dist?.[i]]; return d ? lerpColor(Math.min(Math.max((d.land - 0.7) / 0.9, 0), 1)) : "#39404f"; }
   if (mode === "product") { const pid = (A.owns?.[S.productMarket] || [])[i]; return pid >= 0 ? (S.productColor?.[pid] || "#888") : "#39404f"; }
   const t = S.meta.trend_keys.indexOf(S.trendKey);
@@ -587,6 +607,11 @@ function renderLegend() {
     const ind = S.summary.society.indicators;
     L.innerHTML = m === "rel" ? `<span>secular</span><i class="grad" style="background:linear-gradient(90deg,hsl(330,20%,30%),hsl(330,80%,75%))"></i><span>devout · national average ${fmtPct(ind.religiosity, 0)}</span>`
       : `<span>offline</span><i class="grad" style="background:linear-gradient(90deg,hsl(195,20%,25%),hsl(195,90%,75%))"></i><span>always online · average ${fmtPct(ind.online, 0)}</span>`;
+  } else if (m === "faith" || m === "movement") {
+    S.mvById = mvById();
+    const cat = m === "faith" ? "religion" : "political";
+    const items = (S.summary.movements?.items || []).filter((x) => x.cat === cat && x.active && x.share > 0.002);
+    L.innerHTML = items.map((x) => `<span><i class="sw" style="background:${mvColor(x)}"></i>${x.icon} ${escapeHtml(x.name)}</span>`).join("") || `<span class="muted">nobody yet</span>`;
   } else if (m === "district") {
     L.innerHTML = `<span>cheap district</span><i class="grad" style="background:linear-gradient(90deg,#ff5d6c,#ffd666,#3ccf8e)"></i><span>expensive (land value)</span>`;
   } else if (m === "wealth") {
@@ -961,6 +986,7 @@ function stageFeed(isInit) {
   }
   for (const e of S.events) if (e.id > ST.seen.event) {
     if (ST.seen.event >= 0 && e.kind === "market" && (e.level || 1) >= 2 && e.text.includes("New ")) stagePush({ cat: "news", kind: "💡 innovation", prio: 3, news: true, who: "Market news", meta: e.date, text: e.text });
+    else if (ST.seen.event >= 0 && e.kind === "movement" && (e.level || 1) >= 2) stagePush({ cat: "news", kind: "✊ faith & movements", prio: 4, news: true, who: "News", meta: e.date, text: e.text });
     else if (ST.seen.event >= 0 && e.kind === "district" && (e.level || 1) >= 2) stagePush({ cat: "news", kind: "🏘 local politics", prio: 3, news: true, who: "Local news", meta: e.date, text: e.text });
     else if (ST.seen.event >= 0 && (e.level || 1) >= 3) stagePush({ cat: "news", kind: `📰 ${e.kind}`, prio: 4, news: true, who: s.country + " news", meta: e.date, text: e.text });
     ST.seen.event = Math.max(ST.seen.event, e.id);
@@ -1260,6 +1286,108 @@ function renderDistrictLog(el) {
     : `<tr><td>${e.date}</td><td>${escapeHtml(nm(e.district))}</td><td>🏗 planning: ${dLabel(e.type)} — ${(e.equal_yes * 100).toFixed(0)}% of residents for, ${(e.weighted_yes * 100).toFixed(0)}% of the say → ${e.approved ? "approved" : "blocked"}${e.investor ? " · financed by " + escapeHtml(e.investor) : ""}${e.demolished ? " · demolished " + dInfo().types[e.demolished].label.toLowerCase() : ""}</td><td>${e.money_decided ? '<span class="amber">💰 money decided</span>' : ""}</td></tr>`).join("")}</table>` : `<span class="muted">No local decisions yet — councils vote once a year.</span>`;
 }
 
+
+// ------------------------------------------------------------------ faiths, radical movements, injected suffering
+const MV_PALETTE = ["#ffd166", "#c77dff", "#4fd1ff", "#f4a261", "#ff5f57", "#2a9d8f", "#e9c46a", "#ff7b00", "#8ecae6", "#b5e48c", "#f15bb5", "#c9b79c"];
+const mvColor = (m) => (m.established ? m.color : MV_PALETTE[m.id % MV_PALETTE.length]);
+const mvById = () => { const o = {}; for (const m of S.summary.movements?.items || []) o[m.id] = m; return o; };
+
+function mvCard(m) {
+  const pct = (m.share * 100).toFixed(1);
+  const badges = [`<span class="badge">${escapeHtml(m.kind_label)}</span>`];
+  if (m.stage) badges.push(`<span class="badge ${m.stage === "militant" ? "bad" : ""}">${m.stage}</span>`);
+  if (m.planted) badges.push(`<span class="badge">🌱 yours</span>`);
+  if (m.exploit) badges.push(`<span class="badge bad">${m.cat === "religion" ? "exploitative cult" : "grifter"}${m.skimmed ? " · took " + kfmt(m.skimmed) : ""}</span>`);
+  if (m.exposed) badges.push(`<span class="badge bad">🔎 exposed</span>`);
+  if (!m.active) badges.push(`<span class="badge">ended</span>`);
+  const who = (id, name) => (id >= 0 && name ? `<a href="#" class="who" data-id="${id}">${escapeHtml(name)}</a>` : "—");
+  const facts = [];
+  if (m.endorse) facts.push(`tells members to vote ${m.endorse}`);
+  if (m.party) facts.push(`became party ${m.party}`);
+  if (m.incidents) facts.push(`<span class="red">${m.incidents} violent incidents</span>`);
+  if (m.arrests) facts.push(`${m.arrests} leaders arrested/convicted`);
+  if (m.treasury > 1) facts.push(`treasury ${kfmt(m.treasury)}`);
+  const stance = Object.entries(m.doctrine).map(([k, v]) => `${k} ${v > 0 ? "+" : ""}${v.toFixed(1)}`).join(" · ");
+  return `<div class="mvcard ${m.active ? "" : "dim"}" style="border-left-color:${mvColor(m)}">
+    <div class="mvhead"><span class="mvicon">${m.icon}</span><b>${escapeHtml(m.name)}</b> ${badges.join(" ")}<span class="mvpct">${pct}%</span></div>
+    <div class="muted small">${m.established ? "established" : `founded ${m.founded} by ${who(m.founder, m.founder_name)}`}${m.leader_name && m.leader !== m.founder ? ` · led by ${who(m.leader, m.leader_name)}` : ""}${m.region ? " · " + escapeHtml(m.region) : ""}${m.ended ? " · " + escapeHtml(m.ended) : ""}</div>
+    <div class="mvbar"><i style="width:${Math.min(m.share / 0.25, 1) * 100}%;background:${mvColor(m)}"></i></div>
+    ${m.creed ? `<div class="creed">“${escapeHtml(m.creed)}”</div>` : ""}
+    ${m.tenets.length ? `<div class="small">${m.tenets.map((t) => "▸ " + escapeHtml(t)).join("<br>")}</div>` : ""}
+    <div class="muted small">${stance ? "stance: " + stance : ""}${facts.length ? " · " + facts.join(" · ") : ""}${m.cat === "political" ? ` · militancy ${(m.militancy * 100).toFixed(0)}%` : ""}</div>
+  </div>`;
+}
+
+function renderMovements(el) {
+  const M = S.summary.movements;
+  if (!M) return;
+  const pick = (cat) => { const all = M.items.filter((m) => m.cat === cat); return all.filter((m) => m.active).concat(all.filter((m) => !m.active).slice(0, 3)); };
+  const rel = pick("religion"), pol = pick("political");
+  const mt = M.metrics;
+  el.innerHTML = `<div class="wgrid">
+      <div class="wcell"><span>NO FAITH</span><b>${(mt.secular * 100).toFixed(0)}%</b></div>
+      <div class="wcell"><span>NEW FAITHS</span><b>${(mt.new_faith_share * 100).toFixed(1)}%</b></div>
+      <div class="wcell"><span>IN RADICAL GROUPS</span><b class="${mt.radical_share > 0.05 ? "amber" : ""}">${(mt.radical_share * 100).toFixed(1)}%</b></div>
+      <div class="wcell"><span>IN MILITANT GROUPS</span><b class="${mt.militant_share > 0 ? "red" : ""}">${(mt.militant_share * 100).toFixed(1)}%</b></div>
+      <div class="wcell"><span>VIOLENT INCIDENTS / YR</span><b class="${M.incidents_year ? "red" : ""}">${M.incidents_year}</b></div>
+    </div>
+    <div class="mvcols"><div><h4>🙏 Faiths</h4>${rel.map(mvCard).join("") || '<span class="muted">none</span>'}</div>
+    <div><h4>✊ Radical movements</h4>${pol.map(mvCard).join("") || '<span class="muted">None yet. They grow out of grievance: unemployment, falling incomes, distrust, suffering.</span>'}</div></div>`;
+  el.querySelectorAll(".who").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); selectAgent(+a.dataset.id); }));
+}
+
+function renderCohorts(el) {
+  const C = S.summary.movements?.cohorts || [];
+  if (!C.length) { el.innerHTML = `<span class="muted">No one injected yet. Use 😢 Inject suffering in the ⚡ Modifiers tab, then watch who radicalises, converts or recovers.</span>`; return; }
+  el.innerHTML = `<div class="city-wrap"><table class="ttable dlog"><tr><th>who</th><th>since</th><th>alive</th><th>radical</th><th>new faith</th><th>protest</th><th>recovered</th><th>jobless</th><th>grievance</th><th>where they went</th><th>meet them</th></tr>
+    ${C.map((c) => `<tr><td>${escapeHtml(c.label)}</td><td>${c.date}</td><td>${c.alive}/${c.n}${c.died ? ` <span class="muted">✝${c.died}</span>` : ""}${c.emigrated ? ` <span class="muted">✈${c.emigrated}</span>` : ""}</td>
+      <td class="${c.radical ? "red" : ""}">${c.radical}</td><td>${c.religion}</td><td>${c.protesting}</td><td class="${c.recovered ? "amber" : ""}">${c.recovered}</td><td>${c.unemployed}</td><td>${c.grievance.toFixed(2)}</td>
+      <td class="small">${c.joined.map(([n, k]) => `${escapeHtml(n)} (${k})`).join(", ") || "—"}</td>
+      <td>${c.sample.map((i) => `<a href="#" class="who" data-id="${i}">#${i}</a>`).join(" ")}</td></tr>`).join("")}</table></div>`;
+  el.querySelectorAll(".who").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); selectAgent(+a.dataset.id); }));
+}
+
+function initMovementForms() {
+  const M = S.summary?.movements;
+  if (!M || $("#mvKind").dataset.ready) return;
+  $("#mvKind").dataset.ready = 1;
+  const fillKinds = () => {
+    const k = M.kinds[$("#mvCat").value];
+    $("#mvKind").innerHTML = `<option value="">kind: let it emerge</option>` + Object.entries(k).map(([key, l]) => `<option value="${key}">${l}</option>`).join("");
+    $("#mvBeliefs").placeholder = $("#mvCat").value === "religion"
+      ? "What do they believe? e.g. 'The sea is holy, share everything, no money, honour the ancestors'"
+      : "What do they want? e.g. 'Seize the empty houses, tax the rich, no more evictions'";
+  };
+  $("#mvCat").addEventListener("change", fillKinds);
+  fillKinds();
+  $("#sufKind").innerHTML = Object.entries(M.suffering).map(([k, l]) => `<option value="${k}">${l}</option>`).join("");
+  const regions = S.meta.regions.map((r, i) => `<option value="region:${i}">in ${r.name}</option>`).join("");
+  const dists = (S.summary.districts?.districts || []).map((d) => `<option value="district:${d.id}">in ${d.name} (${d.region})</option>`).join("");
+  $("#sufWhere").innerHTML = `<option value="random">anywhere</option><option value="poorest">among the poorest</option>${regions}${dists}`;
+  $("#mvGo").addEventListener("click", async () => {
+    const body = { cat: $("#mvCat").value, kind: $("#mvKind").value || null, beliefs: $("#mvBeliefs").value, name: $("#mvName").value,
+      intensity: +$("#mvIntensity").value, founder: $("#mvUseAgent").checked && S.selected >= 0 ? S.selected : null };
+    $("#mvStatus").textContent = "founding…";
+    try { await api("/api/movement", body); $("#mvStatus").textContent = "✓ founded — see 🙏 Faith & movements"; $("#mvBeliefs").value = ""; $("#mvName").value = ""; }
+    catch (e) { $("#mvStatus").textContent = "failed: " + e.message; }
+  });
+  $("#mvAuto").addEventListener("change", (e) => api("/api/movement", { enabled: e.target.checked }));
+  $("#sufGo").addEventListener("click", async () => {
+    const body = { count: +$("#sufCount").value, kind: $("#sufKind").value, where: $("#sufWhere").value, newcomers: $("#sufNew").checked, label: $("#sufLabel").value };
+    try { const r = await api("/api/suffering", body); $("#sufStatus").textContent = `✓ ${r.n} people — follow them on 🙏 Faith & movements`; $("#sufLabel").value = ""; }
+    catch (e) { $("#sufStatus").textContent = "failed: " + e.message; }
+  });
+}
+
+function updateMovementForms() {
+  const M = S.summary?.movements;
+  if (!M) return;
+  S.mvById = mvById();
+  initMovementForms();
+  if (document.activeElement !== $("#mvAuto")) $("#mvAuto").checked = M.enabled;
+  $("#mvAgentName").textContent = S.selected >= 0 && S.agentDetail ? `(${S.agentDetail.name})` : "(click someone on the map first)";
+}
+
 // ------------------------------------------------------------------ front page & toasts
 function renderFrontPage() {
   const s = S.summary;
@@ -1438,6 +1566,7 @@ async function loadAgent(id, quiet) {
   let a;
   try { a = await api(`/api/agent/${id}`); } catch { if (!quiet) $("#tab-agent").innerHTML = "<p class='muted'>Agent not found.</p>"; return; }
   if (S.selected !== id) return;
+  S.agentDetail = a;
   const poles = S.meta.issue_poles;
   const rel = (r, label) => (r ? `<a data-id="${r.id}">${label}: ${r.name}${r.alive ? "" : " †"}</a>` : "");
   const issues = Object.entries(a.issues).map(([k, v]) => {
@@ -1453,7 +1582,9 @@ async function loadAgent(id, quiet) {
     ["Income percentile", Math.round(a.income_pct * 100)], ["Taxes paid", a.taxes], ["Benefits received", a.benefits],
     ["Wealth (real, k)", a.wealth], ["Home owner", a.home_owner ? "yes" : "no (renting)"],
     ["District", a.district ? `<a href="#" class="dlink" data-d="${a.district_id}">${escapeHtml(a.district)}</a>` : "–"],
-    ["Political influence", a.influence != null ? `${a.influence}× average` : "–"], ["Health", a.health], ["Trust in government", a.trust], ["Satisfaction", a.satisfaction],
+    ["Political influence", a.influence != null ? `${a.influence}× average` : "–"],
+    ["Faith", a.faith ? escapeHtml(a.faith) : "none"], ["Movement", a.movement ? `<span class="amber">${escapeHtml(a.movement)}</span>` : "–"],
+    ...(a.suffering ? [["Suffering", `<span class="red">yes — ${a.suffering} months of hardship left</span>`]] : []), ["Health", a.health], ["Trust in government", a.trust], ["Satisfaction", a.satisfaction],
     ["Party (loyalty)", `${a.party ?? "–"} (${a.loyalty})`], ["Last vote", a.last_vote ?? "–"], ["Reads", a.reads ?? "–"],
     ...Object.entries(a.owns || {}).map(([m, n]) => [`Owns (${m})`, escapeHtml(n)]),
     ["Unemployed months", a.unemployed_months], ["Social ties", a.neighbors.length], ["Conversations", a.conversations],

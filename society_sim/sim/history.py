@@ -79,6 +79,10 @@ class History:
             for k, v in ds.stats.items():
                 row[f"d_{k}"] = float(v)
             row["displaced"] = sim.stats.get("displaced", 0)
+        mv = getattr(sim, "movements", None)
+        if mv is not None:
+            row.update(mv.metrics(sim))
+            row["political_violence"] = sim.stats.get("political_violence", 0)
         pw = getattr(sim, "power", None)
         if pw is not None:
             row.update({f"pw_{k}": v for k, v in pw.metrics.items()})

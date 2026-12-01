@@ -289,7 +289,7 @@ class Economy:
         youth = ((pop.age[adults] >= 16) & (pop.age[adults] < 30)).mean() if len(adults) else 0.2
         crime_target = ((1 + 4 * (self.unemployment - 0.06) + 2.5 * (self.gini_income - 0.3) + 1.5 * (youth - 0.2))
                         * (0.02 / max(pol["spend_security"], 0.002)) ** 0.4 * (1.15 - 0.3 * self.social_trust))
-        crime_target += mods["crime"] + soc.crime_add
+        crime_target += mods["crime"] + soc.crime_add + (sim.movements.crime_add if getattr(sim, "movements", None) else 0.0)
         self.crime += (max(crime_target, 0.1) - self.crime) / (4 if mods["crime"] > 0 else 12)
         urban = np.array([r["urban"] for r in sim.regions])
         self.region_crime = np.maximum(self.crime * (1 + 3 * (self.region_unemployment - self.unemployment)) * (0.75 + 0.5 * urban), 0.05)

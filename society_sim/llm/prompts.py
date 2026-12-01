@@ -104,6 +104,8 @@ def persona(sim, i: int, issue: str) -> str:
     local = districts.describe_for(sim, i)
     if local:
         lines.append(local)
+    if getattr(sim, "movements", None) is not None:
+        lines += sim.movements.describe_for(sim, i)
     g = grievances(sim, i)
     if g:
         lines.append("Grievances: " + "; ".join(g) + ".")

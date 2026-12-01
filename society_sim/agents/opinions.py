@@ -71,6 +71,9 @@ def update_salience(sim, idx: np.ndarray) -> None:
         bonus[ISSUES.index(issue)] += b
     for issue, b in sim.society.salience_bonus.items():
         bonus[ISSUES.index(issue)] += b
+    if getattr(sim, "movements", None) is not None:
+        for issue, b in sim.movements.salience_bonus.items():
+            bonus[ISSUES.index(issue)] += b
     s = pop.salience_base[idx] * (1 + bonus)
     pop.salience[idx] = s / s.mean(axis=1, keepdims=True)
 

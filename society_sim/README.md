@@ -82,6 +82,7 @@ python run.py
 | **👤 Agent** | Persona, numbers, opinions (with self-interest pulls), personality, trends followed, family (clickable). |
 | **💰 Wealth** | Chart page: wealth shares (top 1/10%, middle 40%, bottom 50%), Lorenz curve, text histogram, who-owns-what by age/archetype/region/education, median vs average, Gini and debt, home ownership and real house prices, income sources, and a 5×5 mobility table. The map has a *Wealth* colour mode too. |
 | **🏘 Districts & power** | Chart page: a pixel-art city with every district and what is built there, district details (land prices, rent, residents by wealth, local budget, last council vote: share of residents vs share of the say), build or demolish anything, who has the say (votes, donations, councils, lobbying) for the richest 10% vs the poorer half, party war chests, segregation, rents and displacement, and a log of local decisions. The map has a *District* colour mode (land value). |
+| **🙏 Faith & movements** | Chart page: every faith and radical movement citizens have founded (founder, creed, tenets, stance, size, militancy, incidents, arrests, endorsements, secrets in god mode), what became of people you injected suffering into, and charts of the religious landscape, secularisation, radical membership and political violence. Map modes *Faith* and *Movement*. |
 | **News** | Elections, governments, policy programmes, shocks, trends, protests, power grabs, exposés, all filterable. |
 
 ---
@@ -241,6 +242,38 @@ The power panel adds this up. With default settings, the richest 10% typically h
 power (about 2.5× their numbers): about 60% of donations, about 16% of council say and 12% of votes cast.
 The poorer half hold about 33% (0.67×).
 
+## 🙏 Faiths, ✊ radical movements and 😢 suffering
+
+**Religions.** The country starts with an established church (most people are nominal members), a small free
+church and a newcomers' faith. Over time citizens found new ones: revival churches, spiritual circles,
+prosperity churches and doomsday cults. Founding is more likely when people are lonely, unhappy or living through
+a crisis. The founder is a charismatic seeker from the population, and the LLM, when it is on, names the faith
+and writes its creed and tenets. Faiths spread through friendships to people who are seeking (unhappy, lonely,
+aggrieved, recently hit by hardship) and whose values fit. Members become more religious and take on the faith's
+values. They are happier, more civic and have more children, and they befriend each other. They tithe: most of
+it goes as charity to poorer members, and the rest builds temples in districts. A large, strict faith tells its
+members how to vote. Some new faiths are secretly exploitative cults whose founder pockets the donations until a
+free press exposes them. When a founder dies, rival successors can split the faith. Children inherit their
+parents' faith, and many drop it as young adults.
+
+**Radical movements.** When grievance builds up (unemployment, falling incomes, distrust, suffering), activists
+found revolutionary-left, ultranationalist, eco-radical, separatist or anti-system groups. Members' views are
+pulled to the extremes and their trust falls. A group grows from a fringe group into a movement that marches,
+and if grievance stays high, even a small cell can turn **militant**. Militant groups riot, sabotage and attack
+(immigrants, the rich, factories or the state), which raises crime and security fears. In a democracy the police
+arrest leaders, which often splits the group. Authoritarian regimes ban them, which drives them underground and
+erodes civil liberties. A large non-violent movement can become a **party**, and established parties drift
+toward a big movement's demands.
+
+**Inject suffering** (⚡ Modifiers). Pick how many people and what happens to them: job loss, debt, illness,
+eviction, grief, discrimination, or everything at once. You can choose where (anywhere, the poorest, a region or a
+district) or bring them in as new arrivals. Their hardship lasts about three years, and recruiters from faiths
+and movements seek them out. The page tracks each group: how many died or left, radicalised, found a new faith,
+protest or recovered, and where they went.
+
+You can also **found your own** faith or movement: describe the beliefs in plain words, set the fervour, and
+optionally make the selected citizen its founder.
+
 ## Terminal look
 
 The dashboard uses a green-phosphor terminal theme with monospace text, box-drawing headers and
@@ -338,7 +371,7 @@ society_sim/
   agents/              population store, personas, demography, social network, opinion dynamics
   economy/             sectors, labour market, taxes & transfers, macro loop
   politics/            parties, elections, government/coalitions, policy levers, leaders, regime, money & power
-  society/             social trends, culture, wellbeing, protests, generations, districts
+  society/             social trends, culture, wellbeing, protests, generations, districts, faiths & movements
   llm/                 LLM client, server download/launch, prompts, conversations, Game Master
   gui/                 FastAPI + WebSocket server, static dashboard with bundled Chart.js
   tests/               smoke tests (pip install pytest; python -m pytest tests)

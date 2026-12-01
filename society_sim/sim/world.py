@@ -95,6 +95,9 @@ class Simulation:
         self.districts.initial_assign(self)
         self.net.build(self)
         self.society._init_new_agents(self)
+        from society.movements import Movements
+        self.movements = Movements(self)
+        self.movements.initial(self)
         self._update_metrics()
         self.econ.step(self)
         self.politics.initialise(self)
@@ -122,6 +125,7 @@ class Simulation:
         self.markets.step(self)
         self.districts.step(self)
         self.power.step(self)
+        self.movements.step(self)
         opinions.step(self)
         self._update_metrics()
         self.politics.step(self)
@@ -135,6 +139,7 @@ class Simulation:
             self.media.process_sync(self)
             self.spotlight.process_sync(self)
             self.markets.process_sync(self)
+            self.movements.process_sync(self)
         self.month += 1
         self.history.record(self)
         self._detect_events()
@@ -217,6 +222,8 @@ class Simulation:
             outlet=pop.outlet[idx].tolist(),
             owns=self._owns_payload(idx),
             dist=pop.district[idx].tolist(),
+            faith=pop.faith[idx].tolist(),
+            mov=pop.movement[idx].tolist(),
             sat=np.round(pop.satisfaction[idx], 3).tolist(),
             age=np.round(pop.age[idx], 1).tolist(),
         )
@@ -224,6 +231,12 @@ class Simulation:
     def _owns_payload(self, idx) -> dict:
         self.markets.ensure_owns(self)
         return {m: self.markets.owns[m][idx].tolist() for m in self.markets.owns}
+
+    def _mv_name(self, k) -> str | None:
+        if k < 0:
+            return None
+        m = self.movements.items[int(k)]
+        return f"{m.spec['icon']} {m.name}"
 
     def _district_info(self, i: int) -> dict:
         from society.districts import TYPES, influence_weights
@@ -258,6 +271,8 @@ class Simulation:
             wage=round(float(pop.wage[i] / P_), 1), income=round(float(pop.income[i] / P_), 1),
             wealth=round(float(pop.wealth[i] / P_), 1), taxes=round(float(pop.taxes_paid[i] / P_), 1),
             home_owner=bool(pop.home[i]), **self._district_info(i),
+            faith=self._mv_name(pop.faith[i]), movement=self._mv_name(pop.movement[i]),
+            faith_id=int(pop.faith[i]), movement_id=int(pop.movement[i]), suffering=int(pop.suffering[i]),
             benefits=round(float(pop.benefits[i] / P_), 1), income_pct=round(float(pop.income_pct[i]), 2),
             health=round(float(pop.health[i]), 2), trust=round(float(pop.trust[i]), 2),
             satisfaction=round(float(pop.satisfaction[i]), 2), loyalty=round(float(pop.loyalty[i]), 2),
@@ -295,6 +310,7 @@ class Simulation:
             campaign=self.campaign.snapshot(self), gamemaster=self.gamemaster.snapshot(), media=self.media.snapshot(self),
             spotlight=self.spotlight.snapshot(self), markets=self.markets.snapshot(self),
             wealth=self.wealth.report(self), districts=self.districts.report(self), power=self.power.report(self),
+            movements=self.movements.report(self),
             income_sources=getattr(self.econ, "income_sources", {}),
             situation=self.situation(), opinions=self.opinion_histograms(),
             thoughts=list(getattr(self, "thoughts", []))[-30:], mood=thoughts_mod.mood_summary(self),
@@ -375,6 +391,10 @@ class Simulation:
             from society.districts import Districts
             sim.districts = Districts(sim)
             sim.districts.initial_assign(sim)
+        if not hasattr(sim, "movements"):
+            from society.movements import Movements
+            sim.movements = Movements(sim)
+            sim.movements.initial(sim)
         if not hasattr(sim, "power"):
             from politics.power import Power
             sim.power = Power(sim)

@@ -311,7 +311,8 @@ class Society:
         prev = np.maximum(pop.prev_income[adults], 1e-3)
         drop = np.clip((prev - pop.income[adults]) / prev, 0, 0.5)
         consp = pop.trends[adults, TREND_KEYS.index("conspiracy")]
-        g = np.clip(1.6 * (0.5 - pop.satisfaction[adults]) + 0.3 * (pop.status[adults] == UNEMPLOYED) + 1.2 * drop + 0.2 * consp, 0, 1)
+        g = np.clip(1.6 * (0.5 - pop.satisfaction[adults]) + 0.3 * (pop.status[adults] == UNEMPLOYED) + 1.2 * drop + 0.2 * consp
+                    + 0.35 * (pop.suffering[adults] > 0), 0, 1)
         pop.grievance[adults] += 0.3 * (g - pop.grievance[adults])
         gov = pol.coalition_platform()
         gap = pop.salience[adults] * np.abs(pop.issues[adults] - gov)

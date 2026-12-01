@@ -159,6 +159,7 @@ class SimRunner:
                 jobs += [(self.sim.gamemaster, j) for j in self.sim.gamemaster.take_jobs()]
                 jobs += [(self.sim.spotlight, j) for j in self.sim.spotlight.take_jobs()]
                 jobs += [(self.sim.markets, j) for j in self.sim.markets.take_jobs()]
+                jobs += [(self.sim.movements, j) for j in self.sim.movements.take_jobs()]
                 media_busy = any(not t.done() for t in self._job_tasks if getattr(t, "kind", "") == "frame")
                 for j in self.sim.media.take_jobs():
                     if media_busy:

@@ -264,6 +264,42 @@ def create_app(cfg: dict, llm_transport=None, servers=None) -> FastAPI:
         await runner.push_state()
         return ok(id=p.id)
 
+    @app.post("/api/movement")
+    async def movement_found(body: dict = Body(...)):
+        from society.movements import RELIGION_KINDS, POLITICAL_KINDS
+        sim = runner.sim
+        if "enabled" in body:
+            sim.movements.enabled = bool(body["enabled"])
+            await runner.push_state()
+            return ok()
+        cat = "political" if body.get("cat") == "political" else "religion"
+        kinds = RELIGION_KINDS if cat == "religion" else POLITICAL_KINDS
+        kind = body.get("kind") or None
+        if kind is not None and (kind not in kinds or kind in ("church", "newcomers")):
+            raise HTTPException(400, "unknown kind")
+        founder = body.get("founder")
+        founder = int(founder) if founder not in (None, "", -1) else None
+        async with runner.lock:
+            m = sim.movements.found(sim, cat, kind=kind, founder=founder, beliefs=(body.get("beliefs") or "").strip()[:600],
+                                    name=(body.get("name") or "").strip()[:40] or None,
+                                    intensity=float(body["intensity"]) if body.get("intensity") is not None else None, planted=True)
+            if m is None:
+                raise HTTPException(400, "not enough adults")
+            if not runner.llm.enabled:
+                sim.movements.process_sync(sim)
+        await runner.push_state()
+        return ok(id=m.id)
+
+    @app.post("/api/suffering")
+    async def suffering(body: dict = Body(...)):
+        async with runner.lock:
+            try:
+                out = runner.sim.movements.inject_suffering(runner.sim, body)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc))
+        await runner.push_state()
+        return ok(**out)
+
     @app.post("/api/district")
     async def district_action(body: dict = Body(...)):
         sim = runner.sim

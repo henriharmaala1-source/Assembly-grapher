@@ -51,11 +51,12 @@ TYPES = {
                     desc="office jobs; land prices rise"),
     "mall": dict(label="Shopping mall", icon="🛍", public=False, cost=0.04, land=0.03, desc="shopping and some jobs"),
     "factory": dict(label="Factory", icon="🏭", public=False, cost=0.05, land=-0.09, desc="industrial jobs, noise and pollution"),
+    "temple": dict(label="Temple", icon="🛕", public=False, cost=0.03, land=0.01, desc="a faith's house of worship: community and belonging"),
 }
 TKEYS = list(TYPES)
 TI = {k: i for i, k in enumerate(TKEYS)}
 PUBLIC = [k for k in TKEYS if TYPES[k]["public"]]
-PRIVATE = [k for k in TKEYS if not TYPES[k]["public"]]
+PRIVATE = [k for k in TKEYS if not TYPES[k]["public"] and k != "temple"]
 LOCAL_TAX_INCOME = 0.015
 LOCAL_TAX_WEALTH = 0.001
 
@@ -275,7 +276,9 @@ class Districts:
                 + 0.04 * e("golf") * rich + 0.03 * e("gated") * rich - 0.02 * e("gated") * poor
                 - 0.03 * e("factory") + 0.02 * e("police") - 0.04 * stress)
         pop.happiness[adults] = np.clip(pop.happiness[adults] + 0.15 * dhap, 0, 1)
-        pop.civic[adults] = np.clip(pop.civic[adults] + 0.01 * 0.08 * e("community"), 0, 1)
+        believer = (pop.faith[adults] >= 0).astype(float) if hasattr(pop, "faith") else 0.0
+        pop.happiness[adults] = np.clip(pop.happiness[adults] + 0.15 * 0.02 * e("temple") * believer, 0, 1)
+        pop.civic[adults] = np.clip(pop.civic[adults] + 0.01 * 0.08 * (e("community") + e("temple")), 0, 1)
         pop.trust[adults] = np.clip(pop.trust[adults] - 0.002 * e("gated") * poor, 0, 1)
 
     def edu_bonus(self, sim, i: int) -> float:
@@ -325,6 +328,7 @@ class Districts:
             private_school=1.0 * kids * (r - 0.6), private_clinic=0.8 * (r - 0.7) + 0.2 * old,
             golf=0.9 * (r - 0.8), offices=0.3 * (r - 0.5), mall=0.15 - 0.1 * r,
             factory=-0.4 - 0.4 * x[I_ENV] + 0.2 * (pop.status[i] == UNEMPLOYED) * (pop.education[i] <= 1),
+            temple=0.6 * (getattr(pop, "faith", None) is not None and pop.faith[i] >= 0) * pop.religiosity[i] - 0.1,
         )
         return np.array([u[k] for k in TKEYS])
 

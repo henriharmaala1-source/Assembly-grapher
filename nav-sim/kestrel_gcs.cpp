@@ -18,6 +18,7 @@
 //     It shows the TRACK, not obstacles: nothing on it claims space is free.
 #include "kestrel_gcs.hpp"
 #include "kestrel_gcs_core.hpp"
+#include "kestrel_map.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -524,19 +525,153 @@ void drawTop(cv::Mat& im, const Vehicle& v, const LinkStats& ls, const GcsLink::
     if (!o.tlog.empty() && !replay) txtR(im, "logging " + o.tlog, W - 16, 47, 0.38, FAINT);
 }
 
+// ------------------------------------------------------------ GPS / 3D map
+const char* MAP_MODE[] = {"local", "gps", "3d"};
+
+// The aircraft in map coordinates. Where it is: GNSS's own fix when there
+// is one; else the EKF origin plus its local position, which is what a
+// GNSS-denied aircraft has. And HOW FAR OFF that may be, said with where the
+// number comes from -- a satellite photo under a drifting estimate makes the
+// estimate look exact, so the circle is the honest part of the picture.
+kmap::Overlay overlayOf(const Vehicle& v, double now, double driftPct) {
+    kmap::Overlay o;
+    const bool gnss = fresh(v.gpsT, now, 3.0) && v.gps.fixType >= 3;
+    const bool haveOrigin = v.originT >= 0 && (v.origin.latE7 || v.origin.lonE7);
+    const double olat = v.origin.latE7 * 1e-7, olon = v.origin.lonE7 * 1e-7, oalt = v.origin.altMm * 1e-3;
+    const double mlon = 111320.0 * std::cos(olat * kPi / 180.0);
+    auto fromLocal = [&](double n, double e, double d) {
+        return cv::Point3d(olat + n / 111320.0, olon + e / std::max(1.0, mlon), oalt - d);
+    };
+    if (gnss && v.globalT >= 0) {
+        o.haveVehicle = true;
+        o.lat = v.global.latE7 * 1e-7; o.lon = v.global.lonE7 * 1e-7; o.altMsl = v.global.altMm * 1e-3;
+        o.vehicleFresh = fresh(v.globalT, now, 2.0);
+    } else if (haveOrigin && v.localT >= 0) {
+        const cv::Point3d p = fromLocal(v.local.x, v.local.y, v.local.z);
+        o.haveVehicle = true;
+        o.lat = p.x; o.lon = p.y; o.altMsl = p.z;
+        o.vehicleFresh = fresh(v.localT, now, 2.0);
+    }
+    o.yawRad = v.att.yaw;
+    double flown = 0;
+    if (haveOrigin) {
+        for (size_t i = 0; i < v.track.size(); ++i) {
+            o.track.push_back(fromLocal(v.track[i].n, v.track[i].e, v.track[i].d));
+            if (i) flown += std::hypot(v.track[i].n - v.track[i - 1].n, v.track[i].e - v.track[i - 1].e);
+        }
+    }
+    if (v.homeT >= 0 && (v.home.latE7 || v.home.lonE7)) {
+        o.haveHome = true;
+        o.homeLat = v.home.latE7 * 1e-7; o.homeLon = v.home.lonE7 * 1e-7;
+    }
+    char b[160];
+    if (gnss) {
+        if (v.gps.hAccMm > 0) {
+            o.uncertaintyM = v.gps.hAccMm / 1000.0;
+            std::snprintf(b, sizeof b, "GNSS: +-%.1f m (the receiver's own estimate)", o.uncertaintyM);
+        } else {
+            o.uncertaintyM = (v.gps.eph != 0xFFFF ? v.gps.eph / 100.0 : 2.0) * 2.5;
+            std::snprintf(b, sizeof b, "GNSS: +-%.1f m (HDOP x 2.5 m, assumed)", o.uncertaintyM);
+        }
+    } else {
+        o.uncertaintyM = 2.0 + driftPct / 100.0 * flown;
+        std::snprintf(b, sizeof b, "NO GNSS: +-%.0f m, assumed %.0f%% drift of %.0f m flown", o.uncertaintyM,
+                      driftPct, flown);
+    }
+    o.uncertaintyWhy = b;
+    return o;
+}
+
+struct MapUi {
+    kmap::MapStore store;
+    int mode = 0;                    // MAP_MODE
+    double zoomBias = 0;             // +/- keys
+    double azimuth = 210;            // 3D: where the camera stands, degrees from north
+    double driftPct = 3;
+};
+
+// The view: on the aircraft if it is placed, else on the fetched area;
+// zoomed to fit the track (at least 400 m across), then the operator's bias.
+kmap::View viewOf(const kmap::Overlay& o, const MapUi& mu, int w, int h) {
+    kmap::View v;
+    double la0, lo0, la1, lo1;
+    if (o.haveVehicle) {
+        v.lat = o.lat; v.lon = o.lon;
+        la0 = la1 = o.lat; lo0 = lo1 = o.lon;
+        for (const cv::Point3d& p : o.track) {
+            la0 = std::min(la0, p.x); la1 = std::max(la1, p.x);
+            lo0 = std::min(lo0, p.y); lo1 = std::max(lo1, p.y);
+        }
+        // Symmetric about the aircraft, so it stays in the middle.
+        const double dla = std::max({la1 - v.lat, v.lat - la0, 200.0 / 111320.0}) * 1.2;
+        const double dlo = std::max({lo1 - v.lon, v.lon - lo0, 200.0 / (111320.0 * std::cos(v.lat * kPi / 180))}) * 1.2;
+        la0 = v.lat - dla; la1 = v.lat + dla; lo0 = v.lon - dlo; lo1 = v.lon + dlo;
+    } else if (mu.store.isOpen()) {
+        v.lat = mu.store.areaLat(); v.lon = mu.store.areaLon();
+        const double r = std::max(0.3, mu.store.radiusKm()) * 1000.0;
+        la0 = v.lat - r / 111320.0; la1 = v.lat + r / 111320.0;
+        const double dlo = r / (111320.0 * std::cos(v.lat * kPi / 180));
+        lo0 = v.lon - dlo; lo1 = v.lon + dlo;
+    } else {
+        v.zoom = 2;
+        return v;
+    }
+    v.zoom = std::max(2.0, std::min(21.0, kmap::fitZoom(la0, lo0, la1, lo1, w, h) + mu.zoomBias));
+    return v;
+}
+
+void drawMapPanel(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now, const MapUi& mu) {
+    if (mu.mode == 0) { drawMap(im, R, v, now); return; }
+    panel(im, R, mu.mode == 1 ? "GPS MAP   [m] mode  [+ -] zoom"
+                              : "3D   [m] mode  [+ -] zoom  [, .] turn");
+    const cv::Rect area(R.x + 10, R.y + 30, R.width - 20, R.height - 40);
+    cv::Mat a = im(area);
+    const kmap::Overlay o = overlayOf(v, now, mu.driftPct);
+    const kmap::View view = viewOf(o, mu, a.cols, a.rows);
+    std::vector<std::string> legend;
+    if (mu.mode == 1) kmap::drawGps(a, mu.store, view, o, legend);
+    else {
+        kmap::draw3d(a, mu.store, view, o, mu.azimuth, 35.0, 1.5, legend);
+        static const char* kDir[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+        const int k = int(std::lround(wrap360(mu.azimuth) / 45.0)) % 8;
+        legend.push_back(std::string("camera in the ") + kDir[k] + ", looking " + kDir[(k + 4) % 8] + ", 35 deg down");
+    }
+    if (!o.haveVehicle && v.locked())
+        legend.push_back(v.originT < 0 ? "aircraft not placed: no EKF origin yet" : "aircraft not placed yet");
+    // The legend, on a dark band so it reads over any imagery.
+    int y = 8;
+    for (const std::string& l : legend) {
+        const std::string s = fit(l, a.cols - 16, 0.38);
+        cv::Mat band = a(cv::Rect(4, y, std::min(a.cols - 8, textW(s, 0.38) + 10), 18));
+        band.convertTo(band, -1, 0.35, 0);
+        txt(a, s, 9, y + 13, 0.38, INK);
+        y += 20;
+        if (y > a.rows - 40) break;
+    }
+}
+
 }  // namespace
 
 // The whole station, from a snapshot.
 cv::Mat render(const Vehicle& v, const LinkStats& ls, const GcsLink::Options& o, double now, bool replay,
-               bool replayDone) {
+               bool replayDone, const MapUi& mu) {
     cv::Mat im(H, W, CV_8UC3, BG);
     drawTop(im, v, ls, o, now, replay, replayDone);
     drawHud(im, {16, 72, 420, 330}, v, now);
     drawStatus(im, {16, 414, 420, 330}, v, ls, now);
-    drawMap(im, {452, 72, 404, 404}, v, now);
-    drawMessages(im, {452, 488, 812, 256}, v);
-    drawCompanion(im, {872, 72, 392, 236}, v, now, o.sysid);
-    drawPreArm(im, {872, 320, 392, 156}, v, now);
+    if (mu.mode == 0) {
+        drawMapPanel(im, {452, 72, 404, 404}, v, now, mu);
+        drawMessages(im, {452, 488, 812, 256}, v);
+        drawCompanion(im, {872, 72, 392, 236}, v, now, o.sysid);
+        drawPreArm(im, {872, 320, 392, 156}, v, now);
+    } else {
+        // A real map wants room: it takes the top-right block, and the
+        // companion and pre-arm panels move under it beside the messages.
+        drawMapPanel(im, {452, 72, 812, 404}, v, now, mu);
+        drawMessages(im, {452, 488, 404, 256}, v);
+        drawCompanion(im, {872, 488, 392, 146}, v, now, o.sysid);
+        drawPreArm(im, {872, 646, 392, 98}, v, now);
+    }
     return im;
 }
 
@@ -591,14 +726,83 @@ const char* usageText() {
            "  --headless  no window: run SECONDS (0: until Ctrl-C / SIGTERM; a replay:\n"
            "              to its end), print the state every 5 s, exit 3 if no\n"
            "              autopilot was ever heard\n"
-           "  --shot      write the station to this PNG at the end (no display needed)\n";
+           "  --shot      write the station to this PNG at the end (no display needed)\n"
+           "  --map       local | gps | 3d: the map panel (window: [m] cycles, [+ -] zoom,\n"
+           "              [, .] turn the 3D view)\n"
+           "  --tiles DIR a map folder made by --fetch-map; gps/3d draw from it\n"
+           "  --drift-pct N  without GNSS, how far the position is assumed to have\n"
+           "              drifted, as a percentage of distance flown (default 3)\n"
+           "\n"
+           "kestrel gcs --fetch-map DIR (--at LAT LON | --at-tlog FILE) [--radius KM]\n"
+           "            [--hires esri|none|URL] [--hires-zoom Z] [--changes auto|off|sentinel:DAYS]\n"
+           "            [--ortho FILE.tif] [--dsm FILE.tif]\n"
+           "  Fetch a map folder for an area, before the flight (python/fetch_map.py):\n"
+           "  the newest clear Sentinel-2 pass (10 m, free), sharp but older imagery\n"
+           "  (Esri, or any {z}/{x}/{y} URL), elevation for the 3D view (AWS Terrain\n"
+           "  Tiles), your own OpenDroneMap orthophoto / surface model, and outlines of\n"
+           "  POSSIBLE CHANGE where the fresh pass and the older picture disagree.\n";
 }
 
-int run(const std::vector<std::string>& args) {
+namespace {
+// --fetch-map: the area and the options, handed to fetch_map.py.
+int runFetch(const std::vector<std::string>& args, const Host& host) {
+    std::string out, atTlog;
+    std::vector<std::string> py;
+    bool haveAt = false;
+    for (size_t i = 0; i < args.size(); ++i) {
+        const std::string& a = args[i];
+        auto val = [&](std::string& dst) { if (i + 1 >= args.size()) return false; dst = args[++i]; return true; };
+        std::string v1, v2;
+        if (a == "--fetch-map" && val(out)) continue;
+        if (a == "--at" && i + 2 < args.size()) {
+            py.push_back("--at"); py.push_back(args[i + 1]); py.push_back(args[i + 2]);
+            i += 2; haveAt = true; continue;
+        }
+        if (a == "--at-tlog" && val(atTlog)) continue;
+        if (a == "--radius" && val(v1)) { py.push_back("--radius-km"); py.push_back(v1); continue; }
+        if ((a == "--hires" || a == "--hires-zoom" || a == "--changes" || a == "--ortho" || a == "--dsm") &&
+            val(v1)) { py.push_back(a); py.push_back(v1); continue; }
+        std::fprintf(stderr, "kestrel gcs --fetch-map: bad argument '%s'\n%s", a.c_str(), usageText());
+        return 2;
+    }
+    if (!atTlog.empty()) {
+        double lat, lon;
+        std::string what;
+        if (!tlogPosition(atTlog, lat, lon, what)) {
+            std::fprintf(stderr, "kestrel gcs: %s has no home, origin or position to fetch a map around\n",
+                         atTlog.c_str());
+            return 3;
+        }
+        char b[2][32];
+        std::snprintf(b[0], 32, "%.7f", lat);
+        std::snprintf(b[1], 32, "%.7f", lon);
+        std::printf("[gcs] %s's %s: %s %s\n", atTlog.c_str(), what.c_str(), b[0], b[1]);
+        py.push_back("--at"); py.push_back(b[0]); py.push_back(b[1]);
+        haveAt = true;
+    }
+    if (out.empty() || !haveAt) {
+        std::fprintf(stderr, "kestrel gcs --fetch-map DIR needs --at LAT LON or --at-tlog FILE\n");
+        return 2;
+    }
+    if (!host.python) {
+        std::fprintf(stderr, "kestrel gcs: this build cannot run python tools\n");
+        return 3;
+    }
+    py.insert(py.begin(), {"--out", out});
+    return host.python("fetch_map.py", py);
+}
+}  // namespace
+
+int run(const std::vector<std::string>& args, const Host& host) {
+    for (const std::string& a : args)
+        if (a == "--fetch-map") return runFetch(args, host);
     GcsLink::Options o;
     double headless = -1;
     std::string shot;
     bool connectGiven = false;
+    MapUi mu;
+    std::string tiles;
+    int mapMode = -1;
     for (size_t i = 0; i < args.size(); ++i) {
         const std::string& a = args[i];
         double x = 0;
@@ -611,8 +815,27 @@ int run(const std::vector<std::string>& args) {
         else if (a == "--speed" && numArg(args, i, x) && x >= 0) o.speed = x;
         else if (a == "--headless" && numArg(args, i, x) && x >= 0) headless = x;
         else if (a == "--shot" && i + 1 < args.size()) shot = args[++i];
+        else if (a == "--tiles" && i + 1 < args.size()) tiles = args[++i];
+        else if (a == "--drift-pct" && numArg(args, i, x) && x >= 0) mu.driftPct = x;
+        else if (a == "--map" && i + 1 < args.size()) {
+            const std::string m = args[++i];
+            for (int k = 0; k < 3; ++k) if (m == MAP_MODE[k]) mapMode = k;
+            if (mapMode < 0) { std::fprintf(stderr, "kestrel gcs: --map is local, gps or 3d\n"); return 2; }
+        }
         else { std::fprintf(stderr, "kestrel gcs: bad argument '%s'\n%s", a.c_str(), usageText()); return 2; }
     }
+    if (!tiles.empty()) {
+        std::string why;
+        if (!mu.store.open(tiles, why)) { std::fprintf(stderr, "kestrel gcs: %s\n", why.c_str()); return 3; }
+        std::printf("[gcs] map %s: %zu layers, %zu change outlines\n", tiles.c_str(), mu.store.layers().size(),
+                    mu.store.changes().size());
+        for (const kmap::Layer& L : mu.store.layers())
+            std::printf("[gcs]   %-10s %-9s %s  %s\n", L.name.c_str(), L.kind.c_str(), L.date.c_str(),
+                        L.source.c_str());
+        for (const std::string& n : mu.store.notes()) std::printf("[gcs]   note: %s\n", n.c_str());
+    }
+    // A map folder given and no mode asked for: show it.
+    mu.mode = mapMode >= 0 ? mapMode : (tiles.empty() ? 0 : 1);
     if (!o.replay.empty() && (connectGiven || !o.tlog.empty())) {
         std::fprintf(stderr, "kestrel gcs: --replay reads a log instead of a link; it takes no "
                              "--connect and writes no --tlog\n");
@@ -638,7 +861,7 @@ int run(const std::vector<std::string>& args) {
     auto frame = [&](double& now) {
         const Vehicle v = g.snapshot(now);
         everLocked = everLocked || v.locked();
-        last = render(v, g.stats(), o, now, replay, g.replayDone());
+        last = render(v, g.stats(), o, now, replay, g.replayDone(), mu);
         return v;
     };
 
@@ -660,6 +883,14 @@ int run(const std::vector<std::string>& args) {
         }
         const Vehicle v = frame(now);
         std::printf("%s\n", summary(v, g.stats(), now).c_str());
+        {
+            const kmap::Overlay ov = overlayOf(v, now, mu.driftPct);
+            if (ov.haveVehicle)
+                std::printf("[gcs] aircraft at %.6f %.6f, %.1f m MSL (%s)\n", ov.lat, ov.lon, ov.altMsl,
+                            ov.uncertaintyWhy.c_str());
+            else
+                std::printf("[gcs] aircraft not placed on a map (no GNSS fix and no EKF origin)\n");
+        }
         for (const ModeChange& m : v.modeChanges)
             std::printf("[gcs] mode %s -> %s at %.1f s\n", modeName(v.mavType, m.from).c_str(),
                         modeName(v.mavType, m.to).c_str(), m.t);
@@ -673,6 +904,11 @@ int run(const std::vector<std::string>& args) {
             cv::imshow(WIN, last);
             const int k = cv::waitKey(50);
             if (k == 'q' || k == 27) break;
+            if (k == 'm') mu.mode = (mu.mode + 1) % 3;
+            if (k == '+' || k == '=') mu.zoomBias += 0.5;
+            if (k == '-' || k == '_') mu.zoomBias -= 0.5;
+            if (k == ',') mu.azimuth -= 15;
+            if (k == '.') mu.azimuth += 15;
             if (cv::getWindowProperty(WIN, cv::WND_PROP_VISIBLE) < 1) break;
         }
         cv::destroyWindow(WIN);

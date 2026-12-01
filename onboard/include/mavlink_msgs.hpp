@@ -76,12 +76,14 @@ struct GpsRawInt {
     int32_t latE7 = 0, lonE7 = 0, altMm = 0;
     uint16_t eph = 0xFFFF, vel = 0xFFFF, cog = 0xFFFF;
     uint8_t fixType = 0, sats = 0xFF;
+    uint32_t hAccMm = 0;                          // extension; 0 = not reported
 };
 inline bool decode(const Msg& m, GpsRawInt& o) {
     if (m.id != MSG_GPS_RAW_INT) return false;
     o.latE7 = m.i32(8); o.lonE7 = m.i32(12); o.altMm = m.i32(16);
     o.eph = m.u16(20); o.vel = m.u16(24); o.cog = m.u16(26);
     o.fixType = m.u8(28); o.sats = m.u8(29);
+    o.hAccMm = m.u32(34);                         // the receiver's own 1-sigma, mm
     return true;
 }
 

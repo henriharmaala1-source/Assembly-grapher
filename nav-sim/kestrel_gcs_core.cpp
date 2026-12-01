@@ -203,6 +203,35 @@ bool TlogReader::next(uint64_t& us, std::vector<uint8_t>& frame) {
     return false;                            // not a record boundary: stop, do not guess
 }
 
+bool tlogPosition(const std::string& path, double& lat, double& lon, std::string& what) {
+    TlogReader r;
+    if (!r.open(path)) return false;
+    mav::Codec c(0, 0);
+    Vehicle v;
+    uint64_t us = 0;
+    std::vector<uint8_t> f;
+    double t = 0;
+    while (r.next(us, f)) {
+        mav::Msg m;
+        for (uint8_t b : f)
+            if (c.feed(b, m)) v.onMsg(m, t);
+        t += 1e-3;
+    }
+    if (v.homeT >= 0 && (v.home.latE7 || v.home.lonE7)) {
+        lat = v.home.latE7 * 1e-7; lon = v.home.lonE7 * 1e-7; what = "home";
+        return true;
+    }
+    if (v.originT >= 0 && (v.origin.latE7 || v.origin.lonE7)) {
+        lat = v.origin.latE7 * 1e-7; lon = v.origin.lonE7 * 1e-7; what = "EKF origin";
+        return true;
+    }
+    if (v.globalT >= 0 && (v.global.latE7 || v.global.lonE7)) {
+        lat = v.global.latE7 * 1e-7; lon = v.global.lonE7 * 1e-7; what = "last position";
+        return true;
+    }
+    return false;
+}
+
 // --------------------------------------------------------------------- link
 const std::vector<std::pair<uint32_t, float>>& GcsLink::streamSet() {
     // What the views draw, at the rate they need it. Measured 1219 B/s from

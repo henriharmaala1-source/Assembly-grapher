@@ -398,6 +398,7 @@ add_executable(kestrel
   # (onboard/docs/GCS_PLAN.md). The core has no OpenCV; the views do.
   kestrel_gcs_core.cpp
   kestrel_gcs.cpp
+  kestrel_map.cpp
   ../onboard/src/mavlink_backend.cpp
   ../onboard/src/mavlink_v2.cpp
   ../onboard/src/byte_link.cpp
@@ -748,6 +749,46 @@ if(BUILD_TESTS)
            COMMAND kestrel gcs --replay gcs_replay_fixture.tlog --speed 0 --headless 0
                    --shot gcs_replay_fixture.png)
   set_tests_properties(kestrel_gcs_replay PROPERTIES FIXTURES_REQUIRED gcs_tlog)
+endif()
+
+# The GPS and 3D maps on a synthetic map folder (test/gcs_map_check.cpp):
+# which source paints a pixel, fog where none does, terrarium elevation, the
+# change outlines and the 3D view. It leaves the folder as a fixture, and
+# kestrel_gcs_map replays the synthetic flight over it in both views.
+add_executable(gcs_map_check test/gcs_map_check.cpp kestrel_map.cpp)
+target_include_directories(gcs_map_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(gcs_map_check PRIVATE ${OpenCV_LIBS})
+add_test(NAME gcs_map_check COMMAND gcs_map_check)
+if(BUILD_TESTS)
+  set_tests_properties(gcs_map_check PROPERTIES FIXTURES_SETUP gcs_map)
+  add_test(NAME kestrel_gcs_map_gps
+           COMMAND kestrel gcs --replay gcs_replay_fixture.tlog --speed 0 --headless 0
+                   --tiles gcs_map_fixture --map gps --shot gcs_map_gps.png)
+  add_test(NAME kestrel_gcs_map_3d
+           COMMAND kestrel gcs --replay gcs_replay_fixture.tlog --speed 0 --headless 0
+                   --tiles gcs_map_fixture --map 3d --shot gcs_map_3d.png)
+  # Exit 0 is not enough: the flight must have been PLACED over the map
+  # (an origin the station ignored once left it "not placed" and passed).
+  set_tests_properties(kestrel_gcs_map_gps kestrel_gcs_map_3d PROPERTIES
+                       FIXTURES_REQUIRED "gcs_tlog;gcs_map"
+                       PASS_REGULAR_EXPRESSION "aircraft at -35\\.36")
+endif()
+
+# The map fetcher's offline parts -- the Sentinel-2 tile id, the tile maths,
+# the elevation encoding -- wherever a python with its modules is found at
+# configure time. (Its network half is checked by running it; see GCS_PLAN.)
+if(BUILD_TESTS)
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  if(Python3_FOUND)
+    execute_process(COMMAND ${Python3_EXECUTABLE} -c "import rasterio, numpy, PIL.Image"
+                    RESULT_VARIABLE _fetch_map_mods OUTPUT_QUIET ERROR_QUIET)
+    if(_fetch_map_mods EQUAL 0)
+      add_test(NAME fetch_map_selftest
+               COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/fetch_map.py --selftest)
+    else()
+      message(STATUS "nav_sim: fetch_map_selftest skipped (${Python3_EXECUTABLE} lacks rasterio/numpy/pillow)")
+    endif()
+  endif()
 endif()
 
 # ---------------------------------------------------------------------------

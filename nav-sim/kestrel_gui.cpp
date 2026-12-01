@@ -347,6 +347,32 @@ void refreshTlogs(const std::string& dir) {
     g_tlogs = out;
 }
 
+// MAP FOLDERS (a map.txt inside) and GeoTIFFs for the ground station's map:
+// folders `kestrel gcs --fetch-map` made, and OpenDroneMap outputs to import.
+std::vector<std::string> g_mapDirs, g_tifs;
+void refreshMaps(const std::string& dir) {
+    std::vector<std::string> out, seen;
+    auto add = [&](const std::string& f) {
+        std::error_code ec;
+        const std::string key = fs::weakly_canonical(f, ec).string();
+        const std::string k = ec ? f : key;
+        if (std::find(seen.begin(), seen.end(), k) != seen.end() || out.size() >= 8) return;
+        seen.push_back(k);
+        out.push_back(f);
+    };
+    for (const std::string& base : {std::string("."), dir}) {
+        std::error_code ec;
+        for (fs::directory_iterator it(base, ec), end; !ec && it != end; it.increment(ec))
+            if (it->is_directory(ec) && fs::exists(it->path() / "map.txt", ec))
+                add(base == "." ? it->path().filename().string() : it->path().string());
+    }
+    g_mapDirs = out;
+    out.clear(); seen.clear();
+    for (const std::string& f : filesIn(".", {".tif", ".tiff"}, 8)) add(f);
+    for (const std::string& f : filesIn(dir, {".tif", ".tiff"}, 8)) add(f);
+    g_tifs = out;
+}
+
 void refreshPy(const std::string& dir) {
     g_py.pys = kpy::discover(dir);
     g_py.abi = kpy::moduleAbi(dir);
@@ -666,10 +692,14 @@ struct Cfg {
     int   sEst = 0;
     bool  sRealtime = false;      // --realtime: no soft lockstep
     // gcs: a MAVLink ground station (kestrel_gcs.cpp). Indices into the GCS_*
-    // presets; gReplay -1 is the live link, else an index into g_tlogs.
+    // presets. gSrc: 0 the live link, 1 replay g_tlogs[gFile], 2 fetch a map.
+    int   gSrc = 0, gFile = 0;
     int   gConn = 0, gBaud = 0, gSysid = 0, gSpeed = 0, gHeadless = 0;
-    int   gReplay = -1;
     bool  gTlog = true, gShot = false;
+    int   gMapMode = 0, gMapDir = -1, gDrift = 1;   // gMapDir: -1 none, else g_mapDirs
+    // fetch: gAt 0 is SITL's home (CMAC), k > 0 the home in g_tlogs[k-1];
+    // gOrtho / gDsm -1 none, else g_tifs.
+    int   gAt = 0, gRadius = 1, gHires = 0, gHiresZoom = 1, gChanges = 0, gOrtho = -1, gDsm = -1;
 };
 
 const char* MISSION_ACTION[] = {"check", "compile", "sim", "editor", "playground", "scenarios"};
@@ -704,6 +734,20 @@ const char* GCS_BAUD[] = {"57600", "115200", "921600"};
 const char* GCS_SYSID[] = {"255", "254", "250"};
 const char* GCS_SPEED[] = {"1", "4", "10", "0"};
 const char* GCS_HEADLESS[] = {"", "30", "60"};
+const char* GCS_MAPMODE[] = {"local", "gps", "3d"};
+const char* GCS_DRIFT[] = {"1", "3", "5"};               // index 1 is the default
+const char* GCS_RADIUS[] = {"1", "2", "5"};              // km; index 1 is the default
+const char* GCS_HIRES[] = {"esri", "none"};
+const char* GCS_HIRESZ[] = {"16", "17", "18"};           // index 1 is the default
+const char* GCS_CHANGES[] = {"auto", "off", "sentinel:365"};
+const char* GCS_CHANGES_LABEL[] = {"changes vs older picture", "no change outlines", "changes vs a year ago"};
+// SITL's default home, so a map fetched from the window lines up with SITL.
+const char* CMAC_LAT = "-35.3632621";
+const char* CMAC_LON = "149.1652374";
+std::string fetchDir(int at) {
+    if (at <= 0 || at > int(g_tlogs.size())) return "map_cmac";
+    return "map_" + fs::path(g_tlogs[size_t(at - 1)]).stem().string().substr(0, 16);
+}
 
 const int PANE_PX[] = {240, 320, 420, 520};
 const int NPANE_PX = int(sizeof PANE_PX / sizeof *PANE_PX);
@@ -867,15 +911,35 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.sShot) { a.push_back("--shot"); a.push_back("sitl"); }
             break;
         case GCS:
-            if (c.gReplay >= 0 && c.gReplay < int(g_tlogs.size())) {
-                a.push_back("--replay"); a.push_back(g_tlogs[size_t(c.gReplay)]);
+            if (c.gSrc == 2) {
+                a.push_back("--fetch-map"); a.push_back(fetchDir(c.gAt));
+                if (c.gAt > 0 && c.gAt <= int(g_tlogs.size())) {
+                    a.push_back("--at-tlog"); a.push_back(g_tlogs[size_t(c.gAt - 1)]);
+                } else {
+                    a.push_back("--at"); a.push_back(CMAC_LAT); a.push_back(CMAC_LON);
+                }
+                // The tool's defaults (2 km, Esri, zoom 17, changes auto) are
+                // not spelled out: the strip shows the choices made.
+                if (c.gRadius != 1) { a.push_back("--radius"); a.push_back(GCS_RADIUS[c.gRadius]); }
+                if (c.gHires != 0) { a.push_back("--hires"); a.push_back(GCS_HIRES[c.gHires]); }
+                if (c.gHires == 0 && c.gHiresZoom != 1) { a.push_back("--hires-zoom"); a.push_back(GCS_HIRESZ[c.gHiresZoom]); }
+                if (c.gChanges) { a.push_back("--changes"); a.push_back(GCS_CHANGES[c.gChanges]); }
+                if (c.gOrtho >= 0 && c.gOrtho < int(g_tifs.size())) { a.push_back("--ortho"); a.push_back(g_tifs[size_t(c.gOrtho)]); }
+                if (c.gDsm >= 0 && c.gDsm < int(g_tifs.size())) { a.push_back("--dsm"); a.push_back(g_tifs[size_t(c.gDsm)]); }
+                break;
+            }
+            if (c.gSrc == 1 && c.gFile < int(g_tlogs.size())) {
+                a.push_back("--replay"); a.push_back(g_tlogs[size_t(c.gFile)]);
                 if (c.gSpeed) { a.push_back("--speed"); a.push_back(GCS_SPEED[c.gSpeed]); }
-            } else {
+            } else if (c.gSrc == 0) {
                 a.push_back("--connect"); a.push_back(GCS_CONN[c.gConn]);
                 if (c.gBaud) { a.push_back("--baud"); a.push_back(GCS_BAUD[c.gBaud]); }
                 if (c.gTlog) { a.push_back("--tlog"); a.push_back("gcs.tlog"); }
             }
             if (c.gSysid) { a.push_back("--sysid"); a.push_back(GCS_SYSID[c.gSysid]); }
+            if (c.gMapMode) { a.push_back("--map"); a.push_back(GCS_MAPMODE[c.gMapMode]); }
+            if (c.gMapDir >= 0 && c.gMapDir < int(g_mapDirs.size())) { a.push_back("--tiles"); a.push_back(g_mapDirs[size_t(c.gMapDir)]); }
+            if (c.gDrift != 1) { a.push_back("--drift-pct"); a.push_back(GCS_DRIFT[c.gDrift]); }
             if (c.gHeadless) { a.push_back("--headless"); a.push_back(GCS_HEADLESS[c.gHeadless]); }
             if (c.gShot) { a.push_back("--shot"); a.push_back("gcs.png"); }
             break;
@@ -966,8 +1030,10 @@ std::string blocker(const Cfg& c, const std::vector<TrackInput>& inputs,
         return recs.empty() ? "no .kdr recordings found here" : "pick a recording";
     if (c.mode == DEMO && c.dSource == 2 && (c.replay < 0 || recs.empty()))
         return recs.empty() ? "no .kdr recordings found here" : "pick a recording";
-    if (c.mode == GCS && c.gReplay >= int(g_tlogs.size()))
-        return "that .tlog is gone - pick another";
+    if (c.mode == GCS && c.gSrc == 1 && c.gFile >= int(g_tlogs.size()))
+        return g_tlogs.empty() ? "no .tlog here: record one ('log gcs.tlog')" : "that .tlog is gone";
+    if (c.mode == GCS && c.gSrc == 2 && c.gAt > int(g_tlogs.size()))
+        return "that .tlog is gone - pick another area";
     if (c.mode == MISSION && !missionOpensPage(c.mAction) &&
         (c.mFile < 0 || c.mFile >= int(g_missions.size())))
         return g_missions.empty() ? "no .kms found: open the editor" : "pick a mission";
@@ -1042,9 +1108,10 @@ enum {
     ID_M_ALT = 950, ID_M_DIST, ID_M_WIND, ID_M_DROP, ID_M_LAT,
     ID_S_CONN = 1000, ID_S_WORLD, ID_S_SEED_M, ID_S_SEED_P, ID_S_SECS, ID_S_ALT,
     ID_S_SPEED, ID_S_SCRIPT, ID_S_LOWRES, ID_S_KEEP, ID_S_CSV, ID_S_SHOT, ID_S_VIO, ID_S_RT,
-    ID_G_SRC = 1100,      // +0..1: live link, replay
+    ID_G_SRC = 1100,      // +0..2: live link, replay, fetch a map
     ID_G_CONN = 1110, ID_G_BAUD, ID_G_SYSID, ID_G_TLOG, ID_G_FILE, ID_G_SPEED, ID_G_HEADLESS,
-    ID_G_SHOT,
+    ID_G_SHOT, ID_G_MAPMODE, ID_G_MAPDIR, ID_G_DRIFT,
+    ID_G_AT = 1130, ID_G_RADIUS, ID_G_HIRES, ID_G_HIRESZ, ID_G_CHANGES, ID_G_ORTHO, ID_G_DSM,
 };
 
 void panelTrack(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c,
@@ -1872,17 +1939,52 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
 void panelGcs(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
     const int x = 266;
     txt(im, "A MAVLink ground station for ArduPilot", x, 106, 0.66, INK, 2);
-    txt(im, "HUD, a local-frame map, EKF / GNSS / battery, pre-arm failures, messages and the",
+    txt(im, "HUD, a map (local, GPS or 3D), EKF / GNSS / battery, pre-arm failures, messages and",
         x, 128, 0.44, DIM);
-    txt(im, "companion's K line, on onboard's own MAVLink codec. Read-only for now",
+    txt(im, "the companion's K line, on onboard's own MAVLink codec. Read-only for now",
         x, 146, 0.44, DIM);
     txt(im, "(onboard/docs/GCS_PLAN.md, M1). Start SITL first: RUN_ME_windows.txt.",
         x, 164, 0.44, DIM);
 
-    const bool replay = c.gReplay >= 0;
-    bs.push_back({cv::Rect(x, 196, 160, 36), "live link", ID_G_SRC + 0, !replay});
-    bs.push_back({cv::Rect(x + 170, 196, 180, 36), "replay a .tlog", ID_G_SRC + 1, replay});
-    if (!replay) {
+    auto name = [](const std::string& p) { return fs::path(p).filename().string(); };
+    bs.push_back({cv::Rect(x, 196, 160, 36), "live link", ID_G_SRC + 0, c.gSrc == 0});
+    bs.push_back({cv::Rect(x + 170, 196, 170, 36), "replay a .tlog", ID_G_SRC + 1, c.gSrc == 1});
+    bs.push_back({cv::Rect(x + 350, 196, 160, 36), "fetch a map", ID_G_SRC + 2, c.gSrc == 2});
+
+    if (c.gSrc == 2) {
+        const bool tlogArea = c.gAt > 0 && c.gAt <= int(g_tlogs.size());
+        bs.push_back({cv::Rect(x, 246, 520, 36),
+                      tlogArea ? "home in " + name(g_tlogs[size_t(c.gAt - 1)])
+                               : std::string("around SITL's home (CMAC)"),
+                      ID_G_AT, tlogArea});
+        bs.push_back({cv::Rect(x + 530, 246, 150, 36), std::string("radius ") + GCS_RADIUS[c.gRadius] + " km",
+                      ID_G_RADIUS, c.gRadius != 1});
+        bs.push_back({cv::Rect(x, 296, 220, 36), c.gHires == 0 ? "sharp layer: Esri" : "no sharp layer",
+                      ID_G_HIRES, c.gHires != 0});
+        if (c.gHires == 0)
+            bs.push_back({cv::Rect(x + 230, 296, 190, 36), std::string("sharp to zoom ") + GCS_HIRESZ[c.gHiresZoom],
+                          ID_G_HIRESZ, c.gHiresZoom != 1});
+        bs.push_back({cv::Rect(x + 430, 296, 270, 36), GCS_CHANGES_LABEL[c.gChanges], ID_G_CHANGES, c.gChanges != 0});
+        const bool haveO = c.gOrtho >= 0 && c.gOrtho < int(g_tifs.size());
+        const bool haveD = c.gDsm >= 0 && c.gDsm < int(g_tifs.size());
+        bs.push_back({cv::Rect(x, 346, 520, 36),
+                      haveO ? "ortho: " + name(g_tifs[size_t(c.gOrtho)]) : std::string("no orthophoto of yours"),
+                      ID_G_ORTHO, haveO});
+        bs.push_back({cv::Rect(x, 396, 520, 36),
+                      haveD ? "DSM: " + name(g_tifs[size_t(c.gDsm)]) : std::string("no surface model of yours"),
+                      ID_G_DSM, haveD});
+        txt(im, "Into " + fetchDir(c.gAt) + "/: the newest CLEAR Sentinel-2 pass (10 m, free), the sharp",
+            x, 462, 0.42, DIM);
+        txt(im, "older layer, elevation for 3D, and outlines where the fresh pass and the older picture",
+            x, 480, 0.42, DIM);
+        txt(im, "disagree. Your OpenDroneMap .tif files appear above when they sit beside the exe.",
+            x, 498, 0.42, DIM);
+        txt(im, "Needs a python with rasterio, numpy and pillow; if none has them it prints the pip line.",
+            x, 524, 0.42, DIM);
+        txt(im, "Then: live link or replay, 'map: gps' or '3d', and pick the folder.", x, 542, 0.42, DIM);
+        return;
+    }
+    if (c.gSrc == 0) {
         bs.push_back({cv::Rect(x, 246, 260, 36), std::string("link ") + GCS_CONN[c.gConn], ID_G_CONN,
                       c.gConn != 0});
         bs.push_back({cv::Rect(x + 270, 246, 200, 36),
@@ -1890,10 +1992,9 @@ void panelGcs(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
         bs.push_back({cv::Rect(x + 480, 246, 150, 36), c.gTlog ? "log gcs.tlog" : "no log",
                       ID_G_TLOG, c.gTlog});
     } else {
-        const bool have = c.gReplay < int(g_tlogs.size());
+        const bool have = c.gFile < int(g_tlogs.size());
         bs.push_back({cv::Rect(x, 246, 520, 36),
-                      have ? "file: " + fs::path(g_tlogs[size_t(c.gReplay)]).filename().string()
-                           : std::string("no .tlog found"),
+                      have ? "file: " + name(g_tlogs[size_t(c.gFile)]) : std::string("no .tlog found"),
                       ID_G_FILE, have});
         bs.push_back({cv::Rect(x + 530, 246, 200, 36),
                       std::string(c.gSpeed == 3 ? "speed: flat out" : "speed x") +
@@ -1907,17 +2008,26 @@ void panelGcs(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
                   ID_G_HEADLESS, c.gHeadless != 0});
     bs.push_back({cv::Rect(x + 440, 296, 190, 36), c.gShot ? "write gcs.png" : "no picture", ID_G_SHOT,
                   c.gShot});
+    const bool haveMap = c.gMapDir >= 0 && c.gMapDir < int(g_mapDirs.size());
+    bs.push_back({cv::Rect(x, 346, 170, 36), std::string("map: ") + GCS_MAPMODE[c.gMapMode], ID_G_MAPMODE,
+                  c.gMapMode != 0});
+    bs.push_back({cv::Rect(x + 180, 346, 380, 36),
+                  haveMap ? "folder: " + name(g_mapDirs[size_t(c.gMapDir)]) : std::string("no map folder"),
+                  ID_G_MAPDIR, haveMap});
+    bs.push_back({cv::Rect(x + 570, 346, 210, 36), std::string("no-GNSS drift ") + GCS_DRIFT[c.gDrift] + " %",
+                  ID_G_DRIFT, c.gDrift != 1});
 
     txt(im, "Connect on tcp:5762 so kestrel sitl keeps 5760: both can run against one SITL.",
-        x, 366, 0.42, DIM);
-    txt(im, "A SiK radio is a serial port (57600 baud). sysid 255 is ArduPilot's GCS id: the",
-        x, 388, 0.42, DIM);
-    txt(im, "companion must not use it too, or ArduPilot's GCS failsafe never fires (measured,",
-        x, 406, 0.42, DIM);
-    txt(im, "onboard/docs/gcs_m0_sitl.txt). Logs replay here: record with 'log gcs.tlog'.",
-        x, 424, 0.42, DIM);
-    txt(im, "Values the vehicle stopped sending are greyed with their age, never shown as now.",
-        x, 450, 0.42, DIM);
+        x, 412, 0.42, DIM);
+    txt(im, "sysid 255 is ArduPilot's GCS id: a companion on it too masks ArduPilot's GCS failsafe",
+        x, 430, 0.42, DIM);
+    txt(im, "(measured, onboard/docs/gcs_m0_sitl.txt). Values gone quiet are greyed with their age.",
+        x, 448, 0.42, DIM);
+    txt(im, haveMap || !c.gMapMode ? "In the window: [m] map mode, [+ -] zoom, [, .] turn the 3D view."
+                                   : "gps / 3d need a map folder: 'fetch a map' first.",
+        x, 474, 0.42, haveMap || !c.gMapMode ? DIM : cv::Scalar(90, 150, 230));
+    txt(im, "Without GNSS the aircraft's map position carries a circle: the drift ASSUMED above.",
+        x, 492, 0.42, DIM);
 }
 
 // ------------------------------------------------------------------- compose
@@ -2056,16 +2166,25 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_S_SHOT)   { c.sShot = !c.sShot; return; }
     if (id == ID_S_VIO)    { c.sEst = (c.sEst + 1) % 4; return; }
     if (id == ID_S_RT)     { c.sRealtime = !c.sRealtime; return; }
-    if (id == ID_G_SRC + 0) { c.gReplay = -1; return; }
-    if (id == ID_G_SRC + 1) { c.gReplay = c.gReplay >= 0 ? c.gReplay : 0; return; }
+    if (id >= ID_G_SRC && id < ID_G_SRC + 3) { c.gSrc = id - ID_G_SRC; return; }
     if (id == ID_G_CONN)   { c.gConn = (c.gConn + 1) % NGCS_CONN; return; }
     if (id == ID_G_BAUD)   { c.gBaud = (c.gBaud + 1) % 3; return; }
     if (id == ID_G_SYSID)  { c.gSysid = (c.gSysid + 1) % 3; return; }
     if (id == ID_G_TLOG)   { c.gTlog = !c.gTlog; return; }
-    if (id == ID_G_FILE)   {
-        c.gReplay = g_tlogs.empty() ? 0 : (c.gReplay + 1) % int(g_tlogs.size());
+    if (id == ID_G_FILE)   { c.gFile = g_tlogs.empty() ? 0 : (c.gFile + 1) % int(g_tlogs.size()); return; }
+    if (id == ID_G_MAPMODE) { c.gMapMode = (c.gMapMode + 1) % 3; return; }
+    if (id == ID_G_MAPDIR) {                 // none, then each folder in turn
+        c.gMapDir = c.gMapDir + 1 >= int(g_mapDirs.size()) ? -1 : c.gMapDir + 1;
         return;
     }
+    if (id == ID_G_DRIFT)  { c.gDrift = (c.gDrift + 1) % 3; return; }
+    if (id == ID_G_AT)     { c.gAt = c.gAt + 1 > int(g_tlogs.size()) ? 0 : c.gAt + 1; return; }
+    if (id == ID_G_RADIUS) { c.gRadius = (c.gRadius + 1) % 3; return; }
+    if (id == ID_G_HIRES)  { c.gHires = (c.gHires + 1) % 2; return; }
+    if (id == ID_G_HIRESZ) { c.gHiresZoom = (c.gHiresZoom + 1) % 3; return; }
+    if (id == ID_G_CHANGES) { c.gChanges = (c.gChanges + 1) % 3; return; }
+    if (id == ID_G_ORTHO)  { c.gOrtho = c.gOrtho + 1 >= int(g_tifs.size()) ? -1 : c.gOrtho + 1; return; }
+    if (id == ID_G_DSM)    { c.gDsm = c.gDsm + 1 >= int(g_tifs.size()) ? -1 : c.gDsm + 1; return; }
     if (id == ID_G_SPEED)  { c.gSpeed = (c.gSpeed + 1) % 4; return; }
     if (id == ID_G_HEADLESS) { c.gHeadless = (c.gHeadless + 1) % 3; return; }
     if (id == ID_G_SHOT)   { c.gShot = !c.gShot; return; }
@@ -2266,6 +2385,7 @@ int run(const Actions& act, const std::string& exeDir) {
     refreshModels(exeDir);
     refreshMissions(exeDir);
     refreshTlogs(exeDir);
+    refreshMaps(exeDir);
 
     cv::namedWindow(WIN, cv::WINDOW_AUTOSIZE);
     cv::setMouseCallback(WIN, onMouse);
@@ -2380,7 +2500,12 @@ int run(const Actions& act, const std::string& exeDir) {
         refreshModels(exeDir);
         refreshMissions(exeDir);
         refreshTlogs(exeDir);
-        if (c.gReplay >= int(g_tlogs.size())) c.gReplay = g_tlogs.empty() ? -1 : 0;
+    refreshMaps(exeDir);
+        if (c.gFile >= int(g_tlogs.size())) c.gFile = 0;
+        if (c.gAt > int(g_tlogs.size())) c.gAt = 0;
+        if (c.gMapDir >= int(g_mapDirs.size())) c.gMapDir = -1;
+        if (c.gOrtho >= int(g_tifs.size())) c.gOrtho = -1;
+        if (c.gDsm >= int(g_tifs.size())) c.gDsm = -1;
         if (c.mFile >= int(g_missions.size())) c.mFile = 0;
         if (c.sScript >= int(g_missions.size())) c.sScript = -1;
         if (c.dModel >= int(g_models.size())) c.dModel = -1;
@@ -2456,11 +2581,32 @@ int check() {
             // gcs: the live link in variant 0 (every button clicked there),
             // a replay in 1 and 2, and in 3 a replay whose file has gone --
             // the refused state.
-            c.gReplay = variant == 0 ? -1 : variant == 3 ? 0 : variant - 1;
+            const std::vector<std::string> savedMapDirs = g_mapDirs, savedTifs = g_tifs;
+            g_mapDirs = variant == 3 ? std::vector<std::string>{}
+                                     : std::vector<std::string>{"map_cmac", "map_a_rather_long_flight_log_name"};
+            g_tifs = variant == 3 ? std::vector<std::string>{}
+                                  : std::vector<std::string>{"odm_orthophoto.tif",
+                                                             "a_rather_long_odm_digital_surface_model.tif"};
+            // gcs: the live link in variant 0 (every button clicked there),
+            // a replay in 1, the map fetch in 2 (around a .tlog's home, with
+            // your own files), and in 3 a replay whose file has gone -- the
+            // refused state.
+            c.gSrc = variant == 0 ? 0 : variant == 1 ? 1 : variant == 2 ? 2 : 1;
+            c.gFile = variant == 3 ? 0 : 1;
             c.gConn = variant % NGCS_CONN;
             c.gSpeed = variant;
             c.gHeadless = variant % 3;
             c.gSysid = variant % 3;
+            c.gMapMode = variant % 3;
+            c.gMapDir = variant == 3 ? -1 : variant % 2;
+            // Variant 2 lays out the fetch panel with the LONG names (the
+            // .tlog to fetch around, the surface model). Clicks are only
+            // walked in variant 0, the live panel, so the fetch buttons are
+            // checked for layout and labels here, not for their clicks.
+            c.gAt = variant == 2 ? 2 : 0;
+            c.gOrtho = -1;
+            c.gDsm = variant == 2 ? 1 : -1;
+            c.gChanges = variant == 1 ? 2 : 0;
             g_missions = variant == 3 ? std::vector<std::string>{}
                                       : std::vector<std::string>{"missions/door.kms",
                                                                  "missions/over_person.kms",
@@ -2640,6 +2786,8 @@ int check() {
             g_py = saved;
             g_missions = savedMissions;
             g_tlogs = savedTlogs;
+            g_mapDirs = savedMapDirs;
+            g_tifs = savedTifs;
 
             for (size_t i = 0; i < bs.size(); ++i) {
                 const Btn& a = bs[i];
@@ -2693,6 +2841,7 @@ int shot(const std::string& exeDir, const std::string& prefix) {
     refreshModels(exeDir);
     refreshMissions(exeDir);
     refreshTlogs(exeDir);
+    refreshMaps(exeDir);
     int n = 0;
     for (int m = 0; m < NMODES; ++m) {
         Cfg c;

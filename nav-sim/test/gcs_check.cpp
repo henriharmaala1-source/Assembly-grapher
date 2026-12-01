@@ -162,6 +162,15 @@ static void tlogTests() {
                 n = c.frame(mav::MSG_HEARTBEAT, hb(2, 3, 4, true), b);
                 w.write(us, b, n); frames.emplace_back(b, b + n);
             }
+            if (k == 1) {
+                // An EKF origin at SITL's CMAC, AFTER the first heartbeat (a
+                // station only follows an autopilot it has heard): the map
+                // ctests place this flight over gcs_map_check's synthetic map.
+                mav::Payload q;
+                q.i32(-353632621); q.i32(1491652374); q.i32(584090); q.u64(0);
+                n = c.frame(mav::MSG_GPS_GLOBAL_ORIGIN, q, b);
+                w.write(us, b, n); frames.emplace_back(b, b + n);
+            }
             n = c.frame(mav::MSG_ATTITUDE, attitude(uint32_t(t * 1000), 0.05f, 0.f, float(t * 0.3)), b);
             w.write(us, b, n); frames.emplace_back(b, b + n);
             if (k % 2 == 0) {
@@ -205,6 +214,7 @@ static void tlogTests() {
         CHECK(v.locked() && v.linkUp(now) && v.armed && modeName(v.mavType, v.mode) == "GUIDED");
         CHECK(v.track.size() >= 95 && v.track.size() <= 101);
         CHECK(v.lostFromVehicle == 0);
+        CHECK(v.originT >= 0 && v.origin.latE7 == -353632621);
     }
     // Kept, under a fixed name: the kestrel_gcs_replay ctest replays it
     // through `kestrel gcs` and renders the station.

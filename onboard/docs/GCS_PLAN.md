@@ -9,6 +9,7 @@ what was measured or built marked where it landed. It replaces ROADMAP **P4b**
 |---|---|
 | M0 measure in SITL | **done**: [gcs_m0_sitl.txt](gcs_m0_sitl.txt), `onboard/tools/gcs_m0_sitl.py` |
 | M1 read-only station | **done**: `nav-sim/kestrel_gcs*.{hpp,cpp}`, watched every CI SITL flight |
+| map: GPS and 3D, many sources | **done**, 2026-12-01: §8 |
 | M2 commands | next |
 | M3–M6 | not started |
 
@@ -558,3 +559,99 @@ and short-range feed. The flight link stays MAVLink.
 - **Scope creep toward Mission Planner.** §1's "not" list is the guard. A
   feature request that falls under it gets a pointer to Mission Planner or
   QGC, not code.
+
+---
+
+## 8. The map: GPS and 3D, from many sources (added 2026-12-01)
+
+The plan's first map was local metres only, because this aircraft flies
+without GNSS. A GPS map was asked for anyway, with fresh satellite imagery and
+3D if it could be had. It can, offline, with every source dated on screen.
+
+**Before the flight,** `kestrel gcs --fetch-map DIR --at LAT LON` (or
+`--at-tlog FILE`) runs `nav-sim/python/fetch_map.py` and fills a folder:
+
+| layer | source | resolution | freshness |
+|---|---|---|---|
+| `sentinel2` | Copernicus Sentinel-2 L2A, AWS open data, no account | 10 m | the newest pass that is CLEAR over the area |
+| `hires` | Esri World Imagery, or any `{z}/{x}/{y}` URL (a national orthophoto) | 0.3–1 m | old: Esri's own capture date when its metadata answers |
+| `ortho`, `dsm` | your OpenDroneMap GeoTIFFs (`--ortho`, `--dsm`) | cm | the day you flew |
+| `terrain` | AWS Terrain Tiles, terrarium PNG | ~30 m | mixed; BARE EARTH |
+
+- **Clear means clear over YOUR area.** A scene's own cloud percentage covers
+  110 km. The fetcher reads each candidate's per-pixel classification layer
+  (SCL) over the area only, and takes the newest pass that is 90% clear
+  there. Measured at CMAC on 2026-12-01: the 29 Nov pass was 32% clear, 24
+  Nov 81%, 19 Nov 100%. It took 19 Nov. With a 1 km radius instead of
+  1.5 km, 24 Nov was 94% clear and it took that.
+- **Scenes are found by listing the bucket**, from the area's MGRS tile id
+  (computed, and checked against the bucket: 35VLG Helsinki, 55HFA CMAC,
+  30UXC London). There is no search API to depend on. The selftest pins the
+  ids, including London's borderline one: 684 m short of the 700 km line.
+
+**In the station,** for each tile drawn, the FRESHEST layer that is sharp
+enough at that zoom paints it. Sharp enough means its own resolution within
+one zoom level. So:
+
+- the overview is this month's Sentinel-2;
+- the close-up is the sharp older layer;
+- your own survey beats both wherever it exists.
+
+The legend names every source on screen with its date, and says when a layer
+is enlarged past its resolution. Where no layer has a tile: hatched fog.
+
+**Possible change.** The fetcher compares the fresh pass against the older
+picture at 10 m:
+
+- standardised per channel over the pixels clear in both, which removes an
+  overall shift of season, sun or sensor;
+- smoothed;
+- thresholded at the median + 6 MAD;
+- sieved to patches of 600 m² and up.
+
+What is left is outlined on the map as "possible change since DATE":
+outlined, never filled, so the photo stays visible under the warning.
+Clouds, shadows and snow are masked by the SCL. With less than 40% of the
+area clear in both, it draws nothing and says why. It is not identification:
+a felled stand and a harvested field look alike from here. Measured at CMAC:
+30 May vs 19 Nov, 99% clear in both, 21 patches over 1.5 km.
+
+**3D** draws the terrain under the area the 2D view shows:
+
+- 72×72 quads, painter's algorithm, software-rendered with OpenCV;
+- draped with the same imagery and shaded by slope;
+- the track and the aircraft on top, with a drop line to the ground and its
+  height above terrain. At CMAC SITL's altitude and the terrain tiles agreed
+  to about a metre;
+- the terrain is bare earth unless you supply a surface model, and the view
+  says which in its first legend line.
+
+**Without GNSS the drawn position is circled.** The circle's size and its
+source are stated:
+
+- with GNSS: the receiver's own `h_acc`, a new decoder pinned by a golden
+  frame (else HDOP × 2.5 m, said to be assumed);
+- without: 2 m + `--drift-pct` (3% by default) of the distance flown, said
+  to be ASSUMED.
+
+A satellite photo under a drifting estimate otherwise makes it look exact.
+
+**Tests:**
+
+- `gcs_map_check`: a synthetic map folder of solid-colour layers, so which
+  source painted a pixel reads off the pixel. It checks:
+  - layer choice by freshness and zoom;
+  - fog;
+  - terrarium elevation to the metre;
+  - the change outline and the legend;
+  - the 3D view.
+- `kestrel_gcs_map_gps` / `_3d` replay the synthetic flight over it and must
+  print "aircraft at -35.36". An origin the station ignored once left the
+  aircraft unplaced while the test still passed on exit code alone.
+- `fetch_map_selftest` (where the python has the modules): tile ids, tile
+  maths, the elevation encoding.
+
+**Not tested from here:** the Esri path. This session's network refuses
+Esri, OpenStreetMap and Earth Search; Sentinel-2 and the terrain tiles were
+fetched for real.
+

@@ -156,6 +156,11 @@ private:
 
 uint64_t nowUsEpoch();
 
+// Where a recorded flight was: its HOME_POSITION, else the EKF origin, else
+// the last GLOBAL_POSITION_INT. For fetching a map around a .tlog. False if
+// the log has none of the three. `what` says which one it was.
+bool tlogPosition(const std::string& path, double& lat, double& lon, std::string& what);
+
 // --------------------------------------------------------------------- link
 // One thread that owns the byte stream: reads it into a Vehicle, heartbeats
 // as a ground station, asks for the streams the views need, and logs every

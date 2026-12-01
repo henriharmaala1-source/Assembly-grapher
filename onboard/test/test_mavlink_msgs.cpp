@@ -117,7 +117,12 @@ int main() {
     { Msg m; GpsRawInt o;
       check(decodeHex("fd1e00000701011800007b0000000000000093feebea16cfe8589ae908007900ffff45012823030e1d74",
                       m) && decode(m, o), "GPS_RAW_INT");
-      check(o.fixType == 3 && o.sats == 14 && o.eph == 121 && o.latE7 == -353632621, "  fix sats eph lat"); }
+      check(o.fixType == 3 && o.sats == 14 && o.eph == 121 && o.latE7 == -353632621, "  fix sats eph lat");
+      check(o.hAccMm == 0, "  h_acc absent (extension truncated) reads 0");
+      Msg m2; GpsRawInt o2;
+      check(decodeHex("fd2400000701011800007b0000000000000093feebea16cfe8589ae908007900ffff45012823030e00000000"
+                      "3a073c9e", m2) && decode(m2, o2) && o2.hAccMm == 1850,
+            "  h_acc = 1850 mm (u32 extension at 34)"); }
 
     { Msg m; CommandAck o;
       check(decodeHex("fd0a00000701014d00009001040000000000ffbea21c", m) && decode(m, o), "COMMAND_ACK");

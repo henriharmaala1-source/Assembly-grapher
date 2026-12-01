@@ -95,6 +95,7 @@ int spawn(const std::string& exe, const std::vector<std::string>& args) {
     for (const std::string& a : args)
         cmd += needsQuoting(a) ? " \"" + a + "\"" : " " + a;
     std::printf("[kestrel] %s\n", cmd.c_str());
+    std::fflush(stdout);              // ours first, then the child's, in order
 #ifdef _WIN32
     // cmd.exe strips the first and last quote when the line begins with one.
     // Quoting a trailing argument made the line both start and end with a
@@ -722,6 +723,63 @@ int menu(const std::string& dir) {
     }
 }
 
+// ------------------------------------------------------------ python tools
+// A python TOOL (not training): any interpreter that runs and can import the
+// tool's modules will do, so this asks each one directly rather than trusting
+// PATH -- the same reason training does. Quiet: the probe's own error output
+// is not the user's business; the verdict and the pip line are.
+bool importsOk(const std::string& exe, const char* imports) {
+#ifdef _WIN32
+    const char* devnull = "NUL";
+#else
+    const char* devnull = "/dev/null";
+#endif
+    std::string cmd = "\"" + exe + "\" -c \"import " + imports + "\" > " + devnull + " 2>&1";
+#ifdef _WIN32
+    cmd = "\"" + cmd + "\"";      // cmd.exe: the whole line in one more pair (see spawn)
+#endif
+    return std::system(cmd.c_str()) == 0;
+}
+
+int runPythonTool(const std::string& dir, const std::string& name, const std::vector<std::string>& args,
+                  const char* imports, const char* pipNames) {
+    const std::string script = findPy(dir, name.c_str());
+    if (script.empty()) {
+        std::fprintf(stderr, "[kestrel] python/%s is not in this download (looked beside the exe and in the "
+                             "working directory)\n", name.c_str());
+        return 3;
+    }
+    const std::vector<kpy::Py> pys = kpy::discover(dir);
+    const kpy::Py* use = nullptr;
+    const kpy::Py* first = nullptr;
+    for (const kpy::Py& p : pys) {
+        if (!p.runs) continue;
+        if (!first) first = &p;
+        if (importsOk(p.exe, imports)) { use = &p; break; }
+    }
+    if (!use) {
+        if (!first) { kpy::report(pys, dir); return 3; }
+        std::fprintf(stderr,
+                     "[kestrel] %s needs %s, and no python here has them. Install into ONE\n"
+                     "          interpreter, named by its absolute path:\n\n"
+                     "            \"%s\" -m pip install %s\n\n"
+                     "          `kestrel python` lists every interpreter found here.\n",
+                     name.c_str(), pipNames, first->exe.c_str(), pipNames);
+        return 3;
+    }
+    std::vector<std::string> a{script};
+    for (const std::string& r : args) a.push_back(r);
+    return spawn(use->exe, a);
+}
+
+kgcs::Host gcsHost(const std::string& dir) {
+    kgcs::Host h;
+    h.python = [dir](const std::string& script, const std::vector<std::string>& args) {
+        return runPythonTool(dir, script, args, "rasterio, numpy, PIL.Image", "rasterio numpy pillow");
+    };
+    return h;
+}
+
 // The window drives the SAME four functions the command line does -- it builds
 // argument vectors and hands them over, so it cannot grow behaviour the CLI
 // does not have. Returns -1 when this build has no highgui.
@@ -736,7 +794,7 @@ int gui(const std::string& dir) {
     a.report = [dir](std::vector<std::string> v) { return cmdReport(dir, v); };
     a.mission = [dir](std::vector<std::string> v) { return kmission::run(v, dir); };
     a.sitl  = [](std::vector<std::string> v) { return ksitl::run(v); };
-    a.gcs   = [](std::vector<std::string> v) { return kgcs::run(v); };
+    a.gcs   = [dir](std::vector<std::string> v) { return kgcs::run(v, gcsHost(dir)); };
     a.eval  = [dir](std::vector<std::string> v) { return cmdEval(dir, v); };
     a.pythons = [dir]() { kpy::report(kpy::discover(dir), dir); return 0; };
     return kgui::run(a, dir);
@@ -765,7 +823,7 @@ int main(int argc, char** argv) {
     if (cmd == "report") return cmdReport(dir, rest);
     if (cmd == "mission") return kmission::run(rest, dir);
     if (cmd == "sitl") return ksitl::run(rest);
-    if (cmd == "gcs") return kgcs::run(rest);
+    if (cmd == "gcs") return kgcs::run(rest, gcsHost(dir));
     if (cmd == "gui") {
         // --shot renders the panels to PNG with no display attached. The
         // window is the only thing in this binary that cannot be checked over
@@ -819,6 +877,10 @@ int main(int argc, char** argv) {
             "  gcs               a MAVLink ground station for ArduPilot: HUD, a local-\n"
             "                    frame map, EKF/GNSS/battery, pre-arm failures, messages\n"
             "                    and the companion's K line; .tlog record and replay.\n"
+            "                    A GPS map from many sources (fresh Sentinel-2 for the\n"
+            "                    overview, sharp older imagery close up, outlines where\n"
+            "                    they disagree) and a 3D view on the terrain:\n"
+            "                    --fetch-map DIR first, then --tiles DIR --map gps|3d.\n"
             "                    Read-only for now. `kestrel gcs --help`.\n"
             "  train --install   pip the RL stack into the interpreter that can\n"
             "                    load voxelenv, named by absolute path\n"

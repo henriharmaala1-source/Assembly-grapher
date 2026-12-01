@@ -9,6 +9,10 @@ AGE_BANDS = np.array([5.0, 5.2, 5.4, 5.5, 5.8, 6.2, 6.5, 6.5, 6.3, 6.4, 6.8, 6.9
 FATE_ALIVE, FATE_DIED, FATE_EMIGRATED = 0, 1, 2
 
 
+FERTILITY_BASE = 0.33     # peak yearly birth chance for a partnered woman around 30
+EMIGRATION_BASE = 0.00011 # monthly emigration chance of a 22-45 year old before adjustments
+
+
 def _sample_ages(rng, n: int) -> np.ndarray:
     band = rng.choice(len(AGE_BANDS), size=n, p=AGE_BANDS / AGE_BANDS.sum())
     return band * 5 + rng.uniform(0, 5, n)
@@ -301,7 +305,7 @@ def _births(sim) -> None:
     if len(women) == 0:
         return
     a = pop.age[women]
-    base = 0.3 * np.exp(-((a - 30.5) / 6.5) ** 2)
+    base = FERTILITY_BASE * np.exp(-((a - 30.5) / 6.5) ** 2)
     mod = (1 + 3.0 * (pol["child_benefit"] - 0.05)
            - 0.12 * pop.issues[women, I_PRO]
            + 0.45 * (pop.religiosity[women] - 0.35)
@@ -387,7 +391,7 @@ def _emigration(sim) -> None:
     if len(idx) == 0:
         return
     u_r = econ.region_unemployment[pop.region[idx]]
-    p = 0.00015 * (1 + 25 * np.maximum(u_r - 0.06, 0) + 8 * max(sim.policy["income_tax_high"] - 0.4, 0)
+    p = EMIGRATION_BASE * (1 + 25 * np.maximum(u_r - 0.06, 0) + 8 * max(sim.policy["income_tax_high"] - 0.4, 0)
                    + 2 * (1 - pop.trust[idx]) + 3 * (pop.status[idx] == UNEMPLOYED) + 2 * pop.immigrant[idx])
     p *= sim.shocks.mods["emigration"] * (1 + 3 * max(0.6 - sim.regime.index, 0))
     rich = pop.wealth[idx] > 20 * econ.avg_wage

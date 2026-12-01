@@ -114,9 +114,10 @@ class Spotlight:
 
     def ensure(self, sim) -> None:
         pop = sim.pop
-        for slot, i in enumerate(list(self.ids)):
-            if pop.alive[i]:
+        for i in list(self.ids):
+            if pop.alive[i] or i not in self.ids:
                 continue
+            slot = self.ids.index(i)
             fate = "died" if pop.fate[i] == 1 else "emigrated"
             name = pop.names[i]
             age = int(pop.age[i])

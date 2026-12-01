@@ -1,4 +1,5 @@
 #include "mavlink_backend.hpp"
+#include "mavlink_msgs.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -458,24 +459,27 @@ void MavlinkBackend::drainRx() {
 
 void MavlinkBackend::onMessage(const mav::Msg& m) {
     switch (m.id) {
-    case mav::MSG_GPS_GLOBAL_ORIGIN:
+    case mav::MSG_GPS_GLOBAL_ORIGIN: {
         if (m.sysid != tgtSys_) break;
         // Sent only when the FC HAS an origin (ArduPilot's
         // send_gps_global_origin returns early otherwise).
+        mav::GpsGlobalOrigin o;
+        mav::decode(m, o);
         if (!ekfOriginKnown_)
-            std::printf("[mavlink] EKF origin %.7f %.7f %.1f m\n", m.i32(0) * 1e-7,
-                        m.i32(4) * 1e-7, m.i32(8) * 1e-3);
+            std::printf("[mavlink] EKF origin %.7f %.7f %.1f m\n", o.latE7 * 1e-7,
+                        o.lonE7 * 1e-7, o.altMm * 1e-3);
         ekfOriginKnown_ = true;
-        ekfLat_ = m.i32(0) * 1e-7; ekfLon_ = m.i32(4) * 1e-7; ekfAlt_ = float(m.i32(8) * 1e-3);
+        ekfLat_ = o.latE7 * 1e-7; ekfLon_ = o.lonE7 * 1e-7; ekfAlt_ = float(o.altMm * 1e-3);
         break;
+    }
     case mav::MSG_PARAM_VALUE:
         if (m.sysid == tgtSys_) onParamValue(m);
         break;
     case mav::MSG_STATUSTEXT: {
         if (m.sysid != tgtSys_) break;
-        char txt[51]{};
-        for (int i = 0; i < 50; ++i) txt[i] = char(m.u8(1 + i));
-        fcText_ = txt;
+        mav::StatusText t;
+        mav::decode(m, t);
+        fcText_ = t.text;
         ++fcTextCount_;
         break;
     }
@@ -513,45 +517,53 @@ void MavlinkBackend::onMessage(const mav::Msg& m) {
         // check a ground station on the same link would set our idea of the
         // flight mode, which is exactly the sort of bug that shows up once.
         if (m.sysid != tgtSys_) break;
-        copterMode_ = m.u32(0);
-        tel_.armed  = (m.u8(6) & mav::MODE_FLAG_SAFETY_ARMED) != 0;
+        mav::Heartbeat h;
+        mav::decode(m, h);
+        copterMode_ = h.customMode;
+        tel_.armed  = h.armed();
         break;
     }
-    case mav::MSG_ATTITUDE:
-        tel_.rollDeg  = m.f32(4)  * 180.f / kPi;
-        tel_.pitchDeg = m.f32(8)  * 180.f / kPi;
+    case mav::MSG_ATTITUDE: {
+        mav::Attitude a;
+        mav::decode(m, a);
+        tel_.rollDeg  = a.roll  * 180.f / kPi;
+        tel_.pitchDeg = a.pitch * 180.f / kPi;
         // KEEP [0,360). Every consumer in this tree and the MSP backend agree on
         // it; "improving" it to (-180,180] would rotate the world silently for
         // anything that compares headings without wrapping.
-        tel_.yawDeg   = m.f32(12) * 180.f / kPi;
+        tel_.yawDeg   = a.yaw * 180.f / kPi;
         if (tel_.yawDeg < 0.f) tel_.yawDeg += 360.f;
         // Rates come free in the same frame and are worth keeping: a large rate
         // at a small angle is a disturbance, not a commanded manoeuvre.
-        tel_.rollRateDps  = m.f32(16) * 180.f / kPi;
-        tel_.pitchRateDps = m.f32(20) * 180.f / kPi;
-        tel_.yawRateDps   = m.f32(24) * 180.f / kPi;
+        tel_.rollRateDps  = a.rollRate  * 180.f / kPi;
+        tel_.pitchRateDps = a.pitchRate * 180.f / kPi;
+        tel_.yawRateDps   = a.yawRate   * 180.f / kPi;
         tel_.attFresh     = true;
         lastAttS_         = nowS();
-        fcTimeMs_         = m.u32(0);
+        fcTimeMs_         = a.timeBootMs;
         break;
-    case mav::MSG_EKF_STATUS_REPORT:
-        // Floats first, flags last -- MAVLink v2 orders fields by descending
-        // size, so `flags` is the uint16 at offset 20, not at offset 0.
-        tel_.ekfVelVar      = m.f32(0);
-        tel_.ekfPosHorizVar = m.f32(4);
-        tel_.ekfPosVertVar  = m.f32(8);
-        tel_.ekfCompassVar  = m.f32(12);
-        tel_.ekfFlags       = m.u16(20);
+    }
+    case mav::MSG_EKF_STATUS_REPORT: {
+        mav::EkfStatusReport e;
+        mav::decode(m, e);
+        tel_.ekfVelVar      = e.velVar;
+        tel_.ekfPosHorizVar = e.posHorizVar;
+        tel_.ekfPosVertVar  = e.posVertVar;
+        tel_.ekfCompassVar  = e.compassVar;
+        tel_.ekfFlags       = e.flags;
         tel_.ekfValid       = true;
         break;
+    }
     case mav::MSG_SYS_STATUS: {
-        const uint16_t mv = m.u16(14);
+        mav::SysStatus ss;
+        mav::decode(m, ss);
+        const uint16_t mv = ss.voltageMv;
         if (mv != 0 && mv != 0xFFFF) tel_.battV = float(mv) * 1e-3f;
         // ArduPilot's own battery_remaining is a configured-capacity estimate
         // and reads -1 when it has none. Per-cell voltage is cruder but always
         // available, and the low-battery failsafe must not depend on the pilot
         // having set BATT_CAPACITY.
-        const int8_t rem = m.i8(30);
+        const int8_t rem = ss.remainingPct;
         if (rem >= 0) {
             tel_.battPct = float(rem) * 0.01f;
         } else if (tel_.battV > 0.f) {
@@ -561,38 +573,43 @@ void MavlinkBackend::onMessage(const mav::Msg& m) {
         }
         break;
     }
-    case mav::MSG_GLOBAL_POSITION_INT:
-        tel_.lat      = m.i32(4)  * 1e-7;
-        tel_.lon      = m.i32(8)  * 1e-7;
-        tel_.altM     = m.i32(12) * 1e-3f;
-        tel_.baroAltM = m.i32(16) * 1e-3f;      // relative_alt: what ALT_HOLD holds
-        tel_.groundspeedMs = std::hypot(m.i16(20) * 0.01f, m.i16(22) * 0.01f);
-        if (m.u16(26) != 0xFFFF) tel_.groundCourseDeg = m.u16(26) * 0.01f;
+    case mav::MSG_GLOBAL_POSITION_INT: {
+        mav::GlobalPositionInt g;
+        mav::decode(m, g);
+        tel_.lat      = g.latE7 * 1e-7;
+        tel_.lon      = g.lonE7 * 1e-7;
+        tel_.altM     = g.altMm * 1e-3f;
+        tel_.baroAltM = g.relAltMm * 1e-3f;      // relative_alt: what ALT_HOLD holds
+        tel_.groundspeedMs = std::hypot(g.vxCm * 0.01f, g.vyCm * 0.01f);
+        if (g.hdgCdeg != 0xFFFF) tel_.groundCourseDeg = g.hdgCdeg * 0.01f;
         break;
-    case mav::MSG_LOCAL_POSITION_NED:
-        // time_boot_ms, then x y z vx vy vz -- all 4 bytes, so wire order is
-        // declaration order. Pinned against a pymavlink golden frame.
-        tel_.localN  = m.f32(4);
-        tel_.localE  = m.f32(8);
-        tel_.localD  = m.f32(12);
-        tel_.localVn = m.f32(16);
-        tel_.localVe = m.f32(20);
+    }
+    case mav::MSG_LOCAL_POSITION_NED: {
+        mav::LocalPositionNed l;
+        mav::decode(m, l);
+        tel_.localN  = l.x;
+        tel_.localE  = l.y;
+        tel_.localD  = l.z;
+        tel_.localVn = l.vx;
+        tel_.localVe = l.vy;
         tel_.localStampS = nowS();
         tel_.localValid  = true;
         break;
-    case mav::MSG_GPS_RAW_INT:
-        tel_.fixType = m.u8(28);
-        tel_.sats    = m.u8(29);
+    }
+    case mav::MSG_GPS_RAW_INT: {
+        mav::GpsRawInt g;
+        mav::decode(m, g);
+        tel_.fixType = g.fixType;
+        tel_.sats    = g.sats;
         break;
+    }
     case mav::MSG_RC_CHANNELS: {
-        // chancount is a uint8 at offset 40, AFTER all eighteen channels -- not
-        // a uint16 at 38, which is chan18. The first version of this read
-        // chan18 as the count, which on a 16-channel link is 0 (so the assist
-        // baseline never latched) and on a link with channel 18 live is a
-        // four-digit number silently clamped to 18. Pinned by a golden frame.
-        const int count = std::min(18, int(m.u8(40)));
-        for (int i = 0; i < count; ++i) tel_.rc[i] = m.u16(4 + 2 * i);
-        tel_.rcCount = count;
+        // chancount: see mav::RcChannels. Reading chan18 as the count once
+        // left the assist baseline unlatched on every 16-channel link.
+        mav::RcChannels rc;
+        mav::decode(m, rc);
+        for (int i = 0; i < rc.count; ++i) tel_.rc[i] = rc.ch[i];
+        tel_.rcCount = rc.count;
         break;
     }
     default: break;

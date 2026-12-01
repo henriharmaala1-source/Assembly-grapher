@@ -1,8 +1,16 @@
 # A MAVLink ground station for ArduPilot: PLAN (`kestrel gcs`)
 
-Status: **design only**, written 2026-11-28. Nothing below exists yet except
-what §3 says is reused. It replaces ROADMAP **P4b** ("ground view"), which it
-contains.
+Status, 2026-12-01: **M0 measured, M1 built** (`kestrel gcs`, read-only).
+Written 2026-11-28 as a design; the sections below are kept as written, with
+what was measured or built marked where it landed. It replaces ROADMAP **P4b**
+("ground view"), which it contains.
+
+| milestone | state |
+|---|---|
+| M0 measure in SITL | **done**: [gcs_m0_sitl.txt](gcs_m0_sitl.txt), `onboard/tools/gcs_m0_sitl.py` |
+| M1 read-only station | **done**: `nav-sim/kestrel_gcs*.{hpp,cpp}`, watched every CI SITL flight |
+| M2 commands | next |
+| M3–M6 | not started |
 
 ---
 
@@ -98,17 +106,33 @@ because the companion keeps refreshing the timer from inside the airframe. And
 a real GCS also at 255 means two senders on one sysid: duplicate sequence
 numbers, and a failsafe that can't tell which of them it heard from.
 
-**Proposal.** A rough sketch of the target, to be confirmed by M0's
-measurements:
+**MEASURED (M0, ArduCopter 4.7.2 SITL).** With a ground station on tcp:5762
+and the companion on tcp:5760, the station's heartbeat was cut in flight in
+GUIDED with `FS_GCS_ENABLE = 1`:
+
+| companion's ids | result |
+|---|---|
+| 255/191 (today's onboard default) | **failsafe MASKED**: still GUIDED 20 s later, no failsafe message |
+| 1/191 (the proposal) | **"GCS Failsafe" after 5.2 s**, RTL |
+
+ArduPilot's source agrees: `GCS_MAVLINK::handle_heartbeat` refreshes the
+failsafe for a heartbeat from the GCS sysid, from any component and of any
+declared type, and RC_CHANNELS_OVERRIDE refreshes it too. The hazard is real,
+and it is live in every flight `kestrel sitl` makes: the station's companion
+panel now says so in red when it sees it.
+
+**Proposal.** The target, confirmed by M0 as far as it was measured:
 
 | who | sysid | compid | why |
 |---|---|---|---|
 | ground station | 255 (= SYSID_MYGCS) | 190 (MAV_COMP_ID_MISSIONPLANNER) | it is the GCS; its heartbeat is the one the failsafe should time |
 | companion | the vehicle's (1) | 191 (MAV_COMP_ID_ONBOARD_COMPUTER) | the standard ArduPilot companion convention |
 
-- GUIDED velocity setpoints, GUIDED_NOGPS attitude targets, ODOMETRY,
-  OBSTACLE_DISTANCE and mode changes are accepted from the companion's sysid
-  unless sysid enforcement is turned on. **M0 confirms each of these.**
+- From 1/191, measured: mode change, arm and takeoff **accepted**; a 2 m/s
+  GUIDED body-velocity setpoint **accepted** (1.98 m/s flown); RC override
+  **refused**, as expected. GUIDED_NOGPS attitude targets, ODOMETRY into the
+  EKF and OBSTACLE_DISTANCE into proximity were not measured: they need
+  VISO_TYPE / PRX setups of their own, and are next for M0.
 - **The RC-override path is the casualty.** It needs sysid 255. Two options:
   - keep it only for the no-GCS configuration, chosen in `kestrel.conf`
     (`fc.sysid`), with the parameter report stating that the GCS failsafe is
@@ -117,6 +141,26 @@ measurements:
     either.
 
   That is an onboard decision for the user, flagged here, not made here.
+
+**AND THE RADIO WILL NOT CARRY THE COMPANION (M0, Q3/Q4).** ArduPilot
+forwarded **every** frame the companion sent to the ground station's port:
+10/10 K-line STATUSTEXTs, 10/10 NAMED_VALUE_FLOATs, 297/297 ODOMETRY at
+30 Hz, 99/99 OBSTACLE_DISTANCE at 10 Hz. The ground port then carried
+**9.8 kB/s**, against the station's own 1.2 kB/s and the ~5.8 kB/s a 57.6
+kbaud SiK radio carries: **1.7x over**. On SITL's TCP it does not matter; on
+the aircraft's radio it would drown the link the failsafe depends on. So on
+hardware:
+
+- set the don't-forward bit of `SERIALn_OPTIONS` on the **Pi's** port, which
+  keeps the 30 Hz ODOMETRY and the proximity fan off the radio;
+- and bring the companion's summary to the ground another way, because
+  don't-forward stops the K line too. `kestrel_osd.lua` already receives the
+  K line on the FC; one `gcs:send_text()` there re-sends it as the
+  AUTOPILOT's own text, which reaches every ground station whatever the
+  forwarding. Scripting needs a 2 MB-flash FC (F7/H7), as the OSD does.
+
+Neither is done yet. Both are hardware configuration plus a few lines of Lua,
+and they should be measured the M0 way, in SITL, before a radio is fitted.
 
 ---
 
@@ -291,6 +335,10 @@ depends on them. Raw output goes to `onboard/docs/gcs_m0_sitl.txt`.
 - §2's table is confirmed or corrected;
 - the onboard sysid decision is put to the user.
 
+**Done, 2026-12-01.** All four answered (§2). Q4 has a second number: with no
+stream requests the ground port carries 186 B/s; with the station's stream set
+1,219 B/s. The decision is with the user.
+
 ### M1: the read-only station (M)
 
 - **Link:**
@@ -324,6 +372,46 @@ depends on them. Raw output goes to `onboard/docs/gcs_m0_sitl.txt`.
 - it asserts link, mode, EKF flags and attitude from the state dump;
 - pymavlink reads `ci.tlog` with the same message count;
 - `--shot` from a committed replay tlog is a ctest.
+
+**Done, 2026-12-01**, as built:
+
+- **CI:** `nav-sim/sitl/ci_fly.sh` runs `kestrel gcs` headless on tcp:5762
+  beside every `kestrel sitl` flight (GPS and VIO) and stops it by SIGINT
+  when the flight ends. The job fails (exit 4) unless the station found the
+  autopilot and saw it ARMED. A later step reads both `.tlog`s with pymavlink:
+  over 100 messages and 0 bad, or it fails. Locally: 3,611 messages, 0 bad.
+- **The ctest is a synthetic log, not a committed one.** `gcs_check` writes a
+  20 s flight as a `.tlog` with the station's own writer, and
+  `kestrel_gcs_replay` replays it and renders the station. It needs no
+  binary in the repository and runs on every platform, Windows included. The
+  real-ArduPilot log is the CI one.
+- **The tests:**
+  - `test_mavlink_msgs`: every new decoder against a pymavlink golden frame;
+  - the codec's raw-frame sink, byte-exact for known, unknown-id and signed
+    frames;
+  - `gcs_check`: the Vehicle state machine, the `.tlog` round trip, replay,
+    and the live link against a fake autopilot over UDP loopback. Against
+    the fake, the station must heartbeat as a GCS and ask for every stream in
+    its set.
+
+**Found while building it:**
+
+- **Loss was over-counted.** The first version counted sequence gaps over
+  decoded messages only, so every autopilot frame with no decoder here
+  (TIMESYNC, MEMINFO ...) looked lost: 1% "loss" on a TCP link that cannot
+  lose. It now counts every frame's header via the codec's raw sink. The SITL
+  log reads 0.0%.
+- **A signed frame could swallow the next one.** The codec dropped a signed
+  frame at its CRC and went back to hunting for 0xFD *inside the 13-byte
+  signature*. A 0xFD there started a phantom frame that could eat the real
+  frame behind it. It now consumes the signature as part of the frame
+  (pinned by a test).
+
+**Not yet:**
+
+- the live window has only been rendered through `--shot`; no display here;
+- **serial ports on the Windows build**: `serial_port_none.cpp`, so a SiK
+  radio on COM3 needs the Linux build until a Windows SerialPort exists.
 
 ### M2: commands (M)
 

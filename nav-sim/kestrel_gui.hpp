@@ -31,6 +31,8 @@ struct Actions {
     std::function<int(std::vector<std::string>)> mission;
     // ArduPilot SITL as the airframe (kestrel_sitl.cpp).
     std::function<int(std::vector<std::string>)> sitl;
+    // A MAVLink ground station (kestrel_gcs.cpp).
+    std::function<int(std::vector<std::string>)> gcs;
     // The interpreter listing. No arguments -- it reports, it does not act.
     std::function<int()> pythons;
 };

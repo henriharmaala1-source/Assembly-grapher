@@ -158,6 +158,32 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         reached or not airborne.
         Needs a SITL running -- see ARDUPILOT SITL just below.
 
+  kestrel gcs [--connect tcp:127.0.0.1:5762] [--tlog FILE] [--replay FILE]
+        A MAVLink ground station for ArduPilot, on onboard's own codec
+        (onboard/docs/GCS_PLAN.md). READ-ONLY for now: it sends no commands.
+        One window: an attitude HUD; a map in LOCAL metres from the EKF
+        origin with the track (no tiles -- this aircraft flies without GNSS);
+        EKF flags in words, GNSS, battery, vibration; pre-arm failures;
+        ArduPilot's messages; and the companion's heartbeat, K line and named
+        values. Anything the vehicle stopped sending is greyed with its age.
+        It heartbeats as a GCS (sysid 255) and asks for its own streams
+        (about 1.2 kB/s -- a fifth of a 57.6k SiK radio).
+          --connect   default tcp:127.0.0.1:5762, SITL's SECOND port, so
+                      `kestrel sitl` can fly on 5760 while this watches.
+                      A SiK radio: COM3 --baud 57600 (serial ports work in
+                      the Linux build; this Windows build reaches SITL over
+                      tcp:/udp:).
+          --tlog FILE log every frame, both ways, as a standard .tlog
+                      (Mission Planner and pymavlink read it)
+          --replay F  play a .tlog instead of a link; --speed 4, or 0 for
+                      as fast as it reads
+          --headless S  no window, S seconds (0: until Ctrl-C), state every
+                      5 s; --shot FILE writes the station as a PNG
+        If the companion panel says "!! on the GCS sysid 255", ArduPilot's
+        ground-link failsafe CANNOT fire while that companion runs -- measured
+        in SITL, onboard/docs/gcs_m0_sitl.txt. `kestrel sitl` is such a
+        companion today.
+
   kestrel train [args...]
         RL training. This is the one command that leaves the process, and
         that is not a packaging failure: the trainer is PyTorch and
@@ -206,6 +232,9 @@ nav-sim\sitl\kestrel_sitl.parm (kestrel's depth as the proximity sensor).
    The first run from a fresh SITL needs ~5-30 s before ArduPilot will arm
    (EKF settling, GPS lock); kestrel keeps asking and prints why it is
    refused. Up to 120 s of SITL's time, then it gives up and says where.
+
+   To WATCH the flight from the ground at the same time, in a second
+   window: `kestrel gcs` (it connects to tcp:5762, SITL's second port).
 
 3. sim_vehicle.py with MAVProxy (in WSL2): `Tools/autotest/sim_vehicle.py
    -v ArduCopter --out=udp:127.0.0.1:14550`, then `kestrel sitl --connect

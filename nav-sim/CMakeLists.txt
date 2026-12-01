@@ -394,6 +394,10 @@ add_executable(kestrel
   # onboard's own MAVLink backend (serial or tcp:/udp:, byte_link.hpp).
   kestrel_sitl.cpp
   sitl_plant.cpp
+  # `kestrel gcs`: a ground station on the same codec and links
+  # (onboard/docs/GCS_PLAN.md). The core has no OpenCV; the views do.
+  kestrel_gcs_core.cpp
+  kestrel_gcs.cpp
   ../onboard/src/mavlink_backend.cpp
   ../onboard/src/mavlink_v2.cpp
   ../onboard/src/byte_link.cpp
@@ -718,6 +722,32 @@ target_include_directories(chase_turn_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} 
 target_link_libraries(chase_turn_check PRIVATE ${OpenCV_LIBS})
 if(BUILD_TESTS)
   add_test(NAME chase_turn_check COMMAND chase_turn_check)
+endif()
+
+# `kestrel gcs`'s core: the Vehicle state machine, the .tlog round trip,
+# replay, and the live link against a fake autopilot on a UDP loopback
+# (test/gcs_check.cpp). No OpenCV: the core has none.
+find_package(Threads REQUIRED)
+add_executable(gcs_check test/gcs_check.cpp kestrel_gcs_core.cpp
+  ../onboard/src/mavlink_v2.cpp ../onboard/src/byte_link.cpp ${KESTREL_SERIAL_SRC})
+target_include_directories(gcs_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+  ${CMAKE_CURRENT_SOURCE_DIR}/../onboard/include)
+target_link_libraries(gcs_check PRIVATE Threads::Threads)
+if(WIN32)
+  target_link_libraries(gcs_check PRIVATE ws2_32)
+endif()
+add_test(NAME gcs_check COMMAND gcs_check)
+
+# The ground station, end to end with no autopilot and no display: gcs_check
+# leaves a .tlog of a synthetic 20 s flight (the fixture), and `kestrel gcs`
+# replays it through the same Vehicle and renders the station to PNG. Exit 3
+# would mean the replay never found an autopilot in it.
+if(BUILD_TESTS)
+  set_tests_properties(gcs_check PROPERTIES FIXTURES_SETUP gcs_tlog)
+  add_test(NAME kestrel_gcs_replay
+           COMMAND kestrel gcs --replay gcs_replay_fixture.tlog --speed 0 --headless 0
+                   --shot gcs_replay_fixture.png)
+  set_tests_properties(kestrel_gcs_replay PROPERTIES FIXTURES_REQUIRED gcs_tlog)
 endif()
 
 # ---------------------------------------------------------------------------

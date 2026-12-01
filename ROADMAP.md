@@ -329,6 +329,10 @@ The black box covers crash-survivable capture; the richer replay tool remains:
 - **2026-11-28:** folded into the MAVLink ground-station plan as its M5
   (the companion view). That plan's M0 also flags a live safety issue: the
   companion's sysid-255 heartbeat masks ArduPilot's GCS failsafe.
+- **2026-12-01:** M0 measured in SITL: the mask is real (255: no failsafe;
+  1/191: "GCS Failsafe" in 5.2 s), and ArduPilot forwards all the
+  companion's traffic to the radio port, 1.7x what a 57.6k SiK carries.
+  M1 built: `kestrel gcs`, read-only, watching every CI SITL flight.
 
 ### P4c — Remote/edge-compute simulation over WiFi (idea, **unscheduled experiment**)
 Motivated by tactical-5G (Nokia Banshee-class) deployments in Ukraine: a

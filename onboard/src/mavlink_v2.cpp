@@ -29,7 +29,16 @@ constexpr Row kMsgs[] = {
     { MSG_VISION_SPEED_ESTIMATE,         208,  57 },
     { MSG_HIGHRES_IMU,                    93,  63 },
     { MSG_SIM_STATE,                      32,  92 },
+    { MSG_VFR_HUD,                        20,  20 },
+    { MSG_RADIO_STATUS,                  185,   9 },
+    { MSG_BATTERY_STATUS,                154,  54 },
+    { MSG_AUTOPILOT_VERSION,             178,  78 },
     { MSG_EKF_STATUS_REPORT,              71,  22 },
+    { MSG_VIBRATION,                      90,  32 },
+    { MSG_HOME_POSITION,                 104,  60 },
+    { MSG_EXTENDED_SYS_STATE,            130,   2 },
+    { MSG_NAMED_VALUE_FLOAT,             170,  18 },
+    { MSG_NAMED_VALUE_INT,                44,  18 },
     { MSG_OBSTACLE_DISTANCE,              23, 167 },
     { MSG_ODOMETRY,                       91, 233 },
     { MSG_STATUSTEXT,                     83,  54 },
@@ -91,9 +100,10 @@ int Codec::frame(uint32_t msgid, const Payload& p, uint8_t* out) {
 }
 
 bool Codec::feed(uint8_t byte, Msg& out) {
+    if (st_ != St::STX && rawN_ < int(sizeof raw_)) raw_[rawN_++] = byte;
     switch (st_) {
     case St::STX:
-        if (byte == 0xFD) { st_ = St::LEN; crc_ = 0xFFFF; }
+        if (byte == 0xFD) { st_ = St::LEN; crc_ = 0xFFFF; rawN_ = 0; raw_[rawN_++] = byte; }
         return false;
     case St::LEN:
         rxLen_ = byte; crc_ = crcAccumulate(byte, crc_); st_ = St::INCOMPAT; return false;
@@ -102,7 +112,7 @@ bool Codec::feed(uint8_t byte, Msg& out) {
     case St::COMPAT:
         crc_ = crcAccumulate(byte, crc_); st_ = St::SEQ; return false;
     case St::SEQ:
-        crc_ = crcAccumulate(byte, crc_); st_ = St::SYSID; return false;
+        rxSeq_ = byte; crc_ = crcAccumulate(byte, crc_); st_ = St::SYSID; return false;
     case St::SYSID:
         rxSys_ = byte; crc_ = crcAccumulate(byte, crc_); st_ = St::COMPID; return false;
     case St::COMPID:
@@ -124,31 +134,52 @@ bool Codec::feed(uint8_t byte, Msg& out) {
     case St::CRC:
         if (idx_ == 0) { rxCrc_ = byte; ++idx_; return false; }
         rxCrc_ |= uint16_t(byte) << 8;
+        // A SIGNED frame carries 13 more bytes (link id, timestamp,
+        // signature). Consume them as part of the frame: left to the STX
+        // hunt, a 0xFD among them starts a phantom frame that can swallow
+        // the real one behind it.
+        if (rxIncompat_ & 0x01) { st_ = St::SIG; sigLeft_ = 13; return false; }
         st_ = St::STX;
-        {
-            uint8_t extra;
-            // Unknown message -- not an error, just not ours. An autopilot emits
-            // dozens we never asked for and counting them as CRC failures would
-            // make the only health signal on this link useless.
-            if (!crcExtraFor(rxId_, extra)) return false;
-            // Signed frames carry 13 trailing bytes we did not consume; rather
-            // than half-parse one, refuse. Enabling signing is a deliberate act
-            // on the FC and should fail visibly here, not corrupt the stream.
-            if (rxIncompat_ & 0x01) return false;
-            uint16_t want = crcAccumulate(extra, crc_);
-            if (want != rxCrc_) { ++crcErr_; return false; }
-            ++framesRx_;
-            out.id = rxId_; out.sysid = rxSys_; out.compid = rxComp_;
-            const int full = maxPayloadFor(rxId_);
-            out.len = full;
-            // ZERO-EXTEND. The sender stripped trailing zeros; every reader below
-            // indexes by the message's documented offsets, so the tail must be
-            // materialised as the zeros it stood for.
-            for (int i = 0; i < full; ++i) out.pay[i] = (i < rxLen_) ? rxPay_[i] : 0;
-            return true;
-        }
+        return finish(out);
+    case St::SIG:
+        if (--sigLeft_ > 0) return false;
+        st_ = St::STX;
+        return finish(out);
     }
     return false;
+}
+
+bool Codec::finish(Msg& out) {
+    uint8_t extra;
+    // Unknown message -- not an error, just not ours. An autopilot emits
+    // dozens we never asked for and counting them as CRC failures would make
+    // the only health signal on this link useless.
+    if (!crcExtraFor(rxId_, extra)) {
+        ++unknownRx_;
+        if (sink_) sink_(sinkUser_, raw_, rawN_, RAW_UNKNOWN_ID);
+        return false;
+    }
+    const uint16_t want = crcAccumulate(extra, crc_);
+    if (want != rxCrc_) { ++crcErr_; return false; }
+    // Signed frames are refused rather than trusted: this codec does not
+    // check signatures, and enabling signing is a deliberate act on the FC
+    // that should fail visibly here, not be half-honoured. The log keeps them.
+    if (rxIncompat_ & 0x01) {
+        ++signedRx_;
+        if (sink_) sink_(sinkUser_, raw_, rawN_, RAW_SIGNED);
+        return false;
+    }
+    ++framesRx_;
+    out.id = rxId_; out.sysid = rxSys_; out.compid = rxComp_; out.seq = rxSeq_;
+    const int full = maxPayloadFor(rxId_);
+    out.len = full;
+    // ZERO-EXTEND. The sender stripped trailing zeros; every reader indexes by
+    // the message's documented offsets, so the tail must be materialised as
+    // the zeros it stood for. A payload LONGER than ours (extension fields
+    // this table does not list) is cut to ours.
+    for (int i = 0; i < full; ++i) out.pay[i] = (i < rxLen_) ? rxPay_[i] : 0;
+    if (sink_) sink_(sinkUser_, raw_, rawN_, RAW_OK);
+    return true;
 }
 
 }  // namespace mav

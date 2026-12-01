@@ -195,6 +195,9 @@ if(BUILD_TESTS)
   # MAVLink codec against golden frames from pymavlink. No serial, no hardware:
   # the frames ARE the specification, so this runs anywhere.
   kestrel_test(test_mavlink src/mavlink_v2.cpp)
+  # The typed decoders/encoders both the companion and the ground station use,
+  # and the codec's raw-frame sink (the .tlog's source).
+  kestrel_test(test_mavlink_msgs src/mavlink_v2.cpp)
   # The backend over a PTY: proves it USES the codec correctly, which is a
   # different failure mode from the codec being right.
   kestrel_test(test_mavlink_backend src/mavlink_backend.cpp src/mavlink_v2.cpp

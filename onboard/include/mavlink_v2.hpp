@@ -68,7 +68,16 @@ enum : uint32_t {
     MSG_VISION_SPEED_ESTIMATE         = 103,
     MSG_HIGHRES_IMU                   = 105,
     MSG_SIM_STATE                     = 108,   // SITL only: the TRUE state
+    MSG_VFR_HUD                       = 74,
+    MSG_RADIO_STATUS                  = 109,
+    MSG_BATTERY_STATUS                = 147,
+    MSG_AUTOPILOT_VERSION             = 148,
     MSG_EKF_STATUS_REPORT             = 193,
+    MSG_VIBRATION                     = 241,
+    MSG_HOME_POSITION                 = 242,
+    MSG_EXTENDED_SYS_STATE            = 245,
+    MSG_NAMED_VALUE_FLOAT             = 251,
+    MSG_NAMED_VALUE_INT               = 252,
     MSG_OBSTACLE_DISTANCE             = 330,
     MSG_ODOMETRY                      = 331,
     MSG_STATUSTEXT                    = 253,
@@ -143,6 +152,7 @@ struct Payload {
 struct Msg {
     uint32_t id     = 0xFFFFFFFF;
     uint8_t  sysid  = 0, compid = 0;
+    uint8_t  seq    = 0;   // the sender's sequence number: gaps are lost frames
     uint8_t  pay[255]{};
     int      len    = 0;   // zero-extended length, not the wire length
 
@@ -183,21 +193,43 @@ public:
     // discarded -- an autopilot emits plenty of both and neither is an error.
     bool feed(uint8_t byte, Msg& out);
 
+    // EVERY COMPLETE FRAME, AS BYTES. A telemetry log has to hold what the
+    // link carried, not only the messages this file can decode, so the
+    // ground station's .tlog writer hooks in here. Called once per frame:
+    // RAW_OK for a known id whose CRC checked (and which feed() also
+    // returns), RAW_UNKNOWN_ID for an id with no CRC_EXTRA here (its CRC
+    // cannot be checked, so it is passed on unjudged), RAW_SIGNED for a
+    // signed frame, signature included. A known id that FAILS its CRC is
+    // corruption and is not passed on. A plain function pointer: this runs on
+    // the FC link thread, and a null sink (the default) costs one compare.
+    enum RawKind { RAW_OK, RAW_UNKNOWN_ID, RAW_SIGNED };
+    using RawSink = void (*)(void* user, const uint8_t* frame, int len, RawKind kind);
+    void setRawSink(RawSink fn, void* user) { sink_ = fn; sinkUser_ = user; }
+
     long crcErrors() const { return crcErr_; }
     long framesRx()  const { return framesRx_; }
+    long unknownRx() const { return unknownRx_; }
+    long signedRx()  const { return signedRx_; }
 
 private:
     uint8_t sysid_, compid_;
     uint8_t seq_ = 0;
 
-    enum class St { STX, LEN, INCOMPAT, COMPAT, SEQ, SYSID, COMPID, MSGID, PAYLOAD, CRC };
+    enum class St { STX, LEN, INCOMPAT, COMPAT, SEQ, SYSID, COMPID, MSGID, PAYLOAD, CRC, SIG };
     St       st_ = St::STX;
-    uint8_t  rxLen_ = 0, rxIncompat_ = 0, rxSys_ = 0, rxComp_ = 0;
+    uint8_t  rxLen_ = 0, rxIncompat_ = 0, rxSys_ = 0, rxComp_ = 0, rxSeq_ = 0;
     uint32_t rxId_  = 0;
     int      idx_ = 0;
     uint8_t  rxPay_[255]{};
     uint16_t crc_ = 0, rxCrc_ = 0;
-    long     crcErr_ = 0, framesRx_ = 0;
+    long     crcErr_ = 0, framesRx_ = 0, unknownRx_ = 0, signedRx_ = 0;
+    // The frame as received, for the raw sink: 10 header + 255 payload + 2 CRC
+    // + 13 signature.
+    uint8_t  raw_[280]{};
+    int      rawN_ = 0, sigLeft_ = 0;
+    RawSink  sink_ = nullptr;
+    void*    sinkUser_ = nullptr;
+    bool finish(Msg& out);
 };
 
 }  // namespace mav

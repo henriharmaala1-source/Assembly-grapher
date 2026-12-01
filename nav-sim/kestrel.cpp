@@ -57,6 +57,7 @@
 #include "kestrel_gui.hpp"
 #include "kestrel_mission.hpp"
 #include "kestrel_sitl.hpp"
+#include "kestrel_gcs.hpp"
 #include "kestrel_report.hpp"
 #include "kestrel_python.hpp"
 #include "lock_tracker_fused.hpp"
@@ -735,6 +736,7 @@ int gui(const std::string& dir) {
     a.report = [dir](std::vector<std::string> v) { return cmdReport(dir, v); };
     a.mission = [dir](std::vector<std::string> v) { return kmission::run(v, dir); };
     a.sitl  = [](std::vector<std::string> v) { return ksitl::run(v); };
+    a.gcs   = [](std::vector<std::string> v) { return kgcs::run(v); };
     a.eval  = [dir](std::vector<std::string> v) { return cmdEval(dir, v); };
     a.pythons = [dir]() { kpy::report(kpy::discover(dir), dir); return 0; };
     return kgui::run(a, dir);
@@ -763,6 +765,7 @@ int main(int argc, char** argv) {
     if (cmd == "report") return cmdReport(dir, rest);
     if (cmd == "mission") return kmission::run(rest, dir);
     if (cmd == "sitl") return ksitl::run(rest);
+    if (cmd == "gcs") return kgcs::run(rest);
     if (cmd == "gui") {
         // --shot renders the panels to PNG with no display attached. The
         // window is the only thing in this binary that cannot be checked over
@@ -779,7 +782,7 @@ int main(int argc, char** argv) {
     if (cmd == "python") { kpy::report(kpy::discover(dir), dir); return 0; }
     if (cmd == "--help" || cmd == "-h" || cmd == "help") {
         std::printf(
-            "kestrel [track|bench|sim|demo|mission|sitl|train|watch|evaluate|report|gui|menu|python]\n"
+            "kestrel [track|bench|sim|demo|mission|sitl|gcs|train|watch|evaluate|report|gui|menu|python]\n"
             "  no arguments opens the window; `menu` is the text one, for a\n"
             "  headless box or over ssh. Every button in the window prints the\n"
             "  command it runs, so anything you can click you can also type.\n"
@@ -813,6 +816,10 @@ int main(int argc, char** argv) {
             "  sitl              the same autonomy flying ArduPilot SITL: commands over\n"
             "                    onboard's MAVLink backend, the simulated D435i rendered\n"
             "                    from ArduPilot's true pose. `kestrel sitl --help`.\n"
+            "  gcs               a MAVLink ground station for ArduPilot: HUD, a local-\n"
+            "                    frame map, EKF/GNSS/battery, pre-arm failures, messages\n"
+            "                    and the companion's K line; .tlog record and replay.\n"
+            "                    Read-only for now. `kestrel gcs --help`.\n"
             "  train --install   pip the RL stack into the interpreter that can\n"
             "                    load voxelenv, named by absolute path\n"
             "  python            list every python found here and say which one\n"

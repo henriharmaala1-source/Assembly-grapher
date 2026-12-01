@@ -43,7 +43,7 @@ namespace kgui {
 namespace {
 
 const char* WIN = "kestrel";
-const int W = 1060, H = 706;   // 706: ten mode buttons and RUN under them
+const int W = 1060, H = 752;   // 752: eleven mode buttons and RUN under them
 
 // THE LOOK. BGR. A dark app palette: one accent (blue) for "selected", one
 // (green) for the action, and everything else in greys, so colour always
@@ -328,6 +328,25 @@ void refreshMissions(const std::string& dir) {
     g_missions = out;
 }
 
+// TELEMETRY LOGS (.tlog) for the ground station's replay: here and beside the
+// exe. `kestrel gcs --tlog gcs.tlog` writes one where it runs.
+std::vector<std::string> g_tlogs;
+void refreshTlogs(const std::string& dir) {
+    std::vector<std::string> v = filesIn(".", {".tlog"}, 8);
+    for (const std::string& f : filesIn(dir, {".tlog"}, 8)) v.push_back(f);
+    std::vector<std::string> out, seen;
+    for (const std::string& f : v) {
+        std::error_code ec;
+        const std::string key = fs::weakly_canonical(f, ec).string();
+        const std::string k = ec ? f : key;
+        if (std::find(seen.begin(), seen.end(), k) != seen.end()) continue;
+        seen.push_back(k);
+        out.push_back(f);
+        if (out.size() >= 8) break;
+    }
+    g_tlogs = out;
+}
+
 void refreshPy(const std::string& dir) {
     g_py.pys = kpy::discover(dir);
     g_py.abi = kpy::moduleAbi(dir);
@@ -335,9 +354,9 @@ void refreshPy(const std::string& dir) {
 }
 
 // ----------------------------------------------------------------- settings
-enum Mode { TRACK = 0, BENCH, SIM, DEMO, TRAIN, WATCH, EVAL, REPORT, MISSION, SITL, NMODES };
+enum Mode { TRACK = 0, BENCH, SIM, DEMO, TRAIN, WATCH, EVAL, REPORT, MISSION, SITL, GCS, NMODES };
 const char* MODE_NAME[NMODES] = {"track", "bench", "sim", "demo", "train",
-                                 "watch", "evaluate", "report", "mission", "sitl"};
+                                 "watch", "evaluate", "report", "mission", "sitl", "gcs"};
 
 // 0 means FOREVER -- run until stopped by hand, saving on the way out. The
 // rest are close enough together that a run can be sized without dropping to
@@ -646,6 +665,11 @@ struct Cfg {
     // stereo), 3 --slam-inertial (ORB-SLAM3 on ArduPilot's IMU too).
     int   sEst = 0;
     bool  sRealtime = false;      // --realtime: no soft lockstep
+    // gcs: a MAVLink ground station (kestrel_gcs.cpp). Indices into the GCS_*
+    // presets; gReplay -1 is the live link, else an index into g_tlogs.
+    int   gConn = 0, gBaud = 0, gSysid = 0, gSpeed = 0, gHeadless = 0;
+    int   gReplay = -1;
+    bool  gTlog = true, gShot = false;
 };
 
 const char* MISSION_ACTION[] = {"check", "compile", "sim", "editor", "playground", "scenarios"};
@@ -670,6 +694,16 @@ const int NSITL_CONN = 3;
 const char* SITL_SECS[] = {"60", "120", "300", "600"};
 const char* SITL_ALT[] = {"1.5", "2", "3"};
 const char* SITL_SPEED[] = {"1", "2", "4"};
+// `kestrel gcs` presets. tcp:5762 is SITL's SERIAL1, so `kestrel sitl` keeps
+// 5760 and both can run at once; udp:14550 is MAVProxy's and Mission
+// Planner's out port; the last two are a SiK radio on Linux and on Windows.
+const char* GCS_CONN[] = {"tcp:127.0.0.1:5762", "tcp:127.0.0.1:5760", "udp:14550",
+                          "/dev/ttyUSB0", "COM3"};
+const int NGCS_CONN = 5;
+const char* GCS_BAUD[] = {"57600", "115200", "921600"};
+const char* GCS_SYSID[] = {"255", "254", "250"};
+const char* GCS_SPEED[] = {"1", "4", "10", "0"};
+const char* GCS_HEADLESS[] = {"", "30", "60"};
 
 const int PANE_PX[] = {240, 320, 420, 520};
 const int NPANE_PX = int(sizeof PANE_PX / sizeof *PANE_PX);
@@ -832,6 +866,19 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.sCsv) { a.push_back("--csv"); a.push_back("sitl.csv"); }
             if (c.sShot) { a.push_back("--shot"); a.push_back("sitl"); }
             break;
+        case GCS:
+            if (c.gReplay >= 0 && c.gReplay < int(g_tlogs.size())) {
+                a.push_back("--replay"); a.push_back(g_tlogs[size_t(c.gReplay)]);
+                if (c.gSpeed) { a.push_back("--speed"); a.push_back(GCS_SPEED[c.gSpeed]); }
+            } else {
+                a.push_back("--connect"); a.push_back(GCS_CONN[c.gConn]);
+                if (c.gBaud) { a.push_back("--baud"); a.push_back(GCS_BAUD[c.gBaud]); }
+                if (c.gTlog) { a.push_back("--tlog"); a.push_back("gcs.tlog"); }
+            }
+            if (c.gSysid) { a.push_back("--sysid"); a.push_back(GCS_SYSID[c.gSysid]); }
+            if (c.gHeadless) { a.push_back("--headless"); a.push_back(GCS_HEADLESS[c.gHeadless]); }
+            if (c.gShot) { a.push_back("--shot"); a.push_back("gcs.png"); }
+            break;
         case WATCH:
             a.push_back("--panes");  a.push_back(std::to_string(c.panes));
             a.push_back("--px");     a.push_back(std::to_string(PANE_PX[c.paneIdx]));
@@ -919,6 +966,8 @@ std::string blocker(const Cfg& c, const std::vector<TrackInput>& inputs,
         return recs.empty() ? "no .kdr recordings found here" : "pick a recording";
     if (c.mode == DEMO && c.dSource == 2 && (c.replay < 0 || recs.empty()))
         return recs.empty() ? "no .kdr recordings found here" : "pick a recording";
+    if (c.mode == GCS && c.gReplay >= int(g_tlogs.size()))
+        return "that .tlog is gone - pick another";
     if (c.mode == MISSION && !missionOpensPage(c.mAction) &&
         (c.mFile < 0 || c.mFile >= int(g_missions.size())))
         return g_missions.empty() ? "no .kms found: open the editor" : "pick a mission";
@@ -929,8 +978,11 @@ std::string blocker(const Cfg& c, const std::vector<TrackInput>& inputs,
 // Button ids. Kept in blocks of 100 per panel so a stray id cannot mean two
 // things in two modes.
 enum {
-    ID_MODE = 0,          // +0..3
-    ID_RUN = 10,
+    // ID_MODE OWNS ONE ID PER MODE. RUN sat at 10, right after the tenth
+    // mode -- so the eleventh (gcs) WAS the RUN button. `gui --check` caught
+    // it; RUN now lives well clear of the range.
+    ID_MODE = 0,          // +0..NMODES-1
+    ID_RUN = 90,
     ID_TRACK_INPUT = 100, // +index
     ID_TRACK_SIZE_M = 130, ID_TRACK_SIZE_P, ID_TRACK_DESIG,
     ID_TRACK_LIM_M, ID_TRACK_LIM_P, ID_TRACK_CSV,
@@ -990,6 +1042,9 @@ enum {
     ID_M_ALT = 950, ID_M_DIST, ID_M_WIND, ID_M_DROP, ID_M_LAT,
     ID_S_CONN = 1000, ID_S_WORLD, ID_S_SEED_M, ID_S_SEED_P, ID_S_SECS, ID_S_ALT,
     ID_S_SPEED, ID_S_SCRIPT, ID_S_LOWRES, ID_S_KEEP, ID_S_CSV, ID_S_SHOT, ID_S_VIO, ID_S_RT,
+    ID_G_SRC = 1100,      // +0..1: live link, replay
+    ID_G_CONN = 1110, ID_G_BAUD, ID_G_SYSID, ID_G_TLOG, ID_G_FILE, ID_G_SPEED, ID_G_HEADLESS,
+    ID_G_SHOT,
 };
 
 void panelTrack(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c,
@@ -1571,6 +1626,10 @@ const FlagBtn FLAG_BTNS[] = {
     // Four-state (GPS / --vio / --slam / --slam-inertial): lit for any, no one name.
     {SITL,  ID_S_VIO,       ""},
     {SITL,  ID_S_RT,        "--realtime"},
+    // Multi-state choices (connection, baud, sysid, file, speed, headless):
+    // lit for any non-default, no one flag name.
+    {GCS,   ID_G_TLOG,      "--tlog"},
+    {GCS,   ID_G_SHOT,      "--shot"},
     {MISSION, ID_M_SHOW,    "--show"},
     {DEMO,  ID_D_EMITTER,   "--no-emitter"},
     {BENCH, ID_BENCH_STEREO, "--stereo"},
@@ -1810,6 +1869,57 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
         x, 540, 0.42, DIM);
 }
 
+void panelGcs(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
+    const int x = 266;
+    txt(im, "A MAVLink ground station for ArduPilot", x, 106, 0.66, INK, 2);
+    txt(im, "HUD, a local-frame map, EKF / GNSS / battery, pre-arm failures, messages and the",
+        x, 128, 0.44, DIM);
+    txt(im, "companion's K line, on onboard's own MAVLink codec. Read-only for now",
+        x, 146, 0.44, DIM);
+    txt(im, "(onboard/docs/GCS_PLAN.md, M1). Start SITL first: RUN_ME_windows.txt.",
+        x, 164, 0.44, DIM);
+
+    const bool replay = c.gReplay >= 0;
+    bs.push_back({cv::Rect(x, 196, 160, 36), "live link", ID_G_SRC + 0, !replay});
+    bs.push_back({cv::Rect(x + 170, 196, 180, 36), "replay a .tlog", ID_G_SRC + 1, replay});
+    if (!replay) {
+        bs.push_back({cv::Rect(x, 246, 260, 36), std::string("link ") + GCS_CONN[c.gConn], ID_G_CONN,
+                      c.gConn != 0});
+        bs.push_back({cv::Rect(x + 270, 246, 200, 36),
+                      std::string("radio baud ") + GCS_BAUD[c.gBaud], ID_G_BAUD, c.gBaud != 0});
+        bs.push_back({cv::Rect(x + 480, 246, 150, 36), c.gTlog ? "log gcs.tlog" : "no log",
+                      ID_G_TLOG, c.gTlog});
+    } else {
+        const bool have = c.gReplay < int(g_tlogs.size());
+        bs.push_back({cv::Rect(x, 246, 520, 36),
+                      have ? "file: " + fs::path(g_tlogs[size_t(c.gReplay)]).filename().string()
+                           : std::string("no .tlog found"),
+                      ID_G_FILE, have});
+        bs.push_back({cv::Rect(x + 530, 246, 200, 36),
+                      std::string(c.gSpeed == 3 ? "speed: flat out" : "speed x") +
+                          (c.gSpeed == 3 ? "" : GCS_SPEED[c.gSpeed]),
+                      ID_G_SPEED, c.gSpeed != 0});
+    }
+    bs.push_back({cv::Rect(x, 296, 200, 36), std::string("our sysid ") + GCS_SYSID[c.gSysid], ID_G_SYSID,
+                  c.gSysid != 0});
+    bs.push_back({cv::Rect(x + 210, 296, 220, 36),
+                  c.gHeadless ? std::string("no window, ") + GCS_HEADLESS[c.gHeadless] + " s" : "open the window",
+                  ID_G_HEADLESS, c.gHeadless != 0});
+    bs.push_back({cv::Rect(x + 440, 296, 190, 36), c.gShot ? "write gcs.png" : "no picture", ID_G_SHOT,
+                  c.gShot});
+
+    txt(im, "Connect on tcp:5762 so kestrel sitl keeps 5760: both can run against one SITL.",
+        x, 366, 0.42, DIM);
+    txt(im, "A SiK radio is a serial port (57600 baud). sysid 255 is ArduPilot's GCS id: the",
+        x, 388, 0.42, DIM);
+    txt(im, "companion must not use it too, or ArduPilot's GCS failsafe never fires (measured,",
+        x, 406, 0.42, DIM);
+    txt(im, "onboard/docs/gcs_m0_sitl.txt). Logs replay here: record with 'log gcs.tlog'.",
+        x, 424, 0.42, DIM);
+    txt(im, "Values the vehicle stopped sending are greyed with their age, never shown as now.",
+        x, 450, 0.42, DIM);
+}
+
 // ------------------------------------------------------------------- compose
 // ONE FUNCTION DRAWS THE WHOLE WINDOW and hands back the buttons it drew, so
 // hit-testing cannot disagree with what is on screen. It also means the layout
@@ -1865,6 +1975,7 @@ cv::Mat compose(const Cfg& c, const std::vector<TrackInput>& inputs,
         case REPORT: panelReport(im, bs, c); break;
         case MISSION: panelMission(im, bs, c); break;
         case SITL:  panelSitl(im, bs, c); break;
+        case GCS:   panelGcs(im, bs, c); break;
         default:    panelTrain(im, bs, c); break;
     }
 
@@ -1945,6 +2056,19 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_S_SHOT)   { c.sShot = !c.sShot; return; }
     if (id == ID_S_VIO)    { c.sEst = (c.sEst + 1) % 4; return; }
     if (id == ID_S_RT)     { c.sRealtime = !c.sRealtime; return; }
+    if (id == ID_G_SRC + 0) { c.gReplay = -1; return; }
+    if (id == ID_G_SRC + 1) { c.gReplay = c.gReplay >= 0 ? c.gReplay : 0; return; }
+    if (id == ID_G_CONN)   { c.gConn = (c.gConn + 1) % NGCS_CONN; return; }
+    if (id == ID_G_BAUD)   { c.gBaud = (c.gBaud + 1) % 3; return; }
+    if (id == ID_G_SYSID)  { c.gSysid = (c.gSysid + 1) % 3; return; }
+    if (id == ID_G_TLOG)   { c.gTlog = !c.gTlog; return; }
+    if (id == ID_G_FILE)   {
+        c.gReplay = g_tlogs.empty() ? 0 : (c.gReplay + 1) % int(g_tlogs.size());
+        return;
+    }
+    if (id == ID_G_SPEED)  { c.gSpeed = (c.gSpeed + 1) % 4; return; }
+    if (id == ID_G_HEADLESS) { c.gHeadless = (c.gHeadless + 1) % 3; return; }
+    if (id == ID_G_SHOT)   { c.gShot = !c.gShot; return; }
     if (id >= ID_D_MODEL && id < ID_D_MODEL + 30) {
         c.dModel = id - ID_D_MODEL - 1;      // the first entry is "none"
         return;
@@ -2141,6 +2265,7 @@ int run(const Actions& act, const std::string& exeDir) {
     refreshPy(exeDir);
     refreshModels(exeDir);
     refreshMissions(exeDir);
+    refreshTlogs(exeDir);
 
     cv::namedWindow(WIN, cv::WINDOW_AUTOSIZE);
     cv::setMouseCallback(WIN, onMouse);
@@ -2232,6 +2357,7 @@ int run(const Actions& act, const std::string& exeDir) {
             case REPORT: rc = act.report(args); break;
             case MISSION: rc = act.mission ? act.mission(args) : 2; break;
             case SITL:  rc = act.sitl ? act.sitl(args) : 2; break;
+            case GCS:   rc = act.gcs ? act.gcs(args) : 2; break;
             default:    rc = act.train(args); break;
         }
         // The listing is read in the terminal, so hold the window closed until
@@ -2253,6 +2379,8 @@ int run(const Actions& act, const std::string& exeDir) {
         refreshPy(exeDir);
         refreshModels(exeDir);
         refreshMissions(exeDir);
+        refreshTlogs(exeDir);
+        if (c.gReplay >= int(g_tlogs.size())) c.gReplay = g_tlogs.empty() ? -1 : 0;
         if (c.mFile >= int(g_missions.size())) c.mFile = 0;
         if (c.sScript >= int(g_missions.size())) c.sScript = -1;
         if (c.dModel >= int(g_models.size())) c.dModel = -1;
@@ -2321,6 +2449,18 @@ int check() {
             // panel, it is checking a placeholder.
             const PyState saved = g_py;
             const std::vector<std::string> savedMissions = g_missions;
+            const std::vector<std::string> savedTlogs = g_tlogs;
+            g_tlogs = variant == 3 ? std::vector<std::string>{}
+                                   : std::vector<std::string>{"gcs.tlog",
+                                                              "a_rather_long_flight_log_name_2026-12-01.tlog"};
+            // gcs: the live link in variant 0 (every button clicked there),
+            // a replay in 1 and 2, and in 3 a replay whose file has gone --
+            // the refused state.
+            c.gReplay = variant == 0 ? -1 : variant == 3 ? 0 : variant - 1;
+            c.gConn = variant % NGCS_CONN;
+            c.gSpeed = variant;
+            c.gHeadless = variant % 3;
+            c.gSysid = variant % 3;
             g_missions = variant == 3 ? std::vector<std::string>{}
                                       : std::vector<std::string>{"missions/door.kms",
                                                                  "missions/over_person.kms",
@@ -2499,6 +2639,7 @@ int check() {
                 }
             g_py = saved;
             g_missions = savedMissions;
+            g_tlogs = savedTlogs;
 
             for (size_t i = 0; i < bs.size(); ++i) {
                 const Btn& a = bs[i];
@@ -2551,6 +2692,7 @@ int shot(const std::string& exeDir, const std::string& prefix) {
     // artefact that gets reviewed over ssh showed a control that looks broken.
     refreshModels(exeDir);
     refreshMissions(exeDir);
+    refreshTlogs(exeDir);
     int n = 0;
     for (int m = 0; m < NMODES; ++m) {
         Cfg c;

@@ -40,3 +40,7 @@ nav-sim/dist/
 # build embeds it, so it must be in the tree. Apache-2.0, 3.7 MB.
 !nav-sim/models/
 !nav-sim/models/*
+
+# Ground-station telemetry logs (`kestrel gcs --tlog`) and local CI flight output
+*.tlog
+sitl_ci/

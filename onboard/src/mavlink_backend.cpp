@@ -1040,12 +1040,8 @@ void MavlinkBackend::serviceOrigin(double now) {
     lastOriginReqS_ = now;
     commandLong(mav::CMD_REQUEST_MESSAGE, float(mav::MSG_GPS_GLOBAL_ORIGIN));
     if (cfgOriginValid_ && now - originT0_ >= 1.0) {
-        mav::Payload p;
-        p.i32(int32_t(std::lround(cfgLat_ * 1e7)));
-        p.i32(int32_t(std::lround(cfgLon_ * 1e7)));
-        p.i32(int32_t(std::lround(double(cfgAlt_) * 1000.0)));   // mm
-        p.u8(tgtSys_);
-        send(mav::MSG_SET_GPS_GLOBAL_ORIGIN, p);
+        send(mav::MSG_SET_GPS_GLOBAL_ORIGIN,
+             mav::setGpsGlobalOriginPayload(tgtSys_, cfgLat_, cfgLon_, double(cfgAlt_)));
         if (!originSent_)
             std::printf("[mavlink] FC has no EKF origin: setting %.7f %.7f %.1f m\n",
                         cfgLat_, cfgLon_, double(cfgAlt_));

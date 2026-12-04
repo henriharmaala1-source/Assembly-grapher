@@ -150,6 +150,13 @@ int main() {
         n = c2.frame(MSG_COMMAND_LONG, commandLongPayload(1, 1, CMD_SET_MESSAGE_INTERVAL, 0, 30, 100000), o);
         check(hex(o, n) == "fd20000007ffbe4c00000000f0410050c3470000000000000000000000000000000000000000ff01010129f0",
               "encode COMMAND_LONG SET_MESSAGE_INTERVAL(ATTITUDE, 10 Hz)");
+        // The same golden test_mavlink.cpp pins for the companion's origin
+        // (sysid 42/191, seq 7): one encoder, both sides.
+        Codec c3(42, 191);
+        for (int i = 0; i < 7; ++i) c3.frame(MSG_HEARTBEAT, d, o);
+        n = c3.frame(MSG_SET_GPS_GLOBAL_ORIGIN, setGpsGlobalOriginPayload(1, 60.1699, 24.9384, 25.0), o);
+        check(hex(o, n) == "fd0d0000072abf300000b832dd23404cdd0ea8610000016e4d",
+              "encode SET_GPS_GLOBAL_ORIGIN (60.1699 24.9384 25 m)");
     }
 
     // --- the raw-frame sink ------------------------------------------------

@@ -282,6 +282,18 @@ inline Payload heartbeatPayload(uint8_t type, uint8_t autopilot, uint8_t baseMod
     return p;
 }
 
+// SET_GPS_GLOBAL_ORIGIN: lat/lon 1e-7 deg, altitude MSL in mm, target.
+// The EKF's datum for flight without GNSS. ArduPilot does not ACK it; it
+// answers with GPS_GLOBAL_ORIGIN once it has one.
+inline Payload setGpsGlobalOriginPayload(uint8_t tgtSys, double latDeg, double lonDeg, double altMslM) {
+    Payload p;
+    p.i32(int32_t(std::lround(latDeg * 1e7)));
+    p.i32(int32_t(std::lround(lonDeg * 1e7)));
+    p.i32(int32_t(std::lround(altMslM * 1000.0)));
+    p.u8(tgtSys);
+    return p;
+}
+
 inline Payload commandLongPayload(uint8_t tgtSys, uint8_t tgtComp, uint16_t command,
                                   uint8_t confirmation, float p1 = 0, float p2 = 0, float p3 = 0,
                                   float p4 = 0, float p5 = 0, float p6 = 0, float p7 = 0) {

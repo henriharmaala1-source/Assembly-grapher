@@ -83,6 +83,12 @@ jobs:
       - name: Fly -- GNSS-denied, kestrel's VIO the only position
         run: bash nav-sim/sitl/ci_fly.sh vio
 
+      # The ground station COMMANDS ArduCopter (GCS_PLAN M2): an arm that is
+      # too early must be refused WITH ArduPilot's reason, and a hop -- GUIDED,
+      # arm, 5 m, LAND, disarmed -- must fly start to finish.
+      - name: Ground station flies a hop
+        run: bash nav-sim/sitl/ci_gcs_hop.sh
+
       # The ground station's logs, read by the reference implementation: a
       # .tlog pymavlink cannot read is not a .tlog.
       - name: Ground station logs read by pymavlink
@@ -90,7 +96,7 @@ jobs:
           python - <<'PY'
           import sys
           from pymavlink import mavutil
-          for mode in ("gps", "vio"):
+          for mode in ("gps", "vio", "gcs_hop"):
               m = mavutil.mavlink_connection("sitl_ci/%s.tlog" % mode)
               n = bad = 0
               while True:

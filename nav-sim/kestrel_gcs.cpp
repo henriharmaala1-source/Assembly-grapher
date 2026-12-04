@@ -1,24 +1,32 @@
-// `kestrel gcs` -- a MAVLink ground station for ArduPilot, M1 of
-// onboard/docs/GCS_PLAN.md: the read-only station.
+// `kestrel gcs` -- a MAVLink ground station for ArduPilot
+// (onboard/docs/GCS_PLAN.md): M1 the station, M2 its commands.
 //
-//   kestrel gcs [--connect SPEC] [--baud N] [--sysid N] [--tlog FILE]
-//               [--replay FILE] [--speed X] [--headless SECONDS] [--shot FILE]
+// The link, the vehicle state, the commands and the .tlog are
+// kestrel_gcs_core.*, with no OpenCV; this file draws them. ONE FUNCTION
+// DRAWS THE WHOLE STATION (render), from a snapshot, so the live window,
+// --shot and --headless show the same thing, and the picture can be made
+// with no display at all -- the only way it gets looked at over ssh or in CI.
 //
-// The link, the vehicle state and the .tlog are kestrel_gcs_core.*, with no
-// OpenCV; this file draws them. ONE FUNCTION DRAWS THE WHOLE STATION (render),
-// from a snapshot, so the live window, --shot and --headless show the same
-// thing, and the picture can be made with no display at all -- which is the
-// only way it gets looked at over ssh or in CI.
+// THE LOOK IS AN INSTRUMENT'S, ON PURPOSE. A ground station is read at a
+// glance by someone whose eyes belong on the aircraft, so it borrows the
+// conventions cockpit displays settled on, and keeps them strictly:
 //
-// THE RULES THE PICTURE KEEPS:
-//   - a value the vehicle stopped sending is greyed with its age, never shown
-//     as current;
-//   - the map is the local frame (metres from the EKF origin), because this
-//     aircraft flies without GNSS and a tile map with no fix is an empty map.
-//     It shows the TRACK, not obstacles: nothing on it claims space is free.
+//   - type is B612 (kestrel_ui.hpp), drawn for cockpit screens;
+//   - COLOUR MEANS ONE THING EACH: green engaged/normal, cyan selected or
+//     informational, amber caution, red warning, MAGENTA a target this
+//     station commanded, white a measurement, grey a label. Nothing is
+//     coloured for decoration;
+//   - a value that stopped arriving gets a red FAILURE FLAG (ATT, SPD, ALT)
+//     or goes grey with its age -- never shown as current;
+//   - alerts are one ranked list (warnings, then cautions, then advisories),
+//     not a status scattered over panels;
+//   - commands that cannot be taken back (arm, take off, GUIDED, force
+//     disarm) take two clicks within 3 s; the ones that make the aircraft
+//     safer (BRAKE, LOITER, ALT HOLD, RTL, LAND) take one.
 #include "kestrel_gcs.hpp"
 #include "kestrel_gcs_core.hpp"
 #include "kestrel_map.hpp"
+#include "kestrel_ui.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -27,6 +35,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <string>
 #include <thread>
 #include <vector>
@@ -41,493 +50,697 @@
 namespace kgcs {
 namespace {
 
+using kui::SANS;
+using kui::SANS_BOLD;
+using kui::MONO;
+using kui::MONO_BOLD;
+
 const int W = 1280, H = 760;
-
-// The kestrel window's palette (BGR): greys, one accent, and colour only
-// where it means something.
-const cv::Scalar BG      {34, 30, 27};
-const cv::Scalar HEADER  {44, 39, 35};
-const cv::Scalar SURFACE {46, 41, 37};
-const cv::Scalar EDGE    {84, 77, 70};
-const cv::Scalar INK     {242, 240, 238};
-const cv::Scalar DIM     {160, 152, 146};
-const cv::Scalar FAINT   {110, 104, 98};
-const cv::Scalar LABEL   {196, 170, 132};
-const cv::Scalar ACCENT  {214, 146, 60};
-const cv::Scalar GOOD    {110, 190, 90};
-const cv::Scalar WARN    {60, 170, 235};
-const cv::Scalar BAD     {80, 90, 230};
-const cv::Scalar SKY     {170, 118, 58};
-const cv::Scalar GROUND  {40, 78, 112};
-const cv::Scalar YELLOW  {40, 210, 245};
-
 constexpr double kPi = 3.14159265358979323846;
 
-void txt(cv::Mat& im, const std::string& s, int x, int y, double sc, const cv::Scalar& c, int th = 1) {
-    cv::putText(im, s, {x, y}, cv::FONT_HERSHEY_SIMPLEX, sc, c, th, cv::LINE_AA);
-}
-int textW(const std::string& s, double sc, int th = 1) {
-    int base = 0;
-    return cv::getTextSize(s, cv::FONT_HERSHEY_SIMPLEX, sc, th, &base).width;
-}
-// Cut to fit `maxW` pixels, marking the cut.
-std::string fit(std::string s, int maxW, double sc, int th = 1) {
-    if (textW(s, sc, th) <= maxW) return s;
-    while (!s.empty() && textW(s + "..", sc, th) > maxW) s.pop_back();
-    return s + "..";
-}
-void txtR(cv::Mat& im, const std::string& s, int xRight, int y, double sc, const cv::Scalar& c, int th = 1) {
-    txt(im, s, xRight - textW(s, sc, th), y, sc, c, th);
-}
-void txtC(cv::Mat& im, const std::string& s, int xc, int y, double sc, const cv::Scalar& c, int th = 1) {
-    txt(im, s, xc - textW(s, sc, th) / 2, y, sc, c, th);
-}
-std::string fmt(const char* f, double a) { char b[64]; std::snprintf(b, sizeof b, f, a); return b; }
-std::string fmt2(const char* f, double a, double b2) { char b[96]; std::snprintf(b, sizeof b, f, a, b2); return b; }
+// ------------------------------------------------------------------ palette
+// BGR. See the header: each colour has exactly one meaning.
+const cv::Scalar BG      {14, 12, 10};
+const cv::Scalar BAR     {19, 17, 15};
+const cv::Scalar PANEL   {21, 19, 17};
+const cv::Scalar WELL    {12, 11, 10};      // behind readouts
+const cv::Scalar RULE    {50, 46, 42};
+const cv::Scalar INK     {238, 234, 230};   // a measurement
+const cv::Scalar DIM     {150, 143, 136};   // a label
+const cv::Scalar FAINT   {98, 92, 87};      // stale, disabled
+const cv::Scalar GREEN   {120, 214, 70};    // engaged / normal
+const cv::Scalar CYAN    {226, 200, 90};    // selected / advisory
+const cv::Scalar AMBER   {40, 172, 246};    // caution
+const cv::Scalar RED     {72, 72, 236};     // warning
+const cv::Scalar MAGENTA {220, 96, 220};    // commanded by this station
+const cv::Scalar SYMBOL  {36, 198, 250};    // the aircraft symbol
+const cv::Scalar SKY     {150, 98, 44};
+const cv::Scalar GROUND  {46, 72, 104};
+const cv::Scalar DARK    {18, 14, 12};      // text on a filled box
 
-void roundRect(cv::Mat& im, const cv::Rect& r, int rad, const cv::Scalar& c) {
-    rad = std::min({rad, r.width / 2, r.height / 2});
-    cv::rectangle(im, {r.x + rad, r.y, r.width - 2 * rad, r.height}, c, cv::FILLED);
-    cv::rectangle(im, {r.x, r.y + rad, r.width, r.height - 2 * rad}, c, cv::FILLED);
-    for (const cv::Point& p : {cv::Point(r.x + rad, r.y + rad), cv::Point(r.x + r.width - rad - 1, r.y + rad),
-                               cv::Point(r.x + rad, r.y + r.height - rad - 1),
-                               cv::Point(r.x + r.width - rad - 1, r.y + r.height - rad - 1)})
-        cv::circle(im, p, rad, c, cv::FILLED, cv::LINE_AA);
+void T(cv::Mat& im, const std::string& s, int x, int y, int px, const cv::Scalar& c, kui::Face f = SANS,
+       kui::Align a = kui::LEFT) {
+    kui::text(im, s, x, y, px, c, f, a);
 }
-void pill(cv::Mat& im, int x, int y, const std::string& s, const cv::Scalar& bg, const cv::Scalar& fg,
-          double sc = 0.5, int th = 1) {
-    const int w = textW(s, sc, th) + 22;
-    roundRect(im, {x, y, w, 26}, 13, bg);
-    txt(im, s, x + 11, y + 18, sc, fg, th);
-}
-void panel(cv::Mat& im, const cv::Rect& r, const std::string& title) {
-    roundRect(im, r, 8, SURFACE);
-    txt(im, title, r.x + 12, r.y + 20, 0.42, LABEL, 1);
-}
+int TW(const std::string& s, int px, kui::Face f = SANS) { return kui::width(s, px, f); }
+std::string fmt(const char* f, double a) { char b[64]; std::snprintf(b, sizeof b, f, a); return b; }
 
 std::string age(double t, double now) {
     if (t < 0) return "never";
     const double a = now - t;
     if (a < 1.0) return "now";
-    if (a < 120) return fmt("%.0f s ago", a);
-    return fmt("%.0f min ago", a / 60);
+    if (a < 120) return fmt("%.0f s", a);
+    return fmt("%.0f min", a / 60);
 }
 bool fresh(double t, double now, double maxAge) { return t >= 0 && now - t <= maxAge; }
-
 double wrap360(double d) { d = std::fmod(d, 360.0); return d < 0 ? d + 360.0 : d; }
 
-// ------------------------------------------------------------------- HUD
-void drawHud(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now) {
-    cv::Mat roi = im(R);
-    const int tapeH = 34;
-    cv::Mat hz = roi(cv::Rect(0, 0, R.width, R.height - tapeH));
-    const float Wd = float(hz.cols), Hd = float(hz.rows);
+void panel(cv::Mat& im, const cv::Rect& r, const std::string& title) {
+    cv::rectangle(im, r, PANEL, cv::FILLED);
+    cv::rectangle(im, r, RULE, 1);
+    if (title.empty()) return;
+    T(im, title, r.x + 10, r.y + 17, 11, DIM, SANS_BOLD);
+    cv::line(im, {r.x + 1, r.y + 25}, {r.x + r.width - 2, r.y + 25}, RULE, 1);
+}
+
+// An annunciator: a word in a box. Filled for an active warning or caution;
+// outlined for a state. Returns its width.
+int annun(cv::Mat& im, int x, int y, int h, const std::string& s, const cv::Scalar& c, bool filled, int px = 13,
+          kui::Face f = SANS_BOLD) {
+    const int w = TW(s, px, f) + 16;
+    if (filled) cv::rectangle(im, {x, y, w, h}, c, cv::FILLED);
+    else cv::rectangle(im, {x, y, w, h}, c, 1);
+    T(im, s, x + 8, y + h / 2 + kui::capHeight(px, f) / 2, px, filled ? DARK : c, f);
+    return w;
+}
+
+// A failure flag over an instrument whose data stopped: red, boxed.
+void flag(cv::Mat& im, int cx, int cy, const std::string& s) {
+    const int w = TW(s, 18, MONO_BOLD) + 14;
+    cv::rectangle(im, {cx - w / 2, cy - 14, w, 28}, WELL, cv::FILLED);
+    cv::rectangle(im, {cx - w / 2, cy - 14, w, 28}, RED, 2);
+    T(im, s, cx, cy + 7, 18, RED, MONO_BOLD, kui::CENTER);
+}
+
+// ---------------------------------------------------------------- UI state
+enum HotId {
+    H_NONE = 0, H_ARM, H_DISARM, H_TAKEOFF, H_TALT_M, H_TALT_P, H_GUIDED, H_LOITER, H_ALTHOLD, H_BRAKE, H_RTL,
+    H_LAND, H_FORCE, H_TAB_LOCAL, H_TAB_GPS, H_TAB_3D, H_ZOOM_IN, H_ZOOM_OUT, H_TURN_L, H_TURN_R
+};
+struct Hot { cv::Rect r; int id; };
+
+struct Ui {
+    kmap::MapStore store;
+    int mapMode = 0;                 // 0 local, 1 gps, 2 3d
+    double zoomBias = 0, azimuth = 210, driftPct = 3;
+    float takeoffAlt = 5;
+    int confirmId = H_NONE;
+    double confirmUntil = 0;
+    cv::Point mouse{-1, -1};
+    bool commands = false, replay = false, replayDone = false;
+    std::string source;
+    uint8_t ourSysid = 255;
+    std::deque<CommandResult> results;
+    bool haveOwn = false;
+    uint32_t ownMode = 0;
+    double ownT = -1;
+    std::string script;              // "SCRIPT 3/9  arm" while --do runs
+    std::vector<Hot> hots;           // filled by render
+};
+
+const char* MAP_MODE[] = {"local", "gps", "3d"};
+
+bool ownChange(const ModeChange& m, const Ui& ui) {
+    return ui.haveOwn && ui.ownMode == m.to && std::fabs(m.t - ui.ownT) < 3.0;
+}
+
+// The altitude this station last told the aircraft to climb to, while it
+// matters: accepted, recent, and the aircraft still armed. NaN otherwise.
+double takeoffTarget(const Vehicle& v, const Ui& ui, double now) {
+    if (!v.armed) return std::numeric_limits<double>::quiet_NaN();
+    for (auto r = ui.results.rbegin(); r != ui.results.rend(); ++r) {
+        if (r->command != mav::CMD_NAV_TAKEOFF || r->state != CommandResult::ACCEPTED) continue;
+        if (now - r->tDone > 120) break;
+        float a = 0;
+        if (std::sscanf(r->label.c_str(), "takeoff %f", &a) == 1) return a;
+    }
+    return std::numeric_limits<double>::quiet_NaN();
+}
+
+// --------------------------------------------------------------------- PFD
+void drawAdi(cv::Mat& A, const Vehicle& v, double now) {
+    const float Wd = float(A.cols), Hd = float(A.rows);
     const cv::Point2f c(Wd / 2, Hd / 2);
     const bool have = v.attT >= 0;
     const bool stale = !fresh(v.attT, now, 1.0);
     const float roll = have ? v.att.roll : 0.f, pitch = have ? v.att.pitch : 0.f;
-    const float k = Hd / 50.f;                       // pixels per degree: +-25 deg visible
+    const float k = Hd / 48.f;                                   // px per degree
     const float pd = pitch * 180.f / float(kPi);
-    const cv::Point2f d(std::cos(roll), -std::sin(roll));   // along the horizon
-    const cv::Point2f n(std::sin(roll), std::cos(roll));    // toward the ground
+    const cv::Point2f d(std::cos(roll), -std::sin(roll));        // along the horizon
+    const cv::Point2f n(std::sin(roll), std::cos(roll));         // toward the ground
     const cv::Point2f hc = c + n * (pd * k);
-    hz.setTo(SKY);
-    const float L = 3000.f;
+    A.setTo(SKY);
+    const float L = 4000.f;
     const std::vector<cv::Point> g{hc + d * L, hc + d * L + n * L, hc - d * L + n * L, hc - d * L};
-    cv::fillConvexPoly(hz, g, GROUND, cv::LINE_AA);
-    cv::line(hz, hc - d * L, hc + d * L, INK, 2, cv::LINE_AA);
-    // Pitch ladder.
-    const float rr = Hd * 0.42f;
+    cv::fillConvexPoly(A, g, GROUND, cv::LINE_AA);
+    cv::line(A, hc - d * L, hc + d * L, INK, 2, cv::LINE_AA);
+    const float rr = std::min(Wd, Hd) * 0.42f;
     for (int p = -40; p <= 40; p += 5) {
-        if (p == 0) continue;
+        if (!p) continue;
         const cv::Point2f q = c + n * ((pd - float(p)) * k);
-        // Inside the roll scale only: beyond it the labels run into its ticks.
-        if (std::hypot(q.x - c.x, q.y - c.y) > rr - 22.f) continue;
-        const float half = p % 10 == 0 ? 42.f : 18.f;
-        cv::line(hz, q - d * half, q + d * half, INK, 1, cv::LINE_AA);
-        if (p % 10 == 0) {
-            const cv::Point2f lp = q + d * (half + 16.f);
-            txtC(hz, std::to_string(std::abs(p)), int(lp.x), int(lp.y) + 4, 0.38, INK);
-        }
+        if (std::hypot(q.x - c.x, q.y - c.y) > rr - 18.f) continue;
+        const float half = p % 10 == 0 ? 36.f : 14.f;
+        cv::line(A, q - d * half, q + d * half, INK, 1, cv::LINE_AA);
+        if (p % 10 == 0)
+            for (int s : {-1, 1}) {
+                const cv::Point2f lp = q + d * (float(s) * (half + 13.f));
+                T(A, std::to_string(std::abs(p)), int(lp.x), int(lp.y) + 4, 11, INK, MONO, kui::CENTER);
+            }
     }
-    // Roll scale (fixed) and the sky pointer (turns with the world).
-    for (int a : {-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60}) {
+    // Roll scale, fixed; the pointer turns with the sky.
+    cv::ellipse(A, c, cv::Size(int(rr), int(rr)), -90, -60, 60, INK, 1, cv::LINE_AA);
+    for (int a : {-60, -45, -30, -20, -10, 10, 20, 30, 45, 60}) {
         const float ar = float(a) * float(kPi) / 180.f;
         const cv::Point2f u(std::sin(ar), -std::cos(ar));
-        const float len = (a % 30 == 0) ? 12.f : 7.f;
-        cv::line(hz, c + u * rr, c + u * (rr + len), INK, 2, cv::LINE_AA);
+        cv::line(A, c + u * rr, c + u * (rr + (a % 30 == 0 ? 12.f : 7.f)), INK, 2, cv::LINE_AA);
     }
     {
+        const cv::Point2f top = c + cv::Point2f(0, -rr);
+        const std::vector<cv::Point> z{top, top + cv::Point2f(-7, -11), top + cv::Point2f(7, -11)};
+        cv::polylines(A, z, true, INK, 1, cv::LINE_AA);
         const cv::Point2f up(-std::sin(roll), -std::cos(roll)), side(std::cos(roll), -std::sin(roll));
         const cv::Point2f tip = c + up * (rr - 2.f);
-        const std::vector<cv::Point> tri{tip, tip - up * 12.f + side * 7.f, tip - up * 12.f - side * 7.f};
-        cv::fillConvexPoly(hz, tri, YELLOW, cv::LINE_AA);
+        const std::vector<cv::Point> tri{tip, tip - up * 11.f + side * 7.f, tip - up * 11.f - side * 7.f};
+        cv::fillConvexPoly(A, tri, INK, cv::LINE_AA);
     }
-    // The aircraft: fixed.
-    cv::line(hz, {int(c.x) - 80, int(c.y)}, {int(c.x) - 26, int(c.y)}, YELLOW, 4, cv::LINE_AA);
-    cv::line(hz, {int(c.x) - 26, int(c.y)}, {int(c.x) - 26, int(c.y) + 10}, YELLOW, 4, cv::LINE_AA);
-    cv::line(hz, {int(c.x) + 26, int(c.y)}, {int(c.x) + 80, int(c.y)}, YELLOW, 4, cv::LINE_AA);
-    cv::line(hz, {int(c.x) + 26, int(c.y)}, {int(c.x) + 26, int(c.y) + 10}, YELLOW, 4, cv::LINE_AA);
-    cv::rectangle(hz, {int(c.x) - 3, int(c.y) - 3, 6, 6}, YELLOW, cv::FILLED);
-
-    // Speed (left) and height (right).
-    const bool vfrOk = fresh(v.vfrT, now, 2.0), gpOk = fresh(v.globalT, now, 2.0), locOk = fresh(v.localT, now, 2.0);
-    double gs = 0; bool gsOk = false;
-    if (vfrOk) { gs = v.vfr.groundspeed; gsOk = true; }
-    else if (gpOk) { gs = std::hypot(v.global.vxCm, v.global.vyCm) / 100.0; gsOk = true; }
-    double alt = 0; bool altOk = false; const char* altWhat = "ALT";
-    if (gpOk) { alt = v.global.relAltMm / 1000.0; altOk = true; altWhat = "ALT rel"; }
-    else if (locOk) { alt = -v.local.z; altOk = true; altWhat = "ALT -z"; }
-    double climb = 0; bool climbOk = false;
-    if (vfrOk) { climb = v.vfr.climb; climbOk = true; } else if (locOk) { climb = -v.local.vz; climbOk = true; }
-    auto box = [&](int x, const char* label, const std::string& val, bool ok) {
-        cv::rectangle(hz, {x, int(c.y) - 20, 86, 40}, cv::Scalar(20, 18, 16), cv::FILLED);
-        cv::rectangle(hz, {x, int(c.y) - 20, 86, 40}, ok ? INK : FAINT, 1);
-        txtC(hz, label, x + 43, int(c.y) - 26, 0.36, INK);
-        txtC(hz, ok ? val : std::string("--"), x + 43, int(c.y) + 8, 0.62, ok ? INK : FAINT, 2);
+    // The aircraft: fixed, outlined so it reads on sky and ground alike.
+    auto bar = [&](int x0, int x1) {
+        cv::rectangle(A, {x0 - 1, int(c.y) - 4, x1 - x0 + 2, 8}, DARK, cv::FILLED);
+        cv::rectangle(A, {x0, int(c.y) - 3, x1 - x0, 6}, SYMBOL, cv::FILLED);
     };
-    box(8, "GS m/s", fmt("%.1f", gs), gsOk);
-    box(int(Wd) - 94, altWhat, fmt("%.1f", alt), altOk);
-    if (climbOk) txtC(hz, fmt("%+.1f m/s", climb), int(Wd) - 51, int(c.y) + 38, 0.4, INK);
+    bar(int(c.x) - 84, int(c.x) - 30);
+    bar(int(c.x) + 30, int(c.x) + 84);
+    cv::rectangle(A, {int(c.x) - 34, int(c.y) - 3, 6, 16}, SYMBOL, cv::FILLED);
+    cv::rectangle(A, {int(c.x) + 28, int(c.y) - 3, 6, 16}, SYMBOL, cv::FILLED);
+    cv::rectangle(A, {int(c.x) - 4, int(c.y) - 4, 8, 8}, DARK, cv::FILLED);
+    cv::rectangle(A, {int(c.x) - 3, int(c.y) - 3, 6, 6}, SYMBOL, cv::FILLED);
+    if (stale) {
+        cv::Mat shade(A.size(), A.type(), cv::Scalar(26, 24, 22));
+        cv::addWeighted(A, 0.3, shade, 0.7, 0, A);
+        flag(A, int(c.x), int(c.y) - 40, "ATT");
+        if (have) T(A, age(v.attT, now) + " old", int(c.x), int(c.y) - 10, 12, DIM, SANS, kui::CENTER);
+    }
+}
 
-    // The heading tape.
-    cv::Mat tape = roi(cv::Rect(0, R.height - tapeH, R.width, tapeH));
-    tape.setTo(cv::Scalar(24, 21, 19));
-    const double hd = have ? wrap360(v.att.yaw * 180.0 / kPi) : 0.0;
-    const double ppd = 4.0;
-    const double half = R.width / 2.0 / ppd;
-    for (int dg = int(std::floor(hd - half)) - 5; dg <= int(std::ceil(hd + half)) + 5; ++dg) {
-        if (dg % 5) continue;
-        const int x = int(R.width / 2.0 + (dg - hd) * ppd);
-        const int w360 = int(wrap360(dg));
-        const bool major = w360 % 10 == 0;
-        cv::line(tape, {x, 0}, {x, major ? 9 : 5}, DIM, 1);
-        if (w360 % 30 == 0) {
-            const char* card = w360 == 0 ? "N" : w360 == 90 ? "E" : w360 == 180 ? "S" : w360 == 270 ? "W" : nullptr;
-            txtC(tape, card ? card : std::to_string(w360 / 10), x, 26, 0.45, card ? INK : DIM, card ? 2 : 1);
+// A vertical tape: value at the centre, scale scrolling past. `left`: the
+// scale's ticks hang from the left edge (altitude) or the right (speed).
+void drawTape(cv::Mat& S, double value, bool have, bool stale, double ppu, int labelEvery, bool ticksLeft,
+              const std::string& title, const std::string& unit, const std::string& failText, double target,
+              int decimals) {
+    S.setTo(cv::Scalar(24, 21, 19));
+    const int w = S.cols, h = S.rows, cy = h / 2;
+    if (!have || stale) {
+        flag(S, w / 2, cy, failText);
+    } else {
+        const int lo = int(std::floor(value - cy / ppu)) - 1, hi = int(std::ceil(value + cy / ppu)) + 1;
+        for (int u = lo; u <= hi; ++u) {
+            if (u < 0 && labelEvery < 5) continue;                 // no negative speed
+            const int y = int(std::lround(cy - (u - value) * ppu));
+            const bool major = u % labelEvery == 0;
+            const int len = major ? 10 : 5;
+            if (ticksLeft) cv::line(S, {0, y}, {len, y}, major ? INK : DIM, 1);
+            else cv::line(S, {w - 1 - len, y}, {w - 1, y}, major ? INK : DIM, 1);
+            if (major && std::abs(y - cy) > 18)
+                T(S, std::to_string(u), ticksLeft ? 14 : w - 14, y + 5, 12, INK, MONO,
+                  ticksLeft ? kui::LEFT : kui::RIGHT);
+        }
+        if (!std::isnan(target)) {
+            // A target this station commanded: a magenta bug, pinned to the
+            // tape's end when off scale.
+            int y = int(std::lround(cy - (target - value) * ppu));
+            y = std::max(30, std::min(h - 30, y));
+            const int x0 = ticksLeft ? 0 : w - 1, s = ticksLeft ? 1 : -1;
+            const std::vector<cv::Point> bug{{x0, y - 8}, {x0 + s * 9, y - 8}, {x0 + s * 9, y - 3}, {x0 + s * 4, y},
+                                             {x0 + s * 9, y + 3}, {x0 + s * 9, y + 8}, {x0, y + 8}};
+            cv::fillPoly(S, std::vector<std::vector<cv::Point>>{bug}, MAGENTA, cv::LINE_AA);
+        }
+        // The readout window.
+        const cv::Rect box(3, cy - 16, w - 6, 32);
+        cv::rectangle(S, box, WELL, cv::FILLED);
+        cv::rectangle(S, box, INK, 1);
+        T(S, fmt(decimals ? "%.1f" : "%.0f", value), w / 2, cy + 8, 18, INK, MONO_BOLD, kui::CENTER);
+    }
+    // Title band and unit band.
+    cv::rectangle(S, {0, 0, w, 22}, BAR, cv::FILLED);
+    T(S, title, w / 2, 15, 11, DIM, SANS_BOLD, kui::CENTER);
+    if (!std::isnan(target)) {
+        cv::rectangle(S, {0, 22, w, 18}, BAR, cv::FILLED);
+        T(S, fmt("%.1f", target), w / 2, 36, 12, MAGENTA, MONO_BOLD, kui::CENTER);
+    }
+    cv::rectangle(S, {0, h - 20, w, 20}, BAR, cv::FILLED);
+    T(S, unit, w / 2, h - 6, 11, DIM, SANS, kui::CENTER);
+}
+
+void drawPfd(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now, double target) {
+    cv::Mat roi = im(R);
+    roi.setTo(PANEL);
+    const int spdW = 62, altW = 66, vsiW = 22, hdgH = 40;
+    const int aw = R.width - spdW - altW - vsiW, ah = R.height - hdgH;
+    cv::Mat adi = roi(cv::Rect(spdW, 0, aw, ah));
+    drawAdi(adi, v, now);
+
+    const bool vfrOk = fresh(v.vfrT, now, 2.0), gpOk = fresh(v.globalT, now, 2.0), locOk = fresh(v.localT, now, 2.0);
+    double gs = 0;
+    bool haveGs = false;
+    if (v.vfrT >= 0) { gs = v.vfr.groundspeed; haveGs = true; }
+    else if (v.globalT >= 0) { gs = std::hypot(v.global.vxCm, v.global.vyCm) / 100.0; haveGs = true; }
+    cv::Mat spd = roi(cv::Rect(0, 0, spdW, ah));
+    drawTape(spd, gs, haveGs, !(vfrOk || gpOk), 22.0, 2, false, "GS", "m/s", "SPD",
+             std::numeric_limits<double>::quiet_NaN(), 1);
+
+    double alt = 0;
+    const bool haveAlt = relAltitude(v, alt);
+    cv::Mat al = roi(cv::Rect(spdW + aw, 0, altW, ah));
+    drawTape(al, alt, haveAlt, !(gpOk || locOk), 10.0, 5, true, "ALT", "m rel", "ALT", target, 1);
+
+    // Vertical speed: a bar from the centre, +-5 m/s full scale.
+    cv::Mat vs = roi(cv::Rect(spdW + aw + altW, 0, vsiW, ah));
+    vs.setTo(cv::Scalar(24, 21, 19));
+    double climb = 0;
+    bool haveClimb = false;
+    if (v.vfrT >= 0) { climb = v.vfr.climb; haveClimb = true; }
+    else if (v.localT >= 0) { climb = -v.local.vz; haveClimb = true; }
+    {
+        const int cy = ah / 2, span = ah / 2 - 34;
+        for (double m : {-5.0, -2.0, -1.0, 0.0, 1.0, 2.0, 5.0}) {
+            const int y = int(cy - m / 5.0 * span);
+            cv::line(vs, {0, y}, {m == 0 ? 10 : 5, y}, DIM, 1);
+        }
+        if (haveClimb && (vfrOk || locOk)) {
+            const int y = int(cy - std::max(-5.0, std::min(5.0, climb)) / 5.0 * span);
+            cv::rectangle(vs, cv::Rect(cv::Point(7, std::min(cy, y)), cv::Point(vsiW - 5, std::max(cy, y) + 1)), INK,
+                          cv::FILLED);
+        }
+        cv::rectangle(vs, {0, 0, vsiW, 22}, BAR, cv::FILLED);
+        T(vs, "VS", vsiW / 2, 15, 11, DIM, SANS_BOLD, kui::CENTER);
+        cv::rectangle(vs, {0, ah - 20, vsiW, 20}, BAR, cv::FILLED);
+        if (haveClimb && (vfrOk || locOk))
+            T(vs, std::fabs(climb) < 0.5 ? std::string("0") : fmt("%+.0f", climb), vsiW / 2, ah - 6, 11, INK, MONO,
+              kui::CENTER);
+    }
+
+    // Heading.
+    cv::Mat hd = roi(cv::Rect(0, ah, R.width, hdgH));
+    hd.setTo(cv::Scalar(24, 21, 19));
+    cv::line(hd, {0, 0}, {R.width, 0}, RULE, 1);
+    const bool haveHdg = v.attT >= 0;
+    const double hdg = haveHdg ? wrap360(v.att.yaw * 180.0 / kPi) : 0.0;
+    if (haveHdg && fresh(v.attT, now, 1.0)) {
+        const double ppd = 4.0, half = R.width / 2.0 / ppd;
+        for (int dg = int(std::floor(hdg - half)) - 5; dg <= int(std::ceil(hdg + half)) + 5; ++dg) {
+            if (dg % 5) continue;
+            const int x = int(R.width / 2.0 + (dg - hdg) * ppd);
+            const int w360 = int(wrap360(dg));
+            cv::line(hd, {x, 1}, {x, w360 % 10 == 0 ? 10 : 6}, w360 % 10 == 0 ? INK : DIM, 1);
+            if (w360 % 30 == 0 && x > 16 && x < R.width - 16) {   // never a label cut by the edge
+                const char* card = w360 == 0 ? "N" : w360 == 90 ? "E" : w360 == 180 ? "S" : w360 == 270 ? "W" : nullptr;
+                T(hd, card ? card : std::to_string(w360 / 10), x, 29, card ? 15 : 12, card ? INK : DIM,
+                  card ? SANS_BOLD : MONO, kui::CENTER);
+            }
+        }
+        const cv::Rect box(R.width / 2 - 30, 4, 60, 32);
+        cv::rectangle(hd, box, WELL, cv::FILLED);
+        cv::rectangle(hd, box, INK, 1);
+        T(hd, fmt("%03.0f", hdg) + "°", R.width / 2, 27, 18, INK, MONO_BOLD, kui::CENTER);
+    } else {
+        flag(hd, R.width / 2, hdgH / 2, "HDG");
+    }
+    cv::rectangle(im, R, RULE, 1);
+}
+
+// ---------------------------------------------------------------- top bar
+void drawTop(cv::Mat& im, const Vehicle& v, const LinkStats& ls, double now, const Ui& ui) {
+    cv::rectangle(im, {0, 0, W, 44}, BAR, cv::FILLED);
+    cv::line(im, {0, 44}, {W, 44}, RULE, 1);
+    int x = 12;
+    if (ui.replay) x += annun(im, x, 10, 24, ui.replayDone ? "REPLAY END" : "REPLAY", CYAN, false);
+    else if (v.linkUp(now)) x += annun(im, x, 10, 24, "LINK", GREEN, false);
+    else if (v.locked()) x += annun(im, x, 10, 24, "LINK LOST " + age(v.hbT, now), RED, true);
+    else x += annun(im, x, 10, 24, "WAITING", AMBER, false);
+    x += 14;
+    std::string veh = !v.locked() ? "no autopilot heard"
+                    : v.autopilot == mav::MAV_AUTOPILOT_ARDUPILOTMEGA
+                          ? std::string(isCopterType(v.mavType) ? "ArduCopter " : "ArduPilot ") + v.firmware
+                          : "autopilot";
+    T(im, veh, x, 21, 15, v.locked() ? INK : DIM, SANS_BOLD);
+    T(im, kui::fit((v.locked() ? "sys " + std::to_string(v.sysid) + "   " : std::string()) + ui.source, 300, 11, MONO),
+      x, 37, 11, DIM, MONO);
+
+    // Mode, armed, and who set the mode: the flight-mode annunciator.
+    if (v.locked()) {
+        const std::string mode = modeName(v.mavType, v.mode);
+        const bool live = v.linkUp(now) || ui.replay;
+        int mx = 470;
+        const int mw = TW(mode, 22, MONO_BOLD) + 20;
+        cv::rectangle(im, {mx, 6, mw, 32}, live ? GREEN : FAINT, 1);
+        T(im, mode, mx + 10, 31, 22, live ? GREEN : FAINT, MONO_BOLD);
+        mx += mw + 10;
+        mx += annun(im, mx, 10, 24, v.armed ? "ARMED" : "DISARMED", v.armed ? RED : DIM, v.armed) + 12;
+        std::string who;
+        cv::Scalar wc = DIM;
+        if (!v.modeChanges.empty()) {
+            const ModeChange& m = v.modeChanges.back();
+            if (ownChange(m, ui)) { who = "set by this station, " + age(m.t, now) + " ago"; wc = MAGENTA; }
+            else who = (ui.commands ? "set elsewhere (RC, failsafe), " : "changed ") + age(m.t, now) + " ago";
+        }
+        static const char* kLand[] = {"", "ON GROUND", "IN AIR", "TAKING OFF", "LANDING"};
+        if (v.extT >= 0 && v.ext.landedState >= 1 && v.ext.landedState <= 4)
+            T(im, kLand[v.ext.landedState], mx, 21, 12, INK, SANS_BOLD);
+        T(im, who, mx, 37, 11, wc);
+    }
+    // Right: commands on or off, and the link's numbers.
+    int rx = W - 12;
+    const std::string cs = ui.replay ? "REPLAY: NO COMMANDS" : ui.commands ? "COMMANDS ON" : "READ-ONLY";
+    const int cw = TW(cs, 12, SANS_BOLD) + 16;
+    rx -= cw;
+    annun(im, rx, 10, 24, cs, ui.commands ? AMBER : DIM, false, 12);
+    rx -= 12;
+    char b[120];
+    std::snprintf(b, sizeof b, "LOSS %.1f%%   %.1f kB/s   HB %s", 100.0 * v.lossFraction(), ls.rxBytesPerS / 1000.0,
+                  v.hbT >= 0 ? age(v.hbT, now).c_str() : "--");
+    T(im, b, rx, 27, 12, DIM, MONO, kui::RIGHT);
+}
+
+// ---------------------------------------------------------------- alerts
+// 0 warning, 1 caution, 2 advisory. A short headline in capitals, and the
+// detail under it: the line that tells the operator what to do about it.
+struct Alert { int level; std::string text; std::string detail; };
+
+std::vector<Alert> alertsOf(const Vehicle& v, double now, const Ui& ui, double uncertainty, bool gnss) {
+    std::vector<Alert> a;
+    if (ui.replay) a.push_back({2, "REPLAY", "what was recorded, not now"});
+    if (!v.locked()) { a.push_back({1, "NO AUTOPILOT", "nothing heard on " + ui.source}); return a; }
+    if (!ui.replay && !v.linkUp(now)) a.push_back({0, "LINK LOST", "no heartbeat for " + age(v.hbT, now)});
+    if (v.systemStatus == 5) a.push_back({0, "AUTOPILOT CRITICAL", "MAV_STATE_CRITICAL: a failsafe may be active"});
+    if (v.systemStatus >= 6) a.push_back({0, "AUTOPILOT EMERGENCY", "MAV_STATE_EMERGENCY"});
+    if (v.ekfT >= 0) {
+        const uint16_t f = v.ekf.flags;
+        const bool pos = f & (mav::EKF_POS_HORIZ_ABS | mav::EKF_POS_HORIZ_REL);
+        if (!(f & mav::EKF_ATTITUDE)) a.push_back({0, "EKF: NO ATTITUDE", "the estimator has failed"});
+        if (!pos) a.push_back({v.armed ? 0 : 1, "EKF: NO POSITION", "GUIDED, LOITER and RTL will refuse"});
+        if (f & mav::EKF_GPS_GLITCH) a.push_back({1, "EKF: GPS GLITCH", "GNSS rejected by the EKF"});
+        const float worst = std::max({v.ekf.velVar, v.ekf.posHorizVar, v.ekf.posVertVar, v.ekf.compassVar});
+        if (worst > 0.8f) a.push_back({1, "EKF VARIANCE HIGH", fmt("worst %.2f (ArduPilot's red line is 0.8)", worst)});
+    }
+    if (v.sysT >= 0 && v.sys.remainingPct >= 0) {
+        if (v.sys.remainingPct < 10)
+            a.push_back({0, "BATTERY " + std::to_string(v.sys.remainingPct) + " %", "land now"});
+        else if (v.sys.remainingPct < 25)
+            a.push_back({1, "BATTERY LOW " + std::to_string(v.sys.remainingPct) + " %", "plan to land"});
+    }
+    if (v.compHbT >= 0 && v.compSys == ui.ourSysid && fresh(v.compHbT, now, 5.0))
+        a.push_back({1, "GCS FAILSAFE MASKED", "companion heartbeats on sysid " + std::to_string(ui.ourSysid) +
+                                                   " (GCS_PLAN section 2)"});
+    if (v.vibT >= 0 && fresh(v.vibT, now, 5.0) && std::max({v.vib.x, v.vib.y, v.vib.z}) > 30.f)
+        a.push_back({1, "VIBRATION HIGH", fmt("%.0f m/s² (above 30 degrades the EKF)",
+                                              std::max({v.vib.x, v.vib.y, v.vib.z}))});
+    if (v.lossFraction() > 0.05) a.push_back({1, fmt("LINK LOSS %.0f %%", 100 * v.lossFraction()), "packets missing"});
+    if (!v.armed) {
+        std::vector<std::string> seen;
+        for (auto it = v.texts.rbegin(); it != v.texts.rend(); ++it) {
+            if (now - it->t > 60) break;
+            if (it->text.rfind("PreArm:", 0) != 0) continue;
+            if (std::find(seen.begin(), seen.end(), it->text) != seen.end()) continue;
+            seen.push_back(it->text);
+            a.push_back({1, "PRE-ARM", it->text.substr(it->text.size() > 8 ? 8 : 7)});
         }
     }
-    const int cx = R.width / 2;
-    cv::rectangle(tape, {cx - 26, 0, 52, tapeH}, cv::Scalar(20, 18, 16), cv::FILLED);
-    cv::rectangle(tape, {cx - 26, 0, 52, tapeH}, YELLOW, 1);
-    txtC(tape, have ? fmt("%03.0f", hd) : std::string("---"), cx, 23, 0.55, have ? INK : FAINT, 2);
-
-    if (stale) {
-        cv::Mat shade(roi.size(), roi.type(), cv::Scalar(30, 30, 30));
-        cv::addWeighted(roi, 0.35, shade, 0.65, 0, roi);
-        const std::string s = have ? "ATTITUDE " + age(v.attT, now) : "NO ATTITUDE";
-        txtC(roi, s, R.width / 2, R.height / 2, 0.7, WARN, 2);
+    if (!gnss) a.push_back({2, "NO GNSS", "position is the EKF origin plus local"});
+    if (!gnss && uncertainty > 20)
+        a.push_back({1, fmt("POSITION ±%.0f m", uncertainty), "assumed drift without GNSS"});
+    if (!v.modeChanges.empty() && ui.commands && ui.haveOwn) {
+        const ModeChange& m = v.modeChanges.back();
+        if (!ownChange(m, ui) && now - m.t < 20)
+            a.push_back({2, "MODE " + modeName(v.mavType, m.to), "not from this station: RC switch or failsafe"});
     }
-    cv::rectangle(im, R, EDGE, 1);
+    std::stable_sort(a.begin(), a.end(), [](const Alert& x, const Alert& y) { return x.level < y.level; });
+    return a;
 }
 
-// ------------------------------------------------------------------- map
-double niceStep(double span) {
-    const double raw = span / 6.0;
-    const double p = std::pow(10.0, std::floor(std::log10(std::max(raw, 1e-6))));
-    for (double m : {1.0, 2.0, 5.0, 10.0}) if (raw <= m * p) return m * p;
-    return 10 * p;
+void drawAlerts(cv::Mat& im, const cv::Rect& R, const std::vector<Alert>& a) {
+    panel(im, R, "ALERTS");
+    int y = R.y + 32;
+    const int rowH = 36;
+    if (a.empty()) { T(im, "none", R.x + 12, y + 15, 13, DIM); return; }
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (y + rowH > R.y + R.height - 4 && i + 1 < a.size()) {
+            T(im, "+" + std::to_string(a.size() - i) + " more", R.x + 12, y + 14, 12, DIM, SANS_BOLD);
+            break;
+        }
+        const cv::Scalar c = a[i].level == 0 ? RED : a[i].level == 1 ? AMBER : CYAN;
+        const int tx = R.x + 18;
+        if (a[i].level == 0) {
+            cv::rectangle(im, {R.x + 6, y, R.width - 12, rowH - 4}, c, cv::FILLED);
+            T(im, kui::fit(a[i].text, R.width - 30, 13, SANS_BOLD), tx, y + 14, 13, DARK, SANS_BOLD);
+            T(im, kui::fit(a[i].detail, R.width - 30, 11), tx, y + 28, 11, DARK);
+        } else {
+            cv::rectangle(im, {R.x + 6, y, 4, rowH - 4}, c, cv::FILLED);
+            T(im, kui::fit(a[i].text, R.width - 30, 13, SANS_BOLD), tx, y + 14, 13, c, SANS_BOLD);
+            T(im, kui::fit(a[i].detail, R.width - 30, 11), tx, y + 28, 11, DIM);
+        }
+        y += rowH;
+    }
 }
 
-void drawMap(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now) {
-    panel(im, R, "LOCAL MAP  (metres from the EKF origin, north up)");
-    const cv::Rect area(R.x + 10, R.y + 30, R.width - 20, R.height - 40);
-    cv::Mat a = im(area);
-    a.setTo(cv::Scalar(26, 23, 21));
-    if (v.localT < 0) {
-        txtC(a, "no local position yet", a.cols / 2, a.rows / 2 - 8, 0.55, DIM);
-        txtC(a, v.originT < 0 ? "the EKF has no origin (GPS fix, or SET_GPS_GLOBAL_ORIGIN)"
-                              : "waiting for LOCAL_POSITION_NED", a.cols / 2, a.rows / 2 + 16, 0.4, FAINT);
-        return;
-    }
-    // Extent: the track, the vehicle, the origin, home.
-    double minN = 0, maxN = 0, minE = 0, maxE = 0;
-    auto grow = [&](double nn, double ee) {
-        minN = std::min(minN, nn); maxN = std::max(maxN, nn); minE = std::min(minE, ee); maxE = std::max(maxE, ee);
+// ---------------------------------------------------------------- systems
+// A small bar for an EKF variance: ArduPilot's own thresholds, 0.5 and 0.8.
+void varBar(cv::Mat& im, int x, int y, const char* label, float val, bool stale) {
+    T(im, label, x, y + 9, 11, DIM, SANS_BOLD);
+    const int bx = x + 12, bw = 38;
+    cv::rectangle(im, {bx, y, bw, 10}, WELL, cv::FILLED);
+    cv::rectangle(im, {bx, y, bw, 10}, RULE, 1);
+    const float f = std::max(0.f, std::min(1.f, val));
+    const cv::Scalar c = stale ? FAINT : val > 0.8f ? RED : val > 0.5f ? AMBER : GREEN;
+    if (f > 0) cv::rectangle(im, {bx + 1, y + 1, std::max(1, int((bw - 2) * f)), 8}, c, cv::FILLED);
+    for (float t : {0.5f, 0.8f}) cv::line(im, {bx + int(bw * t), y}, {bx + int(bw * t), y + 9}, DIM, 1);
+}
+
+void drawSystems(cv::Mat& im, const cv::Rect& R, const Vehicle& v, const LinkStats& ls, double now, bool gnssOk,
+                 double unc) {
+    panel(im, R, "SYSTEMS");
+    int y = R.y + 46;
+    const int lx = R.x + 12, vx = R.x + R.width - 12;
+    auto row = [&](const char* label, const std::string& val, const cv::Scalar& c) {
+        T(im, label, lx, y, 11, DIM, SANS_BOLD);
+        T(im, kui::fit(val, R.width - 80, 13, MONO), vx, y, 13, c, MONO, kui::RIGHT);
+        y += 22;
     };
-    for (const TrackPoint& p : v.track) grow(p.n, p.e);
-    grow(v.local.x, v.local.y);
-    const bool haveHome = v.homeT >= 0;
-    if (haveHome) grow(v.home.x, v.home.y);
-    const double cn = (minN + maxN) / 2, ce = (minE + maxE) / 2;
-    const double span = std::max({maxN - minN, maxE - minE, 20.0}) * 1.25;
-    const double s = std::min(a.cols, a.rows) / span;       // px per metre
-    auto P = [&](double nn, double ee) {
-        return cv::Point2f(float(a.cols / 2.0 + (ee - ce) * s), float(a.rows / 2.0 - (nn - cn) * s));
-    };
-    // Grid.
-    const double step = niceStep(span);
-    const double e0 = std::floor((ce - a.cols / 2.0 / s) / step) * step;
-    const double n0 = std::floor((cn - a.rows / 2.0 / s) / step) * step;
-    for (double ee = e0; ee <= ce + a.cols / 2.0 / s; ee += step) {
-        const int x = int(P(0, ee).x);
-        cv::line(a, {x, 0}, {x, a.rows}, std::fabs(ee) < 1e-9 ? EDGE : cv::Scalar(40, 36, 33), 1);
+    // EKF: the four variances as bars, then what it is using.
+    T(im, "EKF", lx, y, 11, DIM, SANS_BOLD);
+    if (v.ekfT < 0) {
+        T(im, "no report", vx, y, 13, FAINT, MONO, kui::RIGHT);
+        y += 22;
+    } else {
+        const bool st = !fresh(v.ekfT, now, 3.0);
+        const float vv[4] = {v.ekf.velVar, v.ekf.posHorizVar, v.ekf.posVertVar, v.ekf.compassVar};
+        const char* lab[4] = {"V", "P", "H", "M"};
+        for (int i = 0; i < 4; ++i) varBar(im, R.x + 52 + i * 58, y - 10, lab[i], vv[i], st);
+        y += 20;
+        const uint16_t f = v.ekf.flags;
+        const std::string use = (f & mav::EKF_POS_HORIZ_ABS) ? "absolute position"
+                              : (f & mav::EKF_POS_HORIZ_REL) ? "relative position only"
+                              : (f & mav::EKF_CONST_POS_MODE) ? "constant-position mode" : "NO horizontal position";
+        const bool good = f & mav::EKF_POS_HORIZ_ABS;
+        T(im, use + (st ? "  (" + age(v.ekfT, now) + ")" : ""), R.x + 52, y, 12,
+          st ? FAINT : good ? GREEN : AMBER);
+        y += 22;
     }
-    for (double nn = n0; nn <= cn + a.rows / 2.0 / s; nn += step) {
-        const int y = int(P(nn, 0).y);
-        cv::line(a, {0, y}, {a.cols, y}, std::fabs(nn) < 1e-9 ? EDGE : cv::Scalar(40, 36, 33), 1);
-    }
-    // Origin and home.
-    const cv::Point2f o = P(0, 0);
-    cv::drawMarker(a, o, DIM, cv::MARKER_CROSS, 14, 1, cv::LINE_AA);
-    txt(a, "origin", int(o.x) + 8, int(o.y) - 6, 0.36, DIM);
-    if (haveHome) {
-        const cv::Point2f h = P(v.home.x, v.home.y);
-        cv::circle(a, h, 9, GOOD, 1, cv::LINE_AA);
-        txtC(a, "H", int(h.x), int(h.y) + 5, 0.4, GOOD, 1);
-    }
-    // Track.
-    if (v.track.size() > 1) {
-        std::vector<cv::Point> pts;
-        pts.reserve(v.track.size());
-        for (const TrackPoint& p : v.track) pts.push_back(P(p.n, p.e));
-        cv::polylines(a, pts, false, ACCENT, 2, cv::LINE_AA);
-    }
-    // The vehicle, pointing along its yaw.
-    const bool live = fresh(v.localT, now, 2.0);
-    const double yaw = v.attT >= 0 ? v.att.yaw : 0.0;
-    const cv::Point2f vp = P(v.local.x, v.local.y);
-    const cv::Point2f f(float(std::sin(yaw)), float(-std::cos(yaw))), r(float(std::cos(yaw)), float(std::sin(yaw)));
-    const std::vector<cv::Point> tri{vp + f * 14.f, vp - f * 9.f + r * 9.f, vp - f * 4.f, vp - f * 9.f - r * 9.f};
-    cv::fillPoly(a, std::vector<std::vector<cv::Point>>{tri}, live ? YELLOW : FAINT, cv::LINE_AA);
-    // Scale bar and the readout.
-    const int bar = int(step * s);
-    cv::line(a, {12, a.rows - 14}, {12 + bar, a.rows - 14}, INK, 2);
-    txt(a, fmt(step >= 1 ? "%.0f m" : "%.1f m", step), 16 + bar, a.rows - 10, 0.4, INK);
-    const std::string pos = fmt2("N %.1f  E %.1f", v.local.x, v.local.y) + fmt("  D %.1f m", v.local.z);
-    txtR(a, pos, a.cols - 10, 20, 0.42, live ? INK : FAINT);
-    if (!live) txtR(a, "position " + age(v.localT, now), a.cols - 10, 40, 0.42, WARN);
-    txtR(a, "track only: not a map of obstacles", a.cols - 10, a.rows - 10, 0.36, FAINT);
-}
-
-// ------------------------------------------------------------------ status
-struct Line { std::string s; cv::Scalar c; };
-
-std::vector<Line> ekfLines(const Vehicle& v, double now) {
-    std::vector<Line> out;
-    if (v.ekfT < 0) { out.push_back({"EKF  no EKF_STATUS_REPORT yet", FAINT}); return out; }
-    const uint16_t f = v.ekf.flags;
-    const bool st = !fresh(v.ekfT, now, 3.0);
-    std::string words;
-    cv::Scalar c = GOOD;
-    auto worst = [&](const cv::Scalar& x) { if (x == BAD || (x == WARN && c != BAD)) c = x; };
-    if (f & mav::EKF_UNINITIALIZED) { words += "not initialised; "; worst(BAD); }
-    if (!(f & mav::EKF_ATTITUDE)) { words += "no attitude; "; worst(BAD); }
-    if (f & mav::EKF_POS_HORIZ_ABS) words += "abs position; ";
-    else if (f & mav::EKF_POS_HORIZ_REL) { words += "relative position only; "; worst(WARN); }
-    else if (f & (mav::EKF_PRED_POS_HORIZ_REL | mav::EKF_PRED_POS_HORIZ_ABS)) { words += "position predicted, not yet used; "; worst(WARN); }
-    else { words += "NO horizontal position; "; worst(BAD); }
-    if (!(f & mav::EKF_VELOCITY_HORIZ)) { words += "no velocity; "; worst(BAD); }
-    if (!(f & mav::EKF_POS_VERT_ABS)) { words += "no vertical position; "; worst(WARN); }
-    if (f & mav::EKF_CONST_POS_MODE) { words += "constant-position mode (no aiding); "; worst(WARN); }
-    if (f & mav::EKF_GPS_GLITCH) { words += "GPS glitch; "; worst(BAD); }
-    if (words.size() > 2) words.resize(words.size() - 2);
-    out.push_back({"EKF  " + words, st ? FAINT : c});
-    // Variances as ArduPilot's own ground stations colour them.
-    auto vc = [](float x) { return x > 0.8f ? BAD : x > 0.5f ? WARN : INK; };
-    const float vv[4] = {v.ekf.velVar, v.ekf.posHorizVar, v.ekf.posVertVar, v.ekf.compassVar};
-    const float worstV = *std::max_element(vv, vv + 4);
-    char b[128];
-    std::snprintf(b, sizeof b, "     variance  vel %.2f  pos %.2f  hgt %.2f  mag %.2f", vv[0], vv[1], vv[2], vv[3]);
-    out.push_back({b, st ? FAINT : vc(worstV)});
-    if (st) out.push_back({"     (EKF report " + age(v.ekfT, now) + ")", WARN});
-    return out;
-}
-
-void drawStatus(cv::Mat& im, const cv::Rect& R, const Vehicle& v, const LinkStats& ls, double now) {
-    panel(im, R, "STATUS");
-    std::vector<Line> L = ekfLines(v, now);
-    // GNSS: said as such when there is none -- this aircraft is built to fly without.
-    if (v.gpsT < 0) L.push_back({"GNSS  none heard (no receiver, or not streamed)", FAINT});
+    if (v.gpsT < 0) row("GNSS", "none heard", DIM);
     else {
-        static const char* kFix[] = {"no GPS", "no fix", "2D fix", "3D fix", "DGPS", "RTK float", "RTK fixed", "static", "PPP"};
-        const int fx = std::min<int>(v.gps.fixType, 8);
-        std::string s = std::string("GNSS  ") + kFix[fx];
-        if (v.gps.sats != 0xFF) s += ", " + std::to_string(v.gps.sats) + " sats";
-        if (v.gps.eph != 0xFFFF) s += fmt(", hdop %.1f", v.gps.eph / 100.0);
-        L.push_back({s, !fresh(v.gpsT, now, 3.0) ? FAINT : fx >= 3 ? INK : WARN});
+        static const char* kFix[] = {"no GPS", "no fix", "2D", "3D", "DGPS", "RTK float", "RTK fixed", "static", "PPP"};
+        std::string s = kFix[std::min<int>(v.gps.fixType, 8)];
+        if (v.gps.sats != 0xFF) s += "  " + std::to_string(v.gps.sats) + " sat";
+        if (gnssOk) s += fmt("  ±%.1f m", unc);
+        row("GNSS", s, !fresh(v.gpsT, now, 3.0) ? FAINT : gnssOk ? INK : AMBER);
     }
-    // Battery: SYS_STATUS carries the pack, BATTERY_STATUS what was used.
-    if (v.sysT < 0) L.push_back({"Battery  no SYS_STATUS yet", FAINT});
+    if (v.sysT < 0) row("BATT", "no report", FAINT);
     else {
-        std::string s = "Battery  ";
-        s += (v.sys.voltageMv && v.sys.voltageMv != 0xFFFF) ? fmt("%.2f V", v.sys.voltageMv / 1000.0) : "-- V";
+        std::string s = (v.sys.voltageMv && v.sys.voltageMv != 0xFFFF) ? fmt("%.2f V", v.sys.voltageMv / 1000.0) : "-- V";
         if (v.sys.current10mA >= 0) s += fmt("  %.1f A", v.sys.current10mA / 100.0);
         if (v.sys.remainingPct >= 0) s += "  " + std::to_string(v.sys.remainingPct) + " %";
-        if (v.battT >= 0 && v.batt.consumedMah >= 0) s += "  used " + std::to_string(v.batt.consumedMah) + " mAh";
-        const bool low = v.sys.remainingPct >= 0 && v.sys.remainingPct < 20;
-        L.push_back({s, !fresh(v.sysT, now, 3.0) ? FAINT : low ? BAD : INK});
+        row("BATT", s, !fresh(v.sysT, now, 3.0) ? FAINT : v.sys.remainingPct >= 0 && v.sys.remainingPct < 25 ? AMBER : INK);
     }
     if (v.vibT >= 0) {
         const float m = std::max({v.vib.x, v.vib.y, v.vib.z});
-        char b[128];
-        std::snprintf(b, sizeof b, "Vibration  x %.1f  y %.1f  z %.1f m/s^2   clipping %u/%u/%u", v.vib.x, v.vib.y,
-                      v.vib.z, v.vib.clip[0], v.vib.clip[1], v.vib.clip[2]);
-        L.push_back({b, !fresh(v.vibT, now, 3.0) ? FAINT : m > 60 ? BAD : m > 30 ? WARN : INK});
-    }
-    if (v.extT >= 0) {
-        static const char* kLand[] = {"undefined", "on the ground", "in the air", "taking off", "landing"};
-        L.push_back({std::string("Landed state  ") + kLand[std::min<int>(v.ext.landedState, 4)],
-                     fresh(v.extT, now, 3.0) ? INK : FAINT});
-    }
-    if (v.rcT >= 0) {
-        L.push_back({"RC  " + std::to_string(v.rc.count) + " channels" +
-                         (v.rc.rssi != 255 ? ", rssi " + std::to_string(v.rc.rssi) : std::string()),
-                     fresh(v.rcT, now, 3.0) ? INK : FAINT});
+        char b[64];
+        std::snprintf(b, sizeof b, "%.0f %.0f %.0f  clip %u", v.vib.x, v.vib.y, v.vib.z,
+                      v.vib.clip[0] + v.vib.clip[1] + v.vib.clip[2]);
+        row("VIBE", b, !fresh(v.vibT, now, 3.0) ? FAINT : m > 60 ? RED : m > 30 ? AMBER : INK);
     }
     {
-        char b[160];
-        std::snprintf(b, sizeof b, "Link  %.1f kB/s in, %ld frames, %.1f%% lost, %ld CRC, %ld unknown, %ld signed",
-                      ls.rxBytesPerS / 1000.0, ls.framesRx, 100.0 * v.lossFraction(), ls.crcErrors,
-                      ls.unknownIds, ls.signedFrames);
-        L.push_back({b, v.lossFraction() > 0.05 ? WARN : DIM});
+        char b[64];
+        std::snprintf(b, sizeof b, "%.1f kB/s  %.1f %% lost", ls.rxBytesPerS / 1000.0, 100.0 * v.lossFraction());
+        row("LINK", b, v.lossFraction() > 0.05 ? AMBER : INK);
     }
     if (v.radioT >= 0) {
-        char b[128];
-        std::snprintf(b, sizeof b, "Radio  rssi %u / remote %u, noise %u / %u, %u rx errors", v.radio.rssi,
-                      v.radio.remRssi, v.radio.noise, v.radio.remNoise, v.radio.rxErrors);
-        L.push_back({b, fresh(v.radioT, now, 5.0) ? INK : FAINT});
+        char b[64];
+        std::snprintf(b, sizeof b, "rssi %u/%u  noise %u/%u", v.radio.rssi, v.radio.remRssi, v.radio.noise,
+                      v.radio.remNoise);
+        row("RADIO", b, fresh(v.radioT, now, 5.0) ? INK : FAINT);
     }
-    int y = R.y + 46;
-    for (const Line& l : L) {
-        if (y > R.y + R.height - 8) break;
-        txt(im, fit(l.s, R.width - 24, 0.42), R.x + 12, y, 0.42, l.c);
+    if (v.rcT >= 0 && y < R.y + R.height - 8)
+        row("RC", std::to_string(v.rc.count) + " ch" + (v.rc.rssi != 255 ? "  rssi " + std::to_string(v.rc.rssi) : ""),
+            fresh(v.rcT, now, 3.0) ? INK : FAINT);
+}
+
+// ---------------------------------------------------------- command bar
+struct CmdDef { int id; const char* label; const char* mode; bool confirm; bool danger; int w; };
+const CmdDef CMDS[] = {
+    {H_ARM, "ARM", nullptr, true, false, 70},          {H_DISARM, "DISARM", nullptr, true, false, 86},
+    {H_TAKEOFF, "TAKEOFF", nullptr, true, false, 118}, {H_GUIDED, "GUIDED", "GUIDED", true, false, 84},
+    {H_LOITER, "LOITER", "LOITER", false, false, 80},  {H_ALTHOLD, "ALT HOLD", "ALT_HOLD", false, false, 92},
+    {H_BRAKE, "BRAKE", "BRAKE", false, false, 74},     {H_RTL, "RTL", "RTL", false, false, 62},
+    {H_LAND, "LAND", "LAND", false, false, 68},        {H_FORCE, "FORCE DISARM", nullptr, true, true, 136},
+};
+
+void button(cv::Mat& im, const cv::Rect& r, const std::string& label, int id, bool enabled, bool active, bool danger,
+            Ui& ui, double now) {
+    const bool hover = enabled && r.contains(ui.mouse);
+    const bool confirming = enabled && ui.confirmId == id && now < ui.confirmUntil;
+    if (confirming) {
+        cv::rectangle(im, r, danger ? RED : AMBER, cv::FILLED);
+        const std::string s = "CONFIRM " + label;
+        T(im, kui::fit(s, r.width - 8, 12, SANS_BOLD), r.x + r.width / 2, r.y + r.height / 2 + 5, 12, DARK, SANS_BOLD,
+          kui::CENTER);
+        const double left = std::max(0.0, (ui.confirmUntil - now) / 3.0);
+        cv::rectangle(im, {r.x, r.y + r.height - 3, int(r.width * left), 3}, DARK, cv::FILLED);
+    } else {
+        cv::rectangle(im, r, hover ? cv::Scalar(36, 32, 29) : cv::Scalar(27, 24, 22), cv::FILLED);
+        // The aircraft's mode stays lit even when the bar is dead: it is
+        // information, not an invitation.
+        const cv::Scalar edge = active ? (enabled ? GREEN : cv::Scalar(70, 120, 50))
+                              : !enabled ? cv::Scalar(36, 33, 30) : danger ? RED : hover ? DIM : RULE;
+        cv::rectangle(im, r, edge, active ? 2 : 1);
+        const cv::Scalar tc = active ? (enabled ? GREEN : cv::Scalar(90, 160, 60)) : !enabled ? FAINT : danger ? RED : INK;
+        T(im, label, r.x + r.width / 2, r.y + r.height / 2 + 5, 13, tc, SANS_BOLD, kui::CENTER);
+    }
+    if (enabled) ui.hots.push_back({r, id});
+}
+
+void drawCommands(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now, Ui& ui) {
+    cv::rectangle(im, R, PANEL, cv::FILLED);
+    cv::rectangle(im, R, RULE, 1);
+    T(im, "COMMAND", R.x + 12, R.y + 31, 11, DIM, SANS_BOLD);
+    const bool en = ui.commands && !ui.replay && v.locked() && v.linkUp(now);
+    int x = R.x + 92;
+    const int y = R.y + 9, h = R.height - 18;
+    const uint32_t cur = v.mode;
+    for (const CmdDef& c : CMDS) {
+        if (c.id == H_FORCE) x = R.x + R.width - 12 - c.w;
+        uint32_t m = 0;
+        const bool active = c.mode && v.locked() && modeNumber(v.mavType, c.mode, m) && m == cur;
+        std::string label = c.label;
+        if (c.id == H_TAKEOFF) label = "TAKEOFF " + fmt("%.0f", ui.takeoffAlt) + " m";
+        button(im, {x, y, c.w, h}, label, c.id, en, active, c.danger, ui, now);
+        x += c.w + 6;
+        if (c.id == H_TAKEOFF) {
+            // the altitude: - / +
+            button(im, {x, y, 22, h / 2 - 1}, "+", H_TALT_P, en, false, false, ui, now);
+            button(im, {x, y + h / 2 + 1, 22, h / 2 - 1}, "-", H_TALT_M, en, false, false, ui, now);
+            x += 22 + 18;
+        }
+        if (c.id == H_GUIDED) x += 12;            // the safe ones, grouped
+    }
+    // Why the bar is dead, or what a click does next.
+    const int nx = R.x + R.width - 12 - 136 - 12;
+    std::string note;
+    cv::Scalar nc = DIM;
+    if (ui.replay) note = "replay: nothing is sent";
+    else if (!ui.commands) note = "read-only: start with --allow-commands";
+    else if (!v.locked() || !v.linkUp(now)) note = "no link";
+    else if (ui.confirmId != H_NONE && now < ui.confirmUntil) { note = "click again to confirm"; nc = AMBER; }
+    if (!note.empty()) T(im, note, nx, R.y + 31, 12, nc, SANS, kui::RIGHT);
+}
+
+void drawCommandLog(cv::Mat& im, const cv::Rect& R, double now, const Ui& ui) {
+    panel(im, R, "COMMAND LOG");
+    int y = R.y + 44;
+    if (!ui.script.empty()) {
+        T(im, kui::fit(ui.script, R.width - 24, 12, SANS_BOLD), R.x + 12, y, 12, CYAN, SANS_BOLD);
         y += 22;
+    }
+    if (ui.results.empty()) {
+        T(im, ui.replay ? "replay: nothing is sent" : ui.commands ? "none sent yet" : "read-only", R.x + 12, y, 13, DIM);
+        return;
+    }
+    for (auto r = ui.results.rbegin(); r != ui.results.rend() && y < R.y + R.height - 10; ++r) {
+        cv::Scalar c = INK;
+        switch (r->state) {
+        case CommandResult::ACCEPTED: case CommandResult::SENT_NO_ACK: c = GREEN; break;
+        case CommandResult::SENDING: case CommandResult::IN_PROGRESS: c = CYAN; break;
+        case CommandResult::NO_REPLY: case CommandResult::TEMP_REJECTED: case CommandResult::SUPERSEDED: c = AMBER; break;
+        case CommandResult::NOT_SENT: c = DIM; break;
+        default: c = RED;
+        }
+        T(im, fmt("%5.0f", r->t0), R.x + 12, y, 11, FAINT, MONO);
+        T(im, kui::fit(r->label, 140, 13, SANS_BOLD), R.x + 54, y, 13, INK, SANS_BOLD);
+        std::string st = stateName(r->state);
+        if (r->state == CommandResult::SENDING) st += " " + std::to_string(r->tries) + "/3";
+        T(im, st, R.x + R.width - 12, y, 12, c, SANS_BOLD, kui::RIGHT);
+        y += 17;
+        if (!r->why.empty() && y < R.y + R.height - 8) {
+            T(im, kui::fit(r->why, R.width - 66, 12), R.x + 54, y, 12, r->ok() ? DIM : c);
+            y += 17;
+        }
+        y += 4;
+    }
+    (void)now;
+}
+
+// --------------------------------------------------------------- messages
+void drawMessages(cv::Mat& im, const cv::Rect& R, const Vehicle& v) {
+    panel(im, R, "MESSAGES");
+    const int lineH = 19, top = R.y + 30;
+    const int rows = (R.height - 36) / lineH;
+    const int n = int(v.texts.size());
+    if (!n) { T(im, "none yet", R.x + 12, top + 16, 13, DIM); return; }
+    for (int i = 0; i < rows && i < n; ++i) {
+        const Text& t = v.texts[size_t(n - 1 - i)];
+        const int y = top + (rows - 1 - i) * lineH + 15;
+        const cv::Scalar c = t.severity <= 3 ? RED : t.severity == 4 ? AMBER : t.severity == 7 ? FAINT : INK;
+        char ts[16];
+        std::snprintf(ts, sizeof ts, "%02d:%02d", int(t.t / 60), int(t.t) % 60);
+        T(im, ts, R.x + 12, y, 11, FAINT, MONO);
+        const bool fromVehicle = v.locked() && t.sysid == v.sysid && t.compid == v.compid;
+        int x = R.x + 58;
+        if (!fromVehicle) {
+            const std::string src = std::to_string(t.sysid) + "/" + std::to_string(t.compid);
+            T(im, src, x, y, 11, CYAN, MONO);
+            x += TW(src, 11, MONO) + 8;
+        }
+        T(im, kui::fit(t.text, R.x + R.width - 12 - x, 13), x, y, 13, c);
     }
 }
 
-// --------------------------------------------------------------- companion
+// -------------------------------------------------------------- companion
 void drawCompanion(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now, uint8_t gcsSysid) {
-    panel(im, R, "COMPANION  (kestrel on the Pi)");
+    panel(im, R, "COMPANION");
     int y = R.y + 46;
     if (v.compHbT >= 0) {
         const bool ok = fresh(v.compHbT, now, 3.0);
-        txt(im, "heartbeat " + std::to_string(v.compSys) + "/" + std::to_string(v.compComp) + ", " + age(v.compHbT, now),
-            R.x + 12, y, 0.42, ok ? GOOD : BAD);
+        T(im, "HEARTBEAT", R.x + 12, y, 11, DIM, SANS_BOLD);
+        T(im, std::to_string(v.compSys) + "/" + std::to_string(v.compComp) + "  " + age(v.compHbT, now),
+          R.x + R.width - 12, y, 13, ok ? GREEN : RED, MONO, kui::RIGHT);
         y += 22;
-        // MEASURED (onboard/docs/gcs_m0_sitl.txt): ArduPilot times its GCS
-        // failsafe on heartbeats from the GCS sysid, from ANY component. A
-        // companion on that id keeps it from ever firing on a lost radio.
         if (v.compSys == gcsSysid) {
-            txt(im, "!! on the GCS sysid " + std::to_string(gcsSysid) + ": ArduPilot's GCS", R.x + 12, y, 0.42, BAD);
-            txt(im, "   failsafe cannot fire while it runs (GCS_PLAN 2)", R.x + 12, y + 18, 0.42, BAD);
-            y += 44;
+            T(im, "on the GCS sysid: ArduPilot's GCS", R.x + 12, y, 12, AMBER);
+            T(im, "failsafe cannot fire (GCS_PLAN section 2)", R.x + 12, y + 16, 12, AMBER);
+            y += 38;
         }
     }
     if (v.kLineT >= 0) {
-        txt(im, fit(v.kLine, R.width - 24, 0.7, 2), R.x + 12, y + 8, 0.7, INK, 2);
-        y += 30;
-        txt(im, "K line from " + std::to_string(v.kSys) + "/" + std::to_string(v.kComp) + ", " + age(v.kLineT, now),
-            R.x + 12, y, 0.38, DIM);
-        y += 24;
+        T(im, kui::fit(v.kLine, R.width - 24, 18, MONO_BOLD), R.x + 12, y + 4, 18, INK, MONO_BOLD);
+        y += 22;
+        T(im, "K line, " + age(v.kLineT, now), R.x + 12, y, 11, DIM);
+        y += 22;
     }
     for (const auto& kv : v.named) {
         if (y > R.y + R.height - 10) break;
         const NamedEntry& e = kv.second;
-        txt(im, kv.first, R.x + 12, y, 0.42, INK);
-        txt(im, fmt(std::fabs(e.value) >= 1000 || e.value == std::floor(e.value) ? "%.0f" : "%.3f", e.value),
-            R.x + 150, y, 0.42, fresh(e.t, now, 5.0) ? INK : FAINT);
-        txtR(im, age(e.t, now), R.x + R.width - 12, y, 0.38, DIM);
-        y += 20;
+        T(im, kv.first, R.x + 12, y, 12, DIM, MONO);
+        T(im, fmt(std::fabs(e.value) >= 1000 || e.value == std::floor(e.value) ? "%.0f" : "%.3f", e.value),
+          R.x + R.width - 70, y, 13, fresh(e.t, now, 5.0) ? INK : FAINT, MONO, kui::RIGHT);
+        T(im, age(e.t, now), R.x + R.width - 12, y, 11, FAINT, MONO, kui::RIGHT);
+        y += 19;
     }
     if (v.compHbT < 0 && v.kLineT < 0 && v.named.empty()) {
-        txt(im, "nothing heard from a companion", R.x + 12, y, 0.45, DIM);
-        txt(im, "ArduPilot forwards its STATUSTEXT and NAMED_VALUE", R.x + 12, y + 24, 0.38, FAINT);
-        txt(im, "to this port (measured: gcs_m0_sitl.txt).", R.x + 12, y + 42, 0.38, FAINT);
+        T(im, "nothing heard from a companion", R.x + 12, y, 13, DIM);
+        T(im, "ArduPilot forwards its STATUSTEXT and", R.x + 12, y + 22, 11, FAINT);
+        T(im, "NAMED_VALUE to this port (measured, M0)", R.x + 12, y + 38, 11, FAINT);
     }
 }
 
-// ----------------------------------------------------------------- pre-arm
-void drawPreArm(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now) {
-    panel(im, R, "PRE-ARM");
-    int y = R.y + 46;
-    if (v.armed) { txt(im, "armed", R.x + 12, y, 0.5, GOOD, 1); return; }
-    // ArduPilot repeats a failing check every 30 s while disarmed: the last
-    // minute's distinct lines are the ones that still hold.
-    std::vector<std::string> seen;
-    for (auto it = v.texts.rbegin(); it != v.texts.rend(); ++it) {
-        if (now - it->t > 60) break;
-        if (it->text.rfind("PreArm:", 0) != 0) continue;
-        if (std::find(seen.begin(), seen.end(), it->text) != seen.end()) continue;
-        seen.push_back(it->text);
-    }
-    if (seen.empty()) {
-        const bool long_enough = v.hbCount > 35;
-        txt(im, long_enough ? "no pre-arm failure reported in the last minute"
-                            : "listening (ArduPilot repeats failures every 30 s)",
-            R.x + 12, y, 0.42, long_enough ? GOOD : DIM);
-        return;
-    }
-    for (const std::string& s : seen) {
-        if (y > R.y + R.height - 8) break;
-        txt(im, fit(s.substr(8), R.width - 24, 0.42), R.x + 12, y, 0.42, BAD);
-        y += 22;
-    }
-}
-
-// ---------------------------------------------------------------- messages
-void drawMessages(cv::Mat& im, const cv::Rect& R, const Vehicle& v) {
-    panel(im, R, "MESSAGES");
-    const int lineH = 20, top = R.y + 40;
-    const int rows = (R.height - 48) / lineH;
-    const int n = int(v.texts.size());
-    for (int i = 0; i < rows && i < n; ++i) {
-        const Text& t = v.texts[size_t(n - 1 - i)];
-        const int y = top + (rows - 1 - i) * lineH + 12;
-        const cv::Scalar c = t.severity <= 3 ? BAD : t.severity == 4 ? WARN : t.severity == 7 ? FAINT : INK;
-        const int mm = int(t.t / 60), ss = int(t.t) % 60;
-        char ts[16];
-        std::snprintf(ts, sizeof ts, "%02d:%02d", mm, ss);
-        txt(im, ts, R.x + 12, y, 0.4, FAINT);
-        const bool fromVehicle = v.locked() && t.sysid == v.sysid && t.compid == v.compid;
-        const std::string src = fromVehicle ? "" : "[" + std::to_string(t.sysid) + "/" + std::to_string(t.compid) + "] ";
-        txt(im, fit(src + t.text, R.width - 90, 0.42), R.x + 70, y, 0.42, c);
-    }
-    if (!n) txt(im, "none yet", R.x + 12, top + 14, 0.42, FAINT);
-}
-
-// ---------------------------------------------------------------- top bar
-void drawTop(cv::Mat& im, const Vehicle& v, const LinkStats& ls, const GcsLink::Options& o, double now,
-             bool replay, bool replayDone) {
-    cv::rectangle(im, {0, 0, W, 58}, HEADER, cv::FILLED);
-    cv::line(im, {0, 58}, {W, 58}, EDGE, 1);
-    int x = 16;
-    std::string link;
-    cv::Scalar lc;
-    if (replay) { link = replayDone ? "REPLAY ENDED" : "REPLAY"; lc = ACCENT; }
-    else if (v.linkUp(now)) { link = "LINK UP"; lc = GOOD; }
-    else if (v.locked()) { link = "LINK LOST " + age(v.hbT, now); lc = BAD; }
-    else { link = "WAITING"; lc = WARN; }
-    pill(im, x, 16, link, lc, cv::Scalar(20, 18, 16), 0.5, 2);
-    x += textW(link, 0.5, 2) + 34;
-    std::string who = replay ? fit(o.replay, 260, 0.42) : o.connect;
-    txt(im, who, x, 27, 0.42, DIM);
-    std::string veh = v.locked() ? "sysid " + std::to_string(v.sysid) : "no autopilot heard";
-    if (v.locked() && v.autopilot == mav::MAV_AUTOPILOT_ARDUPILOTMEGA)
-        veh += std::string(isCopterType(v.mavType) ? "  ArduCopter " : "  ArduPilot ") + v.firmware;
-    txt(im, veh, x, 47, 0.42, INK);
-    // Mode, big, in the middle; armed beside it.
-    if (v.locked()) {
-        const std::string mode = modeName(v.mavType, v.mode);
-        const int mw = textW(mode, 0.95, 2);
-        const int mx = W / 2 - mw / 2 - 40;
-        txt(im, mode, mx, 40, 0.95, v.linkUp(now) || replay ? INK : FAINT, 2);
-        pill(im, mx + mw + 16, 17, v.armed ? "ARMED" : "DISARMED", v.armed ? BAD : SURFACE,
-             v.armed ? cv::Scalar(255, 255, 255) : DIM, 0.45, v.armed ? 2 : 1);
-        if (v.systemStatus >= 5)
-            txt(im, v.systemStatus == 5 ? "CRITICAL" : "EMERGENCY", mx, 54, 0.4, BAD, 1);
-    }
-    // Right: the link's numbers.
-    char b[160];
-    std::snprintf(b, sizeof b, "%.1f%% lost   %.1f kB/s   hb %s", 100.0 * v.lossFraction(),
-                  ls.rxBytesPerS / 1000.0, v.hbT >= 0 ? age(v.hbT, now).c_str() : "--");
-    txtR(im, b, W - 16, 27, 0.42, DIM);
-    if (!o.tlog.empty() && !replay) txtR(im, "logging " + o.tlog, W - 16, 47, 0.38, FAINT);
-}
-
-// ------------------------------------------------------------ GPS / 3D map
-const char* MAP_MODE[] = {"local", "gps", "3d"};
-
+// --------------------------------------------------------------------- map
 // The aircraft in map coordinates. Where it is: GNSS's own fix when there
 // is one; else the EKF origin plus its local position, which is what a
 // GNSS-denied aircraft has. And HOW FAR OFF that may be, said with where the
@@ -568,31 +781,23 @@ kmap::Overlay overlayOf(const Vehicle& v, double now, double driftPct) {
     if (gnss) {
         if (v.gps.hAccMm > 0) {
             o.uncertaintyM = v.gps.hAccMm / 1000.0;
-            std::snprintf(b, sizeof b, "GNSS: +-%.1f m (the receiver's own estimate)", o.uncertaintyM);
+            std::snprintf(b, sizeof b, "GNSS: ±%.1f m (the receiver's own estimate)", o.uncertaintyM);
         } else {
             o.uncertaintyM = (v.gps.eph != 0xFFFF ? v.gps.eph / 100.0 : 2.0) * 2.5;
-            std::snprintf(b, sizeof b, "GNSS: +-%.1f m (HDOP x 2.5 m, assumed)", o.uncertaintyM);
+            std::snprintf(b, sizeof b, "GNSS: ±%.1f m (HDOP × 2.5 m, assumed)", o.uncertaintyM);
         }
     } else {
         o.uncertaintyM = 2.0 + driftPct / 100.0 * flown;
-        std::snprintf(b, sizeof b, "NO GNSS: +-%.0f m, assumed %.0f%% drift of %.0f m flown", o.uncertaintyM,
-                      driftPct, flown);
+        std::snprintf(b, sizeof b, "NO GNSS: ±%.0f m, assumed %.0f%% drift of %.0f m flown", o.uncertaintyM, driftPct,
+                      flown);
     }
     o.uncertaintyWhy = b;
     return o;
 }
 
-struct MapUi {
-    kmap::MapStore store;
-    int mode = 0;                    // MAP_MODE
-    double zoomBias = 0;             // +/- keys
-    double azimuth = 210;            // 3D: where the camera stands, degrees from north
-    double driftPct = 3;
-};
-
 // The view: on the aircraft if it is placed, else on the fetched area;
 // zoomed to fit the track (at least 400 m across), then the operator's bias.
-kmap::View viewOf(const kmap::Overlay& o, const MapUi& mu, int w, int h) {
+kmap::View viewOf(const kmap::Overlay& o, const Ui& ui, int w, int h) {
     kmap::View v;
     double la0, lo0, la1, lo1;
     if (o.haveVehicle) {
@@ -602,13 +807,12 @@ kmap::View viewOf(const kmap::Overlay& o, const MapUi& mu, int w, int h) {
             la0 = std::min(la0, p.x); la1 = std::max(la1, p.x);
             lo0 = std::min(lo0, p.y); lo1 = std::max(lo1, p.y);
         }
-        // Symmetric about the aircraft, so it stays in the middle.
         const double dla = std::max({la1 - v.lat, v.lat - la0, 200.0 / 111320.0}) * 1.2;
         const double dlo = std::max({lo1 - v.lon, v.lon - lo0, 200.0 / (111320.0 * std::cos(v.lat * kPi / 180))}) * 1.2;
         la0 = v.lat - dla; la1 = v.lat + dla; lo0 = v.lon - dlo; lo1 = v.lon + dlo;
-    } else if (mu.store.isOpen()) {
-        v.lat = mu.store.areaLat(); v.lon = mu.store.areaLon();
-        const double r = std::max(0.3, mu.store.radiusKm()) * 1000.0;
+    } else if (ui.store.isOpen()) {
+        v.lat = ui.store.areaLat(); v.lon = ui.store.areaLon();
+        const double r = std::max(0.3, ui.store.radiusKm()) * 1000.0;
         la0 = v.lat - r / 111320.0; la1 = v.lat + r / 111320.0;
         const double dlo = r / (111320.0 * std::cos(v.lat * kPi / 180));
         lo0 = v.lon - dlo; lo1 = v.lon + dlo;
@@ -616,35 +820,130 @@ kmap::View viewOf(const kmap::Overlay& o, const MapUi& mu, int w, int h) {
         v.zoom = 2;
         return v;
     }
-    v.zoom = std::max(2.0, std::min(21.0, kmap::fitZoom(la0, lo0, la1, lo1, w, h) + mu.zoomBias));
+    v.zoom = std::max(2.0, std::min(21.0, kmap::fitZoom(la0, lo0, la1, lo1, w, h) + ui.zoomBias));
     return v;
 }
 
-void drawMapPanel(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now, const MapUi& mu) {
-    if (mu.mode == 0) { drawMap(im, R, v, now); return; }
-    panel(im, R, mu.mode == 1 ? "GPS MAP   [m] mode  [+ -] zoom"
-                              : "3D   [m] mode  [+ -] zoom  [, .] turn");
-    const cv::Rect area(R.x + 10, R.y + 30, R.width - 20, R.height - 40);
-    cv::Mat a = im(area);
-    const kmap::Overlay o = overlayOf(v, now, mu.driftPct);
-    const kmap::View view = viewOf(o, mu, a.cols, a.rows);
-    std::vector<std::string> legend;
-    if (mu.mode == 1) kmap::drawGps(a, mu.store, view, o, legend);
-    else {
-        kmap::draw3d(a, mu.store, view, o, mu.azimuth, 35.0, 1.5, legend);
-        static const char* kDir[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
-        const int k = int(std::lround(wrap360(mu.azimuth) / 45.0)) % 8;
-        legend.push_back(std::string("camera in the ") + kDir[k] + ", looking " + kDir[(k + 4) % 8] + ", 35 deg down");
+double niceStep(double span) {
+    const double raw = span / 6.0;
+    const double p = std::pow(10.0, std::floor(std::log10(std::max(raw, 1e-6))));
+    for (double m : {1.0, 2.0, 5.0, 10.0}) if (raw <= m * p) return m * p;
+    return 10 * p;
+}
+
+// The local frame: metres from the EKF origin, north up. The track, not a
+// map of obstacles.
+void drawLocal(cv::Mat& a, const Vehicle& v, double now, double zoomBias, std::vector<std::string>& legend) {
+    a.setTo(cv::Scalar(17, 15, 14));
+    if (v.localT < 0) {
+        T(a, "no local position yet", a.cols / 2, a.rows / 2 - 8, 15, DIM, SANS, kui::CENTER);
+        T(a, v.originT < 0 ? "the EKF has no origin (GPS fix, or SET_GPS_GLOBAL_ORIGIN)"
+                           : "waiting for LOCAL_POSITION_NED", a.cols / 2, a.rows / 2 + 16, 12, FAINT, SANS, kui::CENTER);
+        return;
     }
-    if (!o.haveVehicle && v.locked())
-        legend.push_back(v.originT < 0 ? "aircraft not placed: no EKF origin yet" : "aircraft not placed yet");
+    double minN = 0, maxN = 0, minE = 0, maxE = 0;
+    auto grow = [&](double nn, double ee) {
+        minN = std::min(minN, nn); maxN = std::max(maxN, nn); minE = std::min(minE, ee); maxE = std::max(maxE, ee);
+    };
+    for (const TrackPoint& p : v.track) grow(p.n, p.e);
+    grow(v.local.x, v.local.y);
+    if (v.homeT >= 0) grow(v.home.x, v.home.y);
+    const double cn = (minN + maxN) / 2, ce = (minE + maxE) / 2;
+    const double span = std::max({maxN - minN, maxE - minE, 20.0}) * 1.25 / std::pow(2.0, zoomBias);
+    const double s = std::min(a.cols, a.rows) / span;
+    auto P = [&](double nn, double ee) {
+        return cv::Point2f(float(a.cols / 2.0 + (ee - ce) * s), float(a.rows / 2.0 - (nn - cn) * s));
+    };
+    const double step = niceStep(span);
+    const double e0 = std::floor((ce - a.cols / 2.0 / s) / step) * step;
+    const double n0 = std::floor((cn - a.rows / 2.0 / s) / step) * step;
+    for (double ee = e0; ee <= ce + a.cols / 2.0 / s; ee += step) {
+        const int x = int(P(0, ee).x);
+        cv::line(a, {x, 0}, {x, a.rows}, std::fabs(ee) < 1e-9 ? RULE : cv::Scalar(30, 28, 26), 1);
+    }
+    for (double nn = n0; nn <= cn + a.rows / 2.0 / s; nn += step) {
+        const int y = int(P(nn, 0).y);
+        cv::line(a, {0, y}, {a.cols, y}, std::fabs(nn) < 1e-9 ? RULE : cv::Scalar(30, 28, 26), 1);
+    }
+    const cv::Point2f o = P(0, 0);
+    cv::drawMarker(a, o, DIM, cv::MARKER_CROSS, 14, 1, cv::LINE_AA);
+    T(a, "origin", int(o.x) + 8, int(o.y) - 6, 11, DIM);
+    if (v.homeT >= 0) {
+        const cv::Point2f h = P(v.home.x, v.home.y);
+        cv::circle(a, h, 9, GREEN, 1, cv::LINE_AA);
+        T(a, "H", int(h.x), int(h.y) + 5, 12, GREEN, SANS_BOLD, kui::CENTER);
+    }
+    if (v.track.size() > 1) {
+        std::vector<cv::Point> pts;
+        for (const TrackPoint& p : v.track) pts.push_back(P(p.n, p.e));
+        cv::polylines(a, pts, false, CYAN, 2, cv::LINE_AA);
+    }
+    const bool live = fresh(v.localT, now, 2.0);
+    const double yaw = v.attT >= 0 ? v.att.yaw : 0.0;
+    const cv::Point2f vp = P(v.local.x, v.local.y);
+    const cv::Point2f f(float(std::sin(yaw)), float(-std::cos(yaw))), r(float(std::cos(yaw)), float(std::sin(yaw)));
+    const std::vector<cv::Point> tri{vp + f * 14.f, vp - f * 9.f + r * 9.f, vp - f * 4.f, vp - f * 9.f - r * 9.f};
+    cv::fillPoly(a, std::vector<std::vector<cv::Point>>{tri}, live ? SYMBOL : FAINT, cv::LINE_AA);
+    cv::polylines(a, tri, true, DARK, 1, cv::LINE_AA);
+    const int bar = int(step * s);
+    cv::line(a, {12, a.rows - 14}, {12 + bar, a.rows - 14}, INK, 2);
+    T(a, fmt(step >= 1 ? "%.0f m" : "%.1f m", step), 18 + bar, a.rows - 9, 12, INK);
+    char b[96];
+    std::snprintf(b, sizeof b, "N %.1f  E %.1f  D %.1f m", v.local.x, v.local.y, v.local.z);
+    legend.push_back(std::string(b) + (live ? "" : "   (" + age(v.localT, now) + " old)"));
+    legend.push_back("local metres from the EKF origin: the track, not obstacles");
+}
+
+void drawMapPanel(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now, Ui& ui) {
+    panel(im, R, "MAP");
+    // Tabs and controls on the title row.
+    const char* tabs[] = {"LOCAL", "GPS", "3D"};
+    int x = R.x + R.width - 10;
+    auto small = [&](const std::string& s, int id, bool on, int w) {
+        x -= w;
+        const cv::Rect r(x, R.y + 4, w, 18);
+        const bool hover = r.contains(ui.mouse);
+        cv::rectangle(im, r, on ? cv::Scalar(40, 36, 30) : hover ? cv::Scalar(34, 31, 28) : PANEL, cv::FILLED);
+        cv::rectangle(im, r, on ? CYAN : RULE, 1);
+        T(im, s, r.x + w / 2, r.y + 13, 11, on ? CYAN : DIM, SANS_BOLD, kui::CENTER);
+        ui.hots.push_back({r, id});
+        x -= 4;
+    };
+    if (ui.mapMode == 2) {
+        small(">", H_TURN_R, false, 20);
+        small("<", H_TURN_L, false, 20);
+        x -= 6;
+    }
+    small("+", H_ZOOM_IN, false, 20);
+    small("-", H_ZOOM_OUT, false, 20);
+    x -= 10;
+    for (int k = 2; k >= 0; --k) small(tabs[k], H_TAB_LOCAL + k, ui.mapMode == k, k == 0 ? 52 : 40);
+
+    const cv::Rect area(R.x + 1, R.y + 26, R.width - 2, R.height - 27);
+    cv::Mat a = im(area);
+    std::vector<std::string> legend;
+    if (ui.mapMode == 0) {
+        drawLocal(a, v, now, ui.zoomBias, legend);
+    } else {
+        const kmap::Overlay o = overlayOf(v, now, ui.driftPct);
+        const kmap::View view = viewOf(o, ui, a.cols, a.rows);
+        if (ui.mapMode == 1) kmap::drawGps(a, ui.store, view, o, legend);
+        else {
+            kmap::draw3d(a, ui.store, view, o, ui.azimuth, 35.0, 1.5, legend);
+            static const char* kDir[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+            const int k = int(std::lround(wrap360(ui.azimuth) / 45.0)) % 8;
+            legend.push_back(std::string("camera in the ") + kDir[k] + ", looking " + kDir[(k + 4) % 8] + ", 35° down");
+        }
+        if (!o.haveVehicle && v.locked())
+            legend.push_back(v.originT < 0 ? "aircraft not placed: no EKF origin yet" : "aircraft not placed yet");
+    }
     // The legend, on a dark band so it reads over any imagery.
-    int y = 8;
+    int y = 6;
     for (const std::string& l : legend) {
-        const std::string s = fit(l, a.cols - 16, 0.38);
-        cv::Mat band = a(cv::Rect(4, y, std::min(a.cols - 8, textW(s, 0.38) + 10), 18));
-        band.convertTo(band, -1, 0.35, 0);
-        txt(a, s, 9, y + 13, 0.38, INK);
+        const std::string s = kui::fit(l, a.cols - 20, 12);
+        cv::Mat band = a(cv::Rect(4, y, std::min(a.cols - 8, TW(s, 12) + 12), 18));
+        band.convertTo(band, -1, 0.3, 0);
+        T(a, s, 10, y + 13, 12, INK);
         y += 20;
         if (y > a.rows - 40) break;
     }
@@ -652,26 +951,21 @@ void drawMapPanel(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now, 
 
 }  // namespace
 
-// The whole station, from a snapshot.
-cv::Mat render(const Vehicle& v, const LinkStats& ls, const GcsLink::Options& o, double now, bool replay,
-               bool replayDone, const MapUi& mu) {
+// The whole station, from a snapshot. Fills ui.hots with what can be clicked.
+cv::Mat render(const Vehicle& v, const LinkStats& ls, double now, Ui& ui) {
     cv::Mat im(H, W, CV_8UC3, BG);
-    drawTop(im, v, ls, o, now, replay, replayDone);
-    drawHud(im, {16, 72, 420, 330}, v, now);
-    drawStatus(im, {16, 414, 420, 330}, v, ls, now);
-    if (mu.mode == 0) {
-        drawMapPanel(im, {452, 72, 404, 404}, v, now, mu);
-        drawMessages(im, {452, 488, 812, 256}, v);
-        drawCompanion(im, {872, 72, 392, 236}, v, now, o.sysid);
-        drawPreArm(im, {872, 320, 392, 156}, v, now);
-    } else {
-        // A real map wants room: it takes the top-right block, and the
-        // companion and pre-arm panels move under it beside the messages.
-        drawMapPanel(im, {452, 72, 812, 404}, v, now, mu);
-        drawMessages(im, {452, 488, 404, 256}, v);
-        drawCompanion(im, {872, 488, 392, 146}, v, now, o.sysid);
-        drawPreArm(im, {872, 646, 392, 98}, v, now);
-    }
+    ui.hots.clear();
+    const kmap::Overlay ov = overlayOf(v, now, ui.driftPct);
+    const bool gnss = fresh(v.gpsT, now, 3.0) && v.gps.fixType >= 3;
+    drawTop(im, v, ls, now, ui);
+    drawPfd(im, {12, 52, 420, 396}, v, now, takeoffTarget(v, ui, now));
+    drawMapPanel(im, {444, 52, 520, 396}, v, now, ui);
+    drawAlerts(im, {976, 52, 292, 180}, alertsOf(v, now, ui, ov.uncertaintyM, gnss));
+    drawSystems(im, {976, 240, 292, 208}, v, ls, now, gnss, ov.uncertaintyM);
+    drawCommands(im, {12, 456, 1256, 52}, v, now, ui);
+    drawMessages(im, {12, 516, 620, 232}, v);
+    drawCommandLog(im, {640, 516, 328, 232}, now, ui);
+    drawCompanion(im, {976, 516, 292, 232}, v, now, ui.ourSysid);
     return im;
 }
 
@@ -686,14 +980,16 @@ extern "C" void onStopSignal(int) { g_stop = true; }
 std::string summary(const Vehicle& v, const LinkStats& ls, double now) {
     char b[400];
     const double r = v.att.roll * 180 / kPi, p = v.att.pitch * 180 / kPi, y = wrap360(v.att.yaw * 180 / kPi);
+    double alt = 0;
+    relAltitude(v, alt);
     std::snprintf(b, sizeof b,
-                  "[gcs] %6.1f s  link %s  %s%s  %s %s  EKF 0x%04x  att %.1f %.1f %.1f  NED %.1f %.1f %.1f  "
+                  "[gcs] %6.1f s  link %s  %s%s  %s %s  EKF 0x%04x  att %.1f %.1f %.1f  alt %.1f  NED %.1f %.1f %.1f  "
                   "GNSS fix %d  %.2f V  %ld frames  %.1f%% lost  %zu texts",
                   now, v.linkUp(now) ? "UP" : v.locked() ? "LOST" : "none",
                   v.locked() ? ("sysid " + std::to_string(v.sysid)).c_str() : "-",
                   v.firmware.empty() ? "" : (" fw " + v.firmware).c_str(),
                   v.locked() ? modeName(v.mavType, v.mode).c_str() : "-", v.armed ? "ARMED" : "disarmed",
-                  unsigned(v.ekf.flags), r, p, y, v.local.x, v.local.y, v.local.z, int(v.gps.fixType),
+                  unsigned(v.ekf.flags), r, p, y, alt, v.local.x, v.local.y, v.local.z, int(v.gps.fixType),
                   v.sys.voltageMv / 1000.0, ls.framesRx, 100.0 * v.lossFraction(), v.texts.size());
     return b;
 }
@@ -707,15 +1003,56 @@ bool numArg(const std::vector<std::string>& a, size_t& i, double& out) {
     return true;
 }
 
+// A click: a two-step command arms its confirmation; the second click within
+// 3 s sends it. Everything else acts at once.
+void click(int id, Ui& ui, GcsLink& g, double now) {
+    for (const CmdDef& c : CMDS) {
+        if (c.id != id) continue;
+        if (c.confirm && !(ui.confirmId == id && now < ui.confirmUntil)) {
+            ui.confirmId = id;
+            ui.confirmUntil = now + 3.0;
+            return;
+        }
+        ui.confirmId = H_NONE;
+        if (id == H_ARM) g.arm(true);
+        else if (id == H_DISARM) g.arm(false);
+        else if (id == H_FORCE) g.arm(false, true);
+        else if (id == H_TAKEOFF) g.takeoff(ui.takeoffAlt);
+        else if (c.mode) g.setMode(c.mode);
+        return;
+    }
+    ui.confirmId = H_NONE;
+    switch (id) {
+    case H_TALT_P: ui.takeoffAlt = std::min(50.f, ui.takeoffAlt + 1.f); break;
+    case H_TALT_M: ui.takeoffAlt = std::max(1.f, ui.takeoffAlt - 1.f); break;
+    case H_TAB_LOCAL: case H_TAB_GPS: case H_TAB_3D: ui.mapMode = id - H_TAB_LOCAL; break;
+    case H_ZOOM_IN: ui.zoomBias += 0.5; break;
+    case H_ZOOM_OUT: ui.zoomBias -= 0.5; break;
+    case H_TURN_L: ui.azimuth -= 15; break;
+    case H_TURN_R: ui.azimuth += 15; break;
+    default: break;
+    }
+}
+
+#ifdef SIM_HAVE_HIGHGUI
+struct MouseState { cv::Point pos{-1, -1}; std::vector<cv::Point> clicks; };
+void onMouse(int ev, int x, int y, int, void* u) {
+    auto* m = static_cast<MouseState*>(u);
+    m->pos = {x, y};
+    if (ev == cv::EVENT_LBUTTONDOWN) m->clicks.push_back({x, y});
+}
+#endif
+
 }  // namespace
 
 const char* usageText() {
     return "usage: kestrel gcs [--connect SPEC] [--baud N] [--sysid N] [--tlog FILE]\n"
            "                   [--replay FILE] [--speed X] [--headless SECONDS] [--shot FILE]\n"
-           "  A MAVLink ground station for ArduPilot (onboard/docs/GCS_PLAN.md, M1:\n"
-           "  read-only): HUD, a local-frame map with the track, EKF/GNSS/battery/\n"
-           "  vibration, pre-arm failures, messages, and the companion's K line and\n"
-           "  named values. It heartbeats as a GCS and asks for its streams itself.\n"
+           "                   [--map local|gps|3d] [--tiles DIR] [--drift-pct N]\n"
+           "                   [--allow-commands] [--do \"STEPS\"]\n"
+           "  A MAVLink ground station for ArduPilot (onboard/docs/GCS_PLAN.md): a primary\n"
+           "  flight display, a local / GPS / 3D map, ranked alerts, systems, messages,\n"
+           "  the companion's K line, and commands with their results in words.\n"
            "  --connect   tcp:HOST:PORT (default tcp:127.0.0.1:5762, SITL's SERIAL1, so\n"
            "              `kestrel sitl` keeps 5760), udpout:HOST:PORT, udp:PORT, or a\n"
            "              serial port (a SiK radio: /dev/ttyUSB0 --baud 57600)\n"
@@ -723,15 +1060,25 @@ const char* usageText() {
            "  --tlog      log every frame, both ways, as a standard .tlog\n"
            "  --replay    play a .tlog instead of a link, at --speed x real time\n"
            "              (0 = as fast as it reads)\n"
-           "  --headless  no window: run SECONDS (0: until Ctrl-C / SIGTERM; a replay:\n"
-           "              to its end), print the state every 5 s, exit 3 if no\n"
-           "              autopilot was ever heard\n"
+           "  --headless  no window: run SECONDS (0: until Ctrl-C / SIGTERM, or until a\n"
+           "              --do script ends; a replay: to its end), print the state every\n"
+           "              5 s; exit 3 if no autopilot was ever heard\n"
            "  --shot      write the station to this PNG at the end (no display needed)\n"
-           "  --map       local | gps | 3d: the map panel (window: [m] cycles, [+ -] zoom,\n"
-           "              [, .] turn the 3D view)\n"
+           "  --map       local | gps | 3d: the map panel (window: tabs, + -, < > turn 3D)\n"
            "  --tiles DIR a map folder made by --fetch-map; gps/3d draw from it\n"
            "  --drift-pct N  without GNSS, how far the position is assumed to have\n"
            "              drifted, as a percentage of distance flown (default 3)\n"
+           "  --allow-commands  enable the command bar. OFF by default: a station that\n"
+           "              can arm an aircraft is a different tool from one that watches.\n"
+           "              ARM, DISARM, TAKEOFF, GUIDED and FORCE DISARM take two clicks\n"
+           "              within 3 s; BRAKE, LOITER, ALT HOLD, RTL and LAND take one.\n"
+           "  --do STEPS  run a command script (implies --allow-commands); exit 4 on the\n"
+           "              first step that fails, naming it and the autopilot's reason:\n"
+           "                wait-link [S]; wait-ready [S]; mode NAME; arm; disarm;\n"
+           "                force-disarm; takeoff ALT; wait alt>N|alt<N|armed|disarmed|\n"
+           "                landed|airborne|mode=NAME [S]; sleep S; origin LAT LON ALT\n"
+           "              e.g. \"wait-link; wait-ready; mode GUIDED; arm; takeoff 5;\n"
+           "                    wait alt>4; mode LAND; wait disarmed\"\n"
            "\n"
            "kestrel gcs --fetch-map DIR (--at LAT LON | --at-tlog FILE) [--radius KM]\n"
            "            [--hires esri|none|URL] [--hires-zoom Z] [--changes auto|off|sentinel:DAYS]\n"
@@ -752,7 +1099,7 @@ int runFetch(const std::vector<std::string>& args, const Host& host) {
     for (size_t i = 0; i < args.size(); ++i) {
         const std::string& a = args[i];
         auto val = [&](std::string& dst) { if (i + 1 >= args.size()) return false; dst = args[++i]; return true; };
-        std::string v1, v2;
+        std::string v1;
         if (a == "--fetch-map" && val(out)) continue;
         if (a == "--at" && i + 2 < args.size()) {
             py.push_back("--at"); py.push_back(args[i + 1]); py.push_back(args[i + 2]);
@@ -789,6 +1136,7 @@ int runFetch(const std::vector<std::string>& args, const Host& host) {
         return 3;
     }
     py.insert(py.begin(), {"--out", out});
+    std::fflush(stdout);
     return host.python("fetch_map.py", py);
 }
 }  // namespace
@@ -798,10 +1146,9 @@ int run(const std::vector<std::string>& args, const Host& host) {
         if (a == "--fetch-map") return runFetch(args, host);
     GcsLink::Options o;
     double headless = -1;
-    std::string shot;
+    std::string shot, tiles, script;
     bool connectGiven = false;
-    MapUi mu;
-    std::string tiles;
+    Ui ui;
     int mapMode = -1;
     for (size_t i = 0; i < args.size(); ++i) {
         const std::string& a = args[i];
@@ -816,7 +1163,9 @@ int run(const std::vector<std::string>& args, const Host& host) {
         else if (a == "--headless" && numArg(args, i, x) && x >= 0) headless = x;
         else if (a == "--shot" && i + 1 < args.size()) shot = args[++i];
         else if (a == "--tiles" && i + 1 < args.size()) tiles = args[++i];
-        else if (a == "--drift-pct" && numArg(args, i, x) && x >= 0) mu.driftPct = x;
+        else if (a == "--drift-pct" && numArg(args, i, x) && x >= 0) ui.driftPct = x;
+        else if (a == "--allow-commands") o.allowCommands = true;
+        else if (a == "--do" && i + 1 < args.size()) script = args[++i];
         else if (a == "--map" && i + 1 < args.size()) {
             const std::string m = args[++i];
             for (int k = 0; k < 3; ++k) if (m == MAP_MODE[k]) mapMode = k;
@@ -824,23 +1173,28 @@ int run(const std::vector<std::string>& args, const Host& host) {
         }
         else { std::fprintf(stderr, "kestrel gcs: bad argument '%s'\n%s", a.c_str(), usageText()); return 2; }
     }
-    if (!tiles.empty()) {
-        std::string why;
-        if (!mu.store.open(tiles, why)) { std::fprintf(stderr, "kestrel gcs: %s\n", why.c_str()); return 3; }
-        std::printf("[gcs] map %s: %zu layers, %zu change outlines\n", tiles.c_str(), mu.store.layers().size(),
-                    mu.store.changes().size());
-        for (const kmap::Layer& L : mu.store.layers())
-            std::printf("[gcs]   %-10s %-9s %s  %s\n", L.name.c_str(), L.kind.c_str(), L.date.c_str(),
-                        L.source.c_str());
-        for (const std::string& n : mu.store.notes()) std::printf("[gcs]   note: %s\n", n.c_str());
-    }
-    // A map folder given and no mode asked for: show it.
-    mu.mode = mapMode >= 0 ? mapMode : (tiles.empty() ? 0 : 1);
-    if (!o.replay.empty() && (connectGiven || !o.tlog.empty())) {
-        std::fprintf(stderr, "kestrel gcs: --replay reads a log instead of a link; it takes no "
-                             "--connect and writes no --tlog\n");
+    if (!o.replay.empty() && (connectGiven || !o.tlog.empty() || !script.empty() || o.allowCommands)) {
+        std::fprintf(stderr, "kestrel gcs: --replay reads a log instead of a link; it takes no --connect, "
+                             "writes no --tlog, and sends no commands\n");
         return 2;
     }
+    DoRunner runner;
+    if (!script.empty()) {
+        std::string err;
+        if (!runner.parse(script, err)) { std::fprintf(stderr, "kestrel gcs --do: %s\n", err.c_str()); return 2; }
+        o.allowCommands = true;               // the script is the explicit decision
+    }
+    if (!tiles.empty()) {
+        std::string why;
+        if (!ui.store.open(tiles, why)) { std::fprintf(stderr, "kestrel gcs: %s\n", why.c_str()); return 3; }
+        std::printf("[gcs] map %s: %zu layers, %zu change outlines\n", tiles.c_str(), ui.store.layers().size(),
+                    ui.store.changes().size());
+        for (const kmap::Layer& L : ui.store.layers())
+            std::printf("[gcs]   %-10s %-9s %s  %s\n", L.name.c_str(), L.kind.c_str(), L.date.c_str(),
+                        L.source.c_str());
+        for (const std::string& n : ui.store.notes()) std::printf("[gcs]   note: %s\n", n.c_str());
+    }
+    ui.mapMode = mapMode >= 0 ? mapMode : (tiles.empty() ? 0 : 1);
     const bool replay = !o.replay.empty();
 #ifndef SIM_HAVE_HIGHGUI
     if (headless < 0) {
@@ -852,17 +1206,41 @@ int run(const std::vector<std::string>& args, const Host& host) {
     GcsLink g;
     std::string why;
     if (!g.start(o, why)) { std::fprintf(stderr, "kestrel gcs: %s\n", why.c_str()); return 3; }
-    std::printf("[gcs] %s %s as sysid %u/%u%s\n", replay ? "replaying" : "listening on",
+    std::printf("[gcs] %s %s as sysid %u/%u%s%s\n", replay ? "replaying" : "listening on",
                 replay ? o.replay.c_str() : o.connect.c_str(), unsigned(o.sysid), unsigned(o.compid),
-                o.tlog.empty() ? "" : (", logging " + o.tlog).c_str());
+                o.tlog.empty() ? "" : (", logging " + o.tlog).c_str(),
+                g.commandsAllowed() ? ", COMMANDS ON" : ", read-only");
+    ui.commands = g.commandsAllowed();
+    ui.replay = replay;
+    ui.ourSysid = o.sysid;
+    ui.source = replay ? o.replay : o.connect;
 
     bool everLocked = false;
     cv::Mat last;
+    auto refresh = [&](double now) {
+        ui.results = g.commandResults();
+        ui.haveOwn = g.lastOwnMode(ui.ownMode, ui.ownT);
+        ui.replayDone = g.replayDone();
+        if (!script.empty()) {
+            if (!runner.finished())
+                ui.script = "SCRIPT " + std::to_string(runner.stepIndex() + 1) + "/" +
+                            std::to_string(runner.stepCount()) + "  " + runner.stepText(runner.stepIndex());
+            else ui.script = runner.ok() ? "SCRIPT DONE" : "SCRIPT FAILED: " + runner.failure();
+        }
+        (void)now;
+    };
     auto frame = [&](double& now) {
         const Vehicle v = g.snapshot(now);
         everLocked = everLocked || v.locked();
-        last = render(v, g.stats(), o, now, replay, g.replayDone(), mu);
+        refresh(now);
+        last = render(v, g.stats(), now, ui);
         return v;
+    };
+    auto stepScript = [&](double now) {
+        if (script.empty() || runner.finished()) return;
+        runner.tick(g, now);
+        for (const std::string& l : runner.drainLog()) std::printf("%s\n", l.c_str());
+        std::fflush(stdout);
     };
 
     if (headless >= 0) {
@@ -872,43 +1250,52 @@ int run(const std::vector<std::string>& args, const Host& host) {
         const auto t0 = std::chrono::steady_clock::now();
         double lastPrint = -10, now = 0;
         for (;;) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
             const double el = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             const Vehicle v = g.snapshot(now);
             everLocked = everLocked || v.locked();
+            stepScript(now);
             if (el - lastPrint >= 5.0) { std::printf("%s\n", summary(v, g.stats(), now).c_str()); lastPrint = el; }
             if (g_stop) break;
+            if (!script.empty() && runner.finished() && headless == 0) break;
             if (replay ? g.replayDone() || (headless > 0 && now >= headless) : (headless > 0 && el >= headless))
                 break;
         }
         const Vehicle v = frame(now);
         std::printf("%s\n", summary(v, g.stats(), now).c_str());
-        {
-            const kmap::Overlay ov = overlayOf(v, now, mu.driftPct);
-            if (ov.haveVehicle)
-                std::printf("[gcs] aircraft at %.6f %.6f, %.1f m MSL (%s)\n", ov.lat, ov.lon, ov.altMsl,
-                            ov.uncertaintyWhy.c_str());
-            else
-                std::printf("[gcs] aircraft not placed on a map (no GNSS fix and no EKF origin)\n");
-        }
+        const kmap::Overlay ov = overlayOf(v, now, ui.driftPct);
+        if (ov.haveVehicle)
+            std::printf("[gcs] aircraft at %.6f %.6f, %.1f m MSL (%s)\n", ov.lat, ov.lon, ov.altMsl,
+                        ov.uncertaintyWhy.c_str());
+        else
+            std::printf("[gcs] aircraft not placed on a map (no GNSS fix and no EKF origin)\n");
         for (const ModeChange& m : v.modeChanges)
-            std::printf("[gcs] mode %s -> %s at %.1f s\n", modeName(v.mavType, m.from).c_str(),
-                        modeName(v.mavType, m.to).c_str(), m.t);
+            std::printf("[gcs] mode %s -> %s at %.1f s%s\n", modeName(v.mavType, m.from).c_str(),
+                        modeName(v.mavType, m.to).c_str(), m.t, ownChange(m, ui) ? " (this station)" : "");
     } else {
 #ifdef SIM_HAVE_HIGHGUI
         const char* WIN = "kestrel gcs";
         cv::namedWindow(WIN, cv::WINDOW_AUTOSIZE);
+        MouseState ms;
+        cv::setMouseCallback(WIN, onMouse, &ms);
         double now = 0;
         for (;;) {
+            ui.mouse = ms.pos;
             frame(now);
+            stepScript(now);
+            for (const cv::Point& p : ms.clicks)
+                for (const Hot& h : ui.hots)
+                    if (h.r.contains(p)) { click(h.id, ui, g, now); break; }
+            ms.clicks.clear();
             cv::imshow(WIN, last);
-            const int k = cv::waitKey(50);
+            const int k = cv::waitKey(40);
+            // Keys only for the view: no command is ever one keypress away.
             if (k == 'q' || k == 27) break;
-            if (k == 'm') mu.mode = (mu.mode + 1) % 3;
-            if (k == '+' || k == '=') mu.zoomBias += 0.5;
-            if (k == '-' || k == '_') mu.zoomBias -= 0.5;
-            if (k == ',') mu.azimuth -= 15;
-            if (k == '.') mu.azimuth += 15;
+            if (k == 'm') ui.mapMode = (ui.mapMode + 1) % 3;
+            if (k == '+' || k == '=') ui.zoomBias += 0.5;
+            if (k == '-' || k == '_') ui.zoomBias -= 0.5;
+            if (k == ',') ui.azimuth -= 15;
+            if (k == '.') ui.azimuth += 15;
             if (cv::getWindowProperty(WIN, cv::WND_PROP_VISIBLE) < 1) break;
         }
         cv::destroyWindow(WIN);
@@ -922,6 +1309,11 @@ int run(const std::vector<std::string>& args, const Host& host) {
     if (!everLocked) {
         std::fprintf(stderr, "kestrel gcs: no autopilot heard on %s\n", replay ? o.replay.c_str() : o.connect.c_str());
         return 3;
+    }
+    if (!script.empty() && !runner.ok()) {
+        std::fprintf(stderr, "kestrel gcs --do: %s\n",
+                     runner.finished() ? runner.failure().c_str() : "the script did not finish");
+        return 4;
     }
     return 0;
 }

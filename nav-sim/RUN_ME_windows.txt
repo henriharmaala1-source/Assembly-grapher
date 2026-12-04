@@ -160,12 +160,28 @@ text menu rather than dying. A build without OpenCV highgui does the same.
 
   kestrel gcs [--connect tcp:127.0.0.1:5762] [--tlog FILE] [--replay FILE]
         A MAVLink ground station for ArduPilot, on onboard's own codec
-        (onboard/docs/GCS_PLAN.md). READ-ONLY for now: it sends no commands.
-        One window: an attitude HUD; a map in LOCAL metres from the EKF
-        origin with the track (no tiles -- this aircraft flies without GNSS);
-        EKF flags in words, GNSS, battery, vibration; pre-arm failures;
-        ArduPilot's messages; and the companion's heartbeat, K line and named
-        values. Anything the vehicle stopped sending is greyed with its age.
+        (onboard/docs/GCS_PLAN.md). One window, laid out like an instrument:
+        a primary flight display (attitude, speed and altitude tapes,
+        vertical speed, heading -- with red ATT / SPD / ALT flags when the
+        data stops); a local, GPS or 3D map; ALERTS, one ranked list (red
+        warnings, amber cautions, cyan advisories); systems (EKF, GNSS,
+        battery, vibration, link); messages; the companion's heartbeat,
+        K line and named values; and the command log. Type is B612, the
+        face Airbus drew for cockpit screens.
+
+        COMMANDS are off unless you start with --allow-commands (the
+        window's panel has the switch). Then the bar under the display
+        arms, takes off, and changes mode. ARM, DISARM, TAKEOFF, GUIDED
+        and FORCE DISARM take two clicks within 3 s; BRAKE, LOITER,
+        ALT HOLD, RTL and LAND take one -- they make the aircraft safer.
+        Every command is ACKed, retried twice, and its result said in
+        words, with ArduPilot's own reason when it refuses ("Arm: Need
+        Position Estimate"). A mode change the station did not make is
+        flagged: that is your RC switch or a failsafe taking over.
+          --do "STEPS"  a command script, e.g.
+              "wait-link; wait position; mode GUIDED; arm; takeoff 5;
+               wait alt>4; mode LAND; wait disarmed"
+              exits 4 on the first step that fails, naming it and why.
         It heartbeats as a GCS (sysid 255) and asks for its own streams
         (about 1.2 kB/s -- a fifth of a 57.6k SiK radio).
           --connect   default tcp:127.0.0.1:5762, SITL's SECOND port, so

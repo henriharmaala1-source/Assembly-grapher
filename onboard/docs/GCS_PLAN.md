@@ -10,7 +10,7 @@ what was measured or built marked where it landed. It replaces ROADMAP **P4b**
 | M0 measure in SITL | **done**: [gcs_m0_sitl.txt](gcs_m0_sitl.txt), `onboard/tools/gcs_m0_sitl.py` |
 | M1 read-only station | **done**: `nav-sim/kestrel_gcs*.{hpp,cpp}`, watched every CI SITL flight |
 | map: GPS and 3D, many sources | **done**, 2026-12-01: §8 |
-| M2 commands | next |
+| M2 commands | **done**, 2026-12-04: below, and flown in CI every push |
 | M3–M6 | not started |
 
 ---
@@ -438,6 +438,103 @@ stream requests the ground port carries 186 B/s; with the station's stream set
   wait disarmed"` passes on SITL;
 - a deliberate failure (arming with a pre-arm check failing) exits non-zero
   and prints ArduPilot's PreArm text.
+
+**Done, 2026-12-04**, as built:
+
+- **Commands:**
+  - arm, disarm, force-disarm (ArduPilot's 21196);
+  - takeoff;
+  - any ArduCopter mode by name (`GUIDED`, `alt_hold` and `AltHold` all
+    work);
+  - setting the EKF origin (`SET_GPS_GLOBAL_ORIGIN`, now one encoder shared
+    with the companion, pinned by the companion's existing golden frame).
+- **`CommandService`:** COMMAND_LONG matched to its ACK by command and by our
+  own ids. It retries after 1 s, three tries with the confirmation field
+  counting them; IN_PROGRESS waits up to 10 s. Every outcome is said in
+  words.
+- **Commands are OFF by default:** `--allow-commands` turns the command bar
+  on, as LIVE is a start-time decision on the Pi. `--do` implies it.
+- **The window:** a command bar under the display:
+  - ARM, DISARM, TAKEOFF (with its altitude), GUIDED and FORCE DISARM take
+    two clicks within 3 s;
+  - BRAKE, LOITER, ALT HOLD, RTL and LAND take one, because they make the
+    aircraft safer;
+  - no command is bound to a key;
+  - the aircraft's current mode stays lit even when the bar is dead.
+- **Mode attribution:** a mode change within 3 s of this station's accepted
+  command for that mode is "set by this station" (magenta). Any other is
+  "set elsewhere", and becomes an advisory: that is the pilot's switch or a
+  failsafe taking over. ACKs to other senders are not routed to this port,
+  so "elsewhere" cannot say who.
+- **`--do`:**
+  - steps: wait-link, wait-ready, mode, arm, disarm, force-disarm, takeoff,
+    wait (alt>N, alt<N, armed, disarmed, landed, airborne, position,
+    mode=NAME), sleep, origin;
+  - exit 4 on the first failure, naming the step and the autopilot's reason;
+  - the window's panel offers two presets that fit its command strip.
+
+**What the real autopilot taught**, all measured against ArduCopter 4.7.2
+SITL, none of it in the documentation read beforehand:
+
+- **The refusal's reason comes AFTER the ACK.** ArduPilot sends the FAILED
+  ACK, then "Arm: Need Position Estimate". The first version looked for the
+  reason before the ACK, passed against a fake autopilot written with the
+  same assumption, and reported "FAILED" with no reason on the real one.
+  The fake now does it ArduPilot's way.
+- **…and the next line is not necessarily the reason.** In CI's first run
+  the line after an early arm's ACK was "Barometer 1 calibration complete".
+  A reason must now be relevant: `Arm`/`PreArm`/`Disarm` for arming, a
+  mention of the mode for a mode change, of takeoff for a takeoff,
+  otherwise warning severity or worse. The fake now sends that chatter
+  between ACK and reason.
+- **ArduPilot answers FAILED (4), not DENIED (2),** for a refused arm.
+- **"Pre-arm checks pass" is not "can arm in GUIDED".** SYS_STATUS's
+  pre-arm bit reports the checks for the CURRENT mode (STABILIZE). GUIDED
+  also needs a position estimate, which arrived about 18 s after the
+  pre-arm bit did. So `wait position` exists, and the hop waits for both.
+
+**Accept, met:**
+
+- `gcs_commands_check` runs against a scripted fake autopilot over UDP:
+  - refusal with reason;
+  - accepted on the third try after two drops, with confirmations 0, 1, 2;
+  - no reply after three tries;
+  - read-only sends nothing;
+  - attribution;
+  - a full take-off-and-land script, and a refused one.
+- **CI, `nav-sim/sitl/ci_gcs_hop.sh`, on real ArduCopter:**
+  - an arm the moment the link is up must exit 4 *with* an `Arm:` reason;
+  - then on a fresh SITL a hop must fly: wait-ready, wait position, GUIDED,
+    arm, takeoff 5, wait alt>4, LAND, wait landed, wait disarmed.
+  - Locally: refused with "Arm: System not initialised"; the hop took 22 s
+    to pre-arm, 18 s more to a position, 5 s to 5 m and 13 s to land.
+
+### The window, redrawn with it
+
+The station was rebuilt as an instrument, not a dashboard:
+
+- **Type:** B612, the typeface Airbus drew for cockpit displays (OFL 1.1),
+  rendered to an atlas compiled into the binary. `nav-sim/fonts/`,
+  `kestrel_ui.*`.
+- **The PFD:** attitude, ground-speed and altitude tapes, a vertical-speed
+  bar, heading.
+  - When an instrument's data stops it gets a red failure flag (ATT, SPD,
+    ALT, HDG), never a frozen value.
+  - A takeoff this station commanded shows as a magenta bug and target on
+    the altitude tape.
+- **Colour has one meaning each:** green engaged, cyan selected or advisory,
+  amber caution, red warning, magenta commanded by this station, white
+  measured, grey label.
+- **Alerts are one ranked list:** warnings, cautions, advisories, each a
+  headline and the line saying what to do. They are derived from the state:
+  - lost link;
+  - EKF without position;
+  - battery;
+  - a companion on the GCS sysid;
+  - vibration;
+  - pre-arm failures;
+  - no GNSS, and an assumed drift over 20 m;
+  - a mode change from elsewhere.
 
 ### M3: parameters (M)
 

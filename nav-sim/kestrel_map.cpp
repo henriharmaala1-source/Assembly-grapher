@@ -1,4 +1,5 @@
 #include "kestrel_map.hpp"
+#include "kestrel_ui.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -16,13 +17,20 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kMPerDegLat = 111320.0;
 
-const cv::Scalar INK{242, 240, 238}, DIM{160, 152, 146}, FAINT{110, 104, 98};
-const cv::Scalar ACCENT{214, 146, 60}, YELLOW{40, 210, 245}, GOOD{110, 190, 90};
-const cv::Scalar CHANGE{40, 150, 255}, FOG{58, 54, 50}, FOG_LINE{78, 73, 68};
+// The ground station's palette and meanings (kestrel_gcs.cpp): the track is
+// history (cyan), the aircraft its symbol colour, home green, a possible
+// change a caution (amber).
+const cv::Scalar INK{238, 234, 230}, DIM{150, 143, 136}, FAINT{98, 92, 87};
+const cv::Scalar ACCENT{226, 200, 90}, YELLOW{36, 198, 250}, GOOD{120, 214, 70};
+const cv::Scalar CHANGE{40, 172, 246}, FOG{40, 37, 34}, FOG_LINE{56, 52, 48};
 
+// B612, with a one-pixel shadow so it reads over imagery. `sc` is the old
+// Hershey scale, mapped to a pixel size.
 void txt(cv::Mat& im, const std::string& s, int x, int y, double sc, const cv::Scalar& c, int th = 1) {
-    cv::putText(im, s, {x, y}, cv::FONT_HERSHEY_SIMPLEX, sc, cv::Scalar(10, 10, 10), th + 2, cv::LINE_AA);
-    cv::putText(im, s, {x, y}, cv::FONT_HERSHEY_SIMPLEX, sc, c, th, cv::LINE_AA);
+    const int px = std::max(11, int(std::lround(sc * 30)));
+    const kui::Face f = th > 1 ? kui::SANS_BOLD : kui::SANS;
+    kui::text(im, s, x + 1, y + 1, px, cv::Scalar(8, 8, 8), f);
+    kui::text(im, s, x, y, px, c, f);
 }
 
 std::vector<std::string> split(const std::string& s, char sep) {

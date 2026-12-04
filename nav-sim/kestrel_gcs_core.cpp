@@ -1,8 +1,10 @@
 #include "kestrel_gcs_core.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 namespace kgcs {
@@ -371,7 +373,15 @@ void GcsLink::runLive() {
             std::lock_guard<std::mutex> lk(mx_);
             rawNow_ = now;
             for (int i = 0; i < n; ++i)
-                if (codec_.feed(buf[i], m)) veh_.onMsg(m, now);
+                if (codec_.feed(buf[i], m)) {
+                    veh_.onMsg(m, now);
+                    mav::CommandAck a;
+                    if (mav::decode(m, a) && veh_.locked() && m.sysid == veh_.sysid)
+                        cmd_.onAck(a, opt_.sysid, opt_.compid, veh_, now);
+                    mav::StatusText st;
+                    if (mav::decode(m, st) && veh_.locked() && m.sysid == veh_.sysid && m.compid == veh_.compid)
+                        cmd_.onText(st.text, st.severity, now);
+                }
             st_.bytesRx += n;
             st_.framesRx = codec_.framesRx();
             st_.crcErrors = codec_.crcErrors();
@@ -385,6 +395,16 @@ void GcsLink::runLive() {
             st_.rxBytesPerS = double(rateBytes_) / (now - rateT_);
             rateBytes_ = 0;
             rateT_ = now;
+        }
+        {
+            // Commands due now (first sends and retries), framed outside the
+            // lock: send() takes it for its byte count.
+            std::vector<mav::Payload> due;
+            {
+                std::lock_guard<std::mutex> lk(mx_);
+                cmd_.tick(now, due);
+            }
+            for (const mav::Payload& p : due) send(mav::MSG_COMMAND_LONG, p);
         }
         if (now - lastHbTx_ >= 1.0) {
             lastHbTx_ = now;
@@ -432,4 +452,459 @@ void GcsLink::runReplay() {
     replayDone_ = true;
 }
 
+// ------------------------------------------------------------------ commands
+namespace {
+std::string normMode(const std::string& n) {
+    std::string o;
+    for (char c : n) if (c != '_' && c != '-' && c != ' ') o += char(std::toupper((unsigned char)c));
+    return o;
+}
+}  // namespace
+
+bool modeNumber(uint8_t mavType, const std::string& name, uint32_t& out) {
+    const std::string want = normMode(name);
+    for (uint32_t m = 0; m < 40; ++m) {
+        const std::string n = modeName(mavType ? mavType : 2, m);
+        if (n.rfind("mode ", 0) == 0) continue;
+        if (normMode(n) == want) { out = m; return true; }
+    }
+    return false;
+}
+
+const char* stateName(CommandResult::State s) {
+    switch (s) {
+    case CommandResult::SENDING:       return "SENDING";
+    case CommandResult::IN_PROGRESS:   return "IN PROGRESS";
+    case CommandResult::ACCEPTED:      return "ACCEPTED";
+    case CommandResult::TEMP_REJECTED: return "REJECTED (try again)";
+    case CommandResult::DENIED:        return "DENIED";
+    case CommandResult::UNSUPPORTED:   return "UNSUPPORTED";
+    case CommandResult::FAILED:        return "FAILED";
+    case CommandResult::NO_REPLY:      return "NO REPLY";
+    case CommandResult::SUPERSEDED:    return "SUPERSEDED";
+    case CommandResult::SENT_NO_ACK:   return "SENT";
+    case CommandResult::NOT_SENT:      return "NOT SENT";
+    }
+    return "?";
+}
+
+CommandResult* CommandService::get(int id) {
+    for (CommandResult& r : res_) if (r.id == id) return &r;
+    return nullptr;
+}
+
+const CommandResult* CommandService::find(int id) const {
+    for (const CommandResult& r : res_) if (r.id == id) return &r;
+    return nullptr;
+}
+
+int CommandService::submit(uint8_t ts, uint8_t tc, uint16_t cmd, const std::array<float, 7>& p,
+                           const std::string& label, double now, uint32_t mode) {
+    for (auto it = pend_.begin(); it != pend_.end(); ++it)
+        if (it->cmd == cmd) {
+            if (CommandResult* r = get(it->id)) {
+                r->state = CommandResult::SUPERSEDED;
+                r->tDone = now;
+                r->why = "replaced by a newer " + label;
+            }
+            pend_.erase(it);
+            break;
+        }
+    Pending q;
+    q.id = nextId_++;
+    q.ts = ts; q.tc = tc; q.cmd = cmd; q.p = p; q.mode = mode;
+    pend_.push_back(q);
+    CommandResult r;
+    r.id = q.id; r.label = label; r.command = cmd; r.t0 = now;
+    res_.push_back(r);
+    while (res_.size() > 50) res_.pop_front();
+    return q.id;
+}
+
+int CommandService::note(const std::string& label, CommandResult::State st, const std::string& why, double now) {
+    CommandResult r;
+    r.id = nextId_++; r.label = label; r.state = st; r.why = why; r.t0 = r.tDone = now;
+    res_.push_back(r);
+    while (res_.size() > 50) res_.pop_front();
+    return r.id;
+}
+
+void CommandService::tick(double now, std::vector<mav::Payload>& out) {
+    for (auto it = pend_.begin(); it != pend_.end();) {
+        Pending& q = *it;
+        CommandResult* r = get(q.id);
+        if (q.inProgress) {
+            // The autopilot said it is working on it: wait, do not resend.
+            if (now > q.waitUntil) {
+                if (r) { r->state = CommandResult::NO_REPLY; r->tDone = now; r->why = "no final answer after IN PROGRESS"; }
+                it = pend_.erase(it);
+                continue;
+            }
+            ++it;
+            continue;
+        }
+        if (q.lastSend < 0 || now - q.lastSend >= kRetryS) {
+            if (q.tries >= kTries) {
+                if (r) {
+                    r->state = CommandResult::NO_REPLY;
+                    r->tDone = now;
+                    r->why = "no ACK after " + std::to_string(kTries) + " tries";
+                }
+                it = pend_.erase(it);
+                continue;
+            }
+            // confirmation counts the retries: 0 first, 1, 2 ...
+            out.push_back(mav::commandLongPayload(q.ts, q.tc, q.cmd, uint8_t(q.tries), q.p[0], q.p[1], q.p[2],
+                                                  q.p[3], q.p[4], q.p[5], q.p[6]));
+            q.lastSend = now;
+            ++q.tries;
+            if (r) r->tries = q.tries;
+        }
+        ++it;
+    }
+}
+
+void CommandService::onAck(const mav::CommandAck& a, uint8_t ourSys, uint8_t ourComp, const Vehicle& v, double now) {
+    // Ours, or an autopilot that leaves the target blank. An ACK addressed to
+    // another sender (the companion's own command) is not ours to close.
+    if (a.targetSys && (a.targetSys != ourSys || a.targetComp != ourComp)) return;
+    for (auto it = pend_.begin(); it != pend_.end(); ++it) {
+        if (it->cmd != a.command) continue;
+        CommandResult* r = get(it->id);
+        if (a.result == 5) {                 // MAV_RESULT_IN_PROGRESS
+            it->inProgress = true;
+            it->waitUntil = now + kInProgressS;
+            if (r) r->state = CommandResult::IN_PROGRESS;
+            return;
+        }
+        if (r) {
+            static const CommandResult::State map[] = {
+                CommandResult::ACCEPTED, CommandResult::TEMP_REJECTED, CommandResult::DENIED,
+                CommandResult::UNSUPPORTED, CommandResult::FAILED};
+            r->state = a.result < 5 ? map[a.result] : CommandResult::FAILED;
+            r->tDone = now;
+            if (r->state != CommandResult::ACCEPTED) {
+                // A provisional reason: the autopilot's own line from just
+                // before (some refusals repeat one); onText() replaces it with
+                // the line that follows the ACK, which is where ArduPilot puts it.
+                for (auto t = v.texts.rbegin(); t != v.texts.rend(); ++t) {
+                    if (now - t->t > kReasonS) break;
+                    if (int(t->sysid) == v.sysid && int(t->compid) == v.compid &&
+                        relevant(a.command, t->text, t->severity)) { r->why = t->text; break; }
+                }
+                awaitingReason_.push_back(r->id);
+                if (r->why.empty() && a.result > 5) r->why = "MAV_RESULT " + std::to_string(a.result);
+            } else if (a.command == mav::CMD_DO_SET_MODE) {
+                ownMode_ = it->mode;
+                ownModeT_ = now;
+            }
+        }
+        pend_.erase(it);
+        return;
+    }
+}
+
+bool CommandService::relevant(uint16_t command, const std::string& text, uint8_t severity) {
+    std::string t;
+    for (char c : text) t += char(std::tolower((unsigned char)c));
+    auto starts = [&](const char* p) { return t.rfind(p, 0) == 0; };
+    switch (command) {
+    case mav::CMD_COMPONENT_ARM_DISARM:
+        return starts("arm") || starts("prearm") || starts("disarm");
+    case mav::CMD_DO_SET_MODE:
+        return t.find("mode") != std::string::npos;
+    case mav::CMD_NAV_TAKEOFF:
+        return t.find("takeoff") != std::string::npos || t.find("take off") != std::string::npos;
+    default:
+        return severity <= 4;                    // MAV_SEVERITY_WARNING or worse
+    }
+}
+
+void CommandService::onText(const std::string& text, uint8_t severity, double now) {
+    for (auto it = awaitingReason_.begin(); it != awaitingReason_.end();) {
+        CommandResult* r = get(*it);
+        if (!r || now - r->tDone > kReasonS) { it = awaitingReason_.erase(it); continue; }
+        if (!relevant(r->command, text, severity)) { ++it; continue; }
+        r->why = text;
+        awaitingReason_.erase(it);
+        return;                                  // one line, to one refusal
+    }
+}
+
+bool CommandService::lastOwnMode(uint32_t& mode, double& t) const {
+    if (ownModeT_ < 0) return false;
+    mode = ownMode_;
+    t = ownModeT_;
+    return true;
+}
+
+bool ownModeChange(const ModeChange& m, const CommandService& c) {
+    uint32_t mode;
+    double t;
+    return c.lastOwnMode(mode, t) && mode == m.to && std::fabs(m.t - t) < 3.0;
+}
+
+int GcsLink::command(uint16_t cmd, const std::array<float, 7>& p, const std::string& label, uint32_t mode) {
+    const double now = replay_ ? now_ : steadyS() - t0_;
+    std::lock_guard<std::mutex> lk(mx_);
+    if (replay_) return cmd_.note(label, CommandResult::NOT_SENT, "this is a replay", now);
+    if (!opt_.allowCommands)
+        return cmd_.note(label, CommandResult::NOT_SENT, "read-only: start with --allow-commands", now);
+    if (!veh_.locked()) return cmd_.note(label, CommandResult::NOT_SENT, "no autopilot heard yet", now);
+    return cmd_.submit(uint8_t(veh_.sysid), uint8_t(veh_.compid), cmd, p, label, now, mode);
+}
+
+int GcsLink::setMode(const std::string& name) {
+    uint32_t m = 0;
+    uint8_t type;
+    {
+        std::lock_guard<std::mutex> lk(mx_);
+        type = veh_.mavType;
+    }
+    if (!modeNumber(type, name, m)) {
+        std::lock_guard<std::mutex> lk(mx_);
+        return cmd_.note("mode " + name, CommandResult::NOT_SENT, "no such mode", replay_ ? now_ : steadyS() - t0_);
+    }
+    // MAV_CMD_DO_SET_MODE: base mode "custom mode enabled", then the mode.
+    return command(mav::CMD_DO_SET_MODE, {float(mav::MODE_FLAG_CUSTOM_MODE_ENABLED), float(m), 0, 0, 0, 0, 0},
+                   "mode " + modeName(type ? type : 2, m), m);
+}
+
+int GcsLink::arm(bool on, bool force) {
+    // 21196: ArduPilot's "force" -- disarm in the air, skip the checks.
+    return command(mav::CMD_COMPONENT_ARM_DISARM, {on ? 1.f : 0.f, force ? 21196.f : 0.f, 0, 0, 0, 0, 0},
+                   force ? (on ? "force arm" : "FORCE DISARM") : (on ? "arm" : "disarm"));
+}
+
+int GcsLink::takeoff(float altM) {
+    char b[48];
+    std::snprintf(b, sizeof b, "takeoff %.1f m", double(altM));
+    return command(mav::CMD_NAV_TAKEOFF, {0, 0, 0, 0, 0, 0, altM}, b);
+}
+
+int GcsLink::sendOrigin(double lat, double lon, double alt) {
+    char b[96];
+    std::snprintf(b, sizeof b, "origin %.7f %.7f %.1f", lat, lon, alt);
+    int id;
+    uint8_t ts = 0, tc = 0;
+    {
+        const double now = replay_ ? now_ : steadyS() - t0_;
+        std::lock_guard<std::mutex> lk(mx_);
+        if (replay_ || !opt_.allowCommands || !veh_.locked())
+            return cmd_.note(b, CommandResult::NOT_SENT,
+                             replay_ ? "this is a replay" : !opt_.allowCommands ? "read-only: start with --allow-commands"
+                                                                                : "no autopilot heard yet", now);
+        ts = uint8_t(veh_.sysid); tc = uint8_t(veh_.compid);
+        id = cmd_.note(b, CommandResult::SENT_NO_ACK, "the FC reports the origin back when it takes it", now);
+    }
+    send(mav::MSG_SET_GPS_GLOBAL_ORIGIN, mav::setGpsGlobalOriginPayload(ts, lat, lon, alt));
+    send(mav::MSG_COMMAND_LONG, mav::commandLongPayload(ts, tc, mav::CMD_REQUEST_MESSAGE, 0,
+                                                        float(mav::MSG_GPS_GLOBAL_ORIGIN)));
+    return id;
+}
+
+std::deque<CommandResult> GcsLink::commandResults() const {
+    std::lock_guard<std::mutex> lk(mx_);
+    return cmd_.results();
+}
+
+bool GcsLink::lastOwnMode(uint32_t& mode, double& t) const {
+    std::lock_guard<std::mutex> lk(mx_);
+    return cmd_.lastOwnMode(mode, t);
+}
+
+bool relAltitude(const Vehicle& v, double& m) {
+    if (v.globalT >= 0) { m = v.global.relAltMm / 1000.0; return true; }
+    if (v.localT >= 0) { m = -v.local.z; return true; }
+    return false;
+}
+
+// ------------------------------------------------------------------- --do
+namespace {
+std::vector<std::string> words(const std::string& s) {
+    std::vector<std::string> w;
+    std::string cur;
+    for (char c : s) {
+        if (std::isspace((unsigned char)c)) { if (!cur.empty()) { w.push_back(cur); cur.clear(); } }
+        else cur += c;
+    }
+    if (!cur.empty()) w.push_back(cur);
+    return w;
+}
+bool num(const std::string& s, double& v) {
+    char* e = nullptr;
+    v = std::strtod(s.c_str(), &e);
+    return e && !*e && !s.empty();
+}
+}  // namespace
+
+bool DoRunner::parse(const std::string& script, std::string& err) {
+    steps_.clear();
+    std::string cur;
+    std::vector<std::string> parts;
+    for (char c : script) {
+        if (c == ';') { parts.push_back(cur); cur.clear(); }
+        else cur += c;
+    }
+    parts.push_back(cur);
+    for (const std::string& part : parts) {
+        const std::vector<std::string> w = words(part);
+        if (w.empty()) continue;
+        Step st;
+        st.verb = w[0];
+        st.args.assign(w.begin() + 1, w.end());
+        for (const std::string& x : w) st.text += (st.text.empty() ? "" : " ") + x;
+        const size_t na = st.args.size();
+        double v = 0;
+        auto bad = [&](const char* why) { err = "'" + st.text + "': " + why; return false; };
+        if (st.verb == "wait-link" || st.verb == "wait-ready") {
+            st.timeout = st.verb == "wait-link" ? 30 : 120;
+            if (na > 1 || (na == 1 && !num(st.args[0], st.timeout))) return bad("takes an optional timeout in seconds");
+        } else if (st.verb == "mode") {
+            uint32_t m;
+            if (na != 1 || !modeNumber(2, st.args[0], m)) return bad("needs a mode name, e.g. mode GUIDED");
+        } else if (st.verb == "arm" || st.verb == "disarm" || st.verb == "force-disarm") {
+            if (na) return bad("takes no arguments");
+        } else if (st.verb == "takeoff") {
+            if (na != 1 || !num(st.args[0], v) || v <= 0) return bad("needs an altitude in metres");
+        } else if (st.verb == "sleep") {
+            if (na != 1 || !num(st.args[0], v) || v < 0) return bad("needs seconds");
+        } else if (st.verb == "origin") {
+            double a, b, c;
+            if (na != 3 || !num(st.args[0], a) || !num(st.args[1], b) || !num(st.args[2], c))
+                return bad("needs LAT LON ALT");
+        } else if (st.verb == "wait") {
+            // A position estimate can take a while from cold (SITL: ~40 s
+            // after the link); everything else, a minute.
+            st.timeout = (na >= 1 && st.args[0] == "position") ? 120 : 60;
+            if (na < 1 || na > 2 || (na == 2 && !num(st.args[1], st.timeout))) return bad("needs a condition");
+            const std::string& c = st.args[0];
+            const bool ok = c == "armed" || c == "disarmed" || c == "landed" || c == "airborne" || c == "position" ||
+                            ((c.rfind("alt>", 0) == 0 || c.rfind("alt<", 0) == 0) && num(c.substr(4), v)) ||
+                            c.rfind("mode=", 0) == 0;
+            if (!ok) return bad("conditions: alt>N alt<N armed disarmed landed airborne position mode=NAME");
+            uint32_t m;
+            if (c.rfind("mode=", 0) == 0 && !modeNumber(2, c.substr(5), m)) return bad("no such mode");
+        } else {
+            return bad("unknown step (wait-link wait-ready mode arm disarm force-disarm takeoff wait sleep origin)");
+        }
+        steps_.push_back(st);
+    }
+    if (steps_.empty()) { err = "empty script"; return false; }
+    i_ = 0; t0_ = -1; cmdId_ = -1; sent_ = done_ = failed_ = false; fail_.clear();
+    return true;
+}
+
+std::vector<std::string> DoRunner::drainLog() {
+    std::vector<std::string> o;
+    o.swap(log_);
+    return o;
+}
+
+void DoRunner::fail(const std::string& why) {
+    failed_ = done_ = true;
+    fail_ = "step " + std::to_string(i_ + 1) + " '" + steps_[i_].text + "': " + why;
+    log_.push_back("[do] FAILED " + fail_);
+}
+
+void DoRunner::next(double now) {
+    char b[64];
+    std::snprintf(b, sizeof b, " (%.1f s)", now - t0_);
+    log_.push_back("[do] ok   " + steps_[i_].text + b);
+    ++i_;
+    t0_ = -1; cmdId_ = -1; sent_ = false;
+    if (i_ >= steps_.size()) { done_ = true; log_.push_back("[do] all " + std::to_string(steps_.size()) + " steps done"); }
+}
+
+bool DoRunner::tick(GcsLink& g, double /*now*/) {
+    if (done_) return false;
+    double now = 0;
+    const Vehicle v = g.snapshot(now);
+    const Step& st = steps_[i_];
+    if (t0_ < 0) { t0_ = now; log_.push_back("[do] ...  " + st.text); }
+    const double el = now - t0_;
+    // A command step: send once, then follow its result, then the state.
+    auto commandStep = [&](auto send, auto confirmed, double confirmS) {
+        if (!sent_) { cmdId_ = send(); sent_ = true; return; }
+        const std::deque<CommandResult> rs = g.commandResults();
+        const CommandResult* r = nullptr;
+        for (const CommandResult& x : rs) if (x.id == cmdId_) r = &x;
+        if (!r) { fail("its result was lost"); return; }
+        if (!r->done()) return;
+        // A refusal's reason arrives just after it: give it the moment.
+        if (!r->ok() && now - r->tDone < CommandService::kReasonS) return;
+        if (!r->ok()) { fail(std::string(stateName(r->state)) + (r->why.empty() ? "" : ": " + r->why)); return; }
+        if (confirmed()) { next(now); return; }
+        if (now - r->tDone > confirmS) fail("ACCEPTED, but the vehicle did not show it within " +
+                                            std::to_string(int(confirmS)) + " s");
+    };
+    const std::string& verb = st.verb;
+    if (verb == "wait-link") {
+        if (v.linkUp(now)) next(now);
+        else if (el > st.timeout) fail("no autopilot heartbeat");
+    } else if (verb == "wait-ready") {
+        const uint32_t bit = 0x10000000u;            // MAV_SYS_STATUS_PREARM_CHECK
+        if (v.sysT >= 0 && (v.sys.present & bit) && (v.sys.health & bit)) next(now);
+        else if (el > st.timeout) {
+            std::string last;
+            for (auto t = v.texts.rbegin(); t != v.texts.rend(); ++t)
+                if (t->text.rfind("PreArm:", 0) == 0) { last = t->text; break; }
+            fail("pre-arm checks still failing" + (last.empty() ? std::string() : ": " + last));
+        }
+    } else if (verb == "mode") {
+        uint32_t m = 0;
+        modeNumber(v.mavType ? v.mavType : 2, st.args[0], m);
+        commandStep([&] { return g.setMode(st.args[0]); }, [&] { return v.mode == m; }, 5.0);
+    } else if (verb == "arm" || verb == "disarm" || verb == "force-disarm") {
+        const bool on = verb == "arm";
+        commandStep([&] { return g.arm(on, verb == "force-disarm"); }, [&] { return v.armed == on; }, 5.0);
+    } else if (verb == "takeoff") {
+        commandStep([&] { return g.takeoff(float(std::atof(st.args[0].c_str()))); }, [] { return true; }, 0.0);
+    } else if (verb == "sleep") {
+        if (el >= std::atof(st.args[0].c_str())) next(now);
+    } else if (verb == "origin") {
+        const double la = std::atof(st.args[0].c_str()), lo = std::atof(st.args[1].c_str());
+        if (!sent_) {
+            cmdId_ = g.sendOrigin(la, lo, std::atof(st.args[2].c_str()));
+            sent_ = true;
+            const std::deque<CommandResult> rs = g.commandResults();
+            for (const CommandResult& x : rs)
+                if (x.id == cmdId_ && !x.ok()) { fail(std::string(stateName(x.state)) + ": " + x.why); return true; }
+        } else if (v.originT >= t0_ && std::fabs(v.origin.latE7 * 1e-7 - la) < 2e-7 &&
+                   std::fabs(v.origin.lonE7 * 1e-7 - lo) < 2e-7) {
+            next(now);
+        } else if (el > 10) {
+            fail("the FC did not report the new origin (it keeps an origin once set; reboot to change it)");
+        }
+    } else if (verb == "wait") {
+        const std::string& c = st.args[0];
+        double alt = 0;
+        const bool haveAlt = relAltitude(v, alt);
+        bool okc = false;
+        if (c == "armed") okc = v.armed;
+        else if (c == "disarmed") okc = !v.armed;
+        else if (c == "landed") okc = v.extT >= 0 ? v.ext.landedState == 1 : !v.armed;
+        else if (c == "airborne") okc = v.extT >= 0 ? v.ext.landedState == 2 : (haveAlt && alt > 1.0);
+        else if (c == "position")
+            okc = v.ekfT >= 0 && (v.ekf.flags & (mav::EKF_POS_HORIZ_ABS | mav::EKF_POS_HORIZ_REL)) &&
+                  !(v.ekf.flags & mav::EKF_CONST_POS_MODE);
+        else if (c.rfind("alt>", 0) == 0) okc = haveAlt && alt > std::atof(c.c_str() + 4);
+        else if (c.rfind("alt<", 0) == 0) okc = haveAlt && alt < std::atof(c.c_str() + 4);
+        else if (c.rfind("mode=", 0) == 0) {
+            uint32_t m = 0;
+            okc = modeNumber(v.mavType ? v.mavType : 2, c.substr(5), m) && v.mode == m;
+        }
+        if (okc) next(now);
+        else if (el > st.timeout) {
+            char b[96];
+            if (haveAlt) std::snprintf(b, sizeof b, " (alt %.1f m, %s, %s)", alt, modeName(v.mavType, v.mode).c_str(),
+                                       v.armed ? "armed" : "disarmed");
+            else std::snprintf(b, sizeof b, " (%s)", v.armed ? "armed" : "disarmed");
+            fail("not met within " + std::to_string(int(st.timeout)) + " s" + b);
+        }
+    }
+    return !done_;
+}
+
 }  // namespace kgcs
+

@@ -697,6 +697,8 @@ struct Cfg {
     int   gConn = 0, gBaud = 0, gSysid = 0, gSpeed = 0, gHeadless = 0;
     bool  gTlog = true, gShot = false;
     int   gMapMode = 0, gMapDir = -1, gDrift = 1;   // gMapDir: -1 none, else g_mapDirs
+    bool  gCommands = false;                        // --allow-commands
+    int   gScript = 0;                              // GCS_SCRIPT: 0 none
     // fetch: gAt 0 is SITL's home (CMAC), k > 0 the home in g_tlogs[k-1];
     // gOrtho / gDsm -1 none, else g_tifs.
     int   gAt = 0, gRadius = 1, gHires = 0, gHiresZoom = 1, gChanges = 0, gOrtho = -1, gDsm = -1;
@@ -740,6 +742,11 @@ const char* GCS_RADIUS[] = {"1", "2", "5"};              // km; index 1 is the d
 const char* GCS_HIRES[] = {"esri", "none"};
 const char* GCS_HIRESZ[] = {"16", "17", "18"};           // index 1 is the default
 const char* GCS_CHANGES[] = {"auto", "off", "sentinel:365"};
+// --do presets. Short on purpose: the strip must show the whole command, and
+// the station window stays open after a script, for whatever comes next.
+const char* GCS_SCRIPT[] = {"", "wait-link; wait position; arm; sleep 3; disarm",
+                            "wait-link; wait position; mode GUIDED; arm; takeoff 5; wait alt>4; mode LAND"};
+const char* GCS_SCRIPT_LABEL[] = {"no script", "script: arm check", "script: hop to 5 m"};
 const char* GCS_CHANGES_LABEL[] = {"changes vs older picture", "no change outlines", "changes vs a year ago"};
 // SITL's default home, so a map fetched from the window lines up with SITL.
 const char* CMAC_LAT = "-35.3632621";
@@ -940,6 +947,8 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.gMapMode) { a.push_back("--map"); a.push_back(GCS_MAPMODE[c.gMapMode]); }
             if (c.gMapDir >= 0 && c.gMapDir < int(g_mapDirs.size())) { a.push_back("--tiles"); a.push_back(g_mapDirs[size_t(c.gMapDir)]); }
             if (c.gDrift != 1) { a.push_back("--drift-pct"); a.push_back(GCS_DRIFT[c.gDrift]); }
+            if (c.gSrc == 0 && c.gCommands) a.push_back("--allow-commands");
+            if (c.gSrc == 0 && c.gScript) { a.push_back("--do"); a.push_back(GCS_SCRIPT[c.gScript]); }
             if (c.gHeadless) { a.push_back("--headless"); a.push_back(GCS_HEADLESS[c.gHeadless]); }
             if (c.gShot) { a.push_back("--shot"); a.push_back("gcs.png"); }
             break;
@@ -1110,7 +1119,7 @@ enum {
     ID_S_SPEED, ID_S_SCRIPT, ID_S_LOWRES, ID_S_KEEP, ID_S_CSV, ID_S_SHOT, ID_S_VIO, ID_S_RT,
     ID_G_SRC = 1100,      // +0..2: live link, replay, fetch a map
     ID_G_CONN = 1110, ID_G_BAUD, ID_G_SYSID, ID_G_TLOG, ID_G_FILE, ID_G_SPEED, ID_G_HEADLESS,
-    ID_G_SHOT, ID_G_MAPMODE, ID_G_MAPDIR, ID_G_DRIFT,
+    ID_G_SHOT, ID_G_MAPMODE, ID_G_MAPDIR, ID_G_DRIFT, ID_G_COMMANDS, ID_G_SCRIPT,
     ID_G_AT = 1130, ID_G_RADIUS, ID_G_HIRES, ID_G_HIRESZ, ID_G_CHANGES, ID_G_ORTHO, ID_G_DSM,
 };
 
@@ -1697,6 +1706,7 @@ const FlagBtn FLAG_BTNS[] = {
     // lit for any non-default, no one flag name.
     {GCS,   ID_G_TLOG,      "--tlog"},
     {GCS,   ID_G_SHOT,      "--shot"},
+    {GCS,   ID_G_COMMANDS,  "--allow-commands"},
     {MISSION, ID_M_SHOW,    "--show"},
     {DEMO,  ID_D_EMITTER,   "--no-emitter"},
     {BENCH, ID_BENCH_STEREO, "--stereo"},
@@ -1941,9 +1951,9 @@ void panelGcs(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
     txt(im, "A MAVLink ground station for ArduPilot", x, 106, 0.66, INK, 2);
     txt(im, "HUD, a map (local, GPS or 3D), EKF / GNSS / battery, pre-arm failures, messages and",
         x, 128, 0.44, DIM);
-    txt(im, "the companion's K line, on onboard's own MAVLink codec. Read-only for now",
+    txt(im, "the companion's K line, and commands when you allow them: onboard's own MAVLink",
         x, 146, 0.44, DIM);
-    txt(im, "(onboard/docs/GCS_PLAN.md, M1). Start SITL first: RUN_ME_windows.txt.",
+    txt(im, "codec (onboard/docs/GCS_PLAN.md). Start SITL first: RUN_ME_windows.txt.",
         x, 164, 0.44, DIM);
 
     auto name = [](const std::string& p) { return fs::path(p).filename().string(); };
@@ -2017,17 +2027,23 @@ void panelGcs(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
     bs.push_back({cv::Rect(x + 570, 346, 210, 36), std::string("no-GNSS drift ") + GCS_DRIFT[c.gDrift] + " %",
                   ID_G_DRIFT, c.gDrift != 1});
 
-    txt(im, "Connect on tcp:5762 so kestrel sitl keeps 5760: both can run against one SITL.",
-        x, 412, 0.42, DIM);
-    txt(im, "sysid 255 is ArduPilot's GCS id: a companion on it too masks ArduPilot's GCS failsafe",
-        x, 430, 0.42, DIM);
-    txt(im, "(measured, onboard/docs/gcs_m0_sitl.txt). Values gone quiet are greyed with their age.",
-        x, 448, 0.42, DIM);
-    txt(im, haveMap || !c.gMapMode ? "In the window: [m] map mode, [+ -] zoom, [, .] turn the 3D view."
+    if (c.gSrc == 0) {
+        bs.push_back({cv::Rect(x, 396, 230, 36), c.gCommands ? "COMMANDS ON" : "read-only",
+                      ID_G_COMMANDS, c.gCommands});
+        bs.push_back({cv::Rect(x + 240, 396, 230, 36), GCS_SCRIPT_LABEL[c.gScript], ID_G_SCRIPT, c.gScript != 0});
+    }
+    const int ny = c.gSrc == 0 ? 462 : 412;
+    txt(im, c.gSrc == 0 ? "Commands are off unless chosen: ARM, TAKEOFF, GUIDED and FORCE DISARM then take two"
+                        : "Connect on tcp:5762 so kestrel sitl keeps 5760: both can run against one SITL.",
+        x, ny, 0.42, c.gSrc == 0 && c.gCommands ? cv::Scalar(60, 170, 235) : DIM);
+    txt(im, c.gSrc == 0 ? "clicks within 3 s; BRAKE, LOITER, ALT HOLD, RTL, LAND one. A script implies commands."
+                        : "sysid 255 is ArduPilot's GCS id: a companion on it too masks its GCS failsafe.",
+        x, ny + 18, 0.42, DIM);
+    txt(im, haveMap || !c.gMapMode ? "In the window: map tabs, + - to zoom, < > to turn the 3D view."
                                    : "gps / 3d need a map folder: 'fetch a map' first.",
-        x, 474, 0.42, haveMap || !c.gMapMode ? DIM : cv::Scalar(90, 150, 230));
+        x, ny + 44, 0.42, haveMap || !c.gMapMode ? DIM : cv::Scalar(90, 150, 230));
     txt(im, "Without GNSS the aircraft's map position carries a circle: the drift ASSUMED above.",
-        x, 492, 0.42, DIM);
+        x, ny + 62, 0.42, DIM);
 }
 
 // ------------------------------------------------------------------- compose
@@ -2178,6 +2194,8 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
         return;
     }
     if (id == ID_G_DRIFT)  { c.gDrift = (c.gDrift + 1) % 3; return; }
+    if (id == ID_G_COMMANDS) { c.gCommands = !c.gCommands; return; }
+    if (id == ID_G_SCRIPT) { c.gScript = (c.gScript + 1) % 3; return; }
     if (id == ID_G_AT)     { c.gAt = c.gAt + 1 > int(g_tlogs.size()) ? 0 : c.gAt + 1; return; }
     if (id == ID_G_RADIUS) { c.gRadius = (c.gRadius + 1) % 3; return; }
     if (id == ID_G_HIRES)  { c.gHires = (c.gHires + 1) % 2; return; }
@@ -2607,6 +2625,11 @@ int check() {
             c.gOrtho = -1;
             c.gDsm = variant == 2 ? 1 : -1;
             c.gChanges = variant == 1 ? 2 : 0;
+            // Only variant 0 is the live panel, so the commands row is laid out
+            // ON here; its default label, "read-only", is the short one (and
+            // the default state is what `gui --shot` renders).
+            c.gCommands = variant == 0;
+            c.gScript = variant == 0 ? 2 : 0;          // the longest script, laid out in the strip
             g_missions = variant == 3 ? std::vector<std::string>{}
                                       : std::vector<std::string>{"missions/door.kms",
                                                                  "missions/over_person.kms",

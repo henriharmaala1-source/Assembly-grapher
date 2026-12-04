@@ -371,6 +371,26 @@ if(WIN32)
 else()
   set(KESTREL_SERIAL_SRC ${CMAKE_CURRENT_SOURCE_DIR}/../onboard/src/serial_port.cpp)
 endif()
+# kui: instrument-window text in B612 (fonts/, OFL 1.1), the glyph atlas
+# compiled in at build time like the detector model. A small library so the
+# ground station, its map and their tests all draw the same text.
+set(KUI_ATLAS_PNG ${CMAKE_CURRENT_SOURCE_DIR}/fonts/b612_atlas.png)
+set(KUI_ATLAS_TXT ${CMAKE_CURRENT_SOURCE_DIR}/fonts/b612_atlas.txt)
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/embedded_b612_png.cpp
+  COMMAND ${CMAKE_COMMAND} -DIN=${KUI_ATLAS_PNG} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/embedded_b612_png.cpp
+          -DNS=kui -DSYM=b612AtlasPng -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_file.cmake
+  DEPENDS ${KUI_ATLAS_PNG} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_file.cmake
+  COMMENT "Embedding the B612 glyph atlas")
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/embedded_b612_txt.cpp
+  COMMAND ${CMAKE_COMMAND} -DIN=${KUI_ATLAS_TXT} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/embedded_b612_txt.cpp
+          -DNS=kui -DSYM=b612AtlasTxt -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_file.cmake
+  DEPENDS ${KUI_ATLAS_TXT} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_file.cmake
+  COMMENT "Embedding the B612 glyph metrics")
+add_library(kui STATIC kestrel_ui.cpp ${CMAKE_CURRENT_BINARY_DIR}/embedded_b612_png.cpp
+            ${CMAKE_CURRENT_BINARY_DIR}/embedded_b612_txt.cpp)
+target_include_directories(kui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(kui PUBLIC ${OpenCV_LIBS})
+
 add_executable(kestrel
   kestrel.cpp
   kestrel_gui.cpp
@@ -413,7 +433,7 @@ add_executable(kestrel
   ../onboard/src/crop_filters.cpp
   ../onboard/src/gray_frame.cpp
   ../onboard/src/optical_flow.cpp)
-target_link_libraries(kestrel PRIVATE navcore)
+target_link_libraries(kestrel PRIVATE navcore kui)
 target_include_directories(kestrel PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../onboard/include
   ${OpenCV_INCLUDE_DIRS})
@@ -739,6 +759,19 @@ if(WIN32)
 endif()
 add_test(NAME gcs_check COMMAND gcs_check)
 
+# M2: commands against a fake autopilot -- refusals with ArduPilot's words,
+# retries with the confirmation counted, no-reply, read-only, mode-change
+# attribution, and the --do runner (test/gcs_commands_check.cpp).
+add_executable(gcs_commands_check test/gcs_commands_check.cpp kestrel_gcs_core.cpp
+  ../onboard/src/mavlink_v2.cpp ../onboard/src/byte_link.cpp ${KESTREL_SERIAL_SRC})
+target_include_directories(gcs_commands_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+  ${CMAKE_CURRENT_SOURCE_DIR}/../onboard/include)
+target_link_libraries(gcs_commands_check PRIVATE Threads::Threads)
+if(WIN32)
+  target_link_libraries(gcs_commands_check PRIVATE ws2_32)
+endif()
+add_test(NAME gcs_commands_check COMMAND gcs_commands_check)
+
 # The ground station, end to end with no autopilot and no display: gcs_check
 # leaves a .tlog of a synthetic 20 s flight (the fixture), and `kestrel gcs`
 # replays it through the same Vehicle and renders the station to PNG. Exit 3
@@ -757,7 +790,7 @@ endif()
 # kestrel_gcs_map replays the synthetic flight over it in both views.
 add_executable(gcs_map_check test/gcs_map_check.cpp kestrel_map.cpp)
 target_include_directories(gcs_map_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
-target_link_libraries(gcs_map_check PRIVATE ${OpenCV_LIBS})
+target_link_libraries(gcs_map_check PRIVATE ${OpenCV_LIBS} kui)
 add_test(NAME gcs_map_check COMMAND gcs_map_check)
 if(BUILD_TESTS)
   set_tests_properties(gcs_map_check PROPERTIES FIXTURES_SETUP gcs_map)

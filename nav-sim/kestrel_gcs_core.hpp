@@ -14,6 +14,7 @@
 // as stale with how old it is, never as the present. -1 means never heard.
 // ---------------------------------------------------------------------------
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -161,6 +162,91 @@ uint64_t nowUsEpoch();
 // the log has none of the three. `what` says which one it was.
 bool tlogPosition(const std::string& path, double& lat, double& lon, std::string& what);
 
+// ------------------------------------------------------------------ commands
+// GCS_PLAN M2. A command is a COMMAND_LONG the autopilot must ACKNOWLEDGE:
+// sent, re-sent after 1 s with the confirmation field counted up (MAVLink's
+// own retry convention, so the autopilot can tell a retry from a repeat),
+// three tries, and then "no reply" -- never silence. The result is said in
+// words, with the autopilot's own reason when it refuses: ArduPilot sends a
+// STATUSTEXT ("Arm: Need Position Estimate") just before a DENIED ACK, and
+// that line is what the operator needs, not the number.
+
+// ArduCopter mode by name: "GUIDED", "alt_hold", "AltHold" all work.
+bool modeNumber(uint8_t mavType, const std::string& name, uint32_t& out);
+
+struct CommandResult {
+    enum State { SENDING, IN_PROGRESS, ACCEPTED, TEMP_REJECTED, DENIED, UNSUPPORTED, FAILED,
+                 NO_REPLY, SUPERSEDED, SENT_NO_ACK, NOT_SENT };
+    int id = 0;
+    std::string label;
+    uint16_t command = 0;
+    State state = SENDING;
+    int tries = 0;
+    double t0 = 0, tDone = -1;
+    std::string why;                      // the autopilot's reason, or ours
+    bool done() const { return state != SENDING && state != IN_PROGRESS; }
+    bool ok() const { return state == ACCEPTED || state == SENT_NO_ACK; }
+};
+const char* stateName(CommandResult::State s);
+
+class CommandService {
+public:
+    static constexpr double kRetryS = 1.0;
+    static constexpr int kTries = 3;
+    static constexpr double kInProgressS = 10.0;
+
+    // Queues a command; the first send goes out on the next tick(). A second
+    // command of the same id while one waits supersedes it (MAVLink allows one
+    // outstanding per command id). `mode`: the mode a DO_SET_MODE asks for.
+    int submit(uint8_t tgtSys, uint8_t tgtComp, uint16_t cmd, const std::array<float, 7>& p,
+               const std::string& label, double now, uint32_t mode = 0);
+    // Records what was NOT sent, and why: read-only, no autopilot yet.
+    int note(const std::string& label, CommandResult::State st, const std::string& why, double now);
+    // The COMMAND_LONG payloads due now: first sends and retries.
+    void tick(double now, std::vector<mav::Payload>& out);
+    void onAck(const mav::CommandAck& a, uint8_t ourSys, uint8_t ourComp, const Vehicle& v, double now);
+    // A STATUSTEXT from the autopilot. ArduPilot sends a refusal's reason
+    // JUST AFTER the ACK (measured in SITL: "Arm: Need Position Estimate"
+    // follows the FAILED ACK), so a refused command keeps listening for
+    // kReasonS -- and takes the first RELEVANT line, not the first line: at
+    // start-up ArduPilot talks constantly, and "Barometer 1 calibration
+    // complete" once landed as the reason an arm was refused (CI caught it).
+    void onText(const std::string& text, uint8_t severity, double now);
+    // Whether a line can be the reason `command` was refused.
+    static bool relevant(uint16_t command, const std::string& text, uint8_t severity);
+    static constexpr double kReasonS = 1.0;
+
+    const std::deque<CommandResult>& results() const { return res_; }
+    const CommandResult* find(int id) const;
+    // This station's last ACCEPTED mode change: which, and when. A mode
+    // change the vehicle reports that is not this one came from somewhere
+    // else -- the pilot's switch, a failsafe, another commander.
+    bool lastOwnMode(uint32_t& mode, double& t) const;
+
+private:
+    struct Pending {
+        int id = 0;
+        uint8_t ts = 0, tc = 0;
+        uint16_t cmd = 0;
+        std::array<float, 7> p{};
+        double lastSend = -1, waitUntil = 0;
+        int tries = 0;
+        bool inProgress = false;
+        uint32_t mode = 0;
+    };
+    CommandResult* get(int id);
+    std::vector<Pending> pend_;
+    std::deque<CommandResult> res_;
+    int nextId_ = 1;
+    uint32_t ownMode_ = 0;
+    double ownModeT_ = -1;
+    std::vector<int> awaitingReason_;     // refused, still listening for why
+};
+
+// Was this mode change this station's doing? (Within 3 s of our accepted
+// command for the same mode.)
+bool ownModeChange(const ModeChange& m, const CommandService& c);
+
 // --------------------------------------------------------------------- link
 // One thread that owns the byte stream: reads it into a Vehicle, heartbeats
 // as a ground station, asks for the streams the views need, and logs every
@@ -184,6 +270,10 @@ public:
         std::string tlog;                 // write one here, if set
         std::string replay;               // read this instead of a link
         double speed = 1.0;               // replay only; 0 = flat out
+        // COMMANDS ARE OFF unless asked for. A station that can arm an
+        // aircraft is a different tool from one that watches it; starting
+        // the one you meant should be a decision, as LIVE is on the Pi.
+        bool allowCommands = false;
     };
 
     ~GcsLink() { stop(); }
@@ -204,6 +294,19 @@ public:
     // M0 measurement, which uses the same set.
     static const std::vector<std::pair<uint32_t, float>>& streamSet();
 
+    // --- commands (M2). Each returns an id to follow in commandResults();
+    // a refused one (read-only, replay, no autopilot yet) is recorded too.
+    int command(uint16_t cmd, const std::array<float, 7>& p, const std::string& label, uint32_t mode = 0);
+    int setMode(const std::string& name);
+    int arm(bool on, bool force = false);
+    int takeoff(float altM);
+    // SET_GPS_GLOBAL_ORIGIN: not ACKed by ArduPilot; the GPS_GLOBAL_ORIGIN it
+    // then reports is the confirmation (DoRunner's `origin` step waits for it).
+    int sendOrigin(double latDeg, double lonDeg, double altMslM);
+    std::deque<CommandResult> commandResults() const;
+    bool lastOwnMode(uint32_t& mode, double& t) const;
+    bool commandsAllowed() const { return opt_.allowCommands && !replay_; }
+
 private:
     void runLive();
     void runReplay();
@@ -218,6 +321,7 @@ private:
 
     mutable std::mutex mx_;
     Vehicle veh_;
+    CommandService cmd_;
     double now_ = 0;
     LinkStats st_;
 
@@ -230,5 +334,57 @@ private:
     bool wasUp_ = false;
     ByteLink link_;
 };
+
+// ------------------------------------------------------------------- --do
+// A short command script, `;`-separated, run against the link:
+//
+//   wait-link [S]          an autopilot heartbeat              (default 30 s)
+//   wait-ready [S]         ArduPilot's pre-arm checks pass     (default 120 s)
+//   mode NAME              accepted, AND the heartbeat shows it
+//   arm | disarm           accepted, AND the heartbeat shows it
+//   force-disarm           motors off now, in the air too
+//   takeoff ALT            accepted (GUIDED, armed, on the ground)
+//   wait COND [S]          alt>N  alt<N  armed  disarmed  mode=NAME
+//                          landed  airborne  position  (60 s; position 120 s)
+//                          (position: the EKF has a horizontal position --
+//                          what GUIDED needs to arm, which wait-ready alone
+//                          does not promise: its pre-arm bit is for the
+//                          CURRENT mode)
+//   sleep S
+//   origin LAT LON ALT     SET_GPS_GLOBAL_ORIGIN, then the FC must report it
+//
+// Every step either succeeds or ends the script, naming the step and the
+// reason -- the autopilot's own words when it refused. That is the CI
+// interface, and a pre-flight check anyone can rerun.
+class DoRunner {
+public:
+    bool parse(const std::string& script, std::string& err);
+    // Advances. False once finished: ok() or failure().
+    bool tick(GcsLink& g, double now);
+    bool ok() const { return done_ && !failed_; }
+    bool finished() const { return done_; }
+    const std::string& failure() const { return fail_; }
+    size_t stepIndex() const { return i_; }
+    size_t stepCount() const { return steps_.size(); }
+    std::string stepText(size_t i) const { return i < steps_.size() ? steps_[i].text : std::string(); }
+    // What happened, a line per event, for the console.
+    std::vector<std::string> drainLog();
+
+private:
+    struct Step { std::string verb; std::vector<std::string> args; std::string text; double timeout = 0; };
+    void fail(const std::string& why);
+    void next(double now);
+    std::vector<Step> steps_;
+    size_t i_ = 0;
+    double t0_ = -1;
+    int cmdId_ = -1;
+    bool sent_ = false, done_ = false, failed_ = false;
+    std::string fail_;
+    std::vector<std::string> log_;
+};
+
+// Height above home: GLOBAL_POSITION_INT's relative altitude, else -z of the
+// local position. False with neither.
+bool relAltitude(const Vehicle& v, double& m);
 
 }  // namespace kgcs

@@ -165,7 +165,10 @@ cv::Mat MapStore::tile(int li, int z, int x, int y) const {
     const Layer& L = layers_[size_t(li)];
     char path[1024];
     std::snprintf(path, sizeof path, "%s/%s/%d/%d/%d.%s", dir_.c_str(), L.dir.c_str(), z, x, y, L.ext.c_str());
-    cv::Mat m = cv::imread(path, cv::IMREAD_UNCHANGED);
+    // A missing tile is normal -- outside the fetched area, drawn as unknown --
+    // so it is looked for first: imread would print a warning for each one.
+    cv::Mat m;
+    if (std::ifstream(path, std::ios::binary).good()) m = cv::imread(path, cv::IMREAD_UNCHANGED);
     if (!m.empty()) {
         if (m.channels() == 3) cv::cvtColor(m, m, cv::COLOR_BGR2BGRA);
         else if (m.channels() == 1) cv::cvtColor(m, m, cv::COLOR_GRAY2BGRA);

@@ -772,6 +772,19 @@ if(WIN32)
 endif()
 add_test(NAME gcs_commands_check COMMAND gcs_commands_check)
 
+# M3: parameters against a fake autopilot that drops 15% of the list --
+# the fetch, set-with-echo, .parm files, what a file never copies, and the
+# rules the Pi and the ground share (test/gcs_params_check.cpp).
+add_executable(gcs_params_check test/gcs_params_check.cpp kestrel_gcs_core.cpp
+  ../onboard/src/mavlink_v2.cpp ../onboard/src/byte_link.cpp ${KESTREL_SERIAL_SRC})
+target_include_directories(gcs_params_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+  ${CMAKE_CURRENT_SOURCE_DIR}/../onboard/include)
+target_link_libraries(gcs_params_check PRIVATE Threads::Threads)
+if(WIN32)
+  target_link_libraries(gcs_params_check PRIVATE ws2_32)
+endif()
+add_test(NAME gcs_params_check COMMAND gcs_params_check)
+
 # The ground station, end to end with no autopilot and no display: gcs_check
 # leaves a .tlog of a synthetic 20 s flight (the fixture), and `kestrel gcs`
 # replays it through the same Vehicle and renders the station to PNG. Exit 3

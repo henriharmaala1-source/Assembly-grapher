@@ -32,6 +32,11 @@ enum : uint8_t {
     MAV_COMP_ID_MISSIONPLANNER  = 190,
     MAV_COMP_ID_ONBOARD_COMPUTER = 191,
 };
+// HEARTBEAT.system_status. ArduPilot reports BOOT until its sensors are
+// initialised -- and changes its own parameters until then.
+// (MAV_STATE_ACTIVE is in mavlink_v2.hpp: the companion sends it.)
+enum : uint8_t { MAV_STATE_UNINIT = 0, MAV_STATE_BOOT = 1, MAV_STATE_CALIBRATING = 2, MAV_STATE_STANDBY = 3,
+                 MAV_STATE_CRITICAL = 5, MAV_STATE_EMERGENCY = 6 };
 
 // A fixed-width char field as a string: stops at the first NUL, or at `n`
 // bytes when the sender filled them all (no NUL then, by the spec).
@@ -183,6 +188,19 @@ inline bool decode(const Msg& m, StatusText& o) {
     return true;
 }
 
+// MAV_PARAM_TYPE. ArduPilot sends every value as a float CAST from its type
+// (not byte-wise), so `value` is the number; the type says how to print it.
+enum : uint8_t { PARAM_UINT8 = 1, PARAM_INT8 = 2, PARAM_UINT16 = 3, PARAM_INT16 = 4,
+                 PARAM_UINT32 = 5, PARAM_INT32 = 6, PARAM_REAL32 = 9 };
+
+struct ParamValue { std::string id; float value = 0; uint16_t count = 0, index = 0; uint8_t type = 0; };
+inline bool decode(const Msg& m, ParamValue& o) {
+    if (m.id != MSG_PARAM_VALUE) return false;
+    o.value = m.f32(0); o.count = m.u16(4); o.index = m.u16(6);
+    o.id = fixedStr(m, 8, 16); o.type = m.u8(24);
+    return true;
+}
+
 struct VfrHud { float airspeed = 0, groundspeed = 0, alt = 0, climb = 0; int16_t heading = 0; uint16_t throttle = 0; };
 inline bool decode(const Msg& m, VfrHud& o) {
     if (m.id != MSG_VFR_HUD) return false;
@@ -291,6 +309,30 @@ inline Payload setGpsGlobalOriginPayload(uint8_t tgtSys, double latDeg, double l
     p.i32(int32_t(std::lround(lonDeg * 1e7)));
     p.i32(int32_t(std::lround(altMslM * 1000.0)));
     p.u8(tgtSys);
+    return p;
+}
+
+// A parameter name in its 16-byte field: NUL-padded, no NUL when 16 long.
+inline void paramId(Payload& p, const std::string& name) {
+    for (int i = 0; i < 16; ++i) p.u8(i < int(name.size()) ? uint8_t(name[size_t(i)]) : 0);
+}
+inline Payload paramRequestListPayload(uint8_t tgtSys, uint8_t tgtComp) {
+    Payload p;
+    p.u8(tgtSys); p.u8(tgtComp);
+    return p;
+}
+// By name (index -1), or by index (name empty).
+inline Payload paramRequestReadPayload(uint8_t tgtSys, uint8_t tgtComp, const std::string& name, int16_t index) {
+    Payload p;
+    p.i16(index); p.u8(tgtSys); p.u8(tgtComp);
+    paramId(p, name);
+    return p;
+}
+inline Payload paramSetPayload(uint8_t tgtSys, uint8_t tgtComp, const std::string& name, float value, uint8_t type) {
+    Payload p;
+    p.f32(value); p.u8(tgtSys); p.u8(tgtComp);
+    paramId(p, name);
+    p.u8(type);
     return p;
 }
 

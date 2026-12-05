@@ -1,5 +1,6 @@
 #include "mavlink_backend.hpp"
 #include "mavlink_msgs.hpp"
+#include "ap_param_rules.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -39,7 +40,7 @@ constexpr const char* kParamNames[] = {
     "WPNAV_SPEED", "WPNAV_SPEED_UP", "WPNAV_SPEED_DN", "GUID_OPTIONS",
     // Vision into EKF3: which backend, what it fuses, what it drops.
     "VISO_TYPE", "VISO_QUAL_MIN", "VISO_DELAY_MS", "EK3_SRC1_YAW", "EK3_SRC1_VELZ",
-    "EK3_SRC1_VELXY",
+    "EK3_SRC1_VELXY", "EK3_SRC1_POSXY",
     "FS_EKF_ACTION",
     // ArduPilot 4.7 renamed the ones above that carried centi-units and moved
     // them to SI. Asked for too; an answer is converted into the old name's
@@ -297,27 +298,22 @@ void MavlinkBackend::serviceParams(double now) {
     lastParamReqS_ = now;
     for (Param& q : params_) {
         if (settled(q)) continue;
-        mav::Payload p;
-        p.i16(-1);                                 // by name, not index
-        p.u8(tgtSys_); p.u8(tgtComp_);
-        char id[16]{};
-        std::strncpy(id, q.name, sizeof(id));      // 16 bytes, NUL only if shorter
-        for (char c : id) p.u8(uint8_t(c));
-        send(mav::MSG_PARAM_REQUEST_READ, p);
+        send(mav::MSG_PARAM_REQUEST_READ, mav::paramRequestReadPayload(tgtSys_, tgtComp_, q.name, -1));
         ++q.tries;
     }
 }
 
 void MavlinkBackend::onParamValue(const mav::Msg& m) {
-    char id[17]{};
-    for (int i = 0; i < 16; ++i) id[i] = char(m.u8(8 + i));
+    mav::ParamValue pv;
+    mav::decode(m, pv);
+    const char* id = pv.id.c_str();
     for (Param& q : params_)
-        if (std::strcmp(q.name, id) == 0) { q.v = m.f32(0); q.have = true; }
+        if (std::strcmp(q.name, id) == 0) { q.v = pv.value; q.have = true; }
     for (const Renamed& r : kRenamed) {
         if (std::strcmp(r.now, id) != 0) continue;
         renamedSeen_ = true;
         for (Param& q : params_)
-            if (std::strcmp(q.name, r.was) == 0) { q.v = m.f32(0) * r.toOld; q.have = true; }
+            if (std::strcmp(q.name, r.was) == 0) { q.v = pv.value * r.toOld; q.have = true; }
     }
 }
 
@@ -350,18 +346,16 @@ std::string MavlinkBackend::paramReport() const {
          renamedSeen_ ? " (4.7 SI names: LOIT_SPEED_MS, PILOT_SPD_*, WP_SPD* converted)" : "");
 
     float v;
-    const float our = float(codec_.sysid());
-    if (param("MAV_GCS_SYSID", v) || param("SYSID_MYGCS", v)) {
-        if (v != our)
-            line("!! GCS sysid is %.0f, ours is %.0f: ArduPilot will IGNORE every "
-                 "override and mode change. Set %s = %.0f.\n", double(v), double(our),
-                 param("MAV_GCS_SYSID", v) ? "MAV_GCS_SYSID" : "SYSID_MYGCS", double(our));
-        else
-            line("  GCS sysid %.0f matches ours: overrides and mode changes accepted\n",
-                 double(our));
-    } else {
-        line("!! could not read SYSID_MYGCS / MAV_GCS_SYSID: is anything answering?\n");
-    }
+    // The rules the ground station checks too live in ap_param_rules.hpp, so
+    // both sides say the same thing in the same words.
+    const aprules::Lookup look = [this](const char* n, float& out) { return param(n, out); };
+    aprules::Context ctx;
+    ctx.role = aprules::Role::COMPANION;
+    ctx.ourSysid = float(codec_.sysid());
+    ctx.expectVision = expectVision_;
+    ctx.originKnown = ekfOriginKnown_;
+    ctx.originConfigured = cfgOriginValid_;
+    aprules::sysidLines(look, ctx, r);
     if (param("RC_OVERRIDE_TIME", v))
         line("  RC_OVERRIDE_TIME %.1f s%s\n", double(v),
              v < 0 ? "  !! never times out: a stalled Pi leaves its sticks in" : "");
@@ -402,43 +396,7 @@ std::string MavlinkBackend::paramReport() const {
         line("!! GUID_OPTIONS bit 3 set: attitude thrust is raw thrust, not a climb rate -- "
              "the attitude uplink is REFUSED\n");
     // ---- vision into EKF3 -------------------------------------------------
-    if (param("VISO_TYPE", v)) {
-        const int vt = int(v);
-        if (vt == 3)
-            line("  VISO_TYPE 3: VIO re-anchored and yaw-aligned by the FC, attitude pre-arm check on\n");
-        else if (expectVision_ && vt == 0)
-            line("!! VISO_TYPE 0: the FC ignores vision entirely. Set 3.\n");
-        else if (expectVision_)
-            line("!! VISO_TYPE %d: set 3. ODOMETRY is accepted either way, but only 3 aligns "
-                 "yaw and refuses to arm on a VIO/AHRS attitude mismatch.\n", vt);
-    }
-    if (param("VISO_QUAL_MIN", v) && v > 0.f)
-        line("  VISO_QUAL_MIN %.0f: frames below it are dropped (kestrel sends 1-100 by "
-             "tracked features)\n", double(v));
-    if (param("EK3_SRC1_YAW", v)) {
-        if (int(v) == 6)
-            line("  EK3_SRC1_YAW 6: heading FROM the VIO; kestrel does not re-align it\n");
-        else if (expectVision_)
-            line("  EK3_SRC1_YAW %.0f: VIO heading is held to the FC's (slewed, 2 deg/s max)\n",
-                 double(v));
-    }
-    // Measured in ArduCopter SITL (gnss-denied-setup.md section 11): the VIO's
-    // velocity is smoothed over ~0.3 s, and fused, on 4.7.2 the EKF diverged
-    // (20-141 m) and every run hit walls; on 4.8-dev the hold oscillated.
-    if (expectVision_ && param("EK3_SRC1_VELXY", v) && int(v) == 6)
-        line("!! EK3_SRC1_VELXY 6: fusing kestrel's VIO velocity made the EKF DIVERGE in "
-             "SITL (4.7.2: 20-141 m, walls hit every run). Set 0: position only.\n");
-    if (expectVision_ && param("EK3_SRC1_VELZ", v) && int(v) == 6)
-        line("!! EK3_SRC1_VELZ 6: kestrel's VIO sends no vertical velocity (it would read "
-             "as 0). Set 0.\n");
-    if (expectVision_ && param("FS_EKF_ACTION", v))
-        line("  FS_EKF_ACTION %.0f (%s)\n", double(v),
-             int(v) == 2 ? "AltHold: a pilot takes over" : int(v) == 3 ? "Land, even in STABILIZE"
-                                                                 : "Land");
-    if (expectVision_)
-        line(ekfOriginKnown_ ? "  EKF origin set\n"
-             : cfgOriginValid_ ? "  EKF origin: not yet -- setting the configured one\n"
-                               : "  EKF origin: none yet (needed for GUIDED / LOITER without GPS)\n");
+    aprules::visionLines(look, ctx, r);
     if (param("WPNAV_SPEED", v) && k.mps > v / 100.f)
         line("!! GUIDED caps speed at WPNAV_SPEED %.1f m/s, below stick_mps\n", double(v / 100.f));
     return r;
@@ -1147,14 +1105,7 @@ bool MavlinkBackend::forceDisarm() {
 
 bool MavlinkBackend::setParam(const char* name, float value) {
     if (!link_.isOpen()) return false;
-    mav::Payload p;
-    p.f32(value);
-    p.u8(tgtSys_); p.u8(tgtComp_);
-    char id[16]{};
-    std::strncpy(id, name, sizeof(id));          // 16 bytes, NUL only if shorter
-    for (char c : id) p.u8(uint8_t(c));
-    p.u8(9);                                     // MAV_PARAM_TYPE_REAL32
-    send(mav::MSG_PARAM_SET, p);
+    send(mav::MSG_PARAM_SET, mav::paramSetPayload(tgtSys_, tgtComp_, name, value, mav::PARAM_REAL32));
     return true;
 }
 

@@ -50,6 +50,7 @@ enum : uint32_t {
     MSG_HEARTBEAT                     = 0,
     MSG_SYS_STATUS                    = 1,
     MSG_PARAM_REQUEST_READ            = 20,
+    MSG_PARAM_REQUEST_LIST            = 21,
     MSG_PARAM_VALUE                   = 22,
     MSG_PARAM_SET                     = 23,
     MSG_GPS_RAW_INT                   = 24,

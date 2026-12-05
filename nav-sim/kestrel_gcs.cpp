@@ -27,15 +27,19 @@
 #include "kestrel_gcs_core.hpp"
 #include "kestrel_map.hpp"
 #include "kestrel_ui.hpp"
+#include "ap_param_rules.hpp"
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <csignal>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -125,13 +129,15 @@ void flag(cv::Mat& im, int cx, int cy, const std::string& s) {
 // ---------------------------------------------------------------- UI state
 enum HotId {
     H_NONE = 0, H_ARM, H_DISARM, H_TAKEOFF, H_TALT_M, H_TALT_P, H_GUIDED, H_LOITER, H_ALTHOLD, H_BRAKE, H_RTL,
-    H_LAND, H_FORCE, H_TAB_LOCAL, H_TAB_GPS, H_TAB_3D, H_ZOOM_IN, H_ZOOM_OUT, H_TURN_L, H_TURN_R
+    H_LAND, H_FORCE, H_TAB_LOCAL, H_TAB_GPS, H_TAB_3D, H_ZOOM_IN, H_ZOOM_OUT, H_TURN_L, H_TURN_R,
+    H_TAB_PARAMS, H_P_CHECK, H_P_REFETCH, H_P_EDIT, H_P_SET, H_P_CANCEL,
+    H_P_ROW0 = 1000                  // + the visible row
 };
 struct Hot { cv::Rect r; int id; };
 
 struct Ui {
     kmap::MapStore store;
-    int mapMode = 0;                 // 0 local, 1 gps, 2 3d
+    int mapMode = 0;                 // 0 local, 1 gps, 2 3d, 3 parameters
     double zoomBias = 0, azimuth = 210, driftPct = 3;
     float takeoffAlt = 5;
     int confirmId = H_NONE;
@@ -146,9 +152,17 @@ struct Ui {
     double ownT = -1;
     std::string script;              // "SCRIPT 3/9  arm" while --do runs
     std::vector<Hot> hots;           // filled by render
+    // The PARAMS tab. Keys type into the filter (or the value being edited);
+    // a value is SENT only by two clicks on SET, never by a key.
+    GcsLink::ParamState par;         // refreshed while the tab is open
+    std::string filter, sel, edit, editErr;
+    bool editing = false, checkView = false;
+    int scroll = 0, rowsVisible = 1;
+    std::vector<std::string> rowNames;   // the visible rows, top to bottom
 };
 
-const char* MAP_MODE[] = {"local", "gps", "3d"};
+const char* MAP_MODE[] = {"local", "gps", "3d", "params"};
+constexpr int N_MAP_MODES = 4;
 
 bool ownChange(const ModeChange& m, const Ui& ui) {
     return ui.haveOwn && ui.ownMode == m.to && std::fabs(m.t - ui.ownT) < 3.0;
@@ -615,8 +629,12 @@ void drawCommands(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now, 
     int x = R.x + 92;
     const int y = R.y + 9, h = R.height - 18;
     const uint32_t cur = v.mode;
+    int gapL = x, gapR = R.x + R.width - 12;
     for (const CmdDef& c : CMDS) {
-        if (c.id == H_FORCE) x = R.x + R.width - 12 - c.w;
+        if (c.id == H_FORCE) {
+            gapL = x;
+            x = gapR = R.x + R.width - 12 - c.w;
+        }
         uint32_t m = 0;
         const bool active = c.mode && v.locked() && modeNumber(v.mavType, c.mode, m) && m == cur;
         std::string label = c.label;
@@ -631,15 +649,20 @@ void drawCommands(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now, 
         }
         if (c.id == H_GUIDED) x += 12;            // the safe ones, grouped
     }
-    // Why the bar is dead, or what a click does next.
-    const int nx = R.x + R.width - 12 - 136 - 12;
-    std::string note;
+    // Why the bar is dead, or what a click does next: in the gap before
+    // FORCE DISARM, on two lines when one does not fit.
+    std::string note, note2;
     cv::Scalar nc = DIM;
     if (ui.replay) note = "replay: nothing is sent";
-    else if (!ui.commands) note = "read-only: start with --allow-commands";
+    else if (!ui.commands) { note = "read-only: start with"; note2 = "--allow-commands"; }
     else if (!v.locked() || !v.linkUp(now)) note = "no link";
-    else if (ui.confirmId != H_NONE && now < ui.confirmUntil) { note = "click again to confirm"; nc = AMBER; }
-    if (!note.empty()) T(im, note, nx, R.y + 31, 12, nc, SANS, kui::RIGHT);
+    else if (ui.confirmId != H_NONE && now < ui.confirmUntil) { note = "click again"; note2 = "to confirm"; nc = AMBER; }
+    const int cx = (gapL + gapR) / 2, gw = gapR - gapL - 16;
+    if (!note.empty() && note2.empty()) T(im, kui::fit(note, gw, 12), cx, R.y + 31, 12, nc, SANS, kui::CENTER);
+    if (!note2.empty()) {
+        T(im, kui::fit(note, gw, 12), cx, R.y + 24, 12, nc, SANS, kui::CENTER);
+        T(im, kui::fit(note2, gw, 12), cx, R.y + 40, 12, nc, SANS, kui::CENTER);
+    }
 }
 
 void drawCommandLog(cv::Mat& im, const cv::Rect& R, double now, const Ui& ui) {
@@ -894,10 +917,234 @@ void drawLocal(cv::Mat& a, const Vehicle& v, double now, double zoomBias, std::v
     legend.push_back("local metres from the EKF origin: the track, not obstacles");
 }
 
+// ------------------------------------------------------------------ PARAMS
+const char* paramTypeName(uint8_t t) {
+    switch (t) {
+    case mav::PARAM_UINT8: return "UINT8";
+    case mav::PARAM_INT8: return "INT8";
+    case mav::PARAM_UINT16: return "UINT16";
+    case mav::PARAM_INT16: return "INT16";
+    case mav::PARAM_UINT32: return "UINT32";
+    case mav::PARAM_INT32: return "INT32";
+    case mav::PARAM_REAL32: return "FLOAT";
+    default: return "?";
+    }
+}
+
+std::vector<const Param*> filteredParams(const Ui& ui) {
+    std::vector<const Param*> out;
+    for (const auto& kv : ui.par.params)
+        if (ui.filter.empty() || kv.first.find(ui.filter) != std::string::npos) out.push_back(&kv.second);
+    return out;
+}
+
+const ParamSet* lastSet(const Ui& ui, const std::string& name) {
+    for (auto r = ui.par.sets.rbegin(); r != ui.par.sets.rend(); ++r)
+        if (r->name == name) return &*r;
+    return nullptr;
+}
+
+// What a set came to, in the colours of the station: magenta while this
+// station's value is on its way, green once the echo matches.
+void setWords(const ParamSet& r, uint8_t type, std::string& s, cv::Scalar& c) {
+    const std::string w = paramText(r.want, type);
+    switch (r.state) {
+    case ParamSet::SENDING: s = "SENDING " + w; c = MAGENTA; break;
+    case ParamSet::VERIFIED: s = "SET " + w + ", echoed"; c = GREEN; break;
+    case ParamSet::MISMATCH: s = "NOT TAKEN: kept " + paramText(r.got, type); c = RED; break;
+    case ParamSet::NO_REPLY: s = "NO REPLY to " + w; c = AMBER; break;
+    case ParamSet::NOT_SENT: s = "NOT SENT"; c = DIM; break;
+    }
+}
+
+// Words onto lines no wider than maxW.
+std::vector<std::string> wrap(const std::string& text, int maxW, int px, kui::Face f) {
+    std::vector<std::string> out;
+    std::string cur;
+    std::istringstream in(text);
+    for (std::string w; in >> w;) {
+        const std::string t = cur.empty() ? w : cur + " " + w;
+        if (!cur.empty() && TW(t, px, f) > maxW) { out.push_back(cur); cur = w; }
+        else cur = t;
+    }
+    if (!cur.empty()) out.push_back(cur);
+    return out;
+}
+
+void drawParams(cv::Mat& im, const cv::Rect& A, const Vehicle& v, double now, Ui& ui, int& bx) {
+    const GcsLink::ParamState& ps = ui.par;
+    auto button = [&](const std::string& s, int id, bool on, const cv::Scalar& c, int y, int h, bool enabled = true) {
+        const int w = TW(s, 11, SANS_BOLD) + 18;
+        bx -= w;
+        const cv::Rect r(bx, y, w, h);
+        const bool hover = enabled && r.contains(ui.mouse);
+        cv::rectangle(im, r, on ? cv::Scalar(40, 36, 30) : hover ? cv::Scalar(34, 31, 28) : PANEL, cv::FILLED);
+        cv::rectangle(im, r, enabled ? (on ? c : RULE) : cv::Scalar(36, 34, 31), 1);
+        T(im, s, r.x + w / 2, r.y + h / 2 + 4, 11, !enabled ? FAINT : on ? c : DIM, SANS_BOLD, kui::CENTER);
+        if (enabled) ui.hots.push_back({r, id});
+        bx -= 4;
+    };
+
+    // The state of the list: on the title row in CHECK, beside the filter
+    // in the table.
+    std::string state;
+    cv::Scalar stateC = INK;
+    {
+        std::string s;
+        cv::Scalar c = INK;
+        if (ui.replay) { s = "a replay holds no parameter list"; c = FAINT; }
+        else if (!v.locked()) { s = "fetched at link-up: no autopilot yet"; c = FAINT; }
+        else if (ps.complete && v.systemStatus == mav::MAV_STATE_BOOT) {
+            s = fmt("%.0f, but the autopilot is BOOTING: its own values may still change", ps.count);
+            c = AMBER;
+        } else if (ps.complete) s = fmt("%.0f of ", ps.count) + fmt("%.0f, confirmed in ", ps.count) + fmt("%.1f s", ps.seconds);
+        else if (ps.started && !ps.fetching && ps.givenUp > 0) {
+            s = fmt("INCOMPLETE: %.0f of ", ps.givenUp) + fmt("%.0f never arrived", ps.count);
+            c = RED;
+        } else if (ps.fetching) { s = fmt("FETCHING %.0f", ps.have) + fmt(" of %.0f", ps.count); c = AMBER; }
+        else { s = "not fetched"; c = FAINT; }
+        button("CHECK", H_P_CHECK, ui.checkView, CYAN, A.y - 22, 18);
+        if (!ui.replay) button("REFETCH", H_P_REFETCH, false, CYAN, A.y - 22, 18, !ps.fetching && v.locked());
+        state = s;
+        stateC = c;
+    }
+    // Progress while fetching: under the title, the full width.
+    if (ps.fetching && ps.count > 0) {
+        cv::rectangle(im, {A.x + 1, A.y, A.width - 2, 3}, cv::Scalar(30, 28, 25), cv::FILLED);
+        cv::rectangle(im, {A.x + 1, A.y, std::max(1, (A.width - 2) * ps.have / ps.count), 3}, AMBER, cv::FILLED);
+    }
+
+    const int x = A.x + 10, right = A.x + A.width - 10;
+    if (ui.checkView) {
+        // The Pi's connect-time report, with this station's role: the same
+        // table and the same words (onboard/include/ap_param_rules.hpp).
+        int y = A.y + 22;
+        if (!ps.complete) {
+            T(im, kui::fit(state, A.width - 20, 11), x, y - 4, 11, stateC);
+            y += 16;
+            T(im, "The check reads the whole list.", x, y, 13, DIM);
+            T(im, fmt("Have %.0f", ps.have) + fmt(" of %.0f.", ps.count), x, y + 20, 13, DIM, MONO);
+            return;
+        }
+        const std::string rep = gnssDeniedCheck(ps.params, ui.ourSysid, v.originT >= 0);
+        const int n = aprules::problems(rep);
+        annun(im, x, y - 14, 20, n ? fmt("%.0f PROBLEM", n) + (n == 1 ? "" : "S") : "NO PROBLEMS", n ? RED : GREEN,
+              n > 0, 12);
+        T(im, "GNSS-denied setup, from the vehicle's parameters", x + 140, y, 11, DIM);
+        y += 22;
+        std::istringstream in(rep);
+        for (std::string l; std::getline(in, l) && y < A.y + A.height - 30;) {
+            const bool bad = l.compare(0, 2, "!!") == 0;
+            const std::string body = l.size() > 3 ? l.substr(bad ? 3 : 2) : l;
+            if (bad) cv::rectangle(im, {x, y - 10, 4, 12}, RED, cv::FILLED);
+            for (const std::string& w : wrap(body, A.width - 34, 12, SANS)) {
+                if (y >= A.y + A.height - 30) break;
+                T(im, w, x + 12, y, 12, bad ? RED : INK);
+                y += 16;
+            }
+            y += 4;
+        }
+        T(im, "the same rules, in the same words, as the companion's connect-time report",
+          x, A.y + A.height - 12, 11, DIM);
+        return;
+    }
+
+    // Filter.
+    const int fy = A.y + 8;
+    const cv::Rect fbox(x, fy, 250, 22);
+    cv::rectangle(im, fbox, WELL, cv::FILLED);
+    cv::rectangle(im, fbox, ui.editing ? RULE : CYAN, 1);
+    T(im, "FILTER", x + 8, fy + 15, 10, DIM, SANS_BOLD);
+    const std::string ft = ui.filter + (ui.editing || (int(now * 2) & 1) ? "" : "_");
+    T(im, ui.filter.empty() && ui.editing ? "" : ft, x + 58, fy + 16, 13, INK, MONO);
+    const std::vector<const Param*> rows = filteredParams(ui);
+    const int sx = fbox.x + fbox.width + 12, sw = A.x + A.width - 10 - sx;
+    T(im, kui::fit(state, sw, 11), sx, fy + 9, 11, stateC);
+    T(im, ui.filter.empty() ? std::string("all shown") : fmt("%.0f shown", double(rows.size())), sx, fy + 23, 11, DIM);
+
+    // The table.
+    const int cName = x, cVal = x + 150, cType = x + 248, cSet = x + 304;
+    const int hy = fy + 42;
+    T(im, "NAME", cName, hy, 10, DIM, SANS_BOLD);
+    T(im, "VALUE", cVal, hy, 10, DIM, SANS_BOLD);
+    T(im, "TYPE", cType, hy, 10, DIM, SANS_BOLD);
+    T(im, "LAST SET HERE", cSet, hy, 10, DIM, SANS_BOLD);
+    const int rowH = 19, y0 = hy + 6, bottom = A.y + A.height - 62;
+    ui.rowsVisible = std::max(1, (bottom - y0) / rowH);
+    ui.scroll = std::max(0, std::min(ui.scroll, int(rows.size()) - ui.rowsVisible));
+    ui.rowNames.clear();
+    for (int i = 0; i < ui.rowsVisible && ui.scroll + i < int(rows.size()); ++i) {
+        const Param& p = *rows[size_t(ui.scroll + i)];
+        const cv::Rect r(A.x + 2, y0 + i * rowH, A.width - 12, rowH);
+        const bool selected = p.name == ui.sel;
+        if (selected) cv::rectangle(im, r, cv::Scalar(40, 36, 30), cv::FILLED);
+        else if (r.contains(ui.mouse)) cv::rectangle(im, r, cv::Scalar(30, 28, 25), cv::FILLED);
+        const int ty = r.y + 14;
+        T(im, p.name, cName, ty, 12, selected ? CYAN : INK, MONO);
+        T(im, kui::fit(paramText(p.value, p.type), cType - cVal - 8, 12, MONO), cVal, ty, 12, INK, MONO);
+        T(im, paramTypeName(p.type), cType, ty, 10, DIM);
+        if (const ParamSet* s = lastSet(ui, p.name)) {
+            std::string w;
+            cv::Scalar c;
+            setWords(*s, p.type, w, c);
+            T(im, kui::fit(w, right - cSet, 11), cSet, ty, 11, c);
+        }
+        ui.hots.push_back({r, H_P_ROW0 + i});
+        ui.rowNames.push_back(p.name);
+    }
+    if (int(rows.size()) > ui.rowsVisible) {                       // where in the list
+        const int th = bottom - y0, bh = std::max(12, th * ui.rowsVisible / int(rows.size()));
+        const int by = y0 + (th - bh) * ui.scroll / std::max(1, int(rows.size()) - ui.rowsVisible);
+        cv::rectangle(im, {A.x + A.width - 7, y0, 3, th}, cv::Scalar(30, 28, 25), cv::FILLED);
+        cv::rectangle(im, {A.x + A.width - 7, by, 3, bh}, DIM, cv::FILLED);
+    }
+    if (rows.empty() && !ps.params.empty())
+        T(im, "nothing matches " + ui.filter, x, y0 + 16, 12, DIM);
+
+    // The selected parameter, and the only way a value leaves this station.
+    const int ey = A.y + A.height - 54;
+    cv::line(im, {A.x + 1, ey}, {A.x + A.width - 2, ey}, RULE, 1);
+    const auto sit = ps.params.find(ui.sel);
+    if (sit == ps.params.end()) {
+        T(im, "type to filter   up / down or click to select   Enter to edit   Esc to clear", x, ey + 22, 11, DIM);
+        T(im, "keys only edit: a value is sent by two clicks on SET", x, ey + 40, 11, FAINT);
+        return;
+    }
+    const Param& p = sit->second;
+    bx = right;
+    const int by = ey + 8;
+    if (ui.editing) {
+        const bool armed = ui.confirmId == H_P_SET && now < ui.confirmUntil;
+        button("CANCEL", H_P_CANCEL, false, CYAN, by, 22);
+        button(armed ? "CLICK AGAIN TO SET" : "SET", H_P_SET, armed, MAGENTA, by, 22);
+        T(im, p.name, x, by + 16, 13, CYAN, MONO_BOLD);
+        const int ex = x + TW(p.name, 13, MONO_BOLD) + 12;
+        const cv::Rect eb(ex, by, std::max(60, bx - ex - 8), 22);
+        cv::rectangle(im, eb, WELL, cv::FILLED);
+        cv::rectangle(im, eb, MAGENTA, 1);
+        T(im, ui.edit + ((int(now * 2) & 1) ? "" : "_"), eb.x + 8, by + 16, 13, MAGENTA, MONO);
+    } else {
+        const bool can = ui.commands && !ui.replay;
+        button("EDIT", H_P_EDIT, false, CYAN, by, 22, can);
+        T(im, p.name + "  " + paramText(p.value, p.type), x, by + 16, 13, CYAN, MONO_BOLD);
+        T(im, paramTypeName(p.type), x + TW(p.name + "  " + paramText(p.value, p.type), 13, MONO_BOLD) + 10,
+          by + 16, 10, DIM);
+    }
+    std::string w;
+    cv::Scalar c = DIM;
+    if (!ui.editErr.empty()) { w = ui.editErr; c = RED; }
+    else if (const ParamSet* s = lastSet(ui, p.name)) {
+        setWords(*s, p.type, w, c);
+        if (!s->why.empty()) w += ": " + s->why;
+    } else if (!ui.commands) w = ui.replay ? "a replay: nothing can be set" : "read-only: start with --allow-commands";
+    else if (ui.editing) w = "two clicks on SET within 3 s; counted only when the autopilot echoes it back";
+    if (!w.empty()) T(im, kui::fit(w, A.width - 20, 11), x, ey + 46, 11, c);
+}
+
 void drawMapPanel(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now, Ui& ui) {
-    panel(im, R, "MAP");
+    panel(im, R, ui.mapMode == 3 ? "PARAMETERS" : "MAP");
     // Tabs and controls on the title row.
-    const char* tabs[] = {"LOCAL", "GPS", "3D"};
+    const char* tabs[] = {"LOCAL", "GPS", "3D", "PARAMS"};
     int x = R.x + R.width - 10;
     auto small = [&](const std::string& s, int id, bool on, int w) {
         x -= w;
@@ -914,12 +1161,20 @@ void drawMapPanel(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now, 
         small("<", H_TURN_L, false, 20);
         x -= 6;
     }
-    small("+", H_ZOOM_IN, false, 20);
-    small("-", H_ZOOM_OUT, false, 20);
-    x -= 10;
-    for (int k = 2; k >= 0; --k) small(tabs[k], H_TAB_LOCAL + k, ui.mapMode == k, k == 0 ? 52 : 40);
+    if (ui.mapMode != 3) {
+        small("+", H_ZOOM_IN, false, 20);
+        small("-", H_ZOOM_OUT, false, 20);
+        x -= 10;
+    }
+    for (int k = 3; k >= 0; --k)
+        small(tabs[k], k == 3 ? H_TAB_PARAMS : H_TAB_LOCAL + k, ui.mapMode == k, k == 0 ? 52 : k == 3 ? 60 : 40);
 
     const cv::Rect area(R.x + 1, R.y + 26, R.width - 2, R.height - 27);
+    if (ui.mapMode == 3) {
+        int bx = x - 6;
+        drawParams(im, area, v, now, ui, bx);
+        return;
+    }
     cv::Mat a = im(area);
     std::vector<std::string> legend;
     if (ui.mapMode == 0) {
@@ -1021,8 +1276,42 @@ void click(int id, Ui& ui, GcsLink& g, double now) {
         else if (c.mode) g.setMode(c.mode);
         return;
     }
+    if (id == H_P_SET) {
+        if (!(ui.confirmId == id && now < ui.confirmUntil)) {
+            ui.confirmId = id;
+            ui.confirmUntil = now + 3.0;
+            return;
+        }
+        ui.confirmId = H_NONE;
+        char* e = nullptr;
+        const double val = std::strtod(ui.edit.c_str(), &e);
+        if (ui.edit.empty() || !e || *e || !std::isfinite(val)) { ui.editErr = "'" + ui.edit + "' is not a number"; return; }
+        ui.editErr.clear();
+        g.setParam(ui.sel, float(val));
+        ui.editing = false;
+        return;
+    }
     ui.confirmId = H_NONE;
+    if (id >= H_P_ROW0) {
+        const size_t i = size_t(id - H_P_ROW0);
+        if (i < ui.rowNames.size() && ui.rowNames[i] != ui.sel) { ui.sel = ui.rowNames[i]; ui.editing = false; }
+        ui.editErr.clear();
+        return;
+    }
     switch (id) {
+    case H_TAB_PARAMS: ui.mapMode = 3; break;
+    case H_P_CHECK: ui.checkView = !ui.checkView; break;
+    case H_P_REFETCH: g.refetchParams(); break;
+    case H_P_EDIT: {
+        const auto it = ui.par.params.find(ui.sel);
+        if (it != ui.par.params.end() && ui.commands) {
+            ui.edit = paramText(it->second.value, it->second.type);
+            ui.editing = true;
+            ui.editErr.clear();
+        }
+        break;
+    }
+    case H_P_CANCEL: ui.editing = false; ui.editErr.clear(); break;
     case H_TALT_P: ui.takeoffAlt = std::min(50.f, ui.takeoffAlt + 1.f); break;
     case H_TALT_M: ui.takeoffAlt = std::max(1.f, ui.takeoffAlt - 1.f); break;
     case H_TAB_LOCAL: case H_TAB_GPS: case H_TAB_3D: ui.mapMode = id - H_TAB_LOCAL; break;
@@ -1034,10 +1323,93 @@ void click(int id, Ui& ui, GcsLink& g, double now) {
     }
 }
 
+// The PARAMS tab's keys: they type and move, and send nothing. Codes are
+// waitKeyEx's: GTK passes X keysyms with the modifier state in the high
+// bits, Win32 virtual-key codes shifted 16, Cocoa its function-key range.
+enum Key { K_NONE, K_UP, K_DOWN, K_PGUP, K_PGDN, K_ENTER, K_ESC, K_BACK, K_TAB, K_CHAR };
+Key keyOf(int k, char& ch) {
+    ch = 0;
+    if (k < 0) return K_NONE;
+    switch (k) {                                   // whole codes first: Win32
+    case 0x260000: return K_UP;
+    case 0x280000: return K_DOWN;
+    case 0x210000: return K_PGUP;
+    case 0x220000: return K_PGDN;
+    default: break;
+    }
+    const int c = k & 0xFFFF;
+    switch (c) {
+    case 0xFF52: case 0xF700: return K_UP;
+    case 0xFF54: case 0xF701: return K_DOWN;
+    case 0xFF55: case 0xF72C: return K_PGUP;
+    case 0xFF56: case 0xF72D: return K_PGDN;
+    case 13: case 10: case 0xFF0D: case 0xFF8D: return K_ENTER;
+    case 27: case 0xFF1B: return K_ESC;
+    case 8: case 127: case 0xFF08: return K_BACK;
+    case 9: case 0xFF09: return K_TAB;
+    default: break;
+    }
+    if (c >= 32 && c < 127) { ch = char(c); return K_CHAR; }
+    return K_NONE;
+}
+
+void moveSelection(Ui& ui, int by) {
+    const std::vector<const Param*> rows = filteredParams(ui);
+    if (rows.empty()) return;
+    int i = -1;
+    for (size_t k = 0; k < rows.size(); ++k) if (rows[k]->name == ui.sel) i = int(k);
+    i = i < 0 ? (by > 0 ? 0 : int(rows.size()) - 1) : std::max(0, std::min(int(rows.size()) - 1, i + by));
+    ui.sel = rows[size_t(i)]->name;
+    ui.editing = false;
+    ui.editErr.clear();
+    if (i < ui.scroll) ui.scroll = i;
+    if (i >= ui.scroll + ui.rowsVisible) ui.scroll = i - ui.rowsVisible + 1;
+}
+
+// True when the key was the tab's.
+bool paramsKey(Key k, char ch, Ui& ui) {
+    switch (k) {
+    case K_UP: moveSelection(ui, -1); return true;
+    case K_DOWN: moveSelection(ui, 1); return true;
+    case K_PGUP: moveSelection(ui, -ui.rowsVisible); return true;
+    case K_PGDN: moveSelection(ui, ui.rowsVisible); return true;
+    case K_ENTER: {
+        const auto it = ui.par.params.find(ui.sel);
+        if (!ui.editing && it != ui.par.params.end() && ui.commands && !ui.checkView) {
+            ui.edit = paramText(it->second.value, it->second.type);
+            ui.editing = true;
+            ui.editErr.clear();
+        }
+        return true;                               // never a send
+    }
+    case K_ESC:
+        if (ui.editing) { ui.editing = false; ui.editErr.clear(); }
+        else if (ui.checkView) ui.checkView = false;
+        else ui.filter.clear();
+        return true;
+    case K_BACK: {
+        std::string& s = ui.editing ? ui.edit : ui.filter;
+        if (!s.empty()) s.pop_back();
+        return true;
+    }
+    case K_CHAR:
+        if (ui.editing) {
+            if ((std::isdigit((unsigned char)ch) || std::strchr(".-+eE", ch)) && ui.edit.size() < 24) ui.edit += ch;
+            ui.editErr.clear();
+        } else if ((std::isalnum((unsigned char)ch) || ch == '_') && ui.filter.size() < 16) {
+            ui.filter += char(std::toupper((unsigned char)ch));
+            ui.scroll = 0;
+        }
+        return true;
+    default: return false;
+    }
+}
+
 #ifdef SIM_HAVE_HIGHGUI
-struct MouseState { cv::Point pos{-1, -1}; std::vector<cv::Point> clicks; };
-void onMouse(int ev, int x, int y, int, void* u) {
+struct MouseState { cv::Point pos{-1, -1}; std::vector<cv::Point> clicks; int wheel = 0; };
+void onMouse(int ev, int x, int y, int flags, void* u) {
     auto* m = static_cast<MouseState*>(u);
+    if (ev == cv::EVENT_MOUSEWHEEL) { m->wheel += cv::getMouseWheelDelta(flags) > 0 ? -3 : 3; return; }
     m->pos = {x, y};
     if (ev == cv::EVENT_LBUTTONDOWN) m->clicks.push_back({x, y});
 }
@@ -1050,6 +1422,7 @@ const char* usageText() {
            "                   [--replay FILE] [--speed X] [--headless SECONDS] [--shot FILE]\n"
            "                   [--map local|gps|3d] [--tiles DIR] [--drift-pct N]\n"
            "                   [--allow-commands] [--do \"STEPS\"]\n"
+           "                   [--params-save FILE] [--params-load FILE] [--check-gnss-denied]\n"
            "  A MAVLink ground station for ArduPilot (onboard/docs/GCS_PLAN.md): a primary\n"
            "  flight display, a local / GPS / 3D map, ranked alerts, systems, messages,\n"
            "  the companion's K line, and commands with their results in words.\n"
@@ -1064,7 +1437,8 @@ const char* usageText() {
            "              --do script ends; a replay: to its end), print the state every\n"
            "              5 s; exit 3 if no autopilot was ever heard\n"
            "  --shot      write the station to this PNG at the end (no display needed)\n"
-           "  --map       local | gps | 3d: the map panel (window: tabs, + -, < > turn 3D)\n"
+           "  --map       local | gps | 3d | params: the map panel (window: its tabs; + -,\n"
+           "              < > turn 3D; Tab cycles them)\n"
            "  --tiles DIR a map folder made by --fetch-map; gps/3d draw from it\n"
            "  --drift-pct N  without GNSS, how far the position is assumed to have\n"
            "              drifted, as a percentage of distance flown (default 3)\n"
@@ -1076,9 +1450,23 @@ const char* usageText() {
            "              first step that fails, naming it and the autopilot's reason:\n"
            "                wait-link [S]; wait-ready [S]; mode NAME; arm; disarm;\n"
            "                force-disarm; takeoff ALT; wait alt>N|alt<N|armed|disarmed|\n"
-           "                landed|airborne|mode=NAME [S]; sleep S; origin LAT LON ALT\n"
+           "                landed|airborne|mode=NAME [S]; sleep S; origin LAT LON ALT;\n"
+           "                params [S]; param NAME VALUE\n"
            "              e.g. \"wait-link; wait-ready; mode GUIDED; arm; takeoff 5;\n"
            "                    wait alt>4; mode LAND; wait disarmed\"\n"
+           "  PARAMETERS. The whole list is fetched at every link-up, missing indices\n"
+           "  asked for again; there is no cache. A set counts only when the autopilot\n"
+           "  echoes it back with the value asked for. Window: the PARAMS tab (type to\n"
+           "  filter, Enter to edit, two clicks on SET to send; CHECK shows the rules).\n"
+           "  --params-save FILE  write the vehicle's parameters, Mission Planner format\n"
+           "  --params-load FILE  set what FILE changes (Mission Planner, MAVProxy or QGC\n"
+           "              files); never calibration, sensor ids or the autopilot's own\n"
+           "              counters. Implies --allow-commands; exit 4 if any value is not\n"
+           "              taken. Runs before --params-save, so a save shows the result.\n"
+           "  --check-gnss-denied  check the vehicle's setup for flying on kestrel's VIO\n"
+           "              with the companion's own rules and words\n"
+           "              (onboard/include/ap_param_rules.hpp); exit 5 on a problem\n"
+           "  With --headless 0 these run, then --do, and the station exits.\n"
            "\n"
            "kestrel gcs --fetch-map DIR (--at LAT LON | --at-tlog FILE) [--radius KM]\n"
            "            [--hires esri|none|URL] [--hires-zoom Z] [--changes auto|off|sentinel:DAYS]\n"
@@ -1148,6 +1536,7 @@ int run(const std::vector<std::string>& args, const Host& host) {
     double headless = -1;
     std::string shot, tiles, script;
     bool connectGiven = false;
+    ParamJobs jobs;
     Ui ui;
     int mapMode = -1;
     for (size_t i = 0; i < args.size(); ++i) {
@@ -1166,17 +1555,25 @@ int run(const std::vector<std::string>& args, const Host& host) {
         else if (a == "--drift-pct" && numArg(args, i, x) && x >= 0) ui.driftPct = x;
         else if (a == "--allow-commands") o.allowCommands = true;
         else if (a == "--do" && i + 1 < args.size()) script = args[++i];
+        else if (a == "--params-save" && i + 1 < args.size()) jobs.save = args[++i];
+        else if (a == "--params-load" && i + 1 < args.size()) jobs.load = args[++i];
+        else if (a == "--check-gnss-denied") jobs.check = true;
         else if (a == "--map" && i + 1 < args.size()) {
             const std::string m = args[++i];
-            for (int k = 0; k < 3; ++k) if (m == MAP_MODE[k]) mapMode = k;
-            if (mapMode < 0) { std::fprintf(stderr, "kestrel gcs: --map is local, gps or 3d\n"); return 2; }
+            for (int k = 0; k < N_MAP_MODES; ++k) if (m == MAP_MODE[k]) mapMode = k;
+            if (mapMode < 0) { std::fprintf(stderr, "kestrel gcs: --map is local, gps, 3d or params\n"); return 2; }
         }
         else { std::fprintf(stderr, "kestrel gcs: bad argument '%s'\n%s", a.c_str(), usageText()); return 2; }
     }
-    if (!o.replay.empty() && (connectGiven || !o.tlog.empty() || !script.empty() || o.allowCommands)) {
+    if (!o.replay.empty() && (connectGiven || !o.tlog.empty() || !script.empty() || o.allowCommands || jobs.any())) {
         std::fprintf(stderr, "kestrel gcs: --replay reads a log instead of a link; it takes no --connect, "
-                             "writes no --tlog, and sends no commands\n");
+                             "writes no --tlog, sends no commands, and holds no parameter list\n");
         return 2;
+    }
+    {
+        std::string err;
+        if (!jobs.prepare(err)) { std::fprintf(stderr, "kestrel gcs --params-load: %s\n", err.c_str()); return 2; }
+        if (!jobs.load.empty()) o.allowCommands = true;      // naming the file is the decision
     }
     DoRunner runner;
     if (!script.empty()) {
@@ -1194,7 +1591,8 @@ int run(const std::vector<std::string>& args, const Host& host) {
                         L.source.c_str());
         for (const std::string& n : ui.store.notes()) std::printf("[gcs]   note: %s\n", n.c_str());
     }
-    ui.mapMode = mapMode >= 0 ? mapMode : (tiles.empty() ? 0 : 1);
+    ui.mapMode = mapMode >= 0 ? mapMode : jobs.check ? 3 : (tiles.empty() ? 0 : 1);
+    ui.checkView = jobs.check;
     const bool replay = !o.replay.empty();
 #ifndef SIM_HAVE_HIGHGUI
     if (headless < 0) {
@@ -1221,7 +1619,9 @@ int run(const std::vector<std::string>& args, const Host& host) {
         ui.results = g.commandResults();
         ui.haveOwn = g.lastOwnMode(ui.ownMode, ui.ownT);
         ui.replayDone = g.replayDone();
-        if (!script.empty()) {
+        if (ui.mapMode == 3) ui.par = g.paramState();
+        if (jobs.any() && (!jobs.finished() || jobs.exitCode() != 0)) ui.script = jobs.status();
+        else if (!script.empty()) {
             if (!runner.finished())
                 ui.script = "SCRIPT " + std::to_string(runner.stepIndex() + 1) + "/" +
                             std::to_string(runner.stepCount()) + "  " + runner.stepText(runner.stepIndex());
@@ -1236,7 +1636,16 @@ int run(const std::vector<std::string>& args, const Host& host) {
         last = render(v, g.stats(), now, ui);
         return v;
     };
+    // The parameter jobs first, then the script.
     auto stepScript = [&](double now) {
+        if (jobs.any() && !jobs.finished()) {
+            double t = now;
+            const Vehicle v = g.snapshot(t);
+            jobs.tick(g, v, now);
+            for (const std::string& l : jobs.drainLog()) std::printf("%s\n", l.c_str());
+            std::fflush(stdout);
+            return;
+        }
         if (script.empty() || runner.finished()) return;
         runner.tick(g, now);
         for (const std::string& l : runner.drainLog()) std::printf("%s\n", l.c_str());
@@ -1257,7 +1666,9 @@ int run(const std::vector<std::string>& args, const Host& host) {
             stepScript(now);
             if (el - lastPrint >= 5.0) { std::printf("%s\n", summary(v, g.stats(), now).c_str()); lastPrint = el; }
             if (g_stop) break;
-            if (!script.empty() && runner.finished() && headless == 0) break;
+            if (headless == 0 && (jobs.any() || !script.empty()) && (!jobs.any() || jobs.finished()) &&
+                (script.empty() || runner.finished()))
+                break;
             if (replay ? g.replayDone() || (headless > 0 && now >= headless) : (headless > 0 && el >= headless))
                 break;
         }
@@ -1288,14 +1699,24 @@ int run(const std::vector<std::string>& args, const Host& host) {
                     if (h.r.contains(p)) { click(h.id, ui, g, now); break; }
             ms.clicks.clear();
             cv::imshow(WIN, last);
-            const int k = cv::waitKey(40);
+            if (ms.wheel && ui.mapMode == 3) ui.scroll += ms.wheel;
+            ms.wheel = 0;
+            const int k = cv::waitKeyEx(40);
             // Keys only for the view: no command is ever one keypress away.
-            if (k == 'q' || k == 27) break;
-            if (k == 'm') ui.mapMode = (ui.mapMode + 1) % 3;
-            if (k == '+' || k == '=') ui.zoomBias += 0.5;
-            if (k == '-' || k == '_') ui.zoomBias -= 0.5;
-            if (k == ',') ui.azimuth -= 15;
-            if (k == '.') ui.azimuth += 15;
+            char ch = 0;
+            const Key key = keyOf(k, ch);
+            if (key == K_TAB) { ui.mapMode = (ui.mapMode + 1) % N_MAP_MODES; continue; }
+            if (ui.mapMode == 3) {                 // the PARAMS tab types: 'q' is a letter there
+                paramsKey(key, ch, ui);
+                if (cv::getWindowProperty(WIN, cv::WND_PROP_VISIBLE) < 1) break;
+                continue;
+            }
+            if (key == K_ESC || (key == K_CHAR && ch == 'q')) break;
+            if (key == K_CHAR && ch == 'm') ui.mapMode = (ui.mapMode + 1) % N_MAP_MODES;
+            if (key == K_CHAR && (ch == '+' || ch == '=')) ui.zoomBias += 0.5;
+            if (key == K_CHAR && (ch == '-' || ch == '_')) ui.zoomBias -= 0.5;
+            if (key == K_CHAR && ch == ',') ui.azimuth -= 15;
+            if (key == K_CHAR && ch == '.') ui.azimuth += 15;
             if (cv::getWindowProperty(WIN, cv::WND_PROP_VISIBLE) < 1) break;
         }
         cv::destroyWindow(WIN);
@@ -1310,10 +1731,23 @@ int run(const std::vector<std::string>& args, const Host& host) {
         std::fprintf(stderr, "kestrel gcs: no autopilot heard on %s\n", replay ? o.replay.c_str() : o.connect.c_str());
         return 3;
     }
+    if (jobs.any() && !jobs.finished()) {
+        std::fprintf(stderr, "kestrel gcs: the parameter jobs did not finish (%s)\n", jobs.status().c_str());
+        return 4;
+    }
+    if (jobs.exitCode() == 4) {
+        std::fprintf(stderr, "kestrel gcs: %s\n", jobs.failure().c_str());
+        return 4;
+    }
     if (!script.empty() && !runner.ok()) {
         std::fprintf(stderr, "kestrel gcs --do: %s\n",
                      runner.finished() ? runner.failure().c_str() : "the script did not finish");
         return 4;
+    }
+    if (jobs.exitCode() == 5) {
+        std::fprintf(stderr, "kestrel gcs --check-gnss-denied: %d problem(s) in the vehicle's setup\n",
+                     aprules::problems(jobs.report()));
+        return 5;
     }
     return 0;
 }

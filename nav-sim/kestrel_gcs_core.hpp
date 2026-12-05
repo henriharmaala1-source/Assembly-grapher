@@ -247,6 +247,103 @@ private:
 // command for the same mode.)
 bool ownModeChange(const ModeChange& m, const CommandService& c);
 
+// ---------------------------------------------------------------- parameters
+// GCS_PLAN M3. The whole list, fetched on link-up: PARAM_REQUEST_LIST, then
+// whatever indices did not arrive are asked for one by one until every one
+// has (a radio drops some; the list does not repeat itself). A SET counts
+// only when the autopilot echoes the new value back -- not when it is sent.
+//
+// NO CACHE, on purpose. A cache is only as good as the way to know it is
+// still current, and a stale parameter shown as the vehicle's is worse than
+// a fetch that takes ten seconds.
+struct Param {
+    std::string name;
+    float value = 0;
+    uint8_t type = 0;                     // MAV_PARAM_TYPE
+    int index = -1;
+    double t = -1;
+};
+// A value as a .parm file and the table write it: integers as integers,
+// floats in the fewest digits that read back as the same float.
+std::string paramText(float value, uint8_t type);
+// Equal as the vehicle stores it: integers by rounding, floats to their
+// precision.
+bool paramEqual(float a, double b, uint8_t type);
+
+struct ParamSet {
+    enum State { SENDING, VERIFIED, MISMATCH, NO_REPLY, NOT_SENT };
+    int id = 0;
+    std::string name;
+    float want = 0, got = 0;
+    State state = SENDING;
+    int tries = 0;
+    double t0 = 0, tDone = -1;
+    std::string why;
+    bool done() const { return state != SENDING; }
+};
+const char* paramSetName(ParamSet::State s);
+
+class ParamService {
+public:
+    static constexpr double kIdleS = 1.0;     // no value for this long: chase the gaps
+    static constexpr double kGapS = 0.15;     // then a batch of index requests this often
+    static constexpr int kBatch = 10;
+    static constexpr int kTriesPerIndex = 5;
+    static constexpr double kSetRetryS = 1.0;
+    static constexpr int kSetTries = 3;
+
+    void startFetch(double now);
+    void onValue(const mav::ParamValue& v, double now);
+    // The PARAM_* frames due now: (message id, payload).
+    void tick(double now, uint8_t ts, uint8_t tc, std::vector<std::pair<uint32_t, mav::Payload>>& out);
+    int set(const std::string& name, float value, double now);
+    int note(const std::string& name, float value, const std::string& why, double now);
+
+    bool fetching() const { return fetching_; }
+    bool complete() const { return complete_; }
+    bool started() const { return started_; }
+    int count() const { return count_; }
+    int have() const { return have_; }
+    int missingGivenUp() const { return givenUp_; }
+    double fetchSeconds() const { return fetchS_; }
+    const std::map<std::string, Param>& params() const { return params_; }
+    bool get(const char* name, float& v) const;
+    const std::deque<ParamSet>& sets() const { return sets_; }
+
+private:
+    std::map<std::string, Param> params_;
+    std::vector<uint8_t> got_, asked_;
+    int count_ = 0, have_ = 0, givenUp_ = 0, listTries_ = 0;
+    bool started_ = false, fetching_ = false, complete_ = false, listDue_ = false;
+    double t0_ = 0, lastValue_ = 0, lastGap_ = 0, fetchS_ = 0;
+    size_t gapCursor_ = 0;
+    struct PendingSet { int id; std::string name; float value; uint8_t type; double lastSend = -1; int tries = 0; };
+    std::vector<PendingSet> pend_;
+    std::deque<ParamSet> sets_;
+    int nextId_ = 1;
+};
+
+// ------------------------------------------------------------- .parm files
+// Reads Mission Planner's "NAME,VALUE", MAVProxy's "NAME VALUE" and
+// QGroundControl's "SYS COMP NAME VALUE TYPE" (tab-separated), # comments.
+struct ParmEntry { std::string name; double value = 0; int line = 0; };
+bool readParmFile(const std::string& path, std::vector<ParmEntry>& out, std::string& err);
+// Mission Planner's format, sorted by name: what every ground station reads.
+std::string formatParm(const std::map<std::string, Param>& params);
+// Never copied from a file onto a vehicle: values the autopilot owns
+// (statistics, versions), sensor identities, and calibrations, which belong
+// to THIS airframe's sensors. Copying another aircraft's accelerometer
+// offsets onto this one is how a file makes a vehicle worse.
+bool skipOnLoad(const std::string& name, std::string& why);
+struct ParmChange {
+    std::string name;
+    double fileValue = 0;
+    float vehicleValue = 0;
+    enum Kind { CHANGE, SAME, UNKNOWN, SKIPPED } kind = CHANGE;
+    std::string why;
+};
+std::vector<ParmChange> diffParm(const std::vector<ParmEntry>& file, const std::map<std::string, Param>& vehicle);
+
 // --------------------------------------------------------------------- link
 // One thread that owns the byte stream: reads it into a Vehicle, heartbeats
 // as a ground station, asks for the streams the views need, and logs every
@@ -305,6 +402,18 @@ public:
     int sendOrigin(double latDeg, double lonDeg, double altMslM);
     std::deque<CommandResult> commandResults() const;
     bool lastOwnMode(uint32_t& mode, double& t) const;
+
+    // --- parameters (M3): fetched at link-up, every time.
+    struct ParamState {
+        std::map<std::string, Param> params;
+        std::deque<ParamSet> sets;
+        bool started = false, fetching = false, complete = false;
+        int count = 0, have = 0, givenUp = 0;
+        double seconds = 0;
+    };
+    ParamState paramState(bool withTable = true) const;
+    int setParam(const std::string& name, float value);
+    void refetchParams();
     bool commandsAllowed() const { return opt_.allowCommands && !replay_; }
 
 private:
@@ -322,6 +431,7 @@ private:
     mutable std::mutex mx_;
     Vehicle veh_;
     CommandService cmd_;
+    ParamService par_;
     double now_ = 0;
     LinkStats st_;
 
@@ -352,6 +462,8 @@ private:
 //                          CURRENT mode)
 //   sleep S
 //   origin LAT LON ALT     SET_GPS_GLOBAL_ORIGIN, then the FC must report it
+//   params [S]             the whole parameter list fetched   (default 120 s)
+//   param NAME VALUE       set, and the autopilot's echo must match
 //
 // Every step either succeeds or ends the script, naming the step and the
 // reason -- the autopilot's own words when it refused. That is the CI
@@ -380,6 +492,52 @@ private:
     int cmdId_ = -1;
     bool sent_ = false, done_ = false, failed_ = false;
     std::string fail_;
+    std::vector<std::string> log_;
+};
+
+// --check-gnss-denied, and the window's CHECK view: onboard's
+// ap_param_rules.hpp with the ground station's role -- the Pi's connect-time
+// report, word for word, plus what losing this station does. "!!" lines are
+// problems (aprules::problems counts them).
+std::string gnssDeniedCheck(const std::map<std::string, Param>& params, uint8_t ourSysid, bool originKnown);
+
+// What --params-load, --params-save and --check-gnss-denied do, in that
+// order, once the whole list is in: load diffs the file against the vehicle,
+// sets what differs (8 in flight) and counts a value only on its echo; save
+// writes what the vehicle then holds; check prints gnssDeniedCheck.
+class ParamJobs {
+public:
+    static constexpr int kInFlight = 8;
+    std::string load, save;
+    bool check = false;
+    double fetchTimeoutS = 120;
+    // Reads the load file now, so a bad file stops before any link is made.
+    bool prepare(std::string& err);
+    bool any() const { return !load.empty() || !save.empty() || check; }
+    // Advances. False once finished.
+    bool tick(GcsLink& g, const Vehicle& v, double now);
+    bool finished() const { return done_; }
+    // 0; 4 a job failed (fetch, a set, the file); 5 the check found problems.
+    int exitCode() const { return failed_ ? 4 : problems_ > 0 ? 5 : 0; }
+    const std::string& failure() const { return fail_; }
+    const std::string& report() const { return report_; }
+    std::string status() const;                  // one line, for the window
+    std::vector<std::string> drainLog();
+
+private:
+    enum Phase { FETCH, LOAD, SAVE, CHECK, DONE };
+    void fail(const std::string& why);
+    std::vector<ParmEntry> file_;
+    std::vector<ParmChange> todo_;
+    size_t nextSend_ = 0;
+    std::map<int, size_t> inFlight_;             // set id -> todo_ index
+    int verified_ = 0, notTaken_ = 0;
+    bool diffed_ = false, saidBooting_ = false;
+    Phase ph_ = FETCH;
+    double t0_ = -1;
+    bool done_ = false, failed_ = false;
+    int problems_ = 0;
+    std::string fail_, report_;
     std::vector<std::string> log_;
 };
 

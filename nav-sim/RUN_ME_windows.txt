@@ -182,6 +182,34 @@ text menu rather than dying. A build without OpenCV highgui does the same.
               "wait-link; wait position; mode GUIDED; arm; takeoff 5;
                wait alt>4; mode LAND; wait disarmed"
               exits 4 on the first step that fails, naming it and why.
+        PARAMETERS. The whole list is fetched at every link-up (about 1400
+        on ArduCopter, 0.6 s over tcp, longer over a radio -- indices that
+        go missing are asked for again). No cache: a stale value shown as
+        the vehicle's is worse than a fetch. The PARAMS tab in the window:
+        type to filter, up / down or click to select, Enter to edit, and
+        TWO CLICKS ON SET to send -- a key never sends. A set counts only
+        when the autopilot echoes it with the value asked for ("NOT TAKEN:
+        kept 10" when it clamps one). CHECK shows the GNSS-denied rules.
+          --params-save FILE  write the vehicle's parameters (Mission
+                      Planner's format, which every GCS reads)
+          --params-load FILE  set what a Mission Planner, MAVProxy or QGC
+                      file changes, 8 at a time, each verified. It NEVER
+                      copies calibration (accelerometer / gyro / compass
+                      offsets, baro ground pressure), sensor ids or the
+                      autopilot's own counters: those belong to the airframe
+                      they were measured on. Implies --allow-commands; exits
+                      4 if any value is not taken.
+          --check-gnss-denied  the vehicle's setup for flying on kestrel's
+                      VIO, by the SAME rules and in the SAME words as the
+                      companion's connect-time report on the Pi
+                      (onboard/include/ap_param_rules.hpp). Exits 5 on a
+                      problem, e.g. EK3_SRC1_VELXY 6, which made the EKF
+                      diverge in SITL.
+          e.g.  kestrel gcs --headless 0 --params-save before.parm
+                kestrel gcs --headless 0 --params-load vision.parm
+                            --check-gnss-denied
+        All three wait until ArduPilot has finished booting: it writes its
+        own gyro offsets and sensor ids in its first two seconds.
         It heartbeats as a GCS (sysid 255) and asks for its own streams
         (about 1.2 kB/s -- a fifth of a 57.6k SiK radio).
           --connect   default tcp:127.0.0.1:5762, SITL's SECOND port, so
@@ -195,8 +223,9 @@ text menu rather than dying. A build without OpenCV highgui does the same.
                       as fast as it reads
           --headless S  no window, S seconds (0: until Ctrl-C), state every
                       5 s; --shot FILE writes the station as a PNG
-          --map gps|3d  the map panel: a GPS map, or 3D on the terrain
-                      (window: [m] mode, [+ -] zoom, [, .] turn the 3D view)
+          --map gps|3d|params  the map panel: a GPS map, 3D on the
+                      terrain, or the parameters (window: its tabs, or [Tab];
+                      [+ -] zoom, [, .] turn the 3D view)
           --tiles DIR a map folder from --fetch-map (below)
           --drift-pct N  without GNSS, the drift ASSUMED for the circle
                       round the aircraft, % of distance flown (default 3)

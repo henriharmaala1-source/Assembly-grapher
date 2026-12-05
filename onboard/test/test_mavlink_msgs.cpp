@@ -135,6 +135,16 @@ int main() {
       check(o.count == 16 && o.ch[0] == 1100 && o.ch[9] == 2000 && o.ch[15] == 1060 && o.rssi == 200,
             "  chancount (u8 at 40), channels, rssi"); }
 
+    { Msg m; ParamValue o;
+      check(decodeHex("fd19000007010116000000007a44d204370257504e41565f5350454544000000000009eec4", m) &&
+            decode(m, o), "PARAM_VALUE");
+      check(o.id == "WPNAV_SPEED" && o.value == 1000.f && o.count == 1234 && o.index == 567 && o.type == 9,
+            "  id value count index type");
+      Msg m2; ParamValue o2;
+      check(decodeHex("fd19000007010116000000004040d2040c004142434445464748494a4b4c4d4e4f50029e6c", m2) &&
+            decode(m2, o2) && o2.id == "ABCDEFGHIJKLMNOP" && o2.type == PARAM_INT8,
+            "  a 16-character name has no NUL, and still reads whole"); }
+
     { Msg m; Attitude a;
       check(!decode(m, a), "a decoder refuses another message's id"); }
 
@@ -157,6 +167,25 @@ int main() {
         n = c3.frame(MSG_SET_GPS_GLOBAL_ORIGIN, setGpsGlobalOriginPayload(1, 60.1699, 24.9384, 25.0), o);
         check(hex(o, n) == "fd0d0000072abf300000b832dd23404cdd0ea8610000016e4d",
               "encode SET_GPS_GLOBAL_ORIGIN (60.1699 24.9384 25 m)");
+        // The parameter protocol, as the ground station sends it (255/190, seq 7).
+        auto at7 = [&](uint32_t id, const Payload& pl) {
+            Codec c4(255, 190);
+            for (int i = 0; i < 7; ++i) c4.frame(MSG_HEARTBEAT, d, o);
+            return hex(o, c4.frame(id, pl, o));
+        };
+        check(at7(MSG_PARAM_REQUEST_LIST, paramRequestListPayload(1, 1)) == "fd02000007ffbe15000001016a29",
+              "encode PARAM_REQUEST_LIST");
+        check(at7(MSG_PARAM_REQUEST_READ, paramRequestReadPayload(1, 1, "", 42)) == "fd04000007ffbe1400002a000101f3a3",
+              "encode PARAM_REQUEST_READ by index (name empty)");
+        check(at7(MSG_PARAM_REQUEST_READ, paramRequestReadPayload(1, 1, "EK3_SRC1_VELXY", -1)) ==
+                  "fd12000007ffbe140000ffff0101454b335f535243315f56454c585979b4",
+              "encode PARAM_REQUEST_READ by name");
+        check(at7(MSG_PARAM_SET, paramSetPayload(1, 1, "FS_GCS_ENABLE", 1.f, PARAM_INT8)) ==
+                  "fd17000007ffbe1700000000803f010146535f4743535f454e41424c45000000021754",
+              "encode PARAM_SET (INT8)");
+        check(at7(MSG_PARAM_SET, paramSetPayload(1, 1, "ABCDEFGHIJKLMNOP", -2.5f, PARAM_REAL32)) ==
+                  "fd17000007ffbe170000000020c001014142434445464748494a4b4c4d4e4f5009791a",
+              "encode PARAM_SET with a full 16-character name");
     }
 
     // --- the raw-frame sink ------------------------------------------------

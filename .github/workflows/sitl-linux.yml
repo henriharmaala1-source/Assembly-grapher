@@ -89,6 +89,13 @@ jobs:
       - name: Ground station flies a hop
         run: bash nav-sim/sitl/ci_gcs_hop.sh
 
+      # Parameters (GCS_PLAN M3): the station's fetch must equal pymavlink's
+      # on every name and value, a file must round-trip, and a load that sets
+      # EK3_SRC1_VELXY 6 must be verified by echo -- and caught by
+      # --check-gnss-denied in the companion's own words.
+      - name: Ground station parameters against pymavlink
+        run: PY="$(command -v python)" bash nav-sim/sitl/ci_gcs_params.sh
+
       # The ground station's logs, read by the reference implementation: a
       # .tlog pymavlink cannot read is not a .tlog.
       - name: Ground station logs read by pymavlink
@@ -96,7 +103,7 @@ jobs:
           python - <<'PY'
           import sys
           from pymavlink import mavutil
-          for mode in ("gps", "vio", "gcs_hop"):
+          for mode in ("gps", "vio", "gcs_hop", "gcs_params"):
               m = mavutil.mavlink_connection("sitl_ci/%s.tlog" % mode)
               n = bad = 0
               while True:

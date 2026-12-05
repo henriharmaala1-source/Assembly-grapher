@@ -349,7 +349,8 @@ void refreshTlogs(const std::string& dir) {
 
 // MAP FOLDERS (a map.txt inside) and GeoTIFFs for the ground station's map:
 // folders `kestrel gcs --fetch-map` made, and OpenDroneMap outputs to import.
-std::vector<std::string> g_mapDirs, g_tifs;
+// And PARAMETER FILES (.parm / .params) for --params-load.
+std::vector<std::string> g_mapDirs, g_tifs, g_parms;
 void refreshMaps(const std::string& dir) {
     std::vector<std::string> out, seen;
     auto add = [&](const std::string& f) {
@@ -371,6 +372,10 @@ void refreshMaps(const std::string& dir) {
     for (const std::string& f : filesIn(".", {".tif", ".tiff"}, 8)) add(f);
     for (const std::string& f : filesIn(dir, {".tif", ".tiff"}, 8)) add(f);
     g_tifs = out;
+    out.clear(); seen.clear();
+    for (const std::string& f : filesIn(".", {".parm", ".params"}, 8)) add(f);
+    for (const std::string& f : filesIn(dir, {".parm", ".params"}, 8)) add(f);
+    g_parms = out;
 }
 
 void refreshPy(const std::string& dir) {
@@ -510,6 +515,7 @@ void emitWorlds(std::vector<std::string>& a, const bool* w) {
 // So wrap at ARGUMENT boundaries, never inside a token, and when even two lines
 // will not hold it drop whole arguments and say how many. A reader then sees
 // either the real command or an honest "(+N more)", and never a wrong one.
+const int STRIP_LINES = 3;
 std::vector<std::string> wrapCmd(const std::vector<std::string>& tok, int maxPx,
                                  double sc, int maxLines, int* dropped) {
     std::vector<std::string> lines;
@@ -699,6 +705,10 @@ struct Cfg {
     int   gMapMode = 0, gMapDir = -1, gDrift = 1;   // gMapDir: -1 none, else g_mapDirs
     bool  gCommands = false;                        // --allow-commands
     int   gScript = 0;                              // GCS_SCRIPT: 0 none
+    // parameters: --params-save params.parm, --params-load g_parms[gPLoad]
+    // (-1 none), --check-gnss-denied.
+    bool  gPSave = false, gCheck = false;
+    int   gPLoad = -1;
     // fetch: gAt 0 is SITL's home (CMAC), k > 0 the home in g_tlogs[k-1];
     // gOrtho / gDsm -1 none, else g_tifs.
     int   gAt = 0, gRadius = 1, gHires = 0, gHiresZoom = 1, gChanges = 0, gOrtho = -1, gDsm = -1;
@@ -736,7 +746,7 @@ const char* GCS_BAUD[] = {"57600", "115200", "921600"};
 const char* GCS_SYSID[] = {"255", "254", "250"};
 const char* GCS_SPEED[] = {"1", "4", "10", "0"};
 const char* GCS_HEADLESS[] = {"", "30", "60"};
-const char* GCS_MAPMODE[] = {"local", "gps", "3d"};
+const char* GCS_MAPMODE[] = {"local", "gps", "3d", "params"};
 const char* GCS_DRIFT[] = {"1", "3", "5"};               // index 1 is the default
 const char* GCS_RADIUS[] = {"1", "2", "5"};              // km; index 1 is the default
 const char* GCS_HIRES[] = {"esri", "none"};
@@ -949,6 +959,13 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.gDrift != 1) { a.push_back("--drift-pct"); a.push_back(GCS_DRIFT[c.gDrift]); }
             if (c.gSrc == 0 && c.gCommands) a.push_back("--allow-commands");
             if (c.gSrc == 0 && c.gScript) { a.push_back("--do"); a.push_back(GCS_SCRIPT[c.gScript]); }
+            // After --do on the line (the script is one long token), though
+            // they RUN before it.
+            if (c.gSrc == 0 && c.gPLoad >= 0 && c.gPLoad < int(g_parms.size())) {
+                a.push_back("--params-load"); a.push_back(g_parms[size_t(c.gPLoad)]);
+            }
+            if (c.gSrc == 0 && c.gPSave) { a.push_back("--params-save"); a.push_back("params.parm"); }
+            if (c.gSrc == 0 && c.gCheck) a.push_back("--check-gnss-denied");
             if (c.gHeadless) { a.push_back("--headless"); a.push_back(GCS_HEADLESS[c.gHeadless]); }
             if (c.gShot) { a.push_back("--shot"); a.push_back("gcs.png"); }
             break;
@@ -1041,6 +1058,8 @@ std::string blocker(const Cfg& c, const std::vector<TrackInput>& inputs,
         return recs.empty() ? "no .kdr recordings found here" : "pick a recording";
     if (c.mode == GCS && c.gSrc == 1 && c.gFile >= int(g_tlogs.size()))
         return g_tlogs.empty() ? "no .tlog here: record one ('log gcs.tlog')" : "that .tlog is gone";
+    if (c.mode == GCS && c.gSrc == 0 && c.gPLoad >= int(g_parms.size()))
+        return "that .parm is gone - pick another, or none";
     if (c.mode == GCS && c.gSrc == 2 && c.gAt > int(g_tlogs.size()))
         return "that .tlog is gone - pick another area";
     if (c.mode == MISSION && !missionOpensPage(c.mAction) &&
@@ -1121,6 +1140,7 @@ enum {
     ID_G_CONN = 1110, ID_G_BAUD, ID_G_SYSID, ID_G_TLOG, ID_G_FILE, ID_G_SPEED, ID_G_HEADLESS,
     ID_G_SHOT, ID_G_MAPMODE, ID_G_MAPDIR, ID_G_DRIFT, ID_G_COMMANDS, ID_G_SCRIPT,
     ID_G_AT = 1130, ID_G_RADIUS, ID_G_HIRES, ID_G_HIRESZ, ID_G_CHANGES, ID_G_ORTHO, ID_G_DSM,
+    ID_G_PSAVE = 1140, ID_G_PLOAD, ID_G_CHECK,
 };
 
 void panelTrack(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c,
@@ -1707,6 +1727,9 @@ const FlagBtn FLAG_BTNS[] = {
     {GCS,   ID_G_TLOG,      "--tlog"},
     {GCS,   ID_G_SHOT,      "--shot"},
     {GCS,   ID_G_COMMANDS,  "--allow-commands"},
+    {GCS,   ID_G_PSAVE,     "--params-save"},
+    {GCS,   ID_G_PLOAD,     "--params-load"},
+    {GCS,   ID_G_CHECK,     "--check-gnss-denied"},
     {MISSION, ID_M_SHOW,    "--show"},
     {DEMO,  ID_D_EMITTER,   "--no-emitter"},
     {BENCH, ID_BENCH_STEREO, "--stereo"},
@@ -2031,19 +2054,36 @@ void panelGcs(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
         bs.push_back({cv::Rect(x, 396, 230, 36), c.gCommands ? "COMMANDS ON" : "read-only",
                       ID_G_COMMANDS, c.gCommands});
         bs.push_back({cv::Rect(x + 240, 396, 230, 36), GCS_SCRIPT_LABEL[c.gScript], ID_G_SCRIPT, c.gScript != 0});
+        // Parameters (GCS_PLAN M3): load, then save, then the check.
+        const bool haveP = c.gPLoad >= 0 && c.gPLoad < int(g_parms.size());
+        bs.push_back({cv::Rect(x + 480, 396, 220, 36), c.gCheck ? "check GNSS-denied" : "no setup check",
+                      ID_G_CHECK, c.gCheck});
+        bs.push_back({cv::Rect(x, 446, 520, 36),
+                      haveP ? "load " + name(g_parms[size_t(c.gPLoad)]) : std::string("load no .parm"),
+                      ID_G_PLOAD, haveP});
+        bs.push_back({cv::Rect(x + 530, 446, 220, 36), c.gPSave ? "save params.parm" : "no params file",
+                      ID_G_PSAVE, c.gPSave});
     }
-    const int ny = c.gSrc == 0 ? 462 : 412;
+    const bool pLoad = c.gSrc == 0 && c.gPLoad >= 0;
+    const int ny = c.gSrc == 0 ? 504 : 412;
     txt(im, c.gSrc == 0 ? "Commands are off unless chosen: ARM, TAKEOFF, GUIDED and FORCE DISARM then take two"
                         : "Connect on tcp:5762 so kestrel sitl keeps 5760: both can run against one SITL.",
         x, ny, 0.42, c.gSrc == 0 && c.gCommands ? cv::Scalar(60, 170, 235) : DIM);
-    txt(im, c.gSrc == 0 ? "clicks within 3 s; BRAKE, LOITER, ALT HOLD, RTL, LAND one. A script implies commands."
+    txt(im, c.gSrc == 0 ? (pLoad ? "clicks within 3 s. LOADING A .parm SETS PARAMETERS: it implies commands, never"
+                                 : "clicks within 3 s; BRAKE, LOITER, ALT HOLD, RTL, LAND one. A script implies commands.")
                         : "sysid 255 is ArduPilot's GCS id: a companion on it too masks its GCS failsafe.",
-        x, ny + 18, 0.42, DIM);
-    txt(im, haveMap || !c.gMapMode ? "In the window: map tabs, + - to zoom, < > to turn the 3D view."
-                                   : "gps / 3d need a map folder: 'fetch a map' first.",
-        x, ny + 44, 0.42, haveMap || !c.gMapMode ? DIM : cv::Scalar(90, 150, 230));
+        x, ny + 18, 0.42, pLoad ? cv::Scalar(60, 170, 235) : DIM);
+    if (c.gSrc == 0)
+        txt(im, pLoad ? "copies calibration or sensor ids, and counts a value only when the autopilot echoes it."
+                      : "The check reads the companion's rules (ap_param_rules.hpp); PARAMS tab: type to filter.",
+            x, ny + 36, 0.42, pLoad ? cv::Scalar(60, 170, 235) : DIM);
+    const int my = c.gSrc == 0 ? ny + 62 : ny + 44;
+    const bool mapNeedsDir = c.gMapMode == 1 || c.gMapMode == 2;
+    txt(im, haveMap || !mapNeedsDir ? "In the window: map tabs, + - to zoom, < > to turn the 3D view."
+                                    : "gps / 3d need a map folder: 'fetch a map' first.",
+        x, my, 0.42, haveMap || !mapNeedsDir ? DIM : cv::Scalar(90, 150, 230));
     txt(im, "Without GNSS the aircraft's map position carries a circle: the drift ASSUMED above.",
-        x, ny + 62, 0.42, DIM);
+        x, my + 18, 0.42, DIM);
 }
 
 // ------------------------------------------------------------------- compose
@@ -2117,15 +2157,17 @@ cv::Mat compose(const Cfg& c, const std::vector<TrackInput>& inputs,
     txt(im, "q / esc  quit", 20, H - 22, 0.42, DIM);
 
     // The command strip, a console line. Not decoration: it is what RUN
-    // executes, and you can type it instead.
-    roundRect(im, {266, H - 98, W - 294, 48}, 8, CONSOLE);
-    txt(im, "$", 278, H - 68, 0.5, GO, 2);
+    // executes, and you can type it instead. Two lines, growing UP by a third
+    // only when the command needs it (the gcs panel with a .parm, the save,
+    // the check and a script does) -- the panels end above that.
     std::vector<std::string> tok{"kestrel", MODE_NAME[c.mode]};
     for (const std::string& a : buildArgs(c, inputs, recs)) tok.push_back(a);
     if (c.mode == TRACK && c.designate) tok.push_back("(+ --box from your click)");
     int dropped = 0;
     const std::vector<std::string> lines =
-        wrapCmd(tok, W - 336, 0.44, 2, &dropped);
+        wrapCmd(tok, W - 336, 0.44, STRIP_LINES, &dropped);
+    const int extra = std::max(0, int(lines.size()) - 2) * 18;
+    roundRect(im, {266, H - 98 - extra, W - 294, 48 + extra}, 8, CONSOLE);
     {
         // The strip's own lines live INSIDE the strip by construction, so they
         // must not be measured against it -- the same reason drawBtn keeps a
@@ -2134,8 +2176,9 @@ cv::Mat compose(const Cfg& c, const std::vector<TrackInput>& inputs,
         g_textBoxes = nullptr;
         struct Restore { std::vector<cv::Rect>*& g; std::vector<cv::Rect>* v;
                          ~Restore() { g = v; } } restore{g_textBoxes, keep};
+        txt(im, "$", 278, H - 68 - extra, 0.5, GO, 2);
         for (size_t i = 0; i < lines.size(); ++i)
-            txt(im, lines[i], 296, H - 78 + int(i) * 18, 0.44, INK);
+            txt(im, lines[i], 296, H - 78 - extra + int(i) * 18, 0.44, INK);
     }
     txt(im, "the command RUN executes -- you can type it instead",
         268, H - 30, 0.4, DIM);
@@ -2188,7 +2231,10 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_G_SYSID)  { c.gSysid = (c.gSysid + 1) % 3; return; }
     if (id == ID_G_TLOG)   { c.gTlog = !c.gTlog; return; }
     if (id == ID_G_FILE)   { c.gFile = g_tlogs.empty() ? 0 : (c.gFile + 1) % int(g_tlogs.size()); return; }
-    if (id == ID_G_MAPMODE) { c.gMapMode = (c.gMapMode + 1) % 3; return; }
+    if (id == ID_G_MAPMODE) { c.gMapMode = (c.gMapMode + 1) % 4; return; }
+    if (id == ID_G_PSAVE)  { c.gPSave = !c.gPSave; return; }
+    if (id == ID_G_CHECK)  { c.gCheck = !c.gCheck; return; }
+    if (id == ID_G_PLOAD)  { c.gPLoad = c.gPLoad + 1 >= int(g_parms.size()) ? -1 : c.gPLoad + 1; return; }
     if (id == ID_G_MAPDIR) {                 // none, then each folder in turn
         c.gMapDir = c.gMapDir + 1 >= int(g_mapDirs.size()) ? -1 : c.gMapDir + 1;
         return;
@@ -2524,6 +2570,7 @@ int run(const Actions& act, const std::string& exeDir) {
         if (c.gMapDir >= int(g_mapDirs.size())) c.gMapDir = -1;
         if (c.gOrtho >= int(g_tifs.size())) c.gOrtho = -1;
         if (c.gDsm >= int(g_tifs.size())) c.gDsm = -1;
+        if (c.gPLoad >= int(g_parms.size())) c.gPLoad = -1;
         if (c.mFile >= int(g_missions.size())) c.mFile = 0;
         if (c.sScript >= int(g_missions.size())) c.sScript = -1;
         if (c.dModel >= int(g_models.size())) c.dModel = -1;
@@ -2599,7 +2646,9 @@ int check() {
             // gcs: the live link in variant 0 (every button clicked there),
             // a replay in 1 and 2, and in 3 a replay whose file has gone --
             // the refused state.
-            const std::vector<std::string> savedMapDirs = g_mapDirs, savedTifs = g_tifs;
+            const std::vector<std::string> savedMapDirs = g_mapDirs, savedTifs = g_tifs, savedParms = g_parms;
+            g_parms = variant == 3 ? std::vector<std::string>{}
+                                   : std::vector<std::string>{"params.parm", "a_rather_long_vehicle_backup_2026.parm"};
             g_mapDirs = variant == 3 ? std::vector<std::string>{}
                                      : std::vector<std::string>{"map_cmac", "map_a_rather_long_flight_log_name"};
             g_tifs = variant == 3 ? std::vector<std::string>{}
@@ -2615,7 +2664,7 @@ int check() {
             c.gSpeed = variant;
             c.gHeadless = variant % 3;
             c.gSysid = variant % 3;
-            c.gMapMode = variant % 3;
+            c.gMapMode = variant % 4;
             c.gMapDir = variant == 3 ? -1 : variant % 2;
             // Variant 2 lays out the fetch panel with the LONG names (the
             // .tlog to fetch around, the surface model). Clicks are only
@@ -2629,6 +2678,10 @@ int check() {
             // ON here; its default label, "read-only", is the short one (and
             // the default state is what `gui --shot` renders).
             c.gCommands = variant == 0;
+            // The live panel with the LONG .parm name, the save and the check
+            // on: the longest strip and the loading notes.
+            c.gPLoad = variant == 0 ? 1 : -1;
+            c.gPSave = c.gCheck = variant == 0;
             c.gScript = variant == 0 ? 2 : 0;          // the longest script, laid out in the strip
             g_missions = variant == 3 ? std::vector<std::string>{}
                                       : std::vector<std::string>{"missions/door.kms",
@@ -2679,7 +2732,7 @@ int check() {
                 for (const std::string& g : buildArgs(c, inputs, recs))
                     tok.push_back(g);
                 int dropped = 0;
-                wrapCmd(tok, W - 336, 0.44, 2, &dropped);
+                wrapCmd(tok, W - 336, 0.44, STRIP_LINES, &dropped);
                 if (dropped) {
                     std::printf("%s: command strip drops %d argument(s)\n",
                                 tag.c_str(), dropped);
@@ -2799,7 +2852,7 @@ int check() {
             // The command strip is drawn last and over everything, so a panel
             // note that reaches it is clipped in half rather than overlapping
             // visibly. It is a fixed rectangle; check against it too.
-            const cv::Rect strip(266, H - 96, W - 294, 44);
+            const cv::Rect strip(266, H - 96 - 18 * (STRIP_LINES - 2), W - 294, 44 + 18 * (STRIP_LINES - 2));
             for (const cv::Rect& t : texts)
                 if ((t & strip).area() > 0 && t.y < H - 80) {
                     std::printf("%s: text runs under the command strip\n",
@@ -2810,6 +2863,7 @@ int check() {
             g_missions = savedMissions;
             g_tlogs = savedTlogs;
             g_mapDirs = savedMapDirs;
+            g_parms = savedParms;
             g_tifs = savedTifs;
 
             for (size_t i = 0; i < bs.size(); ++i) {

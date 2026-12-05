@@ -342,7 +342,7 @@ private:
 
     // Parameter readback. Fixed table, no allocation on the link thread.
     struct Param { const char* name; float v; bool have; int tries; };
-    static constexpr int kNParams = 53;     // 46 meanings + 7 renamed in 4.7
+    static constexpr int kNParams = 54;     // 47 meanings + 7 renamed in 4.7
     Param    params_[kNParams];
     bool     paramsStarted_ = false, paramsDone_ = false;
     bool     renamedSeen_ = false;          // answered under a 4.7 name

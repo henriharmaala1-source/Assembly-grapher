@@ -11,7 +11,8 @@ what was measured or built marked where it landed. It replaces ROADMAP **P4b**
 | M1 read-only station | **done**: `nav-sim/kestrel_gcs*.{hpp,cpp}`, watched every CI SITL flight |
 | map: GPS and 3D, many sources | **done**, 2026-12-01: §8 |
 | M2 commands | **done**, 2026-12-04: below, and flown in CI every push |
-| M3–M6 | not started |
+| M3 parameters | **done**, 2026-12-05: below, checked against pymavlink in CI every push |
+| M4–M6 | not started |
 
 ---
 
@@ -558,6 +559,83 @@ The station was rebuilt as an instrument, not a dashboard:
 - a `.parm` round-trips byte-identical;
 - setting `EK3_SRC1_VELXY = 6` makes the checker print the `!!` line the Pi
   prints, word for word.
+
+**Done (2026-12-05).**
+
+- `onboard/include/ap_param_rules.hpp` is the one table. The Pi's
+  connect-time report (`MavlinkBackend::paramReport`) and the station call
+  the same functions; only the sysid lines differ by role ("ours" against
+  "this station"). The table gained `EK3_SRC1_POSXY` (not 6 means the VIO
+  is ignored).
+- The codec gained PARAM_REQUEST_LIST, PARAM_VALUE's decoder and the
+  READ/SET encoders, each pinned by pymavlink goldens. A full 16-character
+  name, which has no NUL, is among them.
+- `ParamService` (in `kestrel_gcs_core`):
+  - fetches at every link-up and chases missing indices 10 at a time;
+  - gives up on an index after 5 asks, and says how many it gave up on;
+  - sets with a 1 s retry, three times;
+  - counts a set as VERIFIED only on the echo. It reports NOT TAKEN when
+    the vehicle kept another value, NO REPLY, and NOT SENT when the station
+    is read-only, a replay, or the name does not exist.
+- `.parm` files:
+  - reads Mission Planner, MAVProxy and QGC files and writes Mission
+    Planner's;
+  - a load diffs first and logs every change, skip and unknown, then sets
+    8 in flight;
+  - a load never copies calibration, sensor ids or the autopilot's own
+    counters onto another airframe.
+- In the station:
+  - a PARAMS tab: type to filter, select, Enter to edit, two clicks on SET
+    to send, and a CHECK view;
+  - `--params-save`, `--params-load`, `--check-gnss-denied` (exit 5), and
+    the `--do` steps `params` and `param NAME VALUE`;
+  - all of it in the launcher's gcs panel.
+
+**Changed from the plan:**
+
+- **No cache.** A cache is only as good as the way to know it is still
+  current. Over tcp the whole list took 0.6 s; over a radio it will take
+  longer, and a stale value shown as the vehicle's is worse than the wait.
+- **The count is not fixed.** Setting VISO_TYPE 0 → 3 made 1370 parameters
+  1380. The indices shift with it, so a change of count refetches the
+  whole list, and names the vehicle no longer has are dropped.
+
+**Measured (ArduCopter SITL 4.7.2):**
+
+- 1370 parameters in 0.6 s over tcp.
+- **The first save was wrong in 13 values.** The list was whole 0.6 s after
+  the first heartbeat, but ArduPilot was still BOOTING (`system_status` 1
+  until 2.0 s). It wrote its gyro offsets, sensor ids, gyro calibration
+  temperatures and baro ground pressure at 0.9–1.4 s. It does broadcast
+  them, and the table follows, but the save had already been written.
+  pymavlink's later fetch caught the difference. The jobs and the `params`
+  step now wait until the autopilot leaves BOOT, and the tab says when a
+  list was taken during boot.
+
+**Accept, met:**
+
+- `gcs_params_check` runs against a fake autopilot with 600 parameters that
+  drops 15% of the list:
+  - all 600 arrive, 94 of them asked for by index;
+  - VERIFIED, NOT TAKEN on a clamp, NOT SENT for an unknown name and
+    read-only;
+  - the three file formats;
+  - save → load → save, byte for byte;
+  - the skip list;
+  - the load / save / check jobs;
+  - a count change both ways;
+  - the companion and the station print the same vision lines, compared as
+    strings.
+- **CI, `nav-sim/sitl/ci_gcs_params.sh`, on real ArduCopter:**
+  - the station's saved file and pymavlink's own fetch, on another port,
+    are EQUAL in every name and float32 value;
+  - loading that file back changes nothing ("0 to change, 1370 already
+    equal"), and saving again gives the same bytes except the STAT_*
+    counters, which the autopilot advances itself;
+  - a file that sets EK3_SRC1_VELXY 6 and tries to copy INS_ACCOFFS_X: 4 of
+    4 verified, the offset refused, the check prints the companion's line
+    word for word, and the exit is 5; pymavlink then reads 6, and the old
+    offset.
 
 ### M4: missions (M/L)
 

@@ -1,4 +1,5 @@
 #include "kestrel_gcs_core.hpp"
+#include "ap_param_rules.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -6,6 +7,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <sstream>
 
 namespace kgcs {
 
@@ -381,6 +384,9 @@ void GcsLink::runLive() {
                     mav::StatusText st;
                     if (mav::decode(m, st) && veh_.locked() && m.sysid == veh_.sysid && m.compid == veh_.compid)
                         cmd_.onText(st.text, st.severity, now);
+                    mav::ParamValue pv;
+                    if (mav::decode(m, pv) && veh_.locked() && m.sysid == veh_.sysid && m.compid == veh_.compid)
+                        par_.onValue(pv, now);
                 }
             st_.bytesRx += n;
             st_.framesRx = codec_.framesRx();
@@ -400,11 +406,14 @@ void GcsLink::runLive() {
             // Commands due now (first sends and retries), framed outside the
             // lock: send() takes it for its byte count.
             std::vector<mav::Payload> due;
+            std::vector<std::pair<uint32_t, mav::Payload>> pdue;
             {
                 std::lock_guard<std::mutex> lk(mx_);
                 cmd_.tick(now, due);
+                if (veh_.locked()) par_.tick(now, uint8_t(veh_.sysid), uint8_t(veh_.compid), pdue);
             }
             for (const mav::Payload& p : due) send(mav::MSG_COMMAND_LONG, p);
+            for (const auto& q : pdue) send(q.first, q.second);
         }
         if (now - lastHbTx_ >= 1.0) {
             lastHbTx_ = now;
@@ -416,7 +425,14 @@ void GcsLink::runLive() {
             std::lock_guard<std::mutex> lk(mx_);
             up = veh_.linkUp(now);
         }
-        if (up && !wasUp_) { requestStreams(now, true); lastReq_ = now; }
+        if (up && !wasUp_) {
+            requestStreams(now, true);
+            lastReq_ = now;
+            // The whole parameter list, at every link-up that has not got it
+            // yet: a rebooted autopilot is fetched again.
+            std::lock_guard<std::mutex> lk(mx_);
+            if (!par_.complete()) par_.startFetch(now);
+        }
         else if (up && now - lastReq_ >= 5.0) { requestStreams(now, false); lastReq_ = now; }
         wasUp_ = up;
         if (n <= 0) std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -769,6 +785,11 @@ bool DoRunner::parse(const std::string& script, std::string& err) {
             if (na != 1 || !num(st.args[0], v) || v <= 0) return bad("needs an altitude in metres");
         } else if (st.verb == "sleep") {
             if (na != 1 || !num(st.args[0], v) || v < 0) return bad("needs seconds");
+        } else if (st.verb == "params") {
+            st.timeout = 120;
+            if (na > 1 || (na == 1 && !num(st.args[0], st.timeout))) return bad("takes an optional timeout in seconds");
+        } else if (st.verb == "param") {
+            if (na != 2 || !num(st.args[1], v) || st.args[0].size() > 16) return bad("needs NAME VALUE");
         } else if (st.verb == "origin") {
             double a, b, c;
             if (na != 3 || !num(st.args[0], a) || !num(st.args[1], b) || !num(st.args[2], c))
@@ -786,7 +807,8 @@ bool DoRunner::parse(const std::string& script, std::string& err) {
             uint32_t m;
             if (c.rfind("mode=", 0) == 0 && !modeNumber(2, c.substr(5), m)) return bad("no such mode");
         } else {
-            return bad("unknown step (wait-link wait-ready mode arm disarm force-disarm takeoff wait sleep origin)");
+            return bad("unknown step (wait-link wait-ready mode arm disarm force-disarm takeoff wait sleep origin "
+                       "params param)");
         }
         steps_.push_back(st);
     }
@@ -860,6 +882,27 @@ bool DoRunner::tick(GcsLink& g, double /*now*/) {
         commandStep([&] { return g.arm(on, verb == "force-disarm"); }, [&] { return v.armed == on; }, 5.0);
     } else if (verb == "takeoff") {
         commandStep([&] { return g.takeoff(float(std::atof(st.args[0].c_str()))); }, [] { return true; }, 0.0);
+    } else if (verb == "params") {
+        const GcsLink::ParamState ps = g.paramState(false);
+        if (ps.complete && v.systemStatus != mav::MAV_STATE_BOOT) next(now);   // see ParamJobs::tick
+        else if (ps.started && !ps.fetching && ps.givenUp > 0) {
+            fail(std::to_string(ps.givenUp) + " of " + std::to_string(ps.count) + " never arrived");
+        } else if (el > st.timeout) {
+            fail("have " + std::to_string(ps.have) + " of " + std::to_string(ps.count));
+        }
+    } else if (verb == "param") {
+        if (!sent_) {
+            cmdId_ = g.setParam(st.args[0], float(std::atof(st.args[1].c_str())));
+            sent_ = true;
+        } else {
+            const GcsLink::ParamState ps = g.paramState(false);
+            for (const ParamSet& r : ps.sets) {
+                if (r.id != cmdId_ || !r.done()) continue;
+                if (r.state == ParamSet::VERIFIED) next(now);
+                else fail(std::string(paramSetName(r.state)) + (r.why.empty() ? "" : ": " + r.why));
+                break;
+            }
+        }
     } else if (verb == "sleep") {
         if (el >= std::atof(st.args[0].c_str())) next(now);
     } else if (verb == "origin") {
@@ -902,6 +945,491 @@ bool DoRunner::tick(GcsLink& g, double /*now*/) {
             else std::snprintf(b, sizeof b, " (%s)", v.armed ? "armed" : "disarmed");
             fail("not met within " + std::to_string(int(st.timeout)) + " s" + b);
         }
+    }
+    return !done_;
+}
+
+// --------------------------------------------------------------- parameters
+std::string paramText(float value, uint8_t type) {
+    char b[48];
+    if (type != mav::PARAM_REAL32 && type != 0) {
+        std::snprintf(b, sizeof b, "%ld", std::lround(double(value)));
+        return b;
+    }
+    for (int prec : {7, 8, 9}) {
+        std::snprintf(b, sizeof b, "%.*g", prec, double(value));
+        if (std::strtof(b, nullptr) == value) break;
+    }
+    return b;
+}
+
+bool paramEqual(float a, double b, uint8_t type) {
+    if (type != mav::PARAM_REAL32 && type != 0) return std::lround(double(a)) == std::lround(b);
+    const double d = std::fabs(double(a) - b);
+    return d <= 1e-6 * std::max({1.0, std::fabs(double(a)), std::fabs(b)});
+}
+
+const char* paramSetName(ParamSet::State s) {
+    switch (s) {
+    case ParamSet::SENDING:  return "SENDING";
+    case ParamSet::VERIFIED: return "VERIFIED";
+    case ParamSet::MISMATCH: return "NOT TAKEN";
+    case ParamSet::NO_REPLY: return "NO REPLY";
+    case ParamSet::NOT_SENT: return "NOT SENT";
+    }
+    return "?";
+}
+
+void ParamService::startFetch(double now) {
+    started_ = fetching_ = true;
+    complete_ = false;
+    listDue_ = true;
+    listTries_ = 0;
+    t0_ = lastValue_ = lastGap_ = now;
+    fetchS_ = 0;
+    givenUp_ = 0;
+    gapCursor_ = 0;
+    std::fill(got_.begin(), got_.end(), 0);
+    std::fill(asked_.begin(), asked_.end(), 0);
+    have_ = 0;
+}
+
+void ParamService::onValue(const mav::ParamValue& v, double now) {
+    if (v.id.empty()) return;
+    Param& p = params_[v.id];
+    p.name = v.id;
+    p.value = v.value;
+    p.type = v.type;
+    p.t = now;
+    // MEASURED (SITL 4.7.2): VISO_TYPE 0 -> 3 makes 1370 parameters 1380.
+    // Indices shift when the count does, so a list that was whole is
+    // fetched again, and names it no longer holds are dropped (onValue's
+    // completion, below).
+    if (v.count > 0 && v.count != count_) {
+        const bool restart = started_ && count_ > 0;
+        count_ = v.count;
+        got_.assign(size_t(count_), 0);
+        asked_.assign(size_t(count_), 0);
+        have_ = 0;
+        for (const auto& kv : params_)
+            if (kv.second.index >= 0 && kv.second.index < count_ && !got_[size_t(kv.second.index)]) {
+                got_[size_t(kv.second.index)] = 1;
+                ++have_;
+            }
+        if (restart) {
+            for (auto& kv : params_) kv.second.index = -1;
+            startFetch(now);
+            p.t = now;
+        }
+    }
+    if (v.index < count_) {
+        p.index = v.index;
+        if (!got_[v.index]) { got_[v.index] = 1; ++have_; }
+    }
+    if (fetching_) lastValue_ = now;
+    if (fetching_ && count_ > 0 && have_ >= count_) {
+        fetching_ = false;
+        complete_ = true;
+        fetchS_ = now - t0_;
+        for (auto it = params_.begin(); it != params_.end();)        // gone from the vehicle
+            it = it->second.t < t0_ ? params_.erase(it) : std::next(it);
+    }
+    // A set is verified by the autopilot's echo of the new value.
+    for (auto it = pend_.begin(); it != pend_.end(); ++it) {
+        if (it->name != v.id) continue;
+        for (ParamSet& r : sets_)
+            if (r.id == it->id) {
+                r.got = v.value;
+                r.tDone = now;
+                r.state = paramEqual(v.value, it->value, v.type ? v.type : it->type) ? ParamSet::VERIFIED
+                                                                                      : ParamSet::MISMATCH;
+                if (r.state == ParamSet::MISMATCH)
+                    r.why = "the vehicle kept " + paramText(v.value, v.type) + " (out of range, or read-only)";
+            }
+        pend_.erase(it);
+        break;
+    }
+}
+
+void ParamService::tick(double now, uint8_t ts, uint8_t tc, std::vector<std::pair<uint32_t, mav::Payload>>& out) {
+    if (fetching_) {
+        if (listDue_) {
+            out.push_back({mav::MSG_PARAM_REQUEST_LIST, mav::paramRequestListPayload(ts, tc)});
+            listDue_ = false;
+            ++listTries_;
+            lastValue_ = now;
+        } else if (now - lastValue_ > kIdleS) {
+            if (count_ == 0) {
+                // Nothing at all came back: ask for the list again, three times.
+                if (listTries_ < 3) listDue_ = true;
+                else { fetching_ = false; fetchS_ = now - t0_; }
+            } else if (now - lastGap_ >= kGapS) {
+                // The stream has stopped short: ask for the missing indices.
+                lastGap_ = now;
+                int sent = 0, open = 0;
+                for (size_t k = 0; k < size_t(count_) && sent < kBatch; ++k) {
+                    const size_t i = (gapCursor_ + k) % size_t(count_);
+                    if (got_[i]) continue;
+                    if (asked_[i] >= kTriesPerIndex) continue;
+                    ++open;
+                    ++asked_[i];
+                    out.push_back({mav::MSG_PARAM_REQUEST_READ, mav::paramRequestReadPayload(ts, tc, "", int16_t(i))});
+                    ++sent;
+                    gapCursor_ = i + 1;
+                }
+                if (!sent) {
+                    // Every missing index has been asked for kTriesPerIndex
+                    // times: the fetch ends INCOMPLETE, and says how short.
+                    givenUp_ = count_ - have_;
+                    fetching_ = false;
+                    fetchS_ = now - t0_;
+                }
+                (void)open;
+            }
+        }
+    }
+    for (auto it = pend_.begin(); it != pend_.end();) {
+        if (it->lastSend < 0 || now - it->lastSend >= kSetRetryS) {
+            if (it->tries >= kSetTries) {
+                for (ParamSet& r : sets_)
+                    if (r.id == it->id) {
+                        r.state = ParamSet::NO_REPLY;
+                        r.tDone = now;
+                        r.why = "no echo after " + std::to_string(kSetTries) + " tries";
+                    }
+                it = pend_.erase(it);
+                continue;
+            }
+            out.push_back({mav::MSG_PARAM_SET, mav::paramSetPayload(ts, tc, it->name, it->value,
+                                                                    it->type ? it->type : mav::PARAM_REAL32)});
+            it->lastSend = now;
+            ++it->tries;
+            for (ParamSet& r : sets_) if (r.id == it->id) r.tries = it->tries;
+        }
+        ++it;
+    }
+}
+
+int ParamService::note(const std::string& name, float value, const std::string& why, double now) {
+    ParamSet r;
+    r.id = nextId_++; r.name = name; r.want = value; r.state = ParamSet::NOT_SENT; r.why = why;
+    r.t0 = r.tDone = now;
+    sets_.push_back(r);
+    while (sets_.size() > 400) sets_.pop_front();
+    return r.id;
+}
+
+int ParamService::set(const std::string& name, float value, double now) {
+    const auto it = params_.find(name);
+    if (complete_ && it == params_.end()) return note(name, value, "no such parameter on this vehicle", now);
+    pend_.erase(std::remove_if(pend_.begin(), pend_.end(), [&](const PendingSet& q) { return q.name == name; }),
+                pend_.end());
+    PendingSet q;
+    q.id = nextId_++; q.name = name; q.value = value;
+    q.type = it != params_.end() ? it->second.type : uint8_t(mav::PARAM_REAL32);
+    pend_.push_back(q);
+    ParamSet r;
+    r.id = q.id; r.name = name; r.want = value; r.t0 = now;
+    sets_.push_back(r);
+    while (sets_.size() > 400) sets_.pop_front();
+    return q.id;
+}
+
+bool ParamService::get(const char* name, float& v) const {
+    const auto it = params_.find(name);
+    if (it == params_.end()) return false;
+    v = it->second.value;
+    return true;
+}
+
+GcsLink::ParamState GcsLink::paramState(bool withTable) const {
+    std::lock_guard<std::mutex> lk(mx_);
+    ParamState s;
+    if (withTable) s.params = par_.params();
+    s.sets = par_.sets();
+    s.started = par_.started();
+    s.fetching = par_.fetching();
+    s.complete = par_.complete();
+    s.count = par_.count();
+    s.have = par_.have();
+    s.givenUp = par_.missingGivenUp();
+    s.seconds = par_.fetching() ? (steadyS() - t0_) : par_.fetchSeconds();
+    return s;
+}
+
+int GcsLink::setParam(const std::string& name, float value) {
+    const double now = replay_ ? now_ : steadyS() - t0_;
+    std::lock_guard<std::mutex> lk(mx_);
+    if (replay_) return par_.note(name, value, "this is a replay", now);
+    if (!opt_.allowCommands) return par_.note(name, value, "read-only: start with --allow-commands", now);
+    if (!veh_.locked()) return par_.note(name, value, "no autopilot heard yet", now);
+    return par_.set(name, value, now);
+}
+
+void GcsLink::refetchParams() {
+    const double now = steadyS() - t0_;
+    std::lock_guard<std::mutex> lk(mx_);
+    if (!replay_) par_.startFetch(now);
+}
+
+// ------------------------------------------------------------- .parm files
+namespace {
+std::string trim(const std::string& s) {
+    size_t a = 0, b = s.size();
+    while (a < b && std::isspace((unsigned char)s[a])) ++a;
+    while (b > a && std::isspace((unsigned char)s[b - 1])) --b;
+    return s.substr(a, b - a);
+}
+}  // namespace
+
+bool readParmFile(const std::string& path, std::vector<ParmEntry>& out, std::string& err) {
+    std::ifstream f(path);
+    if (!f) { err = "cannot read " + path; return false; }
+    std::string line;
+    int n = 0;
+    while (std::getline(f, line)) {
+        ++n;
+        const size_t hash = line.find('#');
+        if (hash != std::string::npos) line = line.substr(0, hash);
+        line = trim(line);
+        if (line.empty()) continue;
+        std::vector<std::string> tok;
+        std::string cur;
+        for (char c : line) {
+            if (c == ',' || c == '\t' || c == ' ') { if (!cur.empty()) { tok.push_back(cur); cur.clear(); } }
+            else cur += c;
+        }
+        if (!cur.empty()) tok.push_back(cur);
+        std::string name, val;
+        if (tok.size() == 2) { name = tok[0]; val = tok[1]; }                 // Mission Planner, MAVProxy
+        else if (tok.size() == 5) { name = tok[2]; val = tok[3]; }            // QGroundControl
+        else { err = path + ":" + std::to_string(n) + ": not NAME,VALUE"; return false; }
+        char* e = nullptr;
+        const double v = std::strtod(val.c_str(), &e);
+        if (!e || *e || name.size() > 16) { err = path + ":" + std::to_string(n) + ": '" + line + "'"; return false; }
+        out.push_back({name, v, n});
+    }
+    return true;
+}
+
+std::string formatParm(const std::map<std::string, Param>& params) {
+    std::string s = "# ArduPilot parameters, written by kestrel gcs: " + std::to_string(params.size()) + "\n";
+    for (const auto& kv : params) s += kv.first + "," + paramText(kv.second.value, kv.second.type) + "\n";
+    return s;
+}
+
+bool skipOnLoad(const std::string& n, std::string& why) {
+    auto starts = [&](const char* p) { return n.rfind(p, 0) == 0; };
+    auto has = [&](const char* p) { return n.find(p) != std::string::npos; };
+    if (starts("STAT_") || n == "FORMAT_VERSION" || starts("SYSID_SW_") || starts("STAT_RUNTIME")) {
+        why = "kept by the autopilot";
+        return true;
+    }
+    if (has("_DEVID") || has("_DEV_ID") || (starts("INS_") && has("_ID")) || has("DEVID")) {
+        why = "a sensor's identity";
+        return true;
+    }
+    if ((starts("INS_") && (has("OFFS") || has("SCAL") || has("ACC_BODYFIX") || has("CALTEMP") ||
+                            has("TCAL"))) ||
+        (starts("COMPASS_") && (has("_OFS") || has("_DIA") || has("_ODI") || has("_MOT") || has("_SCALE"))) ||
+        starts("BARO1_GND_PRESS") || starts("BARO2_GND_PRESS") || starts("BARO3_GND_PRESS") ||
+        starts("GND_ABS_PRESS") || n == "AHRS_TRIM_X" || n == "AHRS_TRIM_Y" || n == "AHRS_TRIM_Z") {
+        why = "this airframe's calibration";
+        return true;
+    }
+    return false;
+}
+
+std::vector<ParmChange> diffParm(const std::vector<ParmEntry>& file, const std::map<std::string, Param>& vehicle) {
+    std::vector<ParmChange> out;
+    for (const ParmEntry& e : file) {
+        ParmChange c;
+        c.name = e.name;
+        c.fileValue = e.value;
+        std::string why;
+        const auto it = vehicle.find(e.name);
+        if (it == vehicle.end()) { c.kind = ParmChange::UNKNOWN; c.why = "not on this vehicle"; }
+        else {
+            c.vehicleValue = it->second.value;
+            if (paramEqual(it->second.value, e.value, it->second.type)) c.kind = ParmChange::SAME;
+            else if (skipOnLoad(e.name, why)) { c.kind = ParmChange::SKIPPED; c.why = why; }
+            else c.kind = ParmChange::CHANGE;
+        }
+        out.push_back(c);
+    }
+    return out;
+}
+
+// --------------------------------------------------- the GNSS-denied check
+std::string gnssDeniedCheck(const std::map<std::string, Param>& params, uint8_t ourSysid, bool originKnown) {
+    const aprules::Lookup look = [&](const char* n, float& v) {
+        const auto it = params.find(n);
+        if (it == params.end()) return false;
+        v = it->second.value;
+        return true;
+    };
+    aprules::Context c;
+    c.role = aprules::Role::GCS;
+    c.ourSysid = ourSysid;
+    c.expectVision = true;
+    c.originKnown = originKnown;
+    std::string r;
+    aprules::sysidLines(look, c, r);
+    aprules::visionLines(look, c, r);
+    aprules::gcsLines(look, c, r);
+    return r;
+}
+
+// ------------------------------------------------------------- the flag jobs
+bool ParamJobs::prepare(std::string& err) {
+    if (load.empty()) return true;
+    if (!readParmFile(load, file_, err)) return false;
+    if (file_.empty()) { err = load + ": no parameters in it"; return false; }
+    return true;
+}
+
+std::vector<std::string> ParamJobs::drainLog() {
+    std::vector<std::string> o;
+    o.swap(log_);
+    return o;
+}
+
+void ParamJobs::fail(const std::string& why) {
+    failed_ = true;
+    if (fail_.empty()) fail_ = why;
+    log_.push_back("[params] FAILED: " + why);
+}
+
+std::string ParamJobs::status() const {
+    char b[200];
+    switch (ph_) {
+    case FETCH: return "PARAMS: fetching the list";
+    case LOAD:
+        std::snprintf(b, sizeof b, "PARAMS: loading %s, %d of %zu verified", load.c_str(), verified_, todo_.size());
+        return b;
+    case SAVE: return "PARAMS: saving " + save;
+    case CHECK: return "PARAMS: checking";
+    default: break;
+    }
+    if (failed_) return "PARAMS FAILED: " + fail_;
+    if (problems_) return "CHECK: " + std::to_string(problems_) + " problem" + (problems_ == 1 ? "" : "s");
+    return "PARAMS DONE";
+}
+
+bool ParamJobs::tick(GcsLink& g, const Vehicle& v, double now) {
+    if (done_) return false;
+    if (t0_ < 0) t0_ = now;
+    if (ph_ == FETCH) {
+        const GcsLink::ParamState ps = g.paramState(false);
+        // MEASURED (ArduCopter SITL 4.7.2): the list is whole 0.6 s after
+        // the first heartbeat, but the autopilot is still BOOTING then, and
+        // writes its gyro offsets, sensor ids and baro ground pressure at
+        // 0.9-1.4 s -- 13 values a save taken at once had wrong. It does
+        // send them (the table follows); the jobs wait until it is up.
+        const bool booting = v.systemStatus == mav::MAV_STATE_BOOT;
+        if (ps.complete && booting) {
+            if (!saidBooting_) log_.push_back("[params] the autopilot is still booting: waiting until it is up");
+            saidBooting_ = true;
+            if (now - t0_ <= fetchTimeoutS) return true;
+            fail("the autopilot was still booting after " + std::to_string(int(fetchTimeoutS)) + " s");
+        } else if (ps.complete) {
+            char b[96];
+            std::snprintf(b, sizeof b, "[params] %d of %d in %.1f s", ps.have, ps.count, ps.seconds);
+            log_.push_back(b);
+            ph_ = LOAD;
+        } else if (ps.started && !ps.fetching && ps.givenUp > 0) {
+            fail(std::to_string(ps.givenUp) + " of " + std::to_string(ps.count) + " parameters never arrived");
+        } else if (now - t0_ > fetchTimeoutS) {
+            fail("the parameter list did not complete in " + std::to_string(int(fetchTimeoutS)) + " s (have " +
+                 std::to_string(ps.have) + " of " + std::to_string(ps.count) + ")");
+        } else {
+            return true;
+        }
+        if (failed_) { ph_ = DONE; done_ = true; return false; }
+    }
+    if (ph_ == LOAD && load.empty()) ph_ = SAVE;
+    if (ph_ == LOAD) {
+        if (!diffed_) {
+            diffed_ = true;
+            const GcsLink::ParamState ps = g.paramState();
+            int same = 0, skipped = 0, unknown = 0;
+            for (const ParmChange& c : diffParm(file_, ps.params)) {
+                const auto it = ps.params.find(c.name);
+                const uint8_t ty = it == ps.params.end() ? uint8_t(mav::PARAM_REAL32) : it->second.type;
+                if (c.kind == ParmChange::SAME) { ++same; continue; }
+                if (c.kind == ParmChange::SKIPPED) {
+                    ++skipped;
+                    log_.push_back("[params]   skip  " + c.name + " " + paramText(float(c.fileValue), ty) + " (" +
+                                   c.why + "; this vehicle keeps " + paramText(c.vehicleValue, ty) + ")");
+                } else if (c.kind == ParmChange::UNKNOWN) {
+                    ++unknown;
+                    log_.push_back("[params]   ????  " + c.name + " " + paramText(float(c.fileValue), ty) + " (" +
+                                   c.why + ")");
+                } else {
+                    log_.push_back("[params]   set   " + c.name + " " + paramText(c.vehicleValue, ty) + " -> " +
+                                   paramText(float(c.fileValue), ty));
+                    todo_.push_back(c);
+                }
+            }
+            char b[240];
+            std::snprintf(b, sizeof b, "[params] %s: %zu to change, %d already equal, %d skipped, %d not on this "
+                                       "vehicle", load.c_str(), todo_.size(), same, skipped, unknown);
+            log_.push_back(b);
+        }
+        while (nextSend_ < todo_.size() && int(inFlight_.size()) < kInFlight) {
+            const ParmChange& c = todo_[nextSend_];
+            inFlight_[g.setParam(c.name, float(c.fileValue))] = nextSend_;
+            ++nextSend_;
+        }
+        if (!inFlight_.empty()) {
+            const GcsLink::ParamState ps = g.paramState(false);
+            for (const ParamSet& r : ps.sets) {
+                const auto it = inFlight_.find(r.id);
+                if (it == inFlight_.end() || !r.done()) continue;
+                if (r.state == ParamSet::VERIFIED) ++verified_;
+                else {
+                    ++notTaken_;
+                    log_.push_back("[params]   " + std::string(paramSetName(r.state)) + "  " + r.name +
+                                   (r.why.empty() ? "" : ": " + r.why));
+                }
+                inFlight_.erase(it);
+            }
+        }
+        if (nextSend_ < todo_.size() || !inFlight_.empty()) return true;
+        char b[200];
+        std::snprintf(b, sizeof b, "[params] loaded: %d of %zu verified by the vehicle's echo", verified_,
+                      todo_.size());
+        log_.push_back(b);
+        if (notTaken_)
+            fail(std::to_string(notTaken_) + " of " + std::to_string(todo_.size()) + " values from " + load +
+                 " were not taken");
+        ph_ = SAVE;
+    }
+    if (ph_ == SAVE) {
+        if (!save.empty()) {
+            const GcsLink::ParamState ps = g.paramState();
+            std::ofstream f(save, std::ios::binary);
+            f << formatParm(ps.params);
+            f.close();
+            if (!f) fail("could not write " + save);
+            else log_.push_back("[params] wrote " + std::to_string(ps.params.size()) + " parameters to " + save);
+        }
+        ph_ = CHECK;
+    }
+    if (ph_ == CHECK) {
+        if (check) {
+            const GcsLink::ParamState ps = g.paramState();
+            report_ = gnssDeniedCheck(ps.params, g.options().sysid, v.originT >= 0);
+            problems_ = aprules::problems(report_);
+            log_.push_back("[check] the GNSS-denied setup, from the vehicle's parameters "
+                           "(onboard/include/ap_param_rules.hpp):");
+            std::istringstream in(report_);
+            for (std::string l; std::getline(in, l);) log_.push_back("[check] " + l);
+            log_.push_back(problems_ ? "[check] " + std::to_string(problems_) + " problem" + (problems_ == 1 ? "" : "s")
+                                     : std::string("[check] no problems"));
+        }
+        ph_ = DONE;
+        done_ = true;
     }
     return !done_;
 }

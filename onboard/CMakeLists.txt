@@ -131,6 +131,15 @@ if(OpenCV_calib3d_FOUND OR TARGET opencv_calib3d)
   endif()
 endif()
 
+# Where the aircraft's per-frame time goes: the real VoxelNavModule over a
+# scripted flight through a simulated world, every stage timed, and a
+# fingerprint of every output so an optimisation is shown to change only the
+# time (tools/voxnav_bench.cpp). Run it on the Pi.
+add_executable(voxnav_bench tools/voxnav_bench.cpp src/voxel_nav.cpp src/mission.cpp
+               src/nav_map.cpp src/world_model.cpp)
+target_include_directories(voxnav_bench PRIVATE include ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(voxnav_bench PRIVATE navcore ${OpenCV_LIBS} Threads::Threads)
+
 # The fused tracker over synthetic scenarios: quality, ms/frame, and a per-frame
 # trace that refactors must reproduce byte for byte (tools/tracker_bench.cpp).
 add_executable(tracker_bench tools/tracker_bench.cpp src/lock_tracker_fused.cpp

@@ -67,4 +67,16 @@ if(NOT TARGET navcore)
   # The python extension module is a shared object that links this, so the
   # objects must be position-independent. It costs nothing measurable.
   set_target_properties(navcore PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+  # THE PI 5's CORE, for the code that runs every frame. onboard/ tuned only
+  # the `kestrel` executable for the Cortex-A76 -- and that file is the
+  # glue: the voxel map, the planner, the VIO and the obstacle ring are all
+  # here, and were built for a generic ARMv8. Native aarch64 builds only, so
+  # a desktop build (and its numbers) is unchanged; never on a cross build,
+  # where the host decides. PRIVATE: what links navcore keeps its own flags.
+  include(CheckCXXCompilerFlag)
+  check_cxx_compiler_flag("-mcpu=cortex-a76" NAVCORE_HAS_A76)
+  if(NAVCORE_HAS_A76 AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64" AND NOT CMAKE_CROSSCOMPILING)
+    target_compile_options(navcore PRIVATE -mcpu=cortex-a76)
+  endif()
 endif()

@@ -133,6 +133,10 @@ struct FlightParams {
 
 struct FlightStats {
     float timeS = 0, travelM = 0, netM = 0, minClearM = 1e9f;
+    // The closest approach: where, how high over the floor, and -- in a world
+    // with materials -- what it was to (a sim::Material; -1 none).
+    float minClearE = 0, minClearN = 0, minClearUp = 0;
+    int   minClearMaterial = -1;
     int   cells = 0, legs = 0, stops = 0, collisions = 0;
     bool  stuck = false;
 };
@@ -187,7 +191,7 @@ public:
 
     // Distance from (x,y,z) to the nearest solid voxel of the TRUE world,
     // up to `upTo`.
-    float clearance(float x, float y, float z, float upTo) const;
+    float clearance(float x, float y, float z, float upTo, int* material = nullptr) const;
 
 private:
     class Source;

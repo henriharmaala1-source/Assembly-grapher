@@ -162,7 +162,7 @@ const cv::Mat& FlightShow::lastDepth() const { return src_->last; }
 const sim::CamPose& FlightShow::lastDepthPose() const { return src_->lastPose; }
 long FlightShow::depthFrames() const { return src_->count; }
 
-float FlightShow::clearance(float px, float py, float pz, float upTo) const {
+float FlightShow::clearance(float px, float py, float pz, float upTo, int* material) const {
     const sim::VoxelWorld& w = *world_;
     const float c = w.cell();
     int cx, cy, cz;
@@ -177,7 +177,11 @@ float FlightShow::clearance(float px, float py, float pz, float upTo) const {
                 const float dx = std::max({bx0 - px, 0.f, px - (bx0 + c)});
                 const float dy = std::max({by0 - py, 0.f, py - (by0 + c)});
                 const float dz = std::max({bz0 - pz, 0.f, pz - (bz0 + c)});
-                best = std::min(best, std::sqrt(dx * dx + dy * dy + dz * dz));
+                const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+                if (d < best) {
+                    best = d;
+                    if (material) *material = w.hasMaterials() ? int(w.matAt(x, y, z)) : -1;
+                }
             }
     return best;
 }
@@ -303,8 +307,13 @@ void FlightShow::tick() {
     stats_.timeS += dt;
     stats_.travelM += std::hypot(stepE, stepN);
     stats_.netM = std::hypot(truth_.e - spawnE_, truth_.n - spawnN_);
-    const float cl = clearance(truth_.e, truth_.n, truth_.u, 2.f);
-    stats_.minClearM = std::min(stats_.minClearM, cl);
+    int clMat = -1;
+    const float cl = clearance(truth_.e, truth_.n, truth_.u, 2.f, &clMat);
+    if (cl < stats_.minClearM) {
+        stats_.minClearM = cl;
+        stats_.minClearE = truth_.e; stats_.minClearN = truth_.n; stats_.minClearUp = truth_.u - floorZ_;
+        stats_.minClearMaterial = clMat;
+    }
     if (cl < kBodyR && !inContact_) ++stats_.collisions;
     inContact_ = cl < kBodyR;
     const int n = int(std::sqrt(double(visited_.size())));

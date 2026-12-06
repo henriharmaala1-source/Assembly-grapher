@@ -65,6 +65,10 @@ int main(int argc, char** argv) {
                         "stops %d  min clearance %.2f m  collisions %d%s\n",
                         world, seed, st.timeS, st.travelM, st.netM, st.cells, st.legs,
                         st.stops, st.minClearM, st.collisions, st.stuck ? "  STUCK" : "");
+            if (st.minClearMaterial >= 0)
+                std::printf("          closest to %s, %.2f m up, at %.1f %.1f\n",
+                            sim::materialName(uint8_t(st.minClearMaterial)), st.minClearUp,
+                            st.minClearE, st.minClearN);
             const bool ok = st.collisions == 0 && st.legs >= 3 && st.travelM >= 5.f;
             if (!ok) { std::printf("  FAIL\n"); ++fails; }
         }

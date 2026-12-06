@@ -335,7 +335,7 @@ int cmdBench(std::vector<std::string> args) {
                 "cells", "loops", "minClr");
     for (Pol pol : {Pol::Random, Pol::FreeM, Pol::Goal, Pol::Score,
                     Pol::FreeG, Pol::NovelG, Pol::Cover, Pol::FrontRaw,
-                    Pol::Circler, Pol::Ego}) {
+                    Pol::Circler, Pol::Ego, Pol::FreeMF, Pol::EgoF, Pol::EgoM}) {
         if (!only.empty() &&
             std::find(only.begin(), only.end(), polName(pol)) == only.end())
             continue;

@@ -41,6 +41,7 @@ if(NOT TARGET navcore)
     bearing_field.cpp
     voxel_planner.cpp
     voxel_traj.cpp
+    frontier_goal.cpp
     scan_match.cpp
     depth_vis.cpp
     nav_pipeline.cpp

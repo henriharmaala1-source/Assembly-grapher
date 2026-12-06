@@ -581,6 +581,9 @@ bool Pipeline::waitFrames(std::vector<uint16_t>& out, int& w, int& h,
                     g.get_video_stream_intrinsics(sp, &intr_, &e8);
                     depthProf = sp;
                 }
+                Err et;
+                const double ts = g.get_frame_timestamp ? g.get_frame_timestamp(f, &et) : -1.0;
+                lastDepthMs_ = et.bad() ? -1.0 : ts;
                 got = true;
             }
         }

@@ -379,8 +379,24 @@ struct EnvStep {
 // The first nine read only the observation and the mask, so they run through
 // the identical harness a learned policy does and no comparison is
 // cross-harness; Ego reads the map the same env built.
+//
+// Three more, appended so every earlier index and row is unchanged. All read
+// the MAP, like Ego (docs/frontier_bench.md):
+//
+//   FreeMF    freeM, leaning toward the nearest reachable FRONTIER along the
+//             path to it (navcore/frontier_goal.hpp -- FUEL's "where next").
+//             Score = freeM * (1 + 0.6 cos(heading error to the path's
+//             look-ahead point)); hand-set, not swept. With no frontier it IS
+//             freeM.
+//   EgoF      the EGO-style optimiser flying to that frontier path's look-
+//             ahead point -- the pairing FUEL uses (frontier choice + a
+//             B-spline) -- with UNKNOWN AS A WALL.
+//   EgoM      the EGO-style optimiser flying along freeM's own choice: what
+//             smooth trajectories add to the planner that already works.
+//             Unknown as a wall.
 enum class BaselinePolicy { Random = 0, FreeM, Goal, Score,
-                            FreeG, NovelG, Cover, FrontRaw, Circler, Ego };
+                            FreeG, NovelG, Cover, FrontRaw, Circler, Ego,
+                            FreeMF, EgoF, EgoM };
 const char* baselineName(BaselinePolicy p);
 
 // rng is advanced in place; only Random uses it. Returns a primitive index,
@@ -410,6 +426,11 @@ public:
     // The EGO-style baseline's choice for THIS step (BaselinePolicy::Ego). It
     // keeps a trajectory across calls, so call it once per step, before step().
     int egoAction();
+    // FreeMF / EgoF / EgoM (see BaselinePolicy). Once per step, before step().
+    int frontierAction();
+    int egoToAction(bool towardFrontier);
+    // How many frontier cells the last update saw, and whether it had a target.
+    int frontierCells() const;
     // Its counters this episode: "plans", "failures", "astarFails",
     // "collidingAfter" (control points still inside an obstacle after
     // optimising, summed over plans).

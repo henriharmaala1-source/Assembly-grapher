@@ -48,6 +48,17 @@ struct SitlParams {
     // from SITL's own first fix, as fc.origin_* is aboard.
     bool vio = false;          // ...from DepthVio or (FlightParams::slam) ORB-SLAM3
     bool imu = false;          // stream HIGHRES_IMU at 200 Hz (stereo-inertial SLAM)
+    // ARDUPILOT FLIES THE LEGS (`--oa`). The Pi still maps, still sends the 72
+    // obstacle distances, and still picks each leg's bearing (the mission);
+    // but instead of its veto-checked velocity commands, ArduPilot gets a
+    // POSITION target oaLegM along that bearing -- past what the Pi has
+    // confirmed free -- and its own path planner (OA_TYPE 1, BendyRuler, on
+    // the proximity ring) and simple avoidance fly it. Start SITL with
+    // nav-sim/sitl/kestrel_oa.parm too. The question it answers: is
+    // ArduPilot's avoidance, given kestrel's depth as an outline, a better
+    // pilot than the Pi's own planner?
+    bool oa = false;
+    float oaLegM = 8.f;
     bool verbose = true;
 };
 
@@ -89,6 +100,12 @@ public:
     const char* stageName() const;
     const std::string& failure() const { return failure_; }
     MavlinkBackend& fc() { return fc_; }
+    // --oa: a new leg on this world bearing (0 = N, cw). From the run loop,
+    // when the mission commits one.
+    void oaLeg(float bearingDeg) { oaPending_ = true; oaBearing_ = bearingDeg; }
+    int oaTargets() const { return oaTargets_; }
+    int oaReached() const { return oaReached_; }
+    int oaStalled() const { return oaStalled_; }
 
 private:
     void service();                         // tick the link, echo FC text
@@ -103,6 +120,11 @@ private:
     long textSeen_ = 0;
     long visSent_ = 0, proxSent_ = 0;
     double lastProxT_ = -1e9;
+    // --oa
+    bool oaPending_ = false, oaActive_ = false;
+    float oaBearing_ = 0, oaN_ = 0, oaE_ = 0, oaD_ = 0, oaBest_ = 1e9f;
+    double oaBestT_ = 0, oaSentT_ = -1e9;
+    int oaTargets_ = 0, oaReached_ = 0, oaStalled_ = 0;
     // Truth origin (the first fix) and where it lands in the world.
     bool originSet_ = false;
     double lat0_ = 0, lon0_ = 0;

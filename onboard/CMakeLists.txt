@@ -223,6 +223,10 @@ if(BUILD_TESTS)
   # D435i IMU timestamp gate (navcore/frame_source.hpp).
   kestrel_test(test_vio_align)
   target_link_libraries(test_vio_align PRIVATE navcore)
+  # Each depth frame mapped with the attitude at ITS OWN time, not after the
+  # newest IMU sample delivered with it (navcore/attitude_history.hpp).
+  kestrel_test(test_attitude_history)
+  target_link_libraries(test_attitude_history PRIVATE navcore)
   kestrel_test(test_black_box src/black_box.cpp src/world_model.cpp)
 
   # The fused tracker is deliberately OpenCV-free, so its tests link nothing but

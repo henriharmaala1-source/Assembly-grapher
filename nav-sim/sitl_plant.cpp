@@ -172,7 +172,37 @@ bool SitlPlant::ready(sim::CamPose& truth) {
 }
 
 void SitlPlant::step(const ControlCmd& c, float, sim::CamPose& truth, float& speed) {
-    fc_.sendControl(c);
+    if (!p_.oa) {
+        fc_.sendControl(c);
+    } else {
+        // ARDUPILOT FLIES THE LEG (SitlParams::oa).
+        FcTelemetry tel;
+        fc_.poll(tel);
+        const double now = timeS() >= 0.0 ? timeS() : nowS();
+        if (oaPending_ && tel.localValid) {
+            const float b = oaBearing_ * float(kPi) / 180.f;
+            oaN_ = tel.localN + p_.oaLegM * std::cos(b);
+            oaE_ = tel.localE + p_.oaLegM * std::sin(b);
+            oaD_ = tel.localD;
+            oaActive_ = true; oaPending_ = false;
+            oaBest_ = 1e9f; oaBestT_ = now; oaSentT_ = -1e9;
+            ++oaTargets_;
+        }
+        if (oaActive_ && tel.localValid) {
+            const float d = std::hypot(oaN_ - tel.localN, oaE_ - tel.localE);
+            if (d < oaBest_ - 0.3f) { oaBest_ = d; oaBestT_ = now; }
+            if (d < 0.8f) { oaActive_ = false; ++oaReached_; }
+            else if (now - oaBestT_ > 8.0) { oaActive_ = false; ++oaStalled_; }   // stopped short
+        }
+        if (oaActive_) {
+            if (now - oaSentT_ >= 0.5) { fc_.sendPositionLocal(oaN_, oaE_, oaD_); oaSentT_ = now; }
+        } else {
+            // No target: hover, but turn as the mission asks -- its SCAN is
+            // how it looks around before the next leg.
+            const auto cl = [](float v) { return std::max(-1.f, std::min(1.f, v)); };
+            fc_.sendVelocityBody(0.f, 0.f, 0.f, cl(c.yaw) * 90.f * float(kPi) / 180.f);
+        }
+    }
     service();
     truthToPose(truth);
     const MavlinkBackend::SimTruth& t = fc_.simTruth();

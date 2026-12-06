@@ -912,6 +912,24 @@ bool MavlinkBackend::sendVelocityBody(float vFwd, float vRight, float vDown,
     return true;
 }
 
+bool MavlinkBackend::sendPositionLocal(float n, float e, float d) {
+    if (!link_.isOpen()) return false;
+    // type_mask 0x0DF8: USE position (bits 0-2 clear); ignore velocity (3-5),
+    // acceleration (6-8), yaw (10) and yaw rate (11).
+    constexpr uint16_t kPosOnly = 0x0DF8;
+    mav::Payload p;
+    p.u32(bootMs_);
+    p.f32(n); p.f32(e); p.f32(d);
+    p.f32(0); p.f32(0); p.f32(0);
+    p.f32(0); p.f32(0); p.f32(0);
+    p.f32(0); p.f32(0);
+    p.u16(kPosOnly);
+    p.u8(tgtSys_); p.u8(tgtComp_);
+    p.u8(mav::FRAME_LOCAL_NED);
+    send(mav::MSG_SET_POSITION_TARGET_LOCAL_NED, p);
+    return true;
+}
+
 void MavlinkBackend::feedVisionPose(float xN, float yE, float zD,
                                     float rollRad, float pitchRad, float yawRad,
                                     int resetCounter) {

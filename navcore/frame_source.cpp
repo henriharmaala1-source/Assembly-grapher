@@ -1,6 +1,7 @@
 #include "frame_source.hpp"
 
 #include "attitude_filter.hpp"
+#include "attitude_history.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -211,6 +212,7 @@ public:
             if (lastImuMs_ > 0.0 && t > lastImuMs_ && t - lastImuMs_ < 50.0) {
                 att_.update(gx_, gy_, gz_, ax_, ay_, az_,
                             float((t - lastImuMs_) * 0.001));
+                if (att_.seeded()) hist_.push(t, att_.rollDeg(), att_.pitchDeg(), att_.yawDeg());
             } else if (lastImuMs_ <= 0.0 && !m.isGyro) {
                 att_.seed(ax_, ay_, az_);      // level once, immediately
             }
@@ -243,6 +245,20 @@ public:
             hint.pose.rollDeg  = att_.rollDeg();
             hint.pose.pitchDeg = att_.pitchDeg();
             hint.pose.yawDeg   = att_.yawDeg();
+            // AT THE DEPTH FRAME'S OWN TIME (attitude_history.hpp), not after
+            // the newest motion sample delivered with it.
+            const double dMs = pipe_.lastDepthTimeMs();
+            float r, p, y;
+            if (dMs > 0.0 && hist_.at(dMs, r, p, y) != AttitudeHistory::EMPTY) {
+                hint.pose.rollDeg = r; hint.pose.pitchDeg = p; hint.pose.yawDeg = y;
+                // Say once, then every 300 frames, how far behind the newest
+                // IMU sample a depth frame is: the number this fix is for.
+                offSumMs_ += hist_.newestMs() - dMs;
+                if (++offN_ == 30 || offN_ % 300 == 0)
+                    std::fprintf(stderr, "[live] depth frames are %.1f ms older than the newest IMU sample "
+                                         "(mean of %ld): attitude interpolated to each frame's time\n",
+                                 offSumMs_ / double(offN_), offN_);
+            }
         } else {
             hint.valid = false;   // no attitude either -- the caller decides
         }
@@ -306,6 +322,9 @@ private:
     std::vector<rsdyn::Pipeline::Motion> motion_;
     AttitudeFilter att_;
     double lastImuMs_ = 0.0;
+    AttitudeHistory hist_;
+    double offSumMs_ = 0.0;
+    long offN_ = 0;
     ImuGate imuGate_;
     float gx_ = 0, gy_ = 0, gz_ = 0, ax_ = 0, ay_ = 0, az_ = 0;
     bool  haveImu_ = false;

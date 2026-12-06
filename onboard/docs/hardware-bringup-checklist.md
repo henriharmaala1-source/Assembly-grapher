@@ -56,6 +56,30 @@ this is an experiment with pass/fail criteria, not a purchase.
 - [ ] Hot-unplug/replug with the fly loop running: the camera-loss degrade path
       must hold (command a hover, retry open) and never exit the process.
 
+**The D435i itself** (depth + its own IMU; the acceptance checks are in
+`d435i-acceptance-checklist.md`):
+
+- [ ] **Calibrate the IMU once**, with Intel's `rs-imu-calibration` tool from
+      the librealsense repository (`tools/rs-imu-calibration`): it walks the
+      camera through six orientations and writes the accelerometer and gyro
+      calibration into the camera. The BMI055 ships uncalibrated, and its
+      roll and pitch are what every map and the VIO are levelled by.
+- [ ] **Read the depth-to-IMU offset** the live source prints on start:
+      `[live] depth frames are X ms older than the newest IMU sample`. Each
+      depth frame is mapped with the attitude interpolated to its own time
+      (`navcore/attitude_history.hpp`); before that, every frame took the
+      attitude at DELIVERY, and in simulation a 30 ms offset at 90 deg/s put
+      31% of occupied cells more than 15 cm off a surface, and mapped 41% fewer
+      occupied cells -- misplaced returns carved free space through real walls
+      (`onboard/test/test_attitude_history.cpp`). Record the number.
+- [ ] **Spin test on the desk:** rotate the camera in place, steadily, in a
+      room; the walls in the live voxel pane must stay thin.
+- [ ] **Vibration, on the airframe:** log the D435i accelerometer with motors
+      spinning (props off, then a hover). Its IMU is not isolated like the
+      FC's; if the accelerometer noise swamps gravity the attitude filter
+      stops trusting it (`attitude_filter.hpp`, accelGate) and roll/pitch
+      drift on the gyro alone. A soft camera mount is the fix.
+
 ## Stage 3 — Pi + FC on the bench (props OFF, dry-run, no battery/motors)
 
 Goal: first contact between our MSP implementation and **real iNAV firmware** —

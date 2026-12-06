@@ -1,7 +1,9 @@
 #include "rl_env.hpp"
 #include "ego_planner.hpp"
+#include "frontier_goal.hpp"
 #include "footage.hpp"
 
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 
@@ -81,6 +83,15 @@ struct VoxelEnv::Impl {
     int   egoSince = 0, egoWp = 0;
     bool  egoHavePrev = false;
     float egoPrev[3] = {0, 0, 0};
+    // FreeMF / EgoF / EgoM: the frontier, updated every few steps, and a
+    // second EGO optimiser that treats unknown as a wall.
+    FrontierGoal fg;
+    int   fgTick = 0;
+    EgoPlanner egoK;
+    float egoKT = 0.f;
+    int   egoKSince = 0;
+    bool  egoKHavePrev = false;
+    float egoKPrev[3] = {0, 0, 0};
     float startZ = 0.f;
 
     Impl(const TrajParams& tp) : traj(tp) {}
@@ -115,6 +126,9 @@ const char* baselineName(BaselinePolicy p) {
         case BaselinePolicy::Cover:    return "cover";
         case BaselinePolicy::FrontRaw: return "frontRaw";
         case BaselinePolicy::Ego:      return "ego";
+        case BaselinePolicy::FreeMF:   return "freeMF";
+        case BaselinePolicy::EgoF:     return "egoF";
+        case BaselinePolicy::EgoM:     return "egoM";
         default:                       return "circler";
     }
 }
@@ -123,8 +137,10 @@ int chooseBaseline(BaselinePolicy pol, const std::vector<float>& obs,
                    const std::vector<uint8_t>& mask, int nPrims, unsigned& rng) {
     // Ego plans on the MAP, which the observation does not carry. Answering
     // with some other planner's choice would put the wrong row under its name.
-    if (pol == BaselinePolicy::Ego)
-        throw std::invalid_argument("ego needs the map: use VoxelEnv::egoAction (or chooseIn)");
+    if (pol == BaselinePolicy::Ego || pol == BaselinePolicy::FreeMF || pol == BaselinePolicy::EgoF ||
+        pol == BaselinePolicy::EgoM)
+        throw std::invalid_argument(std::string(baselineName(pol)) +
+                                    " needs the map: use VoxelEnv (chooseIn)");
     const int F = VoxelEnv::obsFeaturesPerPrim();
     std::vector<int> legal;
     for (int i = 0; i < nPrims && i < (int)mask.size(); ++i)
@@ -206,6 +222,9 @@ int chooseBaseline(BaselinePolicy pol, const std::vector<float>& obs,
 
 int chooseIn(BaselinePolicy pol, VoxelEnv& env, unsigned& rng) {
     if (pol == BaselinePolicy::Ego) return env.egoAction();
+    if (pol == BaselinePolicy::FreeMF) return env.frontierAction();
+    if (pol == BaselinePolicy::EgoF) return env.egoToAction(true);
+    if (pol == BaselinePolicy::EgoM) return env.egoToAction(false);
     return chooseBaseline(pol, env.observation(), env.actionMask(), env.nPrims(), rng);
 }
 
@@ -284,6 +303,141 @@ int VoxelEnv::egoAction() {
     }
     I.egoT += dt;
     ++I.egoSince;
+    return best;
+}
+
+// ------------------------------------------------- frontier and EGO variants
+namespace {
+// freeM's own choice, bit for bit: the first admissible primitive with the
+// largest o[0] (chooseBaseline, BaselinePolicy::FreeM).
+int freeMChoice(const std::vector<float>& obs, const std::vector<int>& legal) {
+    const int F = VoxelEnv::obsFeaturesPerPrim();
+    int best = legal[0];
+    float bv = -1e30f;
+    for (int i : legal)
+        if (obs[size_t(i) * F] > bv) { bv = obs[size_t(i) * F]; best = i; }
+    return best;
+}
+float angDiff(float a, float b) {
+    float d = a - b;
+    while (d > 180.f) d -= 360.f;
+    while (d < -180.f) d += 360.f;
+    return d;
+}
+}  // namespace
+
+int VoxelEnv::frontierCells() const { return im_->fg.frontierCells(); }
+
+int VoxelEnv::frontierAction() {
+    Impl& I = *im_;
+    std::vector<int> legal;
+    for (int i = 0; i < nPrims() && i < (int)mask_.size(); ++i)
+        if (mask_[i]) legal.push_back(i);
+    if (legal.empty()) return 0;
+    // Every 5 steps (0.5 s): a frontier moves only as the map grows.
+    constexpr int kEvery = 5;
+    if (I.fgTick % kEvery == 0) I.fg.update(I.map, I.px, I.py, I.pz, kEvery, I.yaw);
+    ++I.fgTick;
+    if (!I.fg.have()) return freeMChoice(obs_, legal);
+    // HAND-SET, NOT SWEPT, like every baseline weight here: 0.6 means a
+    // primitive aimed straight at the frontier path is worth 1.6x its
+    // confirmed-free length and one aimed away 0.4x. It leans; it never
+    // admits anything the mask did not.
+    //
+    // AND IT LEANS ONLY AMONG PRIMITIVES THAT CAN STOP INSIDE WHAT THEY HAVE
+    // SEEN (EnvConfig::brakeMask's rule). The first version leaned over every
+    // admissible primitive and crashed 4 times in 24 where freeM crashed in
+    // none, all into unknown space: leaning toward a frontier trades
+    // confirmed-free length for direction at full speed -- the failure every
+    // goal-leaning planner here has (docs/ego_bench.md). freeM avoids it by
+    // maximising that length. A frontier may cost distance, never safety.
+    constexpr float kLean = 0.6f;
+    const int F = obsFeaturesPerPrim();
+    const auto& ev = I.traj.evals();
+    const TrajParams& tp = I.traj.params();
+    std::vector<int> stoppable;
+    for (int i : legal) {
+        const auto& e = ev[size_t(i)];
+        const float usable = std::max(0.f, e.freeM - tp.robotR * tp.freeMarginFrac);
+        if (e.speed * tp.reactS + e.speed * e.speed / (2.f * tp.decelMs2) <= usable) stoppable.push_back(i);
+    }
+    if (stoppable.empty()) return freeMChoice(obs_, legal);
+    int best = stoppable[0];
+    float bv = -1e30f;
+    for (int i : stoppable) {
+        const float d = angDiff(ev[size_t(i)].endAz, I.fg.bearingDeg()) * sim::PI_F / 180.f;
+        const float v = obs_[size_t(i) * F] * (1.f + kLean * std::cos(d));
+        if (v > bv) { bv = v; best = i; }
+    }
+    return best;
+}
+
+int VoxelEnv::egoToAction(bool towardFrontier) {
+    Impl& I = *im_;
+    std::vector<int> legal;
+    for (int i = 0; i < nPrims() && i < (int)mask_.size(); ++i)
+        if (mask_[i]) legal.push_back(i);
+    if (legal.empty()) return 0;
+    constexpr int kReplanSteps = 5;
+    constexpr float kDeviationM = 0.5f;
+    const float dt = cfg_.dt;
+    const EgoPlanner::V3 pos{I.px, I.py, I.pz};
+    EgoPlanner::V3 vel{0, 0, 0};
+    if (I.egoKHavePrev)
+        for (int a = 0; a < 3; ++a) vel[a] = (pos[a] - I.egoKPrev[a]) / dt;
+    for (int a = 0; a < 3; ++a) I.egoKPrev[a] = pos[a];
+    I.egoKHavePrev = true;
+
+    // WHERE TO: the frontier path's look-ahead point, or freeM's chosen
+    // direction carried out to EGO's planning horizon. With no frontier the
+    // frontier arm falls back to freeM's direction too.
+    const float horizon = 7.5f;
+    bool haveF = false;
+    if (towardFrontier) {
+        if (I.fgTick % 5 == 0) I.fg.update(I.map, I.px, I.py, I.pz, 5, I.yaw);
+        ++I.fgTick;
+        haveF = I.fg.have();
+    }
+    EgoPlanner::V3 wp;
+    if (haveF) {
+        wp = {I.fg.lookE(), I.fg.lookN(), I.pz};
+    } else {
+        const float az = I.traj.evals()[size_t(freeMChoice(obs_, legal))].endAz * sim::PI_F / 180.f;
+        wp = {I.px + horizon * std::sin(az), I.py + horizon * std::cos(az), I.pz};
+    }
+    bool replan = !I.egoK.valid() || I.egoKSince >= kReplanSteps;
+    if (!replan) {
+        const EgoPlanner::V3 s = I.egoK.sample(I.egoKT);
+        if (std::hypot(std::hypot(s[0] - pos[0], s[1] - pos[1]), s[2] - pos[2]) > kDeviationM) replan = true;
+    }
+    if (replan) {
+        I.egoK.plan(I.map, pos, vel, wp);
+        I.egoKT = 0.f; I.egoKSince = 0;
+    }
+    // The admissible primitive closest to the trajectory, as for Ego.
+    int best = legal[0];
+    float bestC = 1e30f;
+    const float ca = std::cos(I.yaw * sim::PI_F / 180.f), sa = std::sin(I.yaw * sim::PI_F / 180.f);
+    for (int i : legal) {
+        float c = 0.f;
+        if (I.egoK.valid()) {
+            const auto& pts = I.traj.primPoints(size_t(i));
+            for (size_t k = 0; k < pts.size(); ++k) {
+                const float wx = I.px + pts[k][0] * ca + pts[k][1] * sa;
+                const float wy = I.py - pts[k][0] * sa + pts[k][1] * ca;
+                const float wz = I.pz + pts[k][2];
+                const EgoPlanner::V3 s = I.egoK.sample(I.egoKT + float(k + 1) * dt);
+                c += (wx - s[0]) * (wx - s[0]) + (wy - s[1]) * (wy - s[1]) + (wz - s[2]) * (wz - s[2]);
+            }
+        } else {
+            float sp, yr, cl;
+            I.traj.primCommand(size_t(i), sp, yr, cl);
+            c = sp + std::fabs(yr) / 100.f + std::fabs(cl);
+        }
+        if (c < bestC) { bestC = c; best = i; }
+    }
+    I.egoKT += dt;
+    ++I.egoKSince;
     return best;
 }
 
@@ -690,6 +844,14 @@ void VoxelEnv::reset(const std::string& world, unsigned seed) {
         ep.unknownFree = !cfg_.egoKnownOnly;
         I.ego = EgoPlanner(ep);
         I.egoT = 0.f; I.egoSince = 0; I.egoWp = 0; I.egoHavePrev = false;
+        ep.unknownFree = false;
+        I.egoK = EgoPlanner(ep);
+        I.egoKT = 0.f; I.egoKSince = 0; I.egoKHavePrev = false;
+        FrontierParams fp;
+        fp.robotR = cfg_.robotR;
+        I.fg = FrontierGoal(fp);
+        I.fg.reset();
+        I.fgTick = 0;
     }
     I.prevNet = 0.f;
     // How big this world is, so RANGE pays the same for covering the same

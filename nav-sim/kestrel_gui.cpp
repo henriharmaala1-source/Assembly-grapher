@@ -466,7 +466,8 @@ const int NDEMO_WORLD = int(sizeof DEMO_WORLD / sizeof *DEMO_WORLD);
 // them, so the row, the command and the binary cannot disagree about what a
 // planner is called.
 const char* POLICY_NAME[] = {"random", "freeM", "goal", "score",
-                             "freeG", "novelG", "cover", "frontRaw", "circler", "ego"};
+                             "freeG", "novelG", "cover", "frontRaw", "circler", "ego",
+                             "freeMF", "egoF", "egoM"};
 const int NPOLICY = int(sizeof POLICY_NAME / sizeof *POLICY_NAME);
 
 // CORE FRACTION, AT THE REGIME BOUNDARIES rather than at round decimals.
@@ -603,7 +604,7 @@ struct Cfg {
     bool  benchBrake = false;     // --brake-mask: must be able to stop inside what was seen
     // Which planners bench runs, and how much of the body's volume the veto
     // insists is CONFIRMED free. Both default to what bench has always done.
-    bool  bp[10] = {true, true, true, true, true, true, true, true, true, true};
+    bool  bp[13] = {true, true, true, true, true, true, true, true, true, true, true, true, true};
     int   coreIdx = 0;
 
     // sim
@@ -697,6 +698,7 @@ struct Cfg {
     // stereo), 3 --slam-inertial (ORB-SLAM3 on ArduPilot's IMU too).
     int   sEst = 0;
     bool  sRealtime = false;      // --realtime: no soft lockstep
+    bool  sOa = false;            // --oa: ArduPilot's path planner flies the legs
     // gcs: a MAVLink ground station (kestrel_gcs.cpp). Indices into the GCS_*
     // presets. gSrc: 0 the live link, 1 replay g_tlogs[gFile], 2 fetch a map.
     int   gSrc = 0, gFile = 0;
@@ -923,6 +925,7 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.sEst == 2) a.push_back("--slam");
             if (c.sEst == 3) a.push_back("--slam-inertial");
             if (c.sRealtime) a.push_back("--realtime");
+            if (c.sOa) a.push_back("--oa");
             if (c.sKeep) a.push_back("--keep-going");
             if (c.sCsv) { a.push_back("--csv"); a.push_back("sitl.csv"); }
             if (c.sShot) { a.push_back("--shot"); a.push_back("sitl"); }
@@ -1058,6 +1061,8 @@ std::string blocker(const Cfg& c, const std::vector<TrackInput>& inputs,
         return recs.empty() ? "no .kdr recordings found here" : "pick a recording";
     if (c.mode == GCS && c.gSrc == 1 && c.gFile >= int(g_tlogs.size()))
         return g_tlogs.empty() ? "no .tlog here: record one ('log gcs.tlog')" : "that .tlog is gone";
+    if (c.mode == SITL && c.sOa && c.sScript >= 0 && c.sScript < int(g_missions.size()))
+        return "ArduPilot flies AUTONOMY's legs: pick no script";
     if (c.mode == GCS && c.gSrc == 0 && c.gPLoad >= int(g_parms.size()))
         return "that .parm is gone - pick another, or none";
     if (c.mode == GCS && c.gSrc == 2 && c.gAt > int(g_tlogs.size()))
@@ -1088,7 +1093,9 @@ enum {
     // 209-212 -- which is exactly the shape that made a six-world row look
     // like a two-world row to the code that counted it.
     ID_BW = 250,          // +0..5, the order of WORLD_NAME
-    ID_BENCH_POL = 260,   // +0..9, the order of POLICY_NAME
+    // +0..12, the order of POLICY_NAME. It was 260, with room for ten: the
+    // eleventh would have been ID_BENCH_CFM (270).
+    ID_BENCH_POL = 1200,
     ID_BENCH_CFM = 270, ID_BENCH_CFP, ID_BENCH_ORACLE, ID_BENCH_EGOK, ID_BENCH_BRAKE,
     ID_WW = 560,          // +0..5
     ID_EW = 660,          // +0..5
@@ -1135,7 +1142,7 @@ enum {
     ID_M_RUNS_M = 940, ID_M_RUNS_P, ID_M_SEED_M, ID_M_SEED_P, ID_M_TARGET, ID_M_VIDEO, ID_M_SHOW,
     ID_M_ALT = 950, ID_M_DIST, ID_M_WIND, ID_M_DROP, ID_M_LAT,
     ID_S_CONN = 1000, ID_S_WORLD, ID_S_SEED_M, ID_S_SEED_P, ID_S_SECS, ID_S_ALT,
-    ID_S_SPEED, ID_S_SCRIPT, ID_S_LOWRES, ID_S_KEEP, ID_S_CSV, ID_S_SHOT, ID_S_VIO, ID_S_RT,
+    ID_S_SPEED, ID_S_SCRIPT, ID_S_LOWRES, ID_S_KEEP, ID_S_CSV, ID_S_SHOT, ID_S_VIO, ID_S_RT, ID_S_OA,
     ID_G_SRC = 1100,      // +0..2: live link, replay, fetch a map
     ID_G_CONN = 1110, ID_G_BAUD, ID_G_SYSID, ID_G_TLOG, ID_G_FILE, ID_G_SPEED, ID_G_HEADLESS,
     ID_G_SHOT, ID_G_MAPMODE, ID_G_MAPDIR, ID_G_DRIFT, ID_G_COMMANDS, ID_G_SCRIPT,
@@ -1184,18 +1191,18 @@ void panelTrack(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c,
 void panelBench(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
     const int x = 266;
     txt(im, "path-planner baselines", x, 112, 0.66, INK, 2);
-    txt(im, "TEN classical planners through the SAME environment a learned policy",
+    txt(im, "13 classical planners through the SAME environment a learned policy",
         x, 136, 0.44, DIM);
-    txt(im, "uses: goal-seekers, five matched to safe travel, and ego, an",
+    txt(im, "uses: goal-seekers, five matched to safe travel, EGO-Planner-style",
         x, 156, 0.44, DIM);
-    txt(im, "EGO-Planner-style optimiser. RUN_ME says what each one does.",
+    txt(im, "optimisers, and freeM toward frontiers. RUN_ME says what each does.",
         x, 176, 0.44, DIM);
 
     worldRow(im, bs, x, 206, ID_BW, c.bw);        // label 194, buttons 206-242
 
     section(im, "planners", x, 268);
-    for (int i = 0; i < NPOLICY; ++i)             // two rows, 280-314 and 320-354
-        bs.push_back({cv::Rect(x + (i % 5) * 158, 280 + (i / 5) * 40, 150, 34),
+    for (int i = 0; i < NPOLICY; ++i)             // two rows of 7, 280-314 and 320-354
+        bs.push_back({cv::Rect(x + (i % 7) * 112, 280 + (i / 7) * 40, 106, 34),
                       POLICY_NAME[i], ID_BENCH_POL + i, c.bp[i]});
 
     stepper(im, bs, x, 386, "first seed", std::to_string(c.seed0),
@@ -1722,6 +1729,7 @@ const FlagBtn FLAG_BTNS[] = {
     // Four-state (GPS / --vio / --slam / --slam-inertial): lit for any, no one name.
     {SITL,  ID_S_VIO,       ""},
     {SITL,  ID_S_RT,        "--realtime"},
+    {SITL,  ID_S_OA,        "--oa"},
     // Multi-state choices (connection, baud, sysid, file, speed, headless):
     // lit for any non-default, no one flag name.
     {GCS,   ID_G_TLOG,      "--tlog"},
@@ -1934,6 +1942,8 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
                   ID_S_ALT, c.sAlt != 0});
     bs.push_back({cv::Rect(x + 340, 250, 200, 36),
                   std::string("SITL speedup x") + SITL_SPEED[c.sSpeed], ID_S_SPEED, c.sSpeed != 0});
+    bs.push_back({cv::Rect(x + 550, 250, 210, 36), c.sOa ? "ArduPilot flies legs" : "the Pi flies legs",
+                  ID_S_OA, c.sOa});
     const bool haveScript = c.sScript >= 0 && c.sScript < int(g_missions.size());
     bs.push_back({cv::Rect(x, 300, 360, 36),
                   haveScript ? "script: " + fs::path(g_missions[size_t(c.sScript)]).filename().string()
@@ -1967,6 +1977,9 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
             "Lockstep slows SITL", x, 522, 0.42, DIM);
     txt(im, "(SIM_SPEEDUP) to what this machine renders, so no frame is late.",
         x, 540, 0.42, DIM);
+    txt(im, c.sOa ? "ArduPilot flies legs: start SITL with nav-sim/sitl/kestrel_oa.parm too (BendyRuler)."
+                  : "'ArduPilot flies legs': its own planner, on kestrel's depth, instead of the Pi.",
+        x, 566, 0.42, c.sOa ? cv::Scalar(60, 170, 235) : DIM);
 }
 
 void panelGcs(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
@@ -2225,6 +2238,7 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_S_SHOT)   { c.sShot = !c.sShot; return; }
     if (id == ID_S_VIO)    { c.sEst = (c.sEst + 1) % 4; return; }
     if (id == ID_S_RT)     { c.sRealtime = !c.sRealtime; return; }
+    if (id == ID_S_OA)     { c.sOa = !c.sOa; return; }
     if (id >= ID_G_SRC && id < ID_G_SRC + 3) { c.gSrc = id - ID_G_SRC; return; }
     if (id == ID_G_CONN)   { c.gConn = (c.gConn + 1) % NGCS_CONN; return; }
     if (id == ID_G_BAUD)   { c.gBaud = (c.gBaud + 1) % 3; return; }
@@ -2677,6 +2691,7 @@ int check() {
             // Only variant 0 is the live panel, so the commands row is laid out
             // ON here; its default label, "read-only", is the short one (and
             // the default state is what `gui --shot` renders).
+            c.sOa = variant == 1;                       // its long label and note
             c.gCommands = variant == 0;
             // The live panel with the LONG .parm name, the save and the check
             // on: the longest strip and the loading notes.

@@ -104,7 +104,7 @@ text menu rather than dying. A build without OpenCV highgui does the same.
                [--seed N] [--seconds S] [--alt M] [--script FILE.kms]
                [--lowres] [--keep-going] [--speedup X] [--realtime]
                [--vio | --slam | --slam-inertial] [--slam-socket PATH]
-               [--csv FILE] [--shot PREFIX]
+               [--oa [--oa-leg M]] [--csv FILE] [--shot PREFIX]
         THE SAME AUTONOMY FLYING ARDUPILOT. Everything `mission sim` flies --
         onboard's voxel module, MissionController, SCRIPT mode -- but the
         airframe is ArduCopter SITL: the commands go through onboard's own
@@ -151,6 +151,18 @@ text menu rather than dying. A build without OpenCV highgui does the same.
                    a standing start possible at all (README there).
         The report adds the estimator's and the EKF's worst horizontal error
         against SITL's truth.
+        ARDUPILOT FLIES THE LEGS: --oa (the window: "ArduPilot flies legs").
+        The Pi still maps, still sends its 72 obstacle distances and still
+        picks each leg's bearing; but ArduPilot gets a POSITION target --oa-leg
+        metres along it (default 8 -- past what the Pi has confirmed free) and
+        its own path planner, BendyRuler, flies it. Start SITL with
+        nav-sim\sitl\kestrel_oa.parm as well. Two settings in it are not
+        optional: GUID_OPTIONS 64 (without it a Guided position target skips
+        the path planner entirely -- ArduCopter's mode_guided.cpp) and
+        WP_YAW_BEHAVIOR 3 (face along the course: ArduPilot's avoidance
+        assumes a 360-degree sensor, and with the camera on the destination it
+        slid sideways into walls it never saw). The report counts the targets
+        reached and stopped short. Results: docs/frontier_bench.md.
         Every run reports how well the aircraft HOLDS STILL while the mission
         commands zero velocity (THINK/SCAN): the true speed's RMS. --csv
         appends one row per run; --shot writes PREFIX_mission.png, _chase.png,
@@ -523,6 +535,20 @@ columns as the classical ones, on seeds it never trained on.
                                  makes it treat UNKNOWN as an obstacle
                                  instead -- this tree's own rule -- so the
                                  two can be compared on the same seeds
+                       freeMF    freeM, LEANING toward the nearest reachable
+                                 FRONTIER (where the map meets unknown space),
+                                 along the path to it -- FUEL's "where next"
+                                 (navcore/frontier_goal.hpp). It leans only
+                                 among primitives that can stop inside what
+                                 they have seen; with no frontier it is freeM
+                       egoF      the EGO-style optimiser flying to that
+                                 frontier path -- the FUEL pairing -- with
+                                 UNKNOWN as an obstacle
+                       egoM      the EGO-style optimiser flying along freeM's
+                                 own choice of direction: what a smooth
+                                 trajectory adds to the planner that works.
+                                 UNKNOWN as an obstacle. Results:
+                                 docs/frontier_bench.md
 
                      The columns are travel, net (how far from the spawn it
                      ended), cells, loops (travel/net) and minimum clearance.

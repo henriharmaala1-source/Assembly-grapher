@@ -3,7 +3,8 @@
 //   kestrel sitl [--connect tcp:127.0.0.1:5760] [--world gallery|hall]
 //                [--seed N] [--seconds S] [--alt M] [--script FILE.kms|.kmb]
 //                [--lowres] [--keep-going] [--speedup X] [--realtime]
-//                [--vio | --slam [--slam-socket PATH]] [--csv FILE] [--shot PREFIX]
+//                [--vio | --slam [--slam-socket PATH]] [--oa [--oa-leg M]]
+//                [--csv FILE] [--shot PREFIX]
 //
 // FlightShow -- the same object `demo` and `mission sim` fly, so the same
 // VoxelNavModule, MissionController and ScriptMode from onboard/src -- with
@@ -95,6 +96,8 @@ bool parse(const std::vector<std::string>& a, Options& o) {
             o.fp.slam = o.fp.slamInertial = true; o.sitl.vio = o.sitl.imu = true;
         }
         else if (a[i] == "--realtime") o.realtime = true;
+        else if (a[i] == "--oa") o.sitl.oa = true;
+        else if (a[i] == "--oa-leg" && more) o.sitl.oaLegM = float(std::atof(a[++i].c_str()));
         else { std::fprintf(stderr, "[sitl] unknown argument: %s\n", a[i].c_str()); return false; }
     }
     if (o.fp.world != "gallery" && o.fp.world != "hall") {
@@ -103,6 +106,14 @@ bool parse(const std::vector<std::string>& a, Options& o) {
     }
     if (o.speedup <= 0.0 || o.seconds <= 0.f || o.fp.altM < 0.5f) {
         std::fprintf(stderr, "[sitl] --speedup and --seconds must be > 0, --alt at least 0.5 m\n");
+        return false;
+    }
+    if (o.sitl.oaLegM < 1.f || o.sitl.oaLegM > 50.f) {
+        std::fprintf(stderr, "[sitl] --oa-leg is metres, 1 to 50\n");
+        return false;
+    }
+    if (o.sitl.oa && !o.script.empty()) {
+        std::fprintf(stderr, "[sitl] --oa flies AUTONOMY's legs; a script commands its own moves\n");
         return false;
     }
     if (o.fp.vio && o.fp.slam) {
@@ -125,7 +136,7 @@ const char* usageText() {
         "kestrel sitl [--connect SPEC] [--world gallery|hall] [--seed N] [--seconds S]\n"
         "             [--alt M] [--script FILE.kms|.kmb] [--lowres] [--keep-going]\n"
         "             [--speedup X] [--realtime] [--vio | --slam | --slam-inertial]\n"
-        "             [--slam-socket P]\n"
+        "             [--slam-socket P] [--oa [--oa-leg M]]\n"
         "             [--csv FILE] [--shot PREFIX]\n"
         "  The aircraft's own autonomy flying ArduPilot SITL: commands through\n"
         "  onboard's MAVLink backend, the simulated D435i rendered from SITL's TRUE\n"
@@ -145,6 +156,12 @@ const char* usageText() {
         "              running kestrel-orbslam (onboard/orbslam; Linux / WSL2)\n"
         "  --slam-inertial  ORB-SLAM3 stereo-inertial, on ArduPilot's own IMU\n"
         "              (HIGHRES_IMU, 200 Hz, on SITL's clock like the frames)\n"
+        "  --oa        ARDUPILOT FLIES THE LEGS: the Pi still maps, sends its 72\n"
+        "              obstacle distances and picks each leg's bearing, but ArduPilot\n"
+        "              gets a POSITION target --oa-leg M along it (default 8, past\n"
+        "              what the Pi has confirmed free) and its own path planner\n"
+        "              (BendyRuler) and avoidance fly it. Start SITL with\n"
+        "              nav-sim/sitl/kestrel_oa.parm as well\n"
         "  --csv       append one row of the result to FILE\n"
         "  --shot      write PREFIX_mission.png, _chase.png and _depth.png at the end\n"
         "  exit: 0 flown clean, 1 contact, 2 usage, 3 SITL not reached or not airborne\n";
@@ -175,6 +192,10 @@ int run(const std::vector<std::string>& args) {
     std::printf("[sitl] %s (seed %u), %dx%d stereo depth, %s, up to %.0f s after takeoff\n",
                 o.fp.world.c_str(), o.fp.seed, o.fp.camW, o.fp.camH,
                 f.script() ? "SCRIPT mode" : "AUTONOMY", double(o.seconds));
+    if (o.sitl.oa)
+        std::printf("[sitl] ARDUPILOT FLIES THE LEGS: position targets %.1f m along each leg's bearing\n",
+                    double(o.sitl.oaLegM));
+    size_t oaLegsSeen = 0;
 
     // THE LOOP: one FlightShow tick per kDt of SITL's time.
     const double period = kshow::FlightShow::kDt;
@@ -204,6 +225,10 @@ int run(const std::vector<std::string>& args) {
         const double t0 = nowS();
         f.tick();
         const double tickS = nowS() - t0;
+        if (o.sitl.oa && f.legs().size() > oaLegsSeen) {
+            oaLegsSeen = f.legs().size();
+            plant->oaLeg(f.legs().back().bearingDeg);
+        }
         // Only ticks that did the work count: before SITL's clock is known
         // the module does not run, and 2 ms ticks set SITL to x1 just before
         // the first real frame (and the SLAM's vocabulary load) arrived.
@@ -322,6 +347,9 @@ int run(const std::vector<std::string>& args) {
                 "tick mean %.0f ms, worst %.0f ms (budget %.0f)\n",
                 ticks, late, ticks ? 100.0 * double(late) / double(ticks) : 0.0,
                 ticks ? 1e3 * tickSum / double(ticks) : 0.0, 1e3 * tickMax, 1e3 * period);
+    if (o.sitl.oa)
+        std::printf("[sitl] ArduPilot flew %d targets: %d reached, %d stopped short (no progress for 8 s)\n",
+                    plant->oaTargets(), plant->oaReached(), plant->oaStalled());
     const double holdRms = holdN ? std::sqrt(holdSq / double(holdN)) : -1.0;
     std::printf("[sitl] holding still (THINK/SCAN, zero commanded): true speed rms %.2f m/s "
                 "over %.1f s\n", holdRms, double(holdN) * kshow::FlightShow::kDt);
@@ -337,13 +365,16 @@ int run(const std::vector<std::string>& args) {
         probe.close();
         std::ofstream c(o.csv, std::ios::app);
         if (fresh) c << "world,seed,mode,seconds,travel_m,travel_before_crash_m,net_m,cells,legs,"
-                        "min_clear_m,collisions,crash_t_s,late_pct,hold_rms_mps,estimator,sim_speedup,est_err_max_m,ekf_err_max_m\n";
+                        "min_clear_m,collisions,crash_t_s,late_pct,hold_rms_mps,estimator,sim_speedup,est_err_max_m,ekf_err_max_m,"
+                        "pilot,oa_targets,oa_reached,oa_stalled\n";
         c << o.fp.world << ',' << o.fp.seed << ',' << (f.script() ? "script" : "autonomy") << ','
           << st.timeS << ',' << st.travelM << ',' << before << ',' << st.netM << ',' << st.cells << ','
           << st.legs << ',' << st.minClearM << ',' << st.collisions << ',' << crashT << ','
           << (ticks ? 100.0 * double(late) / double(ticks) : 0.0) << ',' << holdRms << ','
           << (o.fp.slam ? "slam" : o.fp.vio ? "vio" : "gps") << ','
-          << (o.realtime ? o.speedup : speed) << ',' << vioErrMax << ',' << ekfErrMax << '\n';
+          << (o.realtime ? o.speedup : speed) << ',' << vioErrMax << ',' << ekfErrMax << ','
+          << (o.sitl.oa ? "ardupilot" : "pi") << ',' << plant->oaTargets() << ',' << plant->oaReached() << ','
+          << plant->oaStalled() << '\n';
         std::printf("[sitl] appended to %s\n", o.csv.c_str());
     }
     if (!o.shot.empty()) {

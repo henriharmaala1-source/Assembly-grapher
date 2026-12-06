@@ -148,6 +148,9 @@ public:
     // Device timestamp (ms, the motion samples' clock) of the last left IR
     // frame delivered; < 0 if none.
     double lastIrTimeMs() const { return lastIrMs_; }
+    // The DEPTH frame's own timestamp, on the same clock as the motion
+    // samples: what the attitude must be looked up at (attitude_history.hpp).
+    double lastDepthTimeMs() const { return lastDepthMs_; }
 
     float      depthScale() const { return depthScale_; }
     Intrinsics intrinsics() const { return intr_; }
@@ -178,6 +181,7 @@ private:
     Intrinsics colorIntr_;
     float d2c_[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
     double lastIrMs_ = -1.0;
+    double lastDepthMs_ = -1.0;
     bool  haveBaseline_ = false;
     int   lastIrEmitter_ = -1;
     float depthScale_ = 0.001f;

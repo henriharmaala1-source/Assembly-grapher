@@ -232,6 +232,11 @@ public:
     // yaw rate in rad/s. Requires the aircraft to be in GUIDED. sendControl's
     // VELOCITY path is this, with ControlCmd scaled by the StickScale.
     bool sendVelocityBody(float vFwd, float vRight, float vDown, float yawRateRadS);
+    // A POSITION setpoint in the EKF's local NED frame (metres from the EKF
+    // origin), yaw left to ArduPilot (it faces along the path). GUIDED. What
+    // lets ArduPilot's own path planner (OA_TYPE, BendyRuler) fly the leg:
+    // it plans to a position target, not around a velocity.
+    bool sendPositionLocal(float n, float e, float d);
 
     // SITL TRUTH. ArduPilot's simulator reports its own true state as SIM_STATE
     // (108); a real aircraft never sends it. nav-sim's SITL bridge asks for it

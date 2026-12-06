@@ -66,6 +66,7 @@ const MatLook& look(uint8_t m) {
         {rgb(0.11f, 0.28f, 0.13f), 0.26f},   // CONIFER
         {rgb(0.17f, 0.37f, 0.13f), 0.22f},   // HEDGE
         {rgb(0.47f, 0.42f, 0.35f), 0.15f},   // DEADWOOD
+        {rgb(0.91f, 0.91f, 0.88f), 0.05f},   // FENCE (white-painted slats)
     };
     return L[m < M_COUNT ? m : 0];
 }

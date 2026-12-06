@@ -31,6 +31,11 @@ float texOf(uint8_t m) {
     case M_TYRE: return 0.30f;    case M_BARK: return 0.70f;    case M_BIRCH: return 0.50f;
     case M_LEAF: case M_LEAF2: return 0.80f;                     case M_CONIFER: return 0.75f;
     case M_HEDGE: return 0.75f;   case M_DEADWOOD: return 0.60f;
+    // Painted slats: plain white, but a fence is edges against what is
+    // behind it, and stereo matches those. Drawn first with the window
+    // frames' 0.20, it matched 2.8% and the aircraft passed 0.38 m over a
+    // fence it could barely see (flight_show_check, town 101 and 102).
+    case M_FENCE: return 0.50f;
     default: return 0.5f;
     }
 }
@@ -344,11 +349,11 @@ void genTown(VoxelWorld& w, const TownParams& p, WorldSpawn* spawn) {
         if (L < 0.5f) return;
         const float ux = (bx - ax) / L, uy = (by - ay) / L;
         for (float s = 0.f; s <= L; s += 2.f)
-            P.box(ax + ux * s - 0.06f, ay + uy * s - 0.06f, g, ax + ux * s + 0.06f, ay + uy * s + 0.06f, g + 1.15f, M_FRAME);
+            P.box(ax + ux * s - 0.06f, ay + uy * s - 0.06f, g, ax + ux * s + 0.06f, ay + uy * s + 0.06f, g + 1.15f, M_FENCE);
         for (float z : {0.35f, 0.85f})
-            P.capsule(ax, ay, g + z, bx, by, g + z, 0.03f, M_FRAME);
+            P.capsule(ax, ay, g + z, bx, by, g + z, 0.03f, M_FENCE);
         for (float s = 0.f; s <= L; s += 2.f * c)
-            P.capsule(ax + ux * s, ay + uy * s, g, ax + ux * s, ay + uy * s, g + 1.0f, 0.02f, M_FRAME);
+            P.capsule(ax + ux * s, ay + uy * s, g, ax + ux * s, ay + uy * s, g + 1.0f, 0.02f, M_FENCE);
     };
     auto hedge = [&](float ax, float ay, float bx, float by) {
         const float L = std::hypot(bx - ax, by - ay);

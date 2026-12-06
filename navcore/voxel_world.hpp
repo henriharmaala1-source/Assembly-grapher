@@ -62,6 +62,7 @@ enum Material : uint8_t {
     M_BRICK, M_PLASTER, M_PLASTER2, M_ROOF, M_ROOF2, M_GLASS, M_FRAME, M_DOOR, M_WOOD,
     M_METAL, M_WIRE, M_CAR_RED, M_CAR_BLUE, M_CAR_WHITE, M_CAR_DARK, M_TYRE,
     M_BARK, M_BIRCH, M_LEAF, M_LEAF2, M_CONIFER, M_HEDGE, M_DEADWOOD,
+    M_FENCE,
     M_COUNT
 };
 inline const char* materialName(uint8_t m) {
@@ -70,7 +71,7 @@ inline const char* materialName(uint8_t m) {
         "asphalt", "paint", "concrete", "kerb",
         "brick", "plaster", "plaster", "roof", "roof", "glass", "frame", "door", "wood",
         "metal", "wire", "car", "car", "car", "car", "tyre",
-        "bark", "birch", "leaves", "leaves", "conifer", "hedge", "deadwood"};
+        "bark", "birch", "leaves", "leaves", "conifer", "hedge", "deadwood", "fence"};
     return m < M_COUNT ? N[m] : "?";
 }
 

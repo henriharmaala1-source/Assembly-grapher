@@ -19,6 +19,9 @@ works (freeM, CLAUDE.md):
   obstacle.
 - **egoM**: the EGO-style optimiser flying 7.5 m along freeM's own chosen
   direction, replanned every 5 steps, unknown as an obstacle.
+- **freeMC**: the control for egoM -- freeM that COMMITS: freeM's
+  direction every 5 steps, the admissible primitive closest to it in
+  between. Designed after egoM's fresh-seed result, before running it.
 
 All three advise through the same mask as every planner: the veto still
 stands between them and a collision.
@@ -46,6 +49,16 @@ Raw: [frontier_dev_101_104.txt](frontier_dev_101_104.txt),
 | **egoM** | **0 / 24** | 199.8 m | **68.2 m** | **198** | **16696** | **+9549 +/- 3798** | **+67 +/- 18** | **+37.0 +/- 13.5 m** |
 
 egoM beat freeM on net x cells in 20 of 24 pairs (sign test p ~ 0.002).
+
+The control, run afterwards on both seed sets
+(raw: [frontier_freeMC_101_108.txt](frontier_freeMC_101_108.txt)):
+
+| seeds | arm | crashes | net | cells | paired vs freeM: net x cells | cells | net |
+|---|---|---|---|---|---|---|---|
+| 105-108 | freeMC | 2 / 24 | 40.0 m | 137 | +1633 +/- 3153 | +7 +/- 21 | +8.8 +/- 9.9 m |
+| 105-108 | egoM | 0 / 24 | 68.2 m | 198 | +9549 +/- 3798 | +67 +/- 18 | +37.0 +/- 13.5 m |
+| 101-104 | freeMC | 2 / 24 | 26.3 m | 127 | -5887 +/- 2679 | -38 +/- 15 | -17.6 +/- 8.6 m |
+| 101-104 | egoM | 2 / 24 | 77.2 m | 190 | +8471 +/- 5244 | +25 +/- 22 | +33.3 +/- 17.3 m |
 
 Per world, fresh seeds (mean of 4; travel / net / cells / crashes):
 
@@ -78,12 +91,14 @@ Per world, fresh seeds (mean of 4; travel / net / cells / crashes):
 - **Crashes are not resolved either way.** Across both seed sets egoM hit
   something 2 times in 48, freeM once. Four seeds per world cannot separate
   those.
-- **The mechanism may be COMMITMENT, not smoothness.** egoM holds a
-  direction for 0.5 s (its replan interval) where freeM re-picks every
-  step; the bench flies primitives either way, so the B-spline's shape is
-  projected away. A plain "freeM that commits for 5 steps" is the control
-  this needs before anything is ported to the aircraft -- if it matches,
-  the optimiser is not what helped.
+- **It is not commitment.** egoM holds a direction for 0.5 s where freeM
+  re-picks every step, so a committing freeM was the obvious alternative
+  explanation. freeMC is no better than freeM on the fresh seeds (+1633 +/-
+  3153) and worse on the development seeds (-5887 +/- 2679). What the
+  optimiser adds is the TRAJECTORY: a collision-aware path to a point
+  7.5 m out, unknown treated as a wall, followed by the primitive closest
+  to it -- freeM's direction, flown with a plan instead of a step at a
+  time. It is the candidate worth taking further (below).
 - **Frontier goals do not help freeM, in either form.** freeMF loses on
   every column on both seed sets; egoF covers far less ground and crashed
   6 times in 24 on the fresh seeds. Leaning toward any destination trades
@@ -94,6 +109,16 @@ Per world, fresh seeds (mean of 4; travel / net / cells / crashes):
 - **The bench is not the aircraft.** Everything here is projected onto the
   bench's ~210 primitives (ego_bench.md says why that is a limit on what
   EGO rows mean).
+
+## Next, for egoM
+
+1. **Stereo depth** (`--stereo`): truth depth is the generous case; the
+   brake-mask runs showed stereo costs travel, not safety.
+2. **More seeds on the crash column**: 2 in 48 against freeM's 1 in 48 is
+   not resolved, and crashes are the failure this project scores.
+3. **On the aircraft's stack**: the onboard module flies freeM-style legs
+   (`navcore/voxel_planner.hpp`); egoM would sit there as a trajectory
+   under the chosen bearing, then `kestrel sitl`.
 
 ## Frontier code: the bugs found on the development seeds
 

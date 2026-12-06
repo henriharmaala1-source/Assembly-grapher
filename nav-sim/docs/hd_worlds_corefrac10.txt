@@ -1,0 +1,57 @@
+baselines through VoxelEnv -- the same harness a learned policy uses
+4 episodes at a time (one per hardware thread)
+corefrac 1.00   truth depth   3000 steps
+policy   world    seed  outcome                  travel      net  cells   loops    minClr
+freeM    town     101   flew the whole budget       0.0      0.0      1    0.0x      1.20
+freeM    town     102   flew the whole budget       0.0      0.0      1    0.0x      1.20
+freeM    town     103   flew the whole budget       0.0      0.0      1    0.0x      1.20
+freeM    town     104   flew the whole budget       0.0      0.0      1    0.0x      1.20
+freeM    town     105   flew the whole budget       0.0      0.0      1    0.0x      1.20
+freeM    town     106   flew the whole budget       0.0      0.0      1    0.0x      1.20
+freeM    town     107   flew the whole budget       0.0      0.0      1    0.0x      1.20
+freeM    town     108   flew the whole budget       0.0      0.0      1    0.0x      1.20
+freeM    town     109   flew the whole budget       0.0      0.0      1    0.0x      1.20
+freeM    town     110   flew the whole budget       0.0      0.0      1    0.0x      1.20
+freeM    town     111   flew the whole budget       0.0      0.0      1    0.0x      1.20
+freeM    town     112   flew the whole budget       0.0      0.0      1    0.0x      1.20
+freeM    woodland 101   flew the whole budget       0.0      0.0      1    0.0x      1.20
+freeM    woodland 102   flew the whole budget       0.0      0.0      1    0.0x      1.20
+freeM    woodland 103   flew the whole budget       0.0      0.0      1    0.0x      1.20
+freeM    woodland 104   flew the whole budget       0.0      0.0      1    0.0x      1.20
+freeM    woodland 105   flew the whole budget       0.0      0.0      1    0.0x      1.20
+freeM    woodland 106   flew the whole budget       0.0      0.0      1    0.0x      1.20
+freeM    woodland 107   flew the whole budget       0.0      0.0      1    0.0x      1.17
+freeM    woodland 108   flew the whole budget       0.0      0.0      1    0.0x      1.20
+freeM    woodland 109   flew the whole budget       0.0      0.0      1    0.0x      1.20
+freeM    woodland 110   flew the whole budget       0.0      0.0      1    0.0x      1.20
+freeM    woodland 111   flew the whole budget       0.0      0.0      1    0.0x      1.20
+freeM    woodland 112   flew the whole budget       0.0      0.0      1    0.0x      1.20
+  -> freeM    runs 24  collisions 0 (0 into unknown)  mean travel 0.0 m  net 0.0 m  cells 1  loops 0.0x
+
+world difficulty (true world at spawn altitude; AvoidBench-style):
+world    seed    free run m   gap p10 xR   gap med xR
+town     101           26.7         2.41         3.77
+town     102           26.6         2.35         3.77
+town     103           26.2         2.12         3.77
+town     104           25.7         2.24         3.77
+town     105           24.9         1.90         3.60
+town     106           26.5         2.24         3.77
+town     107           23.7         1.85         3.63
+town     108           27.0         2.26         3.77
+town     109           22.3         1.90         3.60
+town     110           25.1         1.84         3.64
+town     111           24.5         1.90         3.77
+town     112           22.7         1.59         3.56
+woodland 101           16.9         1.15         1.67
+woodland 102           16.1         1.28         2.22
+woodland 103           13.2         1.13         1.69
+woodland 104           14.1         1.22         2.23
+woodland 105           10.8         1.14         1.89
+woodland 106           19.2         1.22         2.20
+woodland 107           15.0         1.16         2.00
+woodland 108           16.5         1.22         2.18
+woodland 109           13.5         1.16         1.76
+woodland 110           14.5         1.17         1.87
+woodland 111           14.7         1.08         1.44
+woodland 112           13.5         1.16         1.87
+exit 0

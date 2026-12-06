@@ -105,6 +105,28 @@ on net x cells (+35 +/- 1785). Brake mask: freeM 8 / 24, egoM 8 / 24.
 - **Stereo costs little**: freeM 4 against 5 on truth, and no town crashes
   at all for either planner even with walls and glass invisible.
 
+**The corefrac test: how much of the body must be confirmed free.** freeM,
+truth depth, the same 24 runs. Raw:
+[hd_worlds_corefrac05.txt](hd_worlds_corefrac05.txt),
+[hd_worlds_corefrac10.txt](hd_worlds_corefrac10.txt).
+
+| corefrac | town: crashes / travel / cells | woodland: crashes / travel / cells |
+|---|---|---|
+| 0 (default) | 1 / 12, 263 m, 274 | 4 / 12, 147 m, 117 |
+| 0.5 | 0 / 12, 130 m, **1** | **1 / 12**, 162 m, 101 |
+| 1.0 | 0 / 12, 0 m, 1 | 0 / 12, 0 m, 1 |
+
+- **REVELATION: no single setting works in both worlds.** In the wood,
+  demanding half the body be confirmed free removes the foliage crashes
+  (4 -> 1) for almost nothing (117 -> 101 cells). In the town it PARALYSES
+  the aircraft: it never leaves its first cell, because in an open junction
+  nothing around the body is ever confirmed free (sky, half-matched
+  asphalt). At 1.0 nothing moves anywhere.
+- So the foliage crashes ARE the body's edge in unknown space -- confirmed
+  -- and the right amount of caution depends on the surroundings: the veto's
+  attitude to unknown wants to follow how cluttered the place is, not be a
+  constant. That is the next thing worth building and measuring.
+
 ## 4. The aircraft's own stack
 
 **Kinematic** (`flight_show_check`, FLIGHT_WORLD=town|woodland, 848x480,

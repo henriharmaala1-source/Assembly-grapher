@@ -6,7 +6,20 @@ works (freeM, CLAUDE.md):
 1. Does FUEL's "where next" -- the nearest reachable frontier -- help it?
 2. Does an EGO-Planner-style smooth trajectory help it?
 3. Would ArduPilot's own avoidance, given kestrel's depth as an obstacle
-   ring, fly the legs better than the Pi does? (SITL, below; in progress.)
+   ring, fly the legs better than the Pi does? (SITL, below.)
+
+**Answers (2026-12-06):**
+
+1. **No.** Leaning freeM toward the nearest frontier lost on every column,
+   and EGO flying to frontiers crashed 6 times in 24 on fresh seeds.
+2. **Yes -- the first change to freeM that beats it.** EGO-style trajectories
+   along freeM's own direction (egoM): +67 +/- 18 cells, +37.0 +/- 13.5 m
+   net, 0 crashes on fresh seeds, better in 20 of 24 pairs. The control
+   says it is the trajectory, not just holding a heading. Not yet on stereo
+   depth or the aircraft's stack.
+3. **No.** In ArduCopter SITL, BendyRuler on kestrel's obstacle ring hit a
+   wall in 8 of 8 runs, 7 on the first leg; the Pi flying the same legs
+   made contact in 0 of 8.
 
 ## The bench arms (rl_env.hpp, BaselinePolicy; appended, so earlier rows are unchanged)
 
@@ -138,24 +151,46 @@ And one design change: the first version leaned over every admissible
 primitive and crashed 4 times in 24; it now leans only among primitives
 that can stop inside their confirmed-free length. It still lost.
 
-## ArduPilot flying the legs (`kestrel sitl --oa`) -- in progress
+## ArduPilot flying the legs (`kestrel sitl --oa`)
 
 The Pi maps, sends its 72-bearing obstacle ring and picks each leg's
 bearing; ArduPilot gets a position target 8 m along it and its own path
 planner, BendyRuler, flies it (`sitl/kestrel_oa.parm`). Arm A is the Pi
-flying the same legs itself. Same SITL parameters for both, gallery and
-hall, seeds 101-104, 120 s, 424x240, fresh SITL per run.
+flying the same legs itself. ArduCopter 4.7.2 SITL, the same parameters for
+both arms, gallery and hall, seeds 101-104, 120 s, 424x240, a fresh SITL per
+run. Raw: [sitl_oa_ab_4.7.2.csv](sitl_oa_ab_4.7.2.csv).
 
-Two settings found while making the arm work at all, both of which would
-matter on the real aircraft:
+| pilot | contact | airborne | flown | net | cells | closest |
+|---|---|---|---|---|---|---|
+| **the Pi** | **0 / 8** | 120 s (all) | 40.5 m | 12.7 m | 38 | 0.36-0.79 m |
+| ArduPilot (BendyRuler) | **8 / 8** | 16 s mean | 21.1 m | 9.2 m | 26 | 0.18-0.30 m |
 
-- **`GUID_OPTIONS 64`**: without it a Guided position target goes straight
-  to the position controller and BendyRuler never runs (ArduCopter 4.7.2,
-  `mode_guided.cpp`, `WPNavUsedForPosControl`). The first smoke run flew
-  into a wall it had approached head-on 2 s earlier.
-- **`WP_YAW_BEHAVIOR 3`** (face along the course): ArduPilot's avoidance
-  assumes a 360-degree sensor. With the nose on the destination, BendyRuler
-  slid sideways round an obstacle into a wall the 87-degree camera never
-  saw.
+- **ArduPilot hit a wall in every run, seven of the eight on its FIRST
+  target**; one target was reached in 16. The Pi flew the whole two minutes
+  every time. Metres before contact, paired: the Pi +19.4 +/- 4.3 m -- and
+  the Pi's number is a lower bound, since it was never stopped.
+- **Why**, from the logs and from how ArduPilot's avoidance is built:
+  - its obstacle database is the proximity ring with a 10 s memory, and the
+    ring is 87 degrees wide: whatever the camera is not pointing at is NO
+    OBSTACLE to it -- unknown is free;
+  - it flies at waypoint speed (2-3 m/s here) into space nobody has
+    confirmed free, with no stopping-distance rule;
+  - the Pi's veto checks the body's swept volume against a map that keeps
+    unknown as unknown, and its legs are only as long as what it has seen.
+- **The configuration is ArduPilot's documented one, adjusted only where
+  the arm did not work at all** (GUID_OPTIONS 64, WP_YAW_BEHAVIOR 3 -- above)
+  and margins cut to room size. Not tried, and each could narrow the gap:
+  a lower waypoint speed (`WPNAV_SPEED`), larger margins, `OA_BR_LOOKAHEAD`
+  (which a defaults file cannot set), shorter legs (`--oa-leg`). None would
+  give BendyRuler a map that keeps unknown space unknown.
+- **What it means for the aircraft:** keep ArduPilot's avoidance as the
+  SECOND layer it already is (simple avoidance on the same obstacle ring,
+  underneath the Pi's commands), not as the pilot. The Pi turning its voxel
+  map into outlines for ArduPilot to plan around would hand the decision to
+  the planner that measured worst here.
 
-Results: to follow.
+## The Pi's own pace
+
+The Pi's 40.5 m in 120 s is move-stop-sense: it maps at each stop. That is
+slow, and the bench says how much a smoother leg could add (egoM). Neither
+result says anything yet about the real camera, which has not flown.

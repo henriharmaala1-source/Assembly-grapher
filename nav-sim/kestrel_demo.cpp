@@ -1145,7 +1145,7 @@ bool parse(const std::vector<std::string>& args, Options& o, std::string& err) {
     // `--world galery` would quietly show the exact thing gallery exists to
     // avoid and nothing would say so.
     static const char* WORLDS[] = {"tour", "gallery", "hall", "forest", "maze", "city",
-                                   "road", "culdesac", "corridor"};
+                                   "road", "culdesac", "corridor", "town", "woodland"};
     bool knownWorld = false;
     for (const char* wn : WORLDS) if (o.world == wn) knownWorld = true;
     if (!knownWorld) {

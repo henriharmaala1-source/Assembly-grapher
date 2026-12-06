@@ -44,7 +44,13 @@ struct FootageStyle {
     float panelTint = 0.f;      //   ... by up to this much
     float contactM = 0.f;       // > 0: walls darken within this of the ground
     float hazeK = 1.f;          // distance haze strength (1 = the original)
+    // CAST SHADOWS: a second ray from every hit toward the sun. Off by default
+    // (it doubles the cost); the high-definition worlds turn it on.
+    bool  shadows = false;
 };
+// The style for a world built with materials (genTown, genWoodland): cast
+// shadows on, a clearer sky, less haze -- the colours come from the voxels.
+FootageStyle materialStyle();
 
 // BGR, `w` x `h`, from `pose` with horizontal field of view `hfovDeg`.
 // `groundZ` is the world height treated as terrain (coloured as ground).

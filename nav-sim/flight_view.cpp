@@ -467,7 +467,8 @@ cv::Mat FlightView::chase(const ShowSnap& s, int w, int h) const {
     cv::Mat im;
     cv::resize(sim::renderFootage((*s.world), cam, std::max(16, int(w * chaseScale_)),
                                   std::max(12, int(h * chaseScale_)), fov, 70.f,
-                                  s.floorZ + 0.3f, showStyle()),
+                                  s.floorZ + 0.3f,
+                                  s.world->hasMaterials() ? sim::materialStyle() : showStyle()),
                im, {w, h}, 0, 0, cv::INTER_LINEAR);
     // WHAT THIS STOP'S MAP KNOWS, laid over the true scene: air it has
     // CONFIRMED free at flight height as a blue sheet, and every cell it has

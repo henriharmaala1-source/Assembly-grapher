@@ -29,6 +29,7 @@ void VoxelWorld::init(float cell, float ox, float oy, float oz,
     size_t n = size_t(nx) * ny * nz;
     bits_.assign((n + 7) / 8, 0);
     tex_.assign(n, 0);
+    mat_.clear();
 }
 
 size_t VoxelWorld::solidCount() const {

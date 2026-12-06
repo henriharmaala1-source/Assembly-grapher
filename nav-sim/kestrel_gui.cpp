@@ -441,9 +441,12 @@ const int NTARGET_KL = int(sizeof TARGET_KL / sizeof *TARGET_KL);
 //
 // One row, one order, one count. WORLD_NAME is also the order buildArgs emits,
 // so what the buttons say and what the command says cannot disagree again.
-const char* WORLD_NAME[6] = {"forest", "maze", "city", "road", "culdesac", "corridor"};
-const char* WORLD_LABEL[6] = {"Forest", "Maze", "City", "Road", "Cul-de-sac", "Corridors"};
-const int NWORLDS = 6;
+// Town and woodland are the high-definition worlds (navcore/voxel_world_hd.cpp).
+// Last, and OFF by default in every row, so a default run is the same six
+// worlds every earlier result was measured on.
+const char* WORLD_NAME[8] = {"forest", "maze", "city", "road", "culdesac", "corridor", "town", "woodland"};
+const char* WORLD_LABEL[8] = {"Forest", "Maze", "City", "Road", "Cul-de-sac", "Corridors", "Town", "Woodland"};
+const int NWORLDS = 8;
 // Pane size, in pixels of ONE of the four. The window is 2x2 of these plus
 // furniture, so 640 is a 1320x1500 window -- past what a laptop lid shows,
 // which is why the default is 480 and not the biggest on the list.
@@ -459,7 +462,7 @@ const int NWORLDS = 6;
 // "tour" first, as the default: gallery and hall in turn, a new layout each
 // time, until the demo is closed (kestrel_demo.hpp).
 const char* DEMO_WORLD[] = {"tour", "gallery", "hall", "forest", "maze", "city",
-                            "road", "culdesac", "corridor"};
+                            "road", "culdesac", "corridor", "town", "woodland"};
 const int NDEMO_WORLD = int(sizeof DEMO_WORLD / sizeof *DEMO_WORLD);
 
 // THE TEN, in the order bench runs them and named exactly as --policies takes
@@ -493,9 +496,16 @@ int nWorldsOn(const bool* w) {
 void worldRow(cv::Mat& im, std::vector<Btn>& bs, int x, int y, int idBase,
               const bool* w) {
     section(im, "worlds", x, y - 12);
-    for (int i = 0; i < NWORLDS; ++i)
-        bs.push_back({cv::Rect(x + i * 126, y, 118, 36), WORLD_LABEL[i],
-                      idBase + i, w[i]});
+    // EACH BUTTON AS WIDE AS ITS LABEL: eight equal buttons would leave
+    // "Cul-de-sac" and "Woodland" cut short while "Maze" swims.
+    int bx = x;
+    for (int i = 0; i < NWORLDS; ++i) {
+        int base = 0;
+        const int tw = cv::getTextSize(WORLD_LABEL[i], cv::FONT_HERSHEY_SIMPLEX, 0.52, 1, &base).width;
+        const int bw = std::max(62, tw + 24);
+        bs.push_back({cv::Rect(bx, y, bw, 36), WORLD_LABEL[i], idBase + i, w[i]});
+        bx += bw + 6;
+    }
 }
 
 void emitWorlds(std::vector<std::string>& a, const bool* w) {
@@ -730,7 +740,8 @@ const char* SCEN_DROP[]    = {"0", "0.1", "0.3"};
 const char* SCEN_LAT[]     = {"0", "2", "4"};
 // Actions that open a page in the browser and take no mission file.
 bool missionOpensPage(int a) { return a == 3 || a == 4; }
-const char* MISSION_WORLD[] = {"gallery", "hall"};
+const char* MISSION_WORLD[] = {"gallery", "hall", "town", "woodland"};
+const int NMISSION_WORLD = int(sizeof MISSION_WORLD / sizeof *MISSION_WORLD);
 // `kestrel sitl` presets. SERIAL0 of a plain arducopter is tcp:5760; MAVProxy
 // and Mission Planner's simulator hand out udp:14550 / tcp:5762 instead.
 const char* SITL_CONN[] = {"tcp:127.0.0.1:5760", "tcp:127.0.0.1:5762", "udp:14550"};
@@ -1092,7 +1103,7 @@ enum {
     // side of the seed steppers -- FOREST/MAZE at 200-201 and CITY..CORR at
     // 209-212 -- which is exactly the shape that made a six-world row look
     // like a two-world row to the code that counted it.
-    ID_BW = 250,          // +0..5, the order of WORLD_NAME
+    ID_BW = 250,          // +0..7, the order of WORLD_NAME
     // +0..13, the order of POLICY_NAME. It was 260, with room for ten: the
     // eleventh would have been ID_BENCH_CFM (270).
     ID_BENCH_POL = 1200,
@@ -2218,11 +2229,11 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_M_DROP)   { c.mDrop = (c.mDrop + 1) % 3; return; }
     if (id == ID_M_LAT)    { c.mLat = (c.mLat + 1) % 3; return; }
     if (id >= ID_M_FILE && id < ID_M_FILE + 8) { c.mFile = id - ID_M_FILE; return; }
-    if (id == ID_M_WORLD)  { c.mWorld = (c.mWorld + 1) % 2; return; }
+    if (id == ID_M_WORLD)  { c.mWorld = (c.mWorld + 1) % NMISSION_WORLD; return; }
     if (id == ID_M_LOWRES) { c.mLowres = !c.mLowres; return; }
     if (id == ID_M_SHOT)   { c.mShot = !c.mShot; return; }
     if (id == ID_S_CONN)   { c.sConn = (c.sConn + 1) % NSITL_CONN; return; }
-    if (id == ID_S_WORLD)  { c.sWorld = (c.sWorld + 1) % 2; return; }
+    if (id == ID_S_WORLD)  { c.sWorld = (c.sWorld + 1) % NMISSION_WORLD; return; }
     if (id == ID_S_SEED_M) { c.sSeed = std::max(1, c.sSeed - 1); return; }
     if (id == ID_S_SEED_P) { c.sSeed = std::min(999, c.sSeed + 1); return; }
     if (id == ID_S_SECS)   { c.sSecs = (c.sSecs + 1) % 4; return; }

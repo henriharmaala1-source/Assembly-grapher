@@ -1,0 +1,737 @@
+// High-definition worlds: genTown and genWoodland (voxel_world.hpp).
+//
+// 0.125 m voxels with MATERIALS, so the footage reads as a street or a wood
+// and not as blocks. The texture byte -- what the simulated stereo matches on
+// -- follows what real stereo does: bark, leaves, litter and brick are rich;
+// plaster walls and glossy car paint are poor; glass and water are almost
+// featureless, so the depth camera loses them the way a D435i does.
+#include "voxel_world.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <random>
+#include <vector>
+
+namespace sim {
+
+namespace {
+
+// Texture richness per material: what the stereo model sees (voxel_world.hpp).
+float texOf(uint8_t m) {
+    switch (m) {
+    case M_GRASS: return 0.60f;   case M_DIRT: return 0.65f;    case M_LITTER: return 0.75f;
+    case M_MOSS: return 0.60f;    case M_GRAVEL: return 0.80f;  case M_ROCK: return 0.70f;
+    case M_WATER: return 0.04f;   case M_ASPHALT: return 0.35f; case M_PAINT: return 0.20f;
+    case M_CONCRETE: return 0.45f; case M_KERB: return 0.50f;   case M_BRICK: return 0.75f;
+    case M_PLASTER: case M_PLASTER2: return 0.22f;               case M_ROOF: case M_ROOF2: return 0.60f;
+    case M_GLASS: return 0.06f;   case M_FRAME: return 0.20f;   case M_DOOR: return 0.40f;
+    case M_WOOD: return 0.45f;    case M_METAL: return 0.30f;   case M_WIRE: return 0.35f;
+    case M_CAR_RED: case M_CAR_BLUE: case M_CAR_WHITE: case M_CAR_DARK: return 0.15f;
+    case M_TYRE: return 0.30f;    case M_BARK: return 0.70f;    case M_BIRCH: return 0.50f;
+    case M_LEAF: case M_LEAF2: return 0.80f;                     case M_CONIFER: return 0.75f;
+    case M_HEDGE: return 0.75f;   case M_DEADWOOD: return 0.60f;
+    default: return 0.5f;
+    }
+}
+
+uint32_t hash3(int x, int y, int z, uint32_t s) {
+    uint32_t h = uint32_t(x) * 73856093u ^ uint32_t(y) * 19349663u ^ uint32_t(z) * 83492791u ^ s * 2654435761u;
+    h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
+    return h;
+}
+float h01(int x, int y, int z, uint32_t s) { return float(hash3(x, y, z, s) & 0xffffffu) / 16777216.f; }
+
+// Smooth value noise in [0,1], and fractal sums of it in about [-1,1].
+float vnoise(float x, float y, uint32_t s) {
+    const int xi = int(std::floor(x)), yi = int(std::floor(y));
+    float fx = x - xi, fy = y - yi;
+    fx = fx * fx * (3.f - 2.f * fx); fy = fy * fy * (3.f - 2.f * fy);
+    const float a = h01(xi, yi, 0, s), b = h01(xi + 1, yi, 0, s);
+    const float c = h01(xi, yi + 1, 0, s), d = h01(xi + 1, yi + 1, 0, s);
+    return (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy;
+}
+float fbm(float x, float y, uint32_t s, int oct = 4) {
+    float sum = 0, amp = 1, norm = 0;
+    for (int o = 0; o < oct; ++o) {
+        sum += amp * (vnoise(x, y, s + uint32_t(o) * 977u) * 2.f - 1.f);
+        norm += amp; amp *= 0.5f; x *= 2.03f; y *= 2.03f;
+    }
+    return sum / norm;
+}
+
+// Drawing in world metres, with a material on everything drawn.
+struct Painter {
+    VoxelWorld& w;
+    float c;
+    explicit Painter(VoxelWorld& world) : w(world), c(world.cell()) {}
+
+    void put(int x, int y, int z, uint8_t m) {
+        if (!w.inBounds(x, y, z)) return;
+        w.set(x, y, z, true); w.setTex(x, y, z, texOf(m)); w.setMat(x, y, z, m);
+    }
+    void clear(int x, int y, int z) {
+        if (!w.inBounds(x, y, z)) return;
+        w.set(x, y, z, false); w.setTex(x, y, z, 0.f); w.setMat(x, y, z, M_NONE);
+    }
+    // Cells whose CENTRES lie in [a, b] on one axis; at least the one nearest
+    // the middle, so a thin part is never dropped.
+    void range(float a, float b, float o, int& i0, int& i1) const {
+        i0 = int(std::ceil((a - o) / c - 0.5f));
+        i1 = int(std::floor((b - o) / c - 0.5f));
+        if (i1 < i0) i0 = i1 = int(std::floor(((a + b) * 0.5f - o) / c));
+    }
+    void box(float x0, float y0, float z0, float x1, float y1, float z1, uint8_t m) {
+        int i0, i1, j0, j1, k0, k1;
+        range(std::min(x0, x1), std::max(x0, x1), w.ox(), i0, i1);
+        range(std::min(y0, y1), std::max(y0, y1), w.oy(), j0, j1);
+        range(std::min(z0, z1), std::max(z0, z1), w.oz(), k0, k1);
+        for (int k = k0; k <= k1; ++k)
+            for (int j = j0; j <= j1; ++j)
+                for (int i = i0; i <= i1; ++i) put(i, j, k, m);
+    }
+    void cylZ(float cx, float cy, float z0, float z1, float r, uint8_t m) {
+        const float rr = std::max(r, c * 0.5f);
+        int i0, i1, j0, j1, k0, k1;
+        range(cx - rr, cx + rr, w.ox(), i0, i1);
+        range(cy - rr, cy + rr, w.oy(), j0, j1);
+        range(z0, z1, w.oz(), k0, k1);
+        for (int j = j0; j <= j1; ++j)
+            for (int i = i0; i <= i1; ++i) {
+                float x, y, z;
+                w.cellCentre(i, j, 0, x, y, z);
+                if ((x - cx) * (x - cx) + (y - cy) * (y - cy) > rr * rr) continue;
+                for (int k = k0; k <= k1; ++k) put(i, j, k, m);
+            }
+    }
+    // A rod from A to B of radius r: limbs, branches, logs, wires. Never
+    // thinner than one cell, so a wire is a connected line of voxels.
+    void capsule(float ax, float ay, float az, float bx, float by, float bz, float r, uint8_t m) {
+        const float rr = std::max(r, c * 0.55f);
+        int i0, i1, j0, j1, k0, k1;
+        range(std::min(ax, bx) - rr, std::max(ax, bx) + rr, w.ox(), i0, i1);
+        range(std::min(ay, by) - rr, std::max(ay, by) + rr, w.oy(), j0, j1);
+        range(std::min(az, bz) - rr, std::max(az, bz) + rr, w.oz(), k0, k1);
+        const float vx = bx - ax, vy = by - ay, vz = bz - az;
+        const float vv = std::max(1e-9f, vx * vx + vy * vy + vz * vz);
+        for (int k = k0; k <= k1; ++k)
+            for (int j = j0; j <= j1; ++j)
+                for (int i = i0; i <= i1; ++i) {
+                    float x, y, z;
+                    w.cellCentre(i, j, k, x, y, z);
+                    float t = ((x - ax) * vx + (y - ay) * vy + (z - az) * vz) / vv;
+                    t = std::max(0.f, std::min(1.f, t));
+                    const float ex = ax + t * vx - x, ey = ay + t * vy - y, ez = az + t * vz - z;
+                    if (ex * ex + ey * ey + ez * ez <= rr * rr) put(i, j, k, m);
+                }
+    }
+    // A noisy ellipsoid, `fill` of it solid: canopies, bushes, hedges, rocks.
+    void blob(float cx, float cy, float cz, float rx, float ry, float rz, float fill, uint32_t s,
+              uint8_t m, uint8_t m2 = M_NONE) {
+        int i0, i1, j0, j1, k0, k1;
+        range(cx - rx * 1.2f, cx + rx * 1.2f, w.ox(), i0, i1);
+        range(cy - ry * 1.2f, cy + ry * 1.2f, w.oy(), j0, j1);
+        range(cz - rz * 1.2f, cz + rz * 1.2f, w.oz(), k0, k1);
+        for (int k = k0; k <= k1; ++k)
+            for (int j = j0; j <= j1; ++j)
+                for (int i = i0; i <= i1; ++i) {
+                    float x, y, z;
+                    w.cellCentre(i, j, k, x, y, z);
+                    const float ex = (x - cx) / rx, ey = (y - cy) / ry, ez = (z - cz) / rz;
+                    const float d = ex * ex + ey * ey + ez * ez;
+                    // A lumpy surface at ~0.6 m, not a sphere.
+                    const float lump = 0.30f * (vnoise(x * 1.7f + z * 0.9f, y * 1.7f - z * 0.7f, s) - 0.5f);
+                    if (d > 1.f + lump) continue;
+                    if (fill < 1.f && h01(i, j, k, s) > fill) continue;
+                    put(i, j, k, (m2 != M_NONE && h01(i, j, k, s + 7u) < 0.35f) ? m2 : m);
+                }
+    }
+};
+
+}  // namespace
+
+// ============================================================== the town
+void genTown(VoxelWorld& w, const TownParams& p, WorldSpawn* spawn) {
+    const float c = p.cell, S = p.sizeM;
+    const int n = int(S / c), nz = int(p.heightM / c);
+    w.init(c, 0, 0, 0, n, n, nz);
+    w.enableMaterials();
+    Painter P(w);
+    std::mt19937 rng(p.seed * 7919u + 13u);
+    std::uniform_real_distribution<float> U(0.f, 1.f);
+    auto u = [&](float a, float b) { return a + (b - a) * U(rng); };
+    const float g = c;                         // the ground's top (one-cell slab)
+
+    // --- the street grid, centred in the plot -----------------------------
+    std::vector<float> st;                     // centre lines, used for both axes
+    {
+        const int k = std::max(1, int((S - 20.f) / p.blockM) + 1);
+        const float first = (S - float(k - 1) * p.blockM) * 0.5f;
+        for (int i = 0; i < k; ++i) st.push_back(first + float(i) * p.blockM);
+    }
+    const float half = p.roadM * 0.5f, outer = half + p.pavementM;
+    auto nearSt = [&](float v, float& d) {
+        d = 1e9f; float best = 0;
+        for (float s : st) if (std::fabs(v - s) < d) { d = std::fabs(v - s); best = s; }
+        return best;
+    };
+
+    // Ground: lawn, carriageway, raised pavement with a kerb, and the paint.
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < n; ++i) {
+            float x, y, z;
+            w.cellCentre(i, j, 0, x, y, z);
+            float dxv, dyh;
+            const float sxv = nearSt(x, dxv), syh = nearSt(y, dyh);
+            (void)sxv; (void)syh;
+            const bool roadV = dxv < half, roadH = dyh < half;
+            const bool pavV = dxv < outer, pavH = dyh < outer;
+            if (roadV || roadH) {
+                uint8_t m = M_ASPHALT;
+                const bool inter = roadV && roadH;
+                // dashed centre lines, 3 m on, 3 m off
+                if (!inter && roadV && dxv < c * 0.6f && !pavH && std::fmod(y + 100.f, 6.f) < 3.f) m = M_PAINT;
+                if (!inter && roadH && dyh < c * 0.6f && !pavV && std::fmod(x + 100.f, 6.f) < 3.f) m = M_PAINT;
+                // zebra crossings just outside each junction: bars along the traffic
+                if (roadV && !roadH && dyh > outer + 0.4f && dyh < outer + 3.4f &&
+                    dxv < half - 0.3f && (int(std::floor((x + 100.f) / 0.5f)) & 1) == 0) m = M_PAINT;
+                if (roadH && !roadV && dxv > outer + 0.4f && dxv < outer + 3.4f &&
+                    dyh < half - 0.3f && (int(std::floor((y + 100.f) / 0.5f)) & 1) == 0) m = M_PAINT;
+                P.put(i, j, 0, m);
+            } else if (pavV || pavH) {
+                P.put(i, j, 0, M_CONCRETE);
+                const bool kerb = (pavV && dxv < half + c * 1.5f) || (pavH && dyh < half + c * 1.5f);
+                P.put(i, j, 1, kerb ? M_KERB : M_CONCRETE);
+            } else {
+                P.put(i, j, 0, M_GRASS);
+            }
+        }
+
+    // --- lots and houses ----------------------------------------------------
+    // A 1 m reservation grid, so no two lots overlap and nothing is built on
+    // a street.
+    const int rn = int(S) + 1;
+    std::vector<uint8_t> taken(size_t(rn) * rn, 0);
+    for (int y = 0; y < rn; ++y)
+        for (int x = 0; x < rn; ++x) {
+            float dv, dh;
+            nearSt(float(x) + 0.5f, dv); nearSt(float(y) + 0.5f, dh);
+            if (dv < outer + 0.4f || dh < outer + 0.4f) taken[size_t(y) * rn + x] = 1;
+        }
+    auto isFree = [&](float x0, float y0, float x1, float y1) {
+        if (x0 < 1.f || y0 < 1.f || x1 > S - 1.f || y1 > S - 1.f) return false;
+        for (int y = int(y0); y <= int(y1); ++y)
+            for (int x = int(x0); x <= int(x1); ++x)
+                if (taken[size_t(y) * rn + x]) return false;
+        return true;
+    };
+    auto reserve = [&](float x0, float y0, float x1, float y1) {
+        for (int y = std::max(0, int(y0)); y <= std::min(rn - 1, int(y1)); ++y)
+            for (int x = std::max(0, int(x0)); x <= std::min(rn - 1, int(x1)); ++x)
+                taken[size_t(y) * rn + x] = 1;
+    };
+
+    struct House { float x0, y0, x1, y1, eave; int front; };   // front: 0 -x, 1 +x, 2 -y, 3 +y
+    std::vector<House> houses;
+
+    // One house: walls, gable roof, framed windows, a door, a chimney.
+    auto buildHouse = [&](float x0, float y0, float x1, float y1, int front) {
+        const int storeys = U(rng) < 0.6f ? 2 : 1;
+        const float wallH = 2.7f * float(storeys) + 0.3f;
+        const uint8_t wallM = U(rng) < 0.45f ? M_BRICK : (U(rng) < 0.6f ? M_PLASTER : M_PLASTER2);
+        const uint8_t roofM = U(rng) < 0.6f ? M_ROOF : M_ROOF2;
+        const float pitch = u(0.55f, 0.85f), o = 0.35f;
+        const bool ridgeX = (x1 - x0) >= (y1 - y0);
+        P.box(x0, y0, g, x1, y1, g + wallH, wallM);
+        // Roof: the ridge along the long side; overhangs are a thin shell.
+        const float halfD = (ridgeX ? (y1 - y0) : (x1 - x0)) * 0.5f + o;
+        const float mid = ridgeX ? (y0 + y1) * 0.5f : (x0 + x1) * 0.5f;
+        int i0, i1, j0, j1;
+        P.range(x0 - o, x1 + o, w.ox(), i0, i1);
+        P.range(y0 - o, y1 + o, w.oy(), j0, j1);
+        for (int j = j0; j <= j1; ++j)
+            for (int i = i0; i <= i1; ++i) {
+                float x, y, z;
+                w.cellCentre(i, j, 0, x, y, z);
+                const float d = std::fabs((ridgeX ? y : x) - mid);
+                const float top = g + wallH + (halfD - d) * pitch;
+                const bool inside = x >= x0 && x <= x1 && y >= y0 && y <= y1;
+                int kt, kb, tmp;
+                w.worldToCell(x, y, top, tmp, tmp, kt);
+                w.worldToCell(x, y, inside ? g + wallH : top - 0.26f, tmp, tmp, kb);
+                for (int k = kb; k <= kt; ++k) P.put(i, j, k, (k >= kt - 1) ? roofM : wallM);
+            }
+        // Windows on every facade, a door on the front one.
+        int fi0, fi1, fj0, fj1, fk0, fk1;
+        P.range(x0, x1, w.ox(), fi0, fi1);
+        P.range(y0, y1, w.oy(), fj0, fj1);
+        P.range(g, g + wallH, w.oz(), fk0, fk1);
+        for (int face = 0; face < 4; ++face) {
+            const bool alongY = face < 2;          // the facade runs along y
+            const float a0 = alongY ? y0 : x0, a1 = alongY ? y1 : x1;
+            const float len = a1 - a0;
+            const int nw = std::max(1, int((len - 1.2f) / 2.6f));
+            const float step = len / float(nw);
+            const int doorAt = (face == front) ? nw / 2 : -1;
+            for (int s = 0; s < storeys; ++s)
+                for (int q = 0; q < nw; ++q) {
+                    const float ac = a0 + step * (float(q) + 0.5f);
+                    const bool door = s == 0 && q == doorAt;
+                    const float hw = door ? 0.5f : 0.55f;
+                    const float zb = door ? g : g + 0.9f + 2.7f * float(s);
+                    const float zt = door ? g + 2.1f : zb + (s == 0 ? 1.3f : 1.2f);
+                    int la, lb, ka, kb2, tmp;
+                    if (alongY) { w.worldToCell(0, ac - hw, zb, tmp, la, ka); w.worldToCell(0, ac + hw, zt, tmp, lb, kb2); }
+                    else        { w.worldToCell(ac - hw, 0, zb, la, tmp, ka); w.worldToCell(ac + hw, 0, zt, lb, tmp, kb2); }
+                    for (int l = la - 1; l <= lb + 1; ++l)
+                        for (int k = ka - 1; k <= kb2 + 1; ++k) {
+                            int oi, oj, ii, ij;
+                            if (face == 0)      { oi = fi0; ii = fi0 + 1; oj = ij = l; }
+                            else if (face == 1) { oi = fi1; ii = fi1 - 1; oj = ij = l; }
+                            else if (face == 2) { oj = fj0; ij = fj0 + 1; oi = ii = l; }
+                            else                { oj = fj1; ij = fj1 - 1; oi = ii = l; }
+                            if (k < fk0 || k > fk1) continue;
+                            const bool in = l >= la && l <= lb && k >= ka && k <= kb2;
+                            if (in) {                          // recessed one cell
+                                P.clear(oi, oj, k);
+                                P.put(ii, ij, k, door ? M_DOOR : M_GLASS);
+                            } else if (!(door && k < ka)) {
+                                w.setMat(oi, oj, k, M_FRAME);
+                                w.setTex(oi, oj, k, texOf(M_FRAME));
+                            }
+                        }
+                }
+        }
+        // Chimney near one gable end, through the roof.
+        {
+            const float ridgeTop = g + wallH + halfD * pitch;
+            const float t = u(0.15f, 0.3f);
+            const float cx = ridgeX ? x0 + (x1 - x0) * t : mid + u(-0.8f, 0.8f);
+            const float cy = ridgeX ? mid + u(-0.8f, 0.8f) : y0 + (y1 - y0) * t;
+            P.box(cx - 0.3f, cy - 0.3f, g + wallH, cx + 0.3f, cy + 0.3f, ridgeTop + 0.9f, M_BRICK);
+        }
+        houses.push_back({x0, y0, x1, y1, g + wallH, front});
+    };
+
+    // Fence along a line: posts, two rails, pickets every second cell.
+    auto fence = [&](float ax, float ay, float bx, float by) {
+        const float L = std::hypot(bx - ax, by - ay);
+        if (L < 0.5f) return;
+        const float ux = (bx - ax) / L, uy = (by - ay) / L;
+        for (float s = 0.f; s <= L; s += 2.f)
+            P.box(ax + ux * s - 0.06f, ay + uy * s - 0.06f, g, ax + ux * s + 0.06f, ay + uy * s + 0.06f, g + 1.15f, M_FRAME);
+        for (float z : {0.35f, 0.85f})
+            P.capsule(ax, ay, g + z, bx, by, g + z, 0.03f, M_FRAME);
+        for (float s = 0.f; s <= L; s += 2.f * c)
+            P.capsule(ax + ux * s, ay + uy * s, g, ax + ux * s, ay + uy * s, g + 1.0f, 0.02f, M_FRAME);
+    };
+    auto hedge = [&](float ax, float ay, float bx, float by) {
+        const float L = std::hypot(bx - ax, by - ay);
+        const float hh = u(1.0f, 1.7f);
+        for (float s = 0.f; s <= L; s += 0.5f) {
+            const float x = ax + (bx - ax) * s / std::max(L, 1e-3f), y = ay + (by - ay) * s / std::max(L, 1e-3f);
+            P.blob(x, y, g + hh * 0.5f, 0.45f, 0.45f, hh * 0.55f, 0.9f, hash3(int(x * 8), int(y * 8), 1, p.seed), M_HEDGE);
+        }
+    };
+    auto tree = [&](float x, float y, float scale) {
+        const float th = u(2.4f, 3.4f) * scale;
+        P.cylZ(x, y, g, g + th, 0.14f * scale, M_BARK);
+        const uint32_t s = hash3(int(x * 10), int(y * 10), 3, p.seed);
+        const uint8_t leaf = (s & 1) ? M_LEAF : M_LEAF2;
+        P.blob(x, y, g + th + 1.3f * scale, u(1.7f, 2.4f) * scale, u(1.7f, 2.4f) * scale,
+               u(1.4f, 1.9f) * scale, 0.82f, s, leaf, leaf == M_LEAF ? M_LEAF2 : M_LEAF);
+        // a few limbs into the canopy
+        for (int b = 0; b < 3; ++b) {
+            const float a = u(0.f, 6.283f);
+            P.capsule(x, y, g + th * 0.85f, x + std::cos(a) * 1.1f * scale, y + std::sin(a) * 1.1f * scale,
+                      g + th + 0.8f * scale, 0.06f * scale, M_BARK);
+        }
+    };
+
+    // Lots along both sides of every street, both directions.
+    for (int dir = 0; dir < 2; ++dir)                       // 0: street along y, 1: along x
+        for (float sc : st)
+            for (int side = -1; side <= 1; side += 2) {
+                float a = 2.f;
+                while (a < S - 4.f) {
+                    const float frontage = u(11.5f, 14.f), depth = u(13.f, 15.f);
+                    // the lot rectangle: across from the pavement, along the street
+                    const float n0 = sc + float(side) * (outer + 0.5f);
+                    const float n1 = n0 + float(side) * depth;
+                    float x0, y0, x1, y1;
+                    if (dir == 0) { x0 = std::min(n0, n1); x1 = std::max(n0, n1); y0 = a; y1 = a + frontage; }
+                    else          { y0 = std::min(n0, n1); y1 = std::max(n0, n1); x0 = a; x1 = a + frontage; }
+                    if (!isFree(x0, y0, x1, y1)) { a += 3.f; continue; }
+                    reserve(x0 - 0.5f, y0 - 0.5f, x1 + 0.5f, y1 + 0.5f);
+                    a += frontage + 0.5f;
+                    // The house, set back from the street.
+                    const float back = u(3.2f, 4.8f);
+                    const float hw = u(7.0f, 9.0f) * 0.5f, hd = u(7.5f, 9.5f);
+                    const float am = (dir == 0 ? (y0 + y1) : (x0 + x1)) * 0.5f + u(-1.f, 1.f);
+                    const float f0 = n0 + float(side) * back, f1 = f0 + float(side) * hd;
+                    int front;
+                    float hx0, hy0, hx1, hy1;
+                    if (dir == 0) {
+                        hx0 = std::min(f0, f1); hx1 = std::max(f0, f1); hy0 = am - hw; hy1 = am + hw;
+                        front = side < 0 ? 1 : 0;
+                    } else {
+                        hy0 = std::min(f0, f1); hy1 = std::max(f0, f1); hx0 = am - hw; hx1 = am + hw;
+                        front = side < 0 ? 3 : 2;
+                    }
+                    buildHouse(hx0, hy0, hx1, hy1, front);
+                    // A driveway beside the house where it fits in the lot,
+                    // otherwise a path to the front door; a gap in the
+                    // boundary for either.
+                    const float lo = dir == 0 ? y0 : x0, hi = dir == 0 ? y1 : x1;
+                    float dw0 = am + hw + 0.6f, dw1 = dw0 + 3.f;
+                    float to = f0;                               // to the house front
+                    if (dw1 > hi - 0.3f) { dw0 = am - 0.6f; dw1 = am + 0.6f; }
+                    if (dir == 0) P.box(std::min(n0, to), dw0, 0.f, std::max(n0, to), dw1, 0.01f, M_CONCRETE);
+                    else          P.box(dw0, std::min(n0, to), 0.f, dw1, std::max(n0, to), 0.01f, M_CONCRETE);
+                    const float fl = n0 + float(side) * 0.3f;
+                    const bool useHedge = U(rng) < 0.45f;
+                    auto edge = [&](float s0, float s1) {
+                        if (s1 - s0 < 0.6f) return;
+                        if (dir == 0) { if (useHedge) hedge(fl, s0, fl, s1); else fence(fl, s0, fl, s1); }
+                        else          { if (useHedge) hedge(s0, fl, s1, fl); else fence(s0, fl, s1, fl); }
+                    };
+                    edge(lo + 0.3f, dw0 - 0.2f);
+                    edge(dw1 + 0.2f, hi - 0.3f);
+                    // Side boundary: a hedge, sometimes.
+                    if (U(rng) < 0.5f) {
+                        if (dir == 0) hedge(std::min(n0, n1), lo + 0.3f, std::max(n0, n1), lo + 0.3f);
+                        else          hedge(lo + 0.3f, std::min(n0, n1), lo + 0.3f, std::max(n0, n1));
+                    }
+                    // A garden tree behind the house, or in front.
+                    if (U(rng) < 0.75f) {
+                        const float tn = U(rng) < 0.6f ? f1 + float(side) * u(1.5f, 2.5f)
+                                                       : n0 + float(side) * u(1.5f, back - 1.f);
+                        const float ta = am + u(-hw, hw);
+                        if (dir == 0) tree(tn, ta, u(0.8f, 1.15f)); else tree(ta, tn, u(0.8f, 1.15f));
+                    }
+                }
+            }
+
+    // --- street furniture -------------------------------------------------
+    auto carAt = [&](float x, float y, bool alongY) {
+        static const uint8_t cols[] = {M_CAR_RED, M_CAR_BLUE, M_CAR_WHITE, M_CAR_DARK, M_CAR_DARK, M_CAR_WHITE};
+        const uint8_t col = cols[std::uniform_int_distribution<int>(0, 5)(rng)];
+        const float L = u(4.0f, 4.6f) * 0.5f, W = 0.9f;
+        auto bx = [&](float a0, float b0, float z0, float a1, float b1, float z1, uint8_t m) {
+            if (alongY) P.box(x + a0, y + b0, z0, x + a1, y + b1, z1, m);
+            else        P.box(x + b0, y + a0, z0, x + b1, y + a1, z1, m);
+        };
+        bx(-W, -L, g + 0.3f, W, L, g + 1.0f, col);                         // body
+        bx(-W + 0.12f, -L * 0.55f, g + 1.0f, W - 0.12f, L * 0.45f, g + 1.45f, M_GLASS);  // cabin
+        bx(-W + 0.12f, -L * 0.5f, g + 1.42f, W - 0.12f, L * 0.4f, g + 1.5f, col);       // roof
+        for (int a = -1; a <= 1; a += 2)
+            for (int b = -1; b <= 1; b += 2)
+                bx(float(a) * W - 0.05f, float(b) * (L - 0.8f) - 0.32f, g, float(a) * W + 0.05f,
+                   float(b) * (L - 0.8f) + 0.32f, g + 0.6f, M_TYRE);
+    };
+    struct Pole { float x, y; };
+    for (int dir = 0; dir < 2; ++dir)
+        for (float sc : st) {
+            auto at = [&](float across, float along, float& x, float& y) {
+                if (dir == 0) { x = sc + across; y = along; } else { x = along; y = sc + across; }
+            };
+            auto inJunction = [&](float along, float pad) {
+                float d; nearSt(along, d); return d < outer + pad;
+            };
+            // street trees and lamps on one side, poles on the other
+            for (float a = 4.f; a < S - 2.f; a += u(9.f, 12.f)) {
+                if (inJunction(a, 2.f)) continue;
+                float x, y; at(-(outer - 0.7f), a, x, y);
+                tree(x, y, u(0.9f, 1.2f));
+            }
+            for (float a = 8.f; a < S - 2.f; a += 22.f) {
+                if (inJunction(a, 1.f)) continue;
+                float x, y, ax, ay; at(outer - 0.5f, a, x, y); at(half - 0.4f, a, ax, ay);
+                P.cylZ(x, y, g, g + 5.8f, 0.07f, M_METAL);
+                P.capsule(x, y, g + 5.7f, ax, ay, g + 5.6f, 0.04f, M_METAL);
+                P.box(ax - 0.2f, ay - 0.2f, g + 5.42f, ax + 0.2f, ay + 0.2f, g + 5.58f, M_METAL);
+            }
+            // parked cars in the kerb lane
+            for (int k = 0; k < p.carsPerStreet; ++k) {
+                const float a = u(4.f, S - 4.f);
+                if (inJunction(a, 3.f)) continue;
+                float x, y; at((U(rng) < 0.5f ? -1.f : 1.f) * (half - 1.3f), a, x, y);
+                carAt(x, y, dir == 0);
+            }
+            if (!p.powerLines) continue;
+            // Wooden poles and three wires, sagging between them.
+            std::vector<Pole> poles;
+            for (float a = 3.f; a < S - 1.f; a += u(24.f, 30.f)) {
+                if (inJunction(a, 1.f)) a += outer * 2.f + 2.f;
+                if (a >= S - 1.f) break;
+                float x, y; at(-(outer - 0.3f), a, x, y);
+                P.cylZ(x, y, g, g + 8.2f, 0.13f, M_WOOD);
+                float ex0, ey0, ex1, ey1;
+                at(-(outer - 0.3f) - 0.8f, a, ex0, ey0); at(-(outer - 0.3f) + 0.8f, a, ex1, ey1);
+                P.capsule(ex0, ey0, g + 7.7f, ex1, ey1, g + 7.7f, 0.05f, M_WOOD);
+                poles.push_back({x, y});
+            }
+            for (size_t q = 0; q + 1 < poles.size(); ++q)
+                for (int k = -1; k <= 1; ++k) {
+                    float ox = 0, oy = 0;
+                    if (dir == 0) ox = 0.75f * float(k); else oy = 0.75f * float(k);
+                    const Pole& A = poles[q]; const Pole& B = poles[q + 1];
+                    const int segs = 24;
+                    for (int sgi = 0; sgi < segs; ++sgi) {
+                        const float t0 = float(sgi) / segs, t1 = float(sgi + 1) / segs;
+                        const float sag0 = 0.45f * 4.f * t0 * (1.f - t0), sag1 = 0.45f * 4.f * t1 * (1.f - t1);
+                        P.capsule(A.x + ox + (B.x - A.x) * t0, A.y + oy + (B.y - A.y) * t0, g + 7.75f - sag0,
+                                  A.x + ox + (B.x - A.x) * t1, A.y + oy + (B.y - A.y) * t1, g + 7.75f - sag1,
+                                  0.02f, M_WIRE);
+                    }
+                }
+            // Service drops: pole to the nearest house's eave, across a garden.
+            for (const Pole& pl : poles) {
+                const House* best = nullptr; float bd = 1e9f;
+                for (const House& h : houses) {
+                    const float hx = (h.x0 + h.x1) * 0.5f, hy = (h.y0 + h.y1) * 0.5f;
+                    const float d = std::hypot(hx - pl.x, hy - pl.y);
+                    if (d < bd) { bd = d; best = &h; }
+                }
+                if (!best || bd > 22.f) continue;
+                const float tx = std::max(best->x0, std::min(best->x1, pl.x));
+                const float ty = std::max(best->y0, std::min(best->y1, pl.y));
+                const float L = std::hypot(tx - pl.x, ty - pl.y);
+                const int segs = std::max(4, int(L / 0.5f));
+                for (int sgi = 0; sgi < segs; ++sgi) {
+                    const float t0 = float(sgi) / segs, t1 = float(sgi + 1) / segs;
+                    const float z0 = g + 7.4f + (best->eave - g - 7.4f) * t0 - 0.5f * 4.f * t0 * (1.f - t0);
+                    const float z1 = g + 7.4f + (best->eave - g - 7.4f) * t1 - 0.5f * 4.f * t1 * (1.f - t1);
+                    P.capsule(pl.x + (tx - pl.x) * t0, pl.y + (ty - pl.y) * t0, z0,
+                              pl.x + (tx - pl.x) * t1, pl.y + (ty - pl.y) * t1, z1, 0.02f, M_WIRE);
+                }
+            }
+        }
+
+    if (spawn) {
+        spawn->sx = st.front(); spawn->sy = st.front(); spawn->sGround = g;
+        spawn->gx = st.back(); spawn->gy = st.back(); spawn->gGround = g;
+        if (st.size() == 1) { spawn->gx = st.front(); spawn->gy = S - 6.f; }
+    }
+}
+
+// ============================================================ the woodland
+void genWoodland(VoxelWorld& w, const WoodlandParams& p, WorldSpawn* spawn) {
+    const float c = p.cell, S = p.sizeM;
+    const int n = int(S / c), nz = int(p.heightM / c);
+    w.init(c, 0, 0, 0, n, n, nz);
+    w.enableMaterials();
+    Painter P(w);
+    const uint32_t sd = p.seed * 2654435761u + 17u;
+    std::mt19937 rng(p.seed * 104729u + 3u);
+    std::uniform_real_distribution<float> U(0.f, 1.f);
+    auto u = [&](float a, float b) { return a + (b - a) * U(rng); };
+
+    // --- features that shape the ground -----------------------------------
+    const float ph1 = u(0.f, 6.283f), ph2 = u(0.f, 6.283f), ph3 = u(0.f, 6.283f);
+    const float streamX0 = S * u(0.58f, 0.70f), streamHalf = u(0.8f, 1.3f);
+    auto streamX = [&](float y) { return streamX0 + 7.f * std::sin(y / 13.f + ph1) + 2.5f * std::sin(y / 5.3f + ph2); };
+    const float trailX0 = S * u(0.22f, 0.34f);
+    auto trailX = [&](float y) { return trailX0 + 5.f * std::sin(y / 17.f + ph3) + 1.5f * std::sin(y / 6.1f + ph1); };
+    struct Clearing { float x, y, r; };
+    std::vector<Clearing> clear;
+    for (int k = 0; k < 3; ++k) clear.push_back({u(10.f, S - 10.f), u(10.f, S - 10.f), u(5.f, 8.5f)});
+    clear.push_back({trailX(6.f), 6.f, 5.5f});                    // where the trail starts
+
+    auto streamD = [&](float x, float y) { return p.stream ? std::fabs(x - streamX(y)) : 1e9f; };
+    auto trailD = [&](float x, float y) { return std::fabs(x - trailX(y)); };
+    auto inClearing = [&](float x, float y, float pad) {
+        for (const Clearing& k : clear) if (std::hypot(x - k.x, y - k.y) < k.r + pad) return true;
+        return false;
+    };
+    // Ground height: rolling relief, fine bumps, the stream's valley.
+    auto ground = [&](float x, float y) {
+        float h = 1.2f + p.hillM * fbm(x / 26.f, y / 26.f, sd, 4) + 0.12f * fbm(x / 3.f, y / 3.f, sd + 5u, 2);
+        const float d = streamD(x, y), bank = streamHalf + 2.2f;
+        if (d < bank) { const float k = 1.f - d / bank; h -= 0.9f * k * k * (3.f - 2.f * k); }
+        return std::max(0.3f, h);
+    };
+    const float waterOffset = 0.3f;   // the water's surface above the deepest bed
+
+    // --- the ground --------------------------------------------------------
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < n; ++i) {
+            float x, y, z;
+            w.cellCentre(i, j, 0, x, y, z);
+            const float h = ground(x, y);
+            int kt, tmp;
+            w.worldToCell(x, y, h, tmp, tmp, kt);
+            const float sdist = streamD(x, y), tdist = trailD(x, y);
+            // Two fields decide the floor: how damp, and where rock shows.
+            const float damp = fbm(x / 7.f, y / 7.f, sd + 11u, 3);
+            const float rock = fbm(x / 5.f, y / 5.f, sd + 23u, 3);
+            const bool open = inClearing(x, y, 0.f);
+            uint8_t top;
+            if (sdist < streamHalf + 0.6f)          top = (damp > 0.f) ? M_GRAVEL : M_DIRT;
+            else if (tdist < 0.75f)                 top = M_DIRT;
+            else if (rock > 0.48f)                  top = M_ROCK;
+            else if (open || sdist < streamHalf + 2.f || damp > 0.38f) top = M_GRASS;
+            else if (damp > -0.12f)                 top = M_MOSS;
+            else                                    top = M_LITTER;
+            // Three cells deep, so the side of a step in the relief is the
+            // same ground as its top, not a band of bare dirt.
+            for (int k = 0; k <= kt; ++k) P.put(i, j, k, k >= kt - 2 ? top : M_DIRT);
+            // Low cover: bilberry and fern in the wood, tufts in the open --
+            // detail at the 12.5 cm scale, under the flight height.
+            if (tdist > 1.0f && sdist > streamHalf + 0.4f && top != M_ROCK) {
+                const float r = h01(i, j, 1, sd + 31u);
+                if (!open && r < 0.07f) {
+                    const int hgt = r < 0.03f ? 2 : 1;
+                    for (int k = 1; k <= hgt; ++k) P.put(i, j, kt + k, r < 0.035f ? M_LEAF2 : M_HEDGE);
+                } else if (open && r < 0.10f) {
+                    P.put(i, j, kt + 1, M_GRASS);
+                }
+            }
+            // The stream: water up to a level surface over its bed.
+            if (sdist < streamHalf) {
+                // LEVEL across the width: the surface over the deepest bed,
+                // on the centre line. Following the bed's curve put a step
+                // in the middle of the stream that caught the sky as a line.
+                const float surf = ground(streamX(y), y) + waterOffset;
+                int ks; w.worldToCell(x, y, surf, tmp, tmp, ks);
+                for (int k = kt + 1; k <= ks; ++k) P.put(i, j, k, M_WATER);
+            }
+        }
+
+    // --- trees ---------------------------------------------------------------
+    auto conifer = [&](float x, float y) {
+        const float g = ground(x, y);
+        const float H = u(10.f, 19.f), r = 0.09f + 0.011f * H;
+        P.cylZ(x, y, g - 0.2f, g + H, r, M_BARK);
+        const float cb = u(1.6f, 3.6f), rmax = u(1.6f, 2.5f);
+        // Dead twigs on the bare lower trunk: thin, grey, hard to see.
+        for (int k = 0; k < 6; ++k) {
+            const float z = g + u(0.9f, cb), a = u(0.f, 6.283f), L = u(0.4f, 1.0f);
+            P.capsule(x, y, z, x + std::cos(a) * L, y + std::sin(a) * L, z - 0.15f * L, 0.02f, M_DEADWOOD);
+        }
+        // Whorls: branches drooping out, needles on their outer part.
+        for (float z = g + cb; z < g + H - 0.6f; z += u(0.42f, 0.6f)) {
+            const float frac = (z - g - cb) / std::max(0.5f, H - cb);
+            const float R = rmax * std::pow(std::max(0.f, 1.f - frac), 0.9f) + 0.25f;
+            const int nb = 5 + int(U(rng) * 3.f);
+            const float a0 = u(0.f, 6.283f);
+            for (int b = 0; b < nb; ++b) {
+                const float a = a0 + 6.283f * float(b) / float(nb) + u(-0.25f, 0.25f);
+                const float L = R * u(0.8f, 1.1f);
+                const float ex = x + std::cos(a) * L, ey = y + std::sin(a) * L, ez = z - 0.32f * L;
+                P.capsule(x, y, z, ex, ey, ez, 0.03f, M_BARK);
+                P.capsule(x + std::cos(a) * L * 0.3f, y + std::sin(a) * L * 0.3f, z - 0.1f * L,
+                          ex, ey, ez, 0.15f + 0.05f * (1.f - frac), M_CONIFER);
+            }
+        }
+        P.capsule(x, y, g + H - 0.8f, x, y, g + H + 0.4f, 0.12f, M_CONIFER);   // the leader
+    };
+    auto broadleaf = [&](float x, float y) {
+        const float g = ground(x, y);
+        const float H = u(11.f, 17.f), r = u(0.16f, 0.30f), fork = u(3.f, 5.5f);
+        const float lean = u(-0.4f, 0.4f), la = u(0.f, 6.283f);
+        const float fx = x + std::cos(la) * lean, fy = y + std::sin(la) * lean;
+        P.capsule(x, y, g - 0.2f, fx, fy, g + fork, r, M_BARK);
+        const uint32_t s0 = hash3(int(x * 10), int(y * 10), 7, sd);
+        // A low limb reaching out at head height: the classic snag.
+        if (U(rng) < 0.6f) {
+            const float a = u(0.f, 6.283f), z = g + u(1.8f, 2.8f), L = u(1.8f, 3.2f);
+            const float ex = x + std::cos(a) * L, ey = y + std::sin(a) * L;
+            P.capsule(x, y, z, ex, ey, z + 0.5f, 0.06f, M_BARK);
+            P.blob(ex, ey, z + 0.7f, 0.7f, 0.7f, 0.5f, 0.7f, s0 + 3u, M_LEAF);
+        }
+        const int limbs = 2 + int(U(rng) * 3.f);
+        for (int l = 0; l < limbs; ++l) {
+            const float a = la + 6.283f * float(l) / float(limbs) + u(-0.4f, 0.4f);
+            const float tilt = u(0.45f, 0.8f), L = u(3.f, 5.5f);
+            const float ex = fx + std::cos(a) * L * std::sin(tilt), ey = fy + std::sin(a) * L * std::sin(tilt);
+            const float ez = g + fork + L * std::cos(tilt);
+            P.capsule(fx, fy, g + fork, ex, ey, ez, r * 0.55f, M_BARK);
+            for (int k = 0; k < 2; ++k) {                 // a second fork
+                const float a2 = a + u(-0.7f, 0.7f), L2 = u(1.6f, 2.8f);
+                const float tx = ex + std::cos(a2) * L2 * 0.7f, ty = ey + std::sin(a2) * L2 * 0.7f;
+                const float tz = std::min(g + H - 1.f, ez + L2 * 0.6f);
+                P.capsule(ex, ey, ez, tx, ty, tz, r * 0.28f, M_BARK);
+                P.blob(tx, ty, tz + 0.3f, u(1.5f, 2.4f), u(1.5f, 2.4f), u(1.1f, 1.7f), 0.72f,
+                       s0 + uint32_t(l * 5 + k), M_LEAF, M_LEAF2);
+            }
+        }
+    };
+    auto birch = [&](float x, float y) {
+        const float g = ground(x, y);
+        const float H = u(9.f, 15.f), r = u(0.07f, 0.13f);
+        const float a = u(0.f, 6.283f), lean = u(0.2f, 0.9f);
+        const float tx = x + std::cos(a) * lean, ty = y + std::sin(a) * lean;
+        P.capsule(x, y, g - 0.2f, tx, ty, g + H, r, M_BIRCH);
+        const uint32_t s0 = hash3(int(x * 10), int(y * 10), 9, sd);
+        for (int k = 0; k < 5; ++k) {
+            const float t = u(0.45f, 0.95f);
+            const float bx = x + (tx - x) * t + u(-0.8f, 0.8f), by = y + (ty - y) * t + u(-0.8f, 0.8f);
+            P.blob(bx, by, g + H * t, u(0.9f, 1.4f), u(0.9f, 1.4f), u(1.0f, 1.6f), 0.6f, s0 + uint32_t(k), M_LEAF2);
+        }
+    };
+
+    const float spacing = std::sqrt(10000.f / std::max(50.f, p.stemsPerHa));
+    for (float gy = spacing * 0.5f; gy < S; gy += spacing)
+        for (float gx = spacing * 0.5f; gx < S; gx += spacing) {
+            const float x = gx + u(-0.4f, 0.4f) * spacing, y = gy + u(-0.4f, 0.4f) * spacing;
+            if (x < 1.5f || y < 1.5f || x > S - 1.5f || y > S - 1.5f) continue;
+            if (inClearing(x, y, 0.5f) || trailD(x, y) < 1.8f || streamD(x, y) < streamHalf + 0.9f) continue;
+            const float r = U(rng);
+            if (r < p.coniferFrac) conifer(x, y);
+            else if (r < p.coniferFrac + (1.f - p.coniferFrac) * 0.65f) broadleaf(x, y);
+            else birch(x, y);
+        }
+
+    // --- the understorey ------------------------------------------------------
+    const float area = S * S / 10000.f;
+    auto spot = [&](float pad, float& x, float& y) {
+        for (int t = 0; t < 20; ++t) {
+            x = u(1.f, S - 1.f); y = u(1.f, S - 1.f);
+            if (trailD(x, y) > pad && streamD(x, y) > streamHalf + 0.3f) return true;
+        }
+        return false;
+    };
+    for (int k = 0; k < int(160.f * area); ++k) {                // saplings
+        float x, y; if (!spot(1.2f, x, y)) continue;
+        const float g = ground(x, y), h = u(1.0f, 3.0f);
+        P.capsule(x, y, g, x + u(-0.2f, 0.2f), y + u(-0.2f, 0.2f), g + h, 0.025f, M_BARK);
+        P.blob(x, y, g + h, u(0.35f, 0.6f), u(0.35f, 0.6f), u(0.35f, 0.55f), 0.7f, uint32_t(k) + sd, M_LEAF2);
+    }
+    for (int k = 0; k < int(320.f * area); ++k) {                // bushes
+        float x, y; if (!spot(1.0f, x, y)) continue;
+        const float g = ground(x, y);
+        const float rx = u(0.5f, 1.3f), rz = u(0.4f, 0.9f);
+        P.blob(x, y, g + rz * 0.6f, rx, rx * u(0.7f, 1.3f), rz, 0.85f, uint32_t(k) * 3u + sd, M_HEDGE, M_LEAF);
+    }
+    for (int k = 0; k < int(18.f * area); ++k) {                 // fallen logs
+        float x, y; if (!spot(1.5f, x, y)) continue;
+        const float a = u(0.f, 6.283f), L = u(4.f, 10.f), r = u(0.18f, 0.35f);
+        const float ex = std::min(S - 1.f, std::max(1.f, x + std::cos(a) * L));
+        const float ey = std::min(S - 1.f, std::max(1.f, y + std::sin(a) * L));
+        P.capsule(x, y, ground(x, y) + r * 0.8f, ex, ey, ground(ex, ey) + r * 0.8f, r,
+                  U(rng) < 0.5f ? M_DEADWOOD : M_BARK);
+        // a broken branch stub sticking up
+        const float t = u(0.3f, 0.8f), sx = x + (ex - x) * t, sy = y + (ey - y) * t;
+        P.capsule(sx, sy, ground(sx, sy) + r, sx + u(-0.3f, 0.3f), sy + u(-0.3f, 0.3f),
+                  ground(sx, sy) + r + u(0.6f, 1.2f), 0.04f, M_DEADWOOD);
+    }
+    for (int k = 0; k < int(16.f * area); ++k) {                 // stumps
+        float x, y; if (!spot(1.2f, x, y)) continue;
+        const float g = ground(x, y);
+        P.cylZ(x, y, g - 0.2f, g + u(0.35f, 0.8f), u(0.18f, 0.32f), M_DEADWOOD);
+    }
+    for (int k = 0; k < int(26.f * area); ++k) {                 // boulders
+        float x, y; if (!spot(1.5f, x, y)) continue;
+        const float r = u(0.5f, 1.4f);
+        P.blob(x, y, ground(x, y) + r * 0.25f, r, r * u(0.7f, 1.2f), r * u(0.5f, 0.8f), 1.f,
+               uint32_t(k) * 11u + sd, M_ROCK, M_MOSS);
+    }
+
+    if (spawn) {
+        spawn->sy = 6.f; spawn->sx = trailX(6.f); spawn->sGround = ground(spawn->sx, spawn->sy);
+        spawn->gy = S - 8.f; spawn->gx = trailX(S - 8.f); spawn->gGround = ground(spawn->gx, spawn->gy);
+    }
+}
+
+}  // namespace sim

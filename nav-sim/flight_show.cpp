@@ -62,25 +62,47 @@ FlightShow::FlightShow(const FlightParams& p)
     : p_(p), world_(std::make_shared<sim::VoxelWorld>()) {
     // THE WORLD: the demo's gallery or hall -- VoxelEnv's generator and
     // parameter ranges (the room pitch is drawn from the seed here, so a seed
-    // is not the same layout as VoxelEnv's).
+    // is not the same layout as VoxelEnv's) -- or a high-definition town or
+    // woodland.
     sim::GalleryParams g;
     g.cell = 0.25f; g.seed = p.seed; g.sizeM = 160.f;
-    {
-        unsigned r = p.seed * 2654435761u + 7u;
-        r = r * 1664525u + 1013904223u;
-        const bool gal = p.world != "hall";
-        const float lo = p.pitchMinM > 0.f ? p.pitchMinM : (gal ? 10.f : 12.f);
-        const float hi = p.pitchMaxM > 0.f ? p.pitchMaxM : (gal ? 12.f : 16.f);
-        g.pitchM = lo + (hi - lo) * float(r >> 8) / float(1u << 24);
-    }
-    const bool hall = p.world == "hall";
-    g.wallFrac = p.wallFrac >= 0.f ? p.wallFrac : (hall ? 0.65f : 0.30f);
-    g.ceiling  = hall;
-    g.minHM = hall ? 10.f : 14.f;
-    g.maxHM = hall ? 14.f : 24.f;
+    float worldSizeM = g.sizeM;
     float sx = 0, sy = 0, gx = 0, gy = 0;
-    sim::genGallery(*world_, g, &sx, &sy, &gx, &gy);
-    floorZ_ = g.latticeM;                  // the floor slab's top (genGallery)
+    if (p.world == "town" || p.world == "woodland") {
+        // THE HIGH-DEFINITION WORLDS (navcore/voxel_world_hd.cpp), at their
+        // own 0.125 m and with materials, so the chase view reads as a
+        // street or a wood. The floor is the ground under the spawn: the
+        // woodland's rolls, and the aircraft holds height above where it
+        // took off, as ArduPilot's altitude hold does.
+        sim::WorldSpawn sp;
+        if (p.world == "town") {
+            sim::TownParams t; t.seed = p.seed;
+            sim::genTown(*world_, t, &sp);
+            worldSizeM = t.sizeM;
+        } else {
+            sim::WoodlandParams wd; wd.seed = p.seed;
+            sim::genWoodland(*world_, wd, &sp);
+            worldSizeM = wd.sizeM;
+        }
+        sx = sp.sx; sy = sp.sy; gx = sp.gx; gy = sp.gy;
+        floorZ_ = sp.sGround;
+    } else {
+        {
+            unsigned r = p.seed * 2654435761u + 7u;
+            r = r * 1664525u + 1013904223u;
+            const bool gal = p.world != "hall";
+            const float lo = p.pitchMinM > 0.f ? p.pitchMinM : (gal ? 10.f : 12.f);
+            const float hi = p.pitchMaxM > 0.f ? p.pitchMaxM : (gal ? 12.f : 16.f);
+            g.pitchM = lo + (hi - lo) * float(r >> 8) / float(1u << 24);
+        }
+        const bool hall = p.world == "hall";
+        g.wallFrac = p.wallFrac >= 0.f ? p.wallFrac : (hall ? 0.65f : 0.30f);
+        g.ceiling  = hall;
+        g.minHM = hall ? 10.f : 14.f;
+        g.maxHM = hall ? 14.f : 24.f;
+        sim::genGallery(*world_, g, &sx, &sy, &gx, &gy);
+        floorZ_ = g.latticeM;                  // the floor slab's top (genGallery)
+    }
     spawnE_ = sx; spawnN_ = sy;
 
     truth_ = sim::CamPose{};
@@ -127,7 +149,7 @@ FlightShow::FlightShow(const FlightParams& p)
         }
     }
 
-    const int n = int(g.sizeM);
+    const int n = int(worldSizeM);
     visited_.assign(size_t(n) * size_t(n), 0);
     trail_.push_back({truth_.e, truth_.n, truth_.u});
     if (p_.plant) p_.plant->start(truth_, floorZ_);

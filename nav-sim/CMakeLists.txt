@@ -282,6 +282,13 @@ add_executable(flow_velocity_check
   flow_velocity.cpp
 )
 target_link_libraries(flow_velocity_check PRIVATE navcore)
+
+# The high-definition worlds (navcore/voxel_world_hd.cpp): town and woodland
+# build the same for the same seed, spawn in open air, carry the materials
+# that make each place, and render. `--shot PREFIX` writes the views.
+add_executable(world_hd_check test/world_hd_check.cpp)
+target_link_libraries(world_hd_check PRIVATE navcore)
+add_test(NAME world_hd_check COMMAND world_hd_check)
 target_include_directories(flow_velocity_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(flow_velocity_check PRIVATE ${OpenCV_LIBS})
 add_test(NAME flow_velocity_check COMMAND flow_velocity_check)

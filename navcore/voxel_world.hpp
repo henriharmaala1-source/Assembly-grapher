@@ -50,6 +50,21 @@ namespace sim {
 // "error C2065: 'M_PI': undeclared identifier". Use this instead.
 constexpr float PI_F = 3.14159265358979323846f;
 
+// WHAT A SURFACE IS MADE OF, for the worlds built in high definition
+// (genTown, genWoodland). Purely for LOOKING at -- the footage renderer
+// colours by it. What a sensor gets from a surface is still the texture
+// byte below (glass and water are given almost none, because stereo fails
+// on them). 0 = none: every older world, which renders exactly as it did.
+enum Material : uint8_t {
+    M_NONE = 0,
+    M_GRASS, M_DIRT, M_LITTER, M_MOSS, M_GRAVEL, M_ROCK, M_WATER,
+    M_ASPHALT, M_PAINT, M_CONCRETE, M_KERB,
+    M_BRICK, M_PLASTER, M_PLASTER2, M_ROOF, M_ROOF2, M_GLASS, M_FRAME, M_DOOR, M_WOOD,
+    M_METAL, M_WIRE, M_CAR_RED, M_CAR_BLUE, M_CAR_WHITE, M_CAR_DARK, M_TYRE,
+    M_BARK, M_BIRCH, M_LEAF, M_LEAF2, M_CONIFER, M_HEDGE, M_DEADWOOD,
+    M_COUNT
+};
+
 class VoxelWorld {
 public:
     // origin is the world coord of cell (0,0,0)'s min corner.
@@ -122,6 +137,16 @@ public:
 
     size_t solidCount() const;
 
+    // Materials: OFF until asked for (one more byte per cell). See Material.
+    void enableMaterials() { mat_.assign(tex_.size(), 0); }
+    bool hasMaterials() const { return !mat_.empty(); }
+    void setMat(int x, int y, int z, uint8_t m) {
+        if (!mat_.empty() && inBounds(x, y, z)) mat_[idx(x, y, z)] = m;
+    }
+    uint8_t matAt(int x, int y, int z) const {
+        return (!mat_.empty() && inBounds(x, y, z)) ? mat_[idx(x, y, z)] : 0;
+    }
+
 private:
     size_t idx(int x, int y, int z) const {
         return (size_t(z) * ny_ + y) * nx_ + x;
@@ -130,6 +155,7 @@ private:
     int nx_ = 0, ny_ = 0, nz_ = 0;
     std::vector<uint8_t> bits_;   // 1 bit/cell occupancy
     std::vector<uint8_t> tex_;    // 1 byte/cell texture richness
+    std::vector<uint8_t> mat_;    // 1 byte/cell Material, empty unless enabled
 };
 
 // --- world generators ------------------------------------------------------
@@ -523,6 +549,59 @@ struct HedgeParams {
     unsigned seed    = 1;
 };
 void genHedgeRow(VoxelWorld& w, const HedgeParams& p);
+
+// --- HIGH-DEFINITION worlds (voxel_world_hd.cpp) ----------------------------
+//
+// Built at 0.125 m with MATERIALS (see Material), for flying through places
+// that look like places: a town and a woodland. Everything a sensor sees is
+// still geometry plus the texture byte -- glass and water get almost none,
+// as stereo fails on them for real -- so these worlds are as hard to MAP as
+// they look. The older worlds are untouched; every number measured on them
+// stands.
+
+// Where a world wants the aircraft to start and to aim (bench's goal), and
+// the ground height under each: the woodland's ground is not flat.
+struct WorldSpawn {
+    float sx = 0, sy = 0, sGround = 0;
+    float gx = 0, gy = 0, gGround = 0;
+};
+
+// A residential grid: asphalt streets with dashed centre lines and zebra
+// crossings, raised pavements and kerbs; detached houses (brick or plaster,
+// one or two storeys, gable roofs in tile or slate, framed windows of glass,
+// a door, a chimney) set back on lawns; driveways; picket fences and hedges;
+// garden and street trees; parked cars (glass cabins); lamp posts; wooden
+// utility poles carrying overhead power lines along the street and service
+// drops to the houses -- the thinnest, hardest-to-see obstacles here.
+struct TownParams {
+    float cell = 0.125f;
+    float sizeM = 96.f;
+    float heightM = 14.f;
+    float blockM = 40.f;        // street centre to street centre
+    float roadM = 7.f;          // carriageway
+    float pavementM = 2.2f;     // each side
+    int   carsPerStreet = 4;
+    bool  powerLines = true;
+    unsigned seed = 1;
+};
+void genTown(VoxelWorld& w, const TownParams& p, WorldSpawn* spawn = nullptr);
+
+// Mixed temperate woodland on rolling ground: spruce (whorls of branches, dead
+// lower twigs), broadleaf (limbs forking into gappy canopies) and birch;
+// saplings, bushes, fallen logs, stumps and boulders; a winding stream with
+// banks; a dirt trail; grassy clearings. The ground is litter, moss, grass,
+// dirt and rock by place.
+struct WoodlandParams {
+    float cell = 0.125f;
+    float sizeM = 80.f;
+    float heightM = 22.f;
+    float stemsPerHa = 650.f;   // trees taller than 4 m
+    float coniferFrac = 0.45f;
+    float hillM = 1.6f;         // relief amplitude
+    bool  stream = true;
+    unsigned seed = 1;
+};
+void genWoodland(VoxelWorld& w, const WoodlandParams& p, WorldSpawn* spawn = nullptr);
 
 // --- real-data importers ---------------------------------------------------
 //

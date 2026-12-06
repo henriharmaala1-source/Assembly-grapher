@@ -1,6 +1,6 @@
 // `kestrel sitl` -- the aircraft's own autonomy, flying ArduPilot.
 //
-//   kestrel sitl [--connect tcp:127.0.0.1:5760] [--world gallery|hall]
+//   kestrel sitl [--connect tcp:127.0.0.1:5760] [--world gallery|hall|town|woodland]
 //                [--seed N] [--seconds S] [--alt M] [--script FILE.kms|.kmb]
 //                [--lowres] [--keep-going] [--speedup X] [--realtime]
 //                [--vio | --slam [--slam-socket PATH]] [--oa [--oa-leg M]]
@@ -100,8 +100,9 @@ bool parse(const std::vector<std::string>& a, Options& o) {
         else if (a[i] == "--oa-leg" && more) o.sitl.oaLegM = float(std::atof(a[++i].c_str()));
         else { std::fprintf(stderr, "[sitl] unknown argument: %s\n", a[i].c_str()); return false; }
     }
-    if (o.fp.world != "gallery" && o.fp.world != "hall") {
-        std::fprintf(stderr, "[sitl] --world takes gallery or hall (got '%s')\n", o.fp.world.c_str());
+    if (o.fp.world != "gallery" && o.fp.world != "hall" && o.fp.world != "town" && o.fp.world != "woodland") {
+        std::fprintf(stderr, "[sitl] --world takes gallery, hall, town or woodland (got '%s')\n",
+                     o.fp.world.c_str());
         return false;
     }
     if (o.speedup <= 0.0 || o.seconds <= 0.f || o.fp.altM < 0.5f) {
@@ -133,7 +134,7 @@ bool parse(const std::vector<std::string>& a, Options& o) {
 
 const char* usageText() {
     return
-        "kestrel sitl [--connect SPEC] [--world gallery|hall] [--seed N] [--seconds S]\n"
+        "kestrel sitl [--connect SPEC] [--world gallery|hall|town|woodland] [--seed N] [--seconds S]\n"
         "             [--alt M] [--script FILE.kms|.kmb] [--lowres] [--keep-going]\n"
         "             [--speedup X] [--realtime] [--vio | --slam | --slam-inertial]\n"
         "             [--slam-socket P] [--oa [--oa-leg M]]\n"

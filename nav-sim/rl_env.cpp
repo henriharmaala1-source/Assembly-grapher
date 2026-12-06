@@ -713,6 +713,29 @@ void VoxelEnv::reset(const std::string& world, unsigned seed) {
         I.pz = 4.f;
         I.goalE = gx; I.goalN = gy; I.goalU = 4.f;
         bx0 = sx; bx1 = gx; by0 = sy; by1 = gy;
+    } else if (world == "town" || world == "woodland") {
+        // THE HIGH-DEFINITION WORLDS (navcore/voxel_world_hd.cpp): 0.125 m,
+        // with materials. Town: start at a junction, 2.2 m up -- over the
+        // parked cars, under the power lines. Woodland: start on the trail,
+        // 1.8 m over the ground, which rolls -- under the spruce branches.
+        WorldSpawn sp;
+        float span, up;
+        if (world == "town") {
+            TownParams p; p.seed = seed;
+            p.blockM = wrand(36.f, 44.f);
+            p.carsPerStreet = int(wrand(2, 7));
+            genTown(I.world, p, &sp);
+            span = p.sizeM; up = 2.2f;
+        } else {
+            WoodlandParams p; p.seed = seed;
+            p.stemsPerHa = wrand(450.f, 900.f);
+            p.coniferFrac = wrand(0.25f, 0.65f);
+            genWoodland(I.world, p, &sp);
+            span = p.sizeM; up = 1.8f;
+        }
+        I.px = sp.sx; I.py = sp.sy; I.pz = sp.sGround + up;
+        I.goalE = sp.gx; I.goalN = sp.gy; I.goalU = sp.gGround + up;
+        bx0 = by0 = 5.f; bx1 = by1 = span - 5.f;
     } else if (world == "culdesac") {
         CulDeSacParams p; p.cell = 0.5f; p.seed = seed; p.sizeM = 200.f;
         p.widthM = wrand(40.f, 70.f); p.depthM = wrand(45.f, 75.f);
@@ -1256,7 +1279,9 @@ std::vector<uint8_t> VoxelEnv::renderFootage(int w, int h) const {
     CamPose pose;
     pose.e = I.px; pose.n = I.py; pose.u = I.pz; pose.yawDeg = I.yaw;
     const cv::Mat img = sim::renderFootage(I.world, pose, w, h, I.cp.hfovDeg,
-                                           60.f, I.world.oz() + 0.3f);
+                                           60.f, I.world.oz() + 0.3f,
+                                           I.world.hasMaterials() ? sim::materialStyle()
+                                                                  : sim::FootageStyle());
     return std::vector<uint8_t>(img.data, img.data + size_t(w) * h * 3);
 }
 

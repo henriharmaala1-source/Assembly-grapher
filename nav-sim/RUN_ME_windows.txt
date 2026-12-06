@@ -49,6 +49,28 @@ text menu rather than dying. A build without OpenCV highgui does the same.
   kestrel bench --worlds forest maze --seeds 101 108
         the non-RL path-planner baselines, through the SAME environment a
         learned policy uses. These are the numbers a policy has to beat.
+        Worlds: forest maze city road culdesac corridor -- the six every
+        result here was measured on, and the default -- and two built in
+        HIGH DEFINITION (0.125 m voxels with materials), off unless named:
+          town      a residential grid: asphalt streets with centre lines
+                    and zebra crossings, kerbs and pavements; brick and
+                    plaster houses with tile or slate gable roofs, framed
+                    glass windows, doors and chimneys, on lawns behind
+                    fences and hedges; driveways, parked cars with glass
+                    cabins, street and garden trees, lamp posts, and wooden
+                    poles carrying power lines along the streets and down
+                    to the houses -- the thinnest obstacles anywhere here
+          woodland  mixed wood on rolling ground: spruce in whorls with
+                    dead twigs low on the trunk, broadleaf trees forking
+                    into gappy canopies, birch, saplings, bushes, fallen
+                    logs, stumps and boulders, a stream between banks, a
+                    dirt trail and grassy clearings; moss, litter, grass
+                    and rock on the floor
+        Plaster walls, car paint, GLASS and WATER are what stereo fails on
+        for real, and they are given the texture to fail here too -- so
+        these worlds are as hard to map as they look. Look at them without
+        flying: nav-sim's world_hd_check --shot PREFIX writes street,
+        junction, overhead, garden, trail, stream and canopy views.
 
   kestrel sim [args...]
         the live voxel sim, running IN this process. Takes voxel_live's
@@ -100,7 +122,7 @@ text menu rather than dying. A build without OpenCV highgui does the same.
                      tune the PD loop, record moves (control_playground.html,
                      needs internet for three.js)
 
-  kestrel sitl [--connect tcp:127.0.0.1:5760] [--world gallery|hall]
+  kestrel sitl [--connect tcp:127.0.0.1:5760] [--world gallery|hall|town|woodland]
                [--seed N] [--seconds S] [--alt M] [--script FILE.kms]
                [--lowres] [--keep-going] [--speedup X] [--realtime]
                [--vio | --slam | --slam-inertial] [--slam-socket PATH]
@@ -715,6 +737,14 @@ columns as the classical ones, on seeds it never trained on.
                                  edges, so more dead ends, and a ceiling,
                                  so the map closes overhead and UNKNOWN
                                  above you matters
+
+                     TWO MORE, IN HIGH DEFINITION: --world town and
+                     --world woodland (the bench describes them). Built at
+                     0.125 m with materials -- brick, glass, roof tiles,
+                     bark, leaves, water -- and lit with cast shadows, they
+                     read as a street and a wood in the chase view, and
+                     the aircraft's own stack flies them as it flies the
+                     gallery. Not in the tour: chosen by name.
 
                      THERE IS NO OPEN GROUND, and that is structural
                      rather than a matter of turning a density up. A

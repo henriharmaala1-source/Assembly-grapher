@@ -33,6 +33,7 @@ if(NOT TARGET navcore)
 
   add_library(navcore STATIC
     voxel_world.cpp
+    voxel_world_hd.cpp
     depth_camera.cpp
     depth_record.cpp
     realsense_dyn.cpp

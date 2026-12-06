@@ -467,7 +467,7 @@ const int NDEMO_WORLD = int(sizeof DEMO_WORLD / sizeof *DEMO_WORLD);
 // planner is called.
 const char* POLICY_NAME[] = {"random", "freeM", "goal", "score",
                              "freeG", "novelG", "cover", "frontRaw", "circler", "ego",
-                             "freeMF", "egoF", "egoM"};
+                             "freeMF", "egoF", "egoM", "freeMC"};
 const int NPOLICY = int(sizeof POLICY_NAME / sizeof *POLICY_NAME);
 
 // CORE FRACTION, AT THE REGIME BOUNDARIES rather than at round decimals.
@@ -604,7 +604,7 @@ struct Cfg {
     bool  benchBrake = false;     // --brake-mask: must be able to stop inside what was seen
     // Which planners bench runs, and how much of the body's volume the veto
     // insists is CONFIRMED free. Both default to what bench has always done.
-    bool  bp[13] = {true, true, true, true, true, true, true, true, true, true, true, true, true};
+    bool  bp[14] = {true, true, true, true, true, true, true, true, true, true, true, true, true, true};
     int   coreIdx = 0;
 
     // sim
@@ -1093,7 +1093,7 @@ enum {
     // 209-212 -- which is exactly the shape that made a six-world row look
     // like a two-world row to the code that counted it.
     ID_BW = 250,          // +0..5, the order of WORLD_NAME
-    // +0..12, the order of POLICY_NAME. It was 260, with room for ten: the
+    // +0..13, the order of POLICY_NAME. It was 260, with room for ten: the
     // eleventh would have been ID_BENCH_CFM (270).
     ID_BENCH_POL = 1200,
     ID_BENCH_CFM = 270, ID_BENCH_CFP, ID_BENCH_ORACLE, ID_BENCH_EGOK, ID_BENCH_BRAKE,
@@ -1191,7 +1191,7 @@ void panelTrack(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c,
 void panelBench(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
     const int x = 266;
     txt(im, "path-planner baselines", x, 112, 0.66, INK, 2);
-    txt(im, "13 classical planners through the SAME environment a learned policy",
+    txt(im, "14 classical planners through the SAME environment a learned policy",
         x, 136, 0.44, DIM);
     txt(im, "uses: goal-seekers, five matched to safe travel, EGO-Planner-style",
         x, 156, 0.44, DIM);

@@ -549,6 +549,10 @@ columns as the classical ones, on seeds it never trained on.
                                  trajectory adds to the planner that works.
                                  UNKNOWN as an obstacle. Results:
                                  docs/frontier_bench.md
+                       freeMC    freeM that COMMITS: freeM's direction
+                                 every 5 steps, the primitive closest to it
+                                 in between -- the control that says whether
+                                 egoM's gain is the optimiser or commitment
 
                      The columns are travel, net (how far from the spawn it
                      ended), cells, loops (travel/net) and minimum clearance.

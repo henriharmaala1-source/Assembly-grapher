@@ -87,6 +87,8 @@ struct VoxelEnv::Impl {
     // second EGO optimiser that treats unknown as a wall.
     FrontierGoal fg;
     int   fgTick = 0;
+    int   commitTick = 0;
+    float commitAz = 0.f;
     EgoPlanner egoK;
     float egoKT = 0.f;
     int   egoKSince = 0;
@@ -129,6 +131,7 @@ const char* baselineName(BaselinePolicy p) {
         case BaselinePolicy::FreeMF:   return "freeMF";
         case BaselinePolicy::EgoF:     return "egoF";
         case BaselinePolicy::EgoM:     return "egoM";
+        case BaselinePolicy::FreeMC:   return "freeMC";
         default:                       return "circler";
     }
 }
@@ -138,7 +141,7 @@ int chooseBaseline(BaselinePolicy pol, const std::vector<float>& obs,
     // Ego plans on the MAP, which the observation does not carry. Answering
     // with some other planner's choice would put the wrong row under its name.
     if (pol == BaselinePolicy::Ego || pol == BaselinePolicy::FreeMF || pol == BaselinePolicy::EgoF ||
-        pol == BaselinePolicy::EgoM)
+        pol == BaselinePolicy::EgoM || pol == BaselinePolicy::FreeMC)
         throw std::invalid_argument(std::string(baselineName(pol)) +
                                     " needs the map: use VoxelEnv (chooseIn)");
     const int F = VoxelEnv::obsFeaturesPerPrim();
@@ -225,6 +228,7 @@ int chooseIn(BaselinePolicy pol, VoxelEnv& env, unsigned& rng) {
     if (pol == BaselinePolicy::FreeMF) return env.frontierAction();
     if (pol == BaselinePolicy::EgoF) return env.egoToAction(true);
     if (pol == BaselinePolicy::EgoM) return env.egoToAction(false);
+    if (pol == BaselinePolicy::FreeMC) return env.commitAction();
     return chooseBaseline(pol, env.observation(), env.actionMask(), env.nPrims(), rng);
 }
 
@@ -438,6 +442,29 @@ int VoxelEnv::egoToAction(bool towardFrontier) {
     }
     I.egoKT += dt;
     ++I.egoKSince;
+    return best;
+}
+
+int VoxelEnv::commitAction() {
+    Impl& I = *im_;
+    std::vector<int> legal;
+    for (int i = 0; i < nPrims() && i < (int)mask_.size(); ++i)
+        if (mask_[i]) legal.push_back(i);
+    if (legal.empty()) return 0;
+    const auto& ev = I.traj.evals();
+    if (I.commitTick++ % 5 == 0) {                 // freeM decides, every 5 steps
+        const int f = freeMChoice(obs_, legal);
+        I.commitAz = ev[size_t(f)].endAz;
+        return f;
+    }
+    const int F = obsFeaturesPerPrim();
+    int best = legal[0];
+    float bd = 1e30f, bf = -1e30f;
+    for (int i : legal) {
+        const float d = std::fabs(angDiff(ev[size_t(i)].endAz, I.commitAz));
+        const float fr = obs_[size_t(i) * F];
+        if (d < bd - 1e-3f || (std::fabs(d - bd) <= 1e-3f && fr > bf)) { bd = d; bf = fr; best = i; }
+    }
     return best;
 }
 
@@ -852,6 +879,7 @@ void VoxelEnv::reset(const std::string& world, unsigned seed) {
         I.fg = FrontierGoal(fp);
         I.fg.reset();
         I.fgTick = 0;
+        I.commitTick = 0;
     }
     I.prevNet = 0.f;
     // How big this world is, so RANGE pays the same for covering the same

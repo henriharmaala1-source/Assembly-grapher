@@ -394,9 +394,14 @@ struct EnvStep {
 //   EgoM      the EGO-style optimiser flying along freeM's own choice: what
 //             smooth trajectories add to the planner that already works.
 //             Unknown as a wall.
+//   FreeMC    THE CONTROL FOR EgoM: freeM that COMMITS. Every 5 steps it takes
+//             freeM's direction; in between it flies the admissible primitive
+//             whose endpoint bearing is closest to it (ties: more confirmed-
+//             free length). EgoM re-plans every 5 steps too, so if this
+//             matches EgoM the optimiser is not what helped -- commitment is.
 enum class BaselinePolicy { Random = 0, FreeM, Goal, Score,
                             FreeG, NovelG, Cover, FrontRaw, Circler, Ego,
-                            FreeMF, EgoF, EgoM };
+                            FreeMF, EgoF, EgoM, FreeMC };
 const char* baselineName(BaselinePolicy p);
 
 // rng is advanced in place; only Random uses it. Returns a primitive index,
@@ -429,6 +434,7 @@ public:
     // FreeMF / EgoF / EgoM (see BaselinePolicy). Once per step, before step().
     int frontierAction();
     int egoToAction(bool towardFrontier);
+    int commitAction();
     // How many frontier cells the last update saw, and whether it had a target.
     int frontierCells() const;
     // Its counters this episode: "plans", "failures", "astarFails",

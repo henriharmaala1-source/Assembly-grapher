@@ -113,7 +113,8 @@ PYBIND11_MODULE(voxelenv, m) {
         .value("ego",      BaselinePolicy::Ego)
         .value("freeMF",   BaselinePolicy::FreeMF)
         .value("egoF",     BaselinePolicy::EgoF)
-        .value("egoM",     BaselinePolicy::EgoM);
+        .value("egoM",     BaselinePolicy::EgoM)
+        .value("freeMC",   BaselinePolicy::FreeMC);
 
     // The classical planners, from the SAME C++ that `kestrel bench` runs.
     // Reimplementing them in python would let the two drift, and then the

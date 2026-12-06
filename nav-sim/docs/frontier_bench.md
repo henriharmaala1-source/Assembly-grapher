@@ -1,39 +1,136 @@
 # Frontier goals and EGO trajectories under freeM, and ArduPilot flying the legs
 
-**IN PROGRESS.** Development-seed results only; the fresh-seed (105-108) bench
-and the SITL A/B are running and will be added here.
+Three questions from the 2026-12 state check, each asked of the planner that
+works (freeM, CLAUDE.md):
 
-## The bench arms (rl_env.hpp, BaselinePolicy)
+1. Does FUEL's "where next" -- the nearest reachable frontier -- help it?
+2. Does an EGO-Planner-style smooth trajectory help it?
+3. Would ArduPilot's own avoidance, given kestrel's depth as an obstacle
+   ring, fly the legs better than the Pi does? (SITL, below; in progress.)
 
-- **freeMF**: freeM leaning toward the nearest reachable frontier
-  (`navcore/frontier_goal.hpp`, FUEL's "where next"), only among
-  primitives that can stop inside what they have seen.
-- **egoF**: the EGO-style optimiser flying to that frontier path; unknown
-  is an obstacle.
-- **egoM**: the EGO-style optimiser flying along freeM's own direction;
-  unknown is an obstacle.
+## The bench arms (rl_env.hpp, BaselinePolicy; appended, so earlier rows are unchanged)
 
-## Development seeds (101-104), all six worlds, 3000 steps, truth depth
+- **freeMF**: freeM leaning toward the nearest reachable frontier along the
+  path to it (`navcore/frontier_goal.hpp`): score = freeM x (1 + 0.6 cos
+  heading error), only among primitives that can stop inside their
+  confirmed-free length. With no frontier it is freeM. 0.6 is hand-set.
+- **egoF**: the EGO-style optimiser (`ego_planner.hpp`) flying to that
+  frontier path's look-ahead point -- the FUEL pairing -- unknown as an
+  obstacle.
+- **egoM**: the EGO-style optimiser flying 7.5 m along freeM's own chosen
+  direction, replanned every 5 steps, unknown as an obstacle.
 
-These seeds were looked at while three bugs in the frontier code were found
-and fixed. They are NOT the verdict: fresh seeds 105-108 are.
+All three advise through the same mask as every planner: the veto still
+stands between them and a collision.
+
+## Protocol
+
+All six worlds, 3000 steps, truth depth, corefrac 0 -- the `ego_bench.md`
+protocol. **Development seeds 101-104** were looked at while the frontier
+code was debugged (below), so they are reported but are not the verdict.
+**Fresh seeds 105-108** were run once, after the code was frozen, and nothing
+was changed after seeing them. Four seeds per world per arm, 24 runs per arm.
+Paired differences are per (world, seed), mean +/- standard error.
+Raw: [frontier_dev_101_104.txt](frontier_dev_101_104.txt),
+[frontier_heldout_105_108.txt](frontier_heldout_105_108.txt).
+
+## Results
+
+### Fresh seeds 105-108 -- the verdict
+
+| arm | crashes | travel | net | cells | net x cells | paired vs freeM: net x cells | cells | net |
+|---|---|---|---|---|---|---|---|---|
+| freeM | 1 / 24 | 205.8 m | 31.2 m | 131 | 7147 | -- | -- | -- |
+| freeMF | 4 / 24 | 177.8 m | 18.6 m | 124 | 3028 | -4119 +/- 2866 | -7 +/- 15 | -12.6 +/- 8.3 m |
+| egoF | 6 / 24 | 115.0 m | 42.4 m | 70 | 7625 | +478 +/- 4776 | -60 +/- 26 | +11.2 +/- 17.2 m |
+| **egoM** | **0 / 24** | 199.8 m | **68.2 m** | **198** | **16696** | **+9549 +/- 3798** | **+67 +/- 18** | **+37.0 +/- 13.5 m** |
+
+egoM beat freeM on net x cells in 20 of 24 pairs (sign test p ~ 0.002).
+
+Per world, fresh seeds (mean of 4; travel / net / cells / crashes):
+
+| world | freeM | egoM |
+|---|---|---|
+| forest | 223 / 107.3 / 251 / 1 | 245 / 91.7 / 307 / 0 |
+| maze | 231 / 23.3 / 132 / 0 | 180 / 21.9 / 126 / 0 |
+| corridor | 206 / 28.3 / 130 / 0 | 210 / 57.5 / 195 / 0 |
+| city | 106 / 5.2 / 6 / 0 | 95 / 27.5 / 29 / 0 |
+| road | 206 / 10.8 / 126 / 0 | 234 / 174.6 / 265 / 0 |
+| culdesac | 262 / 12.3 / 140 / 0 | 235 / 36.2 / 265 / 0 |
+
+### Development seeds 101-104
 
 | arm | crashes | travel | net | cells | paired vs freeM: net x cells |
 |---|---|---|---|---|---|
 | freeM | 0 / 24 | 235.2 m | 43.9 m | 165 | -- |
-| freeMF (first version, bugs) | 4 / 24 | 175.9 m | 13.0 m | 111 | -9532 +/- 3943 |
+| freeMF, first version (bugs, below) | 4 / 24 | 175.9 m | 13.0 m | 111 | -9532 +/- 3943 |
 | freeMF | 2 / 24 | 203.5 m | 23.9 m | 154 | -6868 +/- 3605 |
 | egoF | 2 / 24 | 132.6 m | 53.6 m | 86 | +27 +/- 6484 |
 | egoM | 2 / 24 | 199.3 m | 77.2 m | 190 | +8471 +/- 5244 |
 
-The three frontier bugs, each found by tracing a run:
+## What it says
 
-1. path length measured in Dijkstra's penalised cost, not metres;
-2. columns beside the aircraft read as unknown (the camera's vertical
-   field of view), walling the search in;
-3. a symmetric altitude band took in the map's floor cell whenever the
-   aircraft dipped 0.25 m, so the frontier flickered with a 20 cm wobble.
+- **egoM is the first change to freeM that beats it, and it held on seeds
+  nobody looked at.** +67 cells (3.7 se), +37 m net (2.7 se), +9549 net x
+  cells (2.5 se), 0 crashes. Most of it is in the open worlds -- road
+  (+164 m net), culdesac, corridor -- where freeM loops (6.6x) and egoM
+  does not (2.9x). In the maze it is level or slightly worse.
+- **Crashes are not resolved either way.** Across both seed sets egoM hit
+  something 2 times in 48, freeM once. Four seeds per world cannot separate
+  those.
+- **The mechanism may be COMMITMENT, not smoothness.** egoM holds a
+  direction for 0.5 s (its replan interval) where freeM re-picks every
+  step; the bench flies primitives either way, so the B-spline's shape is
+  projected away. A plain "freeM that commits for 5 steps" is the control
+  this needs before anything is ported to the aircraft -- if it matches,
+  the optimiser is not what helped.
+- **Frontier goals do not help freeM, in either form.** freeMF loses on
+  every column on both seed sets; egoF covers far less ground and crashed
+  6 times in 24 on the fresh seeds. Leaning toward any destination trades
+  confirmed-free length for direction -- the same failure every goal-
+  leaning planner here has (ego_bench.md). FUEL's frontier choice assumes
+  a planner that can safely fly to a point; under this tree's veto, with
+  ~3.5 m of honest range, the point is mostly unknown space.
+- **The bench is not the aircraft.** Everything here is projected onto the
+  bench's ~210 primitives (ego_bench.md says why that is a limit on what
+  EGO rows mean).
+
+## Frontier code: the bugs found on the development seeds
+
+Each was found by tracing a run, and each is a comment in
+`frontier_goal.cpp`:
+
+1. path length measured in Dijkstra's penalised cost (5x near walls), not
+   metres: a frontier 2.2 m away read as 9.5 m;
+2. columns beside the aircraft read as unknown -- the camera's vertical
+   field of view -- walling the search in;
+3. a symmetric altitude band took in the map's floor cell (the map's grid
+   is anchored at the spawn, not the world) whenever the aircraft dipped
+   0.25 m: the frontier flickered with a 20 cm wobble and pinned the arm in
+   a corner.
 
 And one design change: the first version leaned over every admissible
 primitive and crashed 4 times in 24; it now leans only among primitives
-that can stop inside their confirmed-free length.
+that can stop inside their confirmed-free length. It still lost.
+
+## ArduPilot flying the legs (`kestrel sitl --oa`) -- in progress
+
+The Pi maps, sends its 72-bearing obstacle ring and picks each leg's
+bearing; ArduPilot gets a position target 8 m along it and its own path
+planner, BendyRuler, flies it (`sitl/kestrel_oa.parm`). Arm A is the Pi
+flying the same legs itself. Same SITL parameters for both, gallery and
+hall, seeds 101-104, 120 s, 424x240, fresh SITL per run.
+
+Two settings found while making the arm work at all, both of which would
+matter on the real aircraft:
+
+- **`GUID_OPTIONS 64`**: without it a Guided position target goes straight
+  to the position controller and BendyRuler never runs (ArduCopter 4.7.2,
+  `mode_guided.cpp`, `WPNavUsedForPosControl`). The first smoke run flew
+  into a wall it had approached head-on 2 s earlier.
+- **`WP_YAW_BEHAVIOR 3`** (face along the course): ArduPilot's avoidance
+  assumes a 360-degree sensor. With the nose on the destination, BendyRuler
+  slid sideways round an obstacle into a wall the 87-degree camera never
+  saw.
+
+Results: to follow.

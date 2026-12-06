@@ -27,9 +27,10 @@
 //   6. what it hands out is the bearing to the point lookAheadM along the
 //      PATH -- so in a maze it points round the wall, not into it.
 //
-// MEASURED (docs/frontier_bench.md, in progress): on the development
-// seeds, leaning freeM toward it did not pay -- the lean trades
-// confirmed-free length for direction. Fresh seeds are being run.
+// MEASURED (nav-sim/docs/frontier_bench.md): it did not pay. Leaning
+// freeM toward it lost on every column on fresh seeds (-4119 +/- 2866 on
+// net x cells, 4 crashes in 24 against 1), and EGO flying to it crashed 6
+// times in 24: the lean trades confirmed-free length for direction.
 //
 // IT ONLY ADVISES. The caller biases its choice of primitive toward the
 // bearing; the swept-volume veto and the confirmed-free length still decide

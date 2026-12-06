@@ -1,0 +1,146 @@
+# Testing the high-definition worlds: problems and revelations
+
+2026-12-06. Town and woodland (`navcore/voxel_world_hd.cpp`, `hd_worlds.md`)
+tested at four levels: the generators across seeds, what stereo and the
+aircraft's map make of each material, the planners in the bench, and the
+aircraft's own stack (kinematic, then ArduCopter 4.7.2 SITL). Every run
+below is on the generators AFTER the fixes in part 1, except that fences
+were still drawn with the window-frame material (fixed afterwards, part 4).
+
+## 1. The generators: five faults, fixed
+
+A 40-seed sweep per world -- room at the spawn, the goal reachable in 3D
+with 0.6 m of clearance on a 0.5 m lattice, detached voxels, houses on
+streets, wire heights -- and overhead renders. Raw:
+[hd_generator_sweep.txt](hd_generator_sweep.txt) (after the fixes).
+
+| fault | how it showed | fix |
+|---|---|---|
+| every town seed had the SAME street grid | path 79 m / straight 57 m on all 40 seeds | spacing and offset drawn per seed and axis |
+| the town had ~10 houses, not ~45 | overhead render (the door-cell count that said 45 was wrong) | two rows of lots per block, sides split evenly; then an off-by-one in the lot test that fractional street positions exposed |
+| wires and twigs broke into floating fragments | 2-38 isolated voxels per world | rods thinner than a cell drawn as connected lines |
+| spruce roofed the woodland trail at flight height | 1 seed in 40 had its goal inside a spruce | trail cut back to 2.6 m over 2.1 m |
+| street trees hung to ~2 m over the carriageway | 3000-5000 solid voxels over the road at 1.6-4 m | lifted, as real street trees are |
+
+After: 0 of 80 seeds with an unreachable goal or no room at the spawn.
+
+## 2. Perception: what the map knows
+
+A camera configured as the aircraft's (848x480, 87 deg, 5 cm baseline) at
+24 stops chosen 0.9-2.5 m from the nearest surface, holding three frames on
+each of twelve headings, integrated into the aircraft's fine map (0.10 m).
+Raw: [hd_percept_town.txt](hd_percept_town.txt),
+[hd_percept_woodland.txt](hd_percept_woodland.txt).
+
+**Stereo is right about what it can see, and silent about what it cannot.**
+
+| material | pixels matched | overshoot past the surface |
+|---|---|---|
+| bark, leaves, brick, moss, roof, grass | 98-100% | ~0.35% |
+| asphalt | 47% | 0.33% |
+| door / wood | 64% / 84% | 0.35% |
+| tyre | 31% | 0.4% |
+| car paint | 3-4% | 0.4% |
+| window frame | 2.8% | 0.4% |
+| glass | 1.0% | 0.47% |
+| plaster | 0.9% | 0.31% |
+| road paint, water | 0.5% | 0.4-0.6% |
+
+Overshoot -- depth beyond the true surface, which would carve free space
+through it -- is ~0.35% for every material, glass and water included.
+
+**REVELATION: the aircraft's map represents obstacles as UNKNOWN, almost
+never as OCCUPIED.** After 864 frames the town map had 5 occupied cells and
+the woodland 239, against ~10^6 and ~3x10^5 free. Its occupied marking only
+reaches 2.24 m, and a featureless surface returns no depth at all, so the
+space in front of a plaster wall is neither carved nor marked: it stays
+unknown. How safe the aircraft is near such a wall is entirely how its veto
+treats unknown at the edge of the body.
+
+**Free space reaches into foliage, a little.** True solid voxels whose
+centre lies in a map cell called FREE: 28 in the town (19 window frames),
+130 in the woodland (90 spruce needles) -- about 0.04% of free cells. The
+camera sees between needles and leaves.
+
+## 3. The planners in the bench
+
+Seeds 101-112, both worlds, 3000 steps, 24 runs per planner. Every
+collision now says what it hit. Raw:
+[hd_worlds_truth_101_112.txt](hd_worlds_truth_101_112.txt),
+[hd_worlds_stereo_101_112.txt](hd_worlds_stereo_101_112.txt),
+[hd_worlds_brake_101_112.txt](hd_worlds_brake_101_112.txt).
+
+Truth depth:
+
+| planner | crashes (town / wood) | travel | net | cells | vs freeM, net x cells |
+|---|---|---|---|---|---|
+| freeM | 5 (1 / 4) | 205.0 m | 44.2 m | 196 | -- |
+| egoM | 9 (1 / 8) | 152.4 m | 42.8 m | 168 | +81 +/- 1962 |
+| novelG | 3 (1 / 2) | 153.7 m | 44.9 m | 127 | -3180 +/- 811 |
+| cover | 3 (0 / 3) | 160.3 m | 39.3 m | 127 | -2381 +/- 1616 |
+| goal | 10 | 68.0 m | 35.9 m | 47 | -6081 +/- 1100 |
+| random | 14 | 70.8 m | 24.4 m | 56 | -6886 +/- 1367 |
+
+Stereo depth: freeM 4 / 24 (all wood), egoM 7 / 24 (all wood), egoM level
+on net x cells (+35 +/- 1785). Brake mask: freeM 8 / 24, egoM 8 / 24.
+
+- **REVELATION: the woodland reverses egoM.** On the six older worlds egoM
+  beat freeM, 0 crashes in 24 on fresh seeds (frontier_bench.md). Here it
+  crashed 8 times in 12 woodland runs against freeM's 4, and its edge on
+  coverage is gone. Its woodland crashes were 3 dead twigs, a limb, 2
+  spruce, 2 leaves: a smooth trajectory passes closer to things than
+  maximising confirmed-free length does, and twigs are thin and mostly
+  unknown to the map. The older forest has no twigs, so it could not show
+  this. In the town -- no twigs -- the two do not differ.
+- **Every crash, every planner, was into UNKNOWN**, and what was hit
+  follows the planner: freeM only foliage (spruce, leaves); goal blank
+  walls (plaster 3, brick 1) and foliage; random the GROUND (grass 9,
+  asphalt 2 of its 11 town crashes) -- the forward camera never sees the
+  ground under and just ahead of the aircraft, so descending moves fly into
+  it.
+- **The brake mask does not help here** (freeM 5 -> 8, within noise, not an
+  improvement). On the older worlds it halved crashes; these are not
+  stopping-distance crashes but the body's edge brushing foliage beside a
+  confirmed-free centreline -- the corefrac question (below).
+- **Stereo costs little**: freeM 4 against 5 on truth, and no town crashes
+  at all for either planner even with walls and glass invisible.
+
+## 4. The aircraft's own stack
+
+**Kinematic** (`flight_show_check`, FLIGHT_WORLD=town|woodland, 848x480,
+120 s, seeds 101-104; raw: [hd_flight_show_848.txt](hd_flight_show_848.txt)):
+8 of 8 flown with no contact, 34-53 m and 21-28 legs each; closest
+approach 0.38 m in the town, 0.56 m in the wood.
+
+- **The 0.38 m was a picket fence**, passed 0.38 m above at 1.5 m. Fences
+  were drawn with the window frames' material, which stereo matched 2.8% of
+  the time -- a modelling error: slats against a lawn are edges, and stereo
+  matches those. Fixed: `M_FENCE`, texture 0.50. (flight_show_check now
+  reports what the closest approach was to.)
+
+**REVELATION: at 424x240 the aircraft cannot leave a town junction.**
+Seeds 101 and 102 at 424x240, kinematic and in ArduCopter SITL alike: 0
+legs, STUCK after 43 s of scanning. Its map's honest range is ~1.9 m at that
+resolution; in an open junction the only things in range are asphalt
+(47% matched), road paint (0.5%) and sky -- nothing to confirm a leg on.
+At 848x480 the same seeds fly (kinematic 34-47 m; SITL seed 101: 42.4 m,
+22 legs, closest 0.65 m, no contact). A car park or a plaza is the same
+place to this camera.
+
+**REVELATION: ArduPilot will not arm in the woodland.** Both SITL seeds
+(424x240): 120 s of "Arm: Proximity 320 deg, 0.45m (want > 0.6m)". On the
+ground the camera is low enough that the rolling ground at the edge of its
+view (320 deg is the left edge of 87 deg) fills the obstacle ring at 0.45 m,
+and ArduPilot's proximity pre-arm check refuses. On the real aircraft that
+is no take-off from rough ground or undergrowth. Options, each a decision
+for whoever flies it: take off from a clear patch; the companion holds the
+obstacle ring back until airborne; returns below some height dropped from
+the ring; or that arming check skipped.
+
+## 5. Still to note
+
+- Service drops sag to 3.06 m over gardens on 28 of 40 town seeds -- real
+  (they land on a one-storey eave), and inside the band the aircraft flies.
+  No crash into a wire has been recorded in any run.
+- Four seeds per world per arm is the minimum (CLAUDE.md); the crash
+  columns are counts of 1-14 in 24 and differences of 2-3 are noise.

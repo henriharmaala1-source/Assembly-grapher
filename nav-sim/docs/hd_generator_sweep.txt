@@ -1,0 +1,160 @@
+town seed   1: build 0.12 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 112 m, straight 83, free 399146)  floating 0
+    houses~36 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 5  wires 9159 (lowest 3.19 m, 22 below 4 m)
+town seed   2: build 0.11 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 148 m, straight 105, free 402568)  floating 0
+    houses~40 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 6  wires 10647 (lowest 3.19 m, 65 below 4 m)
+town seed   3: build 0.13 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 112 m, straight 82, free 387133)  floating 0
+    houses~49 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 15  wires 10819 (lowest 3.19 m, 50 below 4 m)
+town seed   4: build 0.14 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 83 m, straight 59, free 376750)  floating 0
+    houses~63 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 2  wires 8742 (lowest 3.19 m, 103 below 4 m)
+town seed   5: build 0.12 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 140 m, straight 99, free 420779)  floating 0
+    houses~27 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 0  wires 8990 (lowest 3.19 m, 177 below 4 m)
+town seed   6: build 0.15 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 87 m, straight 62, free 378566)  floating 0
+    houses~63 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 2  wires 9118 (lowest 3.19 m, 130 below 4 m)
+town seed   7: build 0.12 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 79 m, straight 56, free 389216)  floating 0
+    houses~54 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 0  wires 8539 (lowest 3.19 m, 215 below 4 m)
+town seed   8: build 0.12 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 81 m, straight 58, free 390489)  floating 0
+    houses~54 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 0  wires 8809 (lowest 3.19 m, 140 below 4 m)
+town seed   9: build 0.14 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 84 m, straight 61, free 365891)  floating 0
+    houses~72 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 0  wires 8599 (lowest 3.19 m, 82 below 4 m)
+town seed  10: build 0.10 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 106 m, straight 79, free 417590)  floating 0
+    houses~27 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 0  wires 9584 (lowest 3.19 m, 164 below 4 m)
+town seed  11: build 0.11 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 143 m, straight 102, free 425313)  floating 0
+    houses~18 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 32  wires 9389 (lowest 3.19 m, 170 below 4 m)
+town seed  12: build 0.17 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 78 m, straight 56, free 370699)  floating 0
+    houses~72 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 7  wires 8860 (lowest 3.19 m, 151 below 4 m)
+town seed  13: build 0.13 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 88 m, straight 63, free 373725)  floating 0
+    houses~67 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 10  wires 8915 (lowest 3.19 m, 53 below 4 m)
+town seed  14: build 0.11 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 108 m, straight 81, free 396889)  floating 0
+    houses~40 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 5  wires 9026 (lowest 3.19 m, 43 below 4 m)
+town seed  15: build 0.13 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 85 m, straight 61, free 366938)  floating 0
+    houses~72 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 8  wires 8824 (lowest 3.19 m, 109 below 4 m)
+town seed  16: build 0.12 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 108 m, straight 81, free 387255)  floating 0
+    houses~72 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 0  wires 10057 (lowest 3.19 m, 186 below 4 m)
+town seed  17: build 0.12 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 84 m, straight 59, free 370341)  floating 0
+    houses~72 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 0  wires 8852 (lowest 3.19 m, 82 below 4 m)
+town seed  18: build 0.11 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 114 m, straight 83, free 405618)  floating 0
+    houses~36 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 0  wires 11132 (lowest 3.19 m, 68 below 4 m)
+town seed  19: build 0.13 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 86 m, straight 62, free 367757)  floating 0
+    houses~72 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 0  wires 8443 (lowest 3.19 m, 113 below 4 m)
+town seed  20: build 0.11 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 118 m, straight 87, free 407619)  floating 0
+    houses~36 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 13  wires 10490 (lowest 3.19 m, 124 below 4 m)
+town seed  21: build 0.14 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 82 m, straight 58, free 369177)  floating 0
+    houses~72 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 0  wires 8508 (lowest 3.19 m, 88 below 4 m)
+town seed  22: build 0.11 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 115 m, straight 85, free 402455)  floating 0
+    houses~36 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 9  wires 10022 (lowest 3.19 m, 141 below 4 m)
+town seed  23: build 0.17 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 76 m, straight 54, free 373406)  floating 0
+    houses~72 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 25  wires 8440 (lowest 3.19 m, 140 below 4 m)
+town seed  24: build 0.16 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 80 m, straight 58, free 361518)  floating 0
+    houses~72 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 0  wires 8816 (lowest 3.19 m, 103 below 4 m)
+town seed  25: build 0.16 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 80 m, straight 58, free 370043)  floating 0
+    houses~72 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 8  wires 8256 (lowest 3.19 m, 63 below 4 m)
+town seed  26: build 0.13 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 82 m, straight 59, free 365307)  floating 0
+    houses~72 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 1  wires 8441 (lowest 3.19 m, 112 below 4 m)
+town seed  27: build 0.13 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 108 m, straight 81, free 411170)  floating 0
+    houses~27 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 11  wires 9524 (lowest 3.19 m, 19 below 4 m)
+town seed  28: build 0.11 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 117 m, straight 86, free 404971)  floating 0
+    houses~36 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 0  wires 10547 (lowest 3.19 m, 60 below 4 m)
+town seed  29: build 0.13 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 112 m, straight 83, free 400269)  floating 0
+    houses~36 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 67  wires 10719 (lowest 3.19 m, 149 below 4 m)
+town seed  30: build 0.13 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 88 m, straight 63, free 372288)  floating 0
+    houses~67 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 28  wires 8757 (lowest 3.19 m, 90 below 4 m)
+town seed  31: build 0.13 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 78 m, straight 56, free 376987)  floating 0
+    houses~72 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 0  wires 8715 (lowest 3.19 m, 94 below 4 m)
+town seed  32: build 0.14 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 82 m, straight 58, free 367194)  floating 0
+    houses~72 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 22  wires 8503 (lowest 3.19 m, 98 below 4 m)
+town seed  33: build 0.13 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 83 m, straight 60, free 364550)  floating 0
+    houses~72 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 4  wires 8661 (lowest 3.19 m, 72 below 4 m)
+town seed  34: build 0.11 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 112 m, straight 83, free 411413)  floating 0
+    houses~27 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 4  wires 9692 (lowest 5.81 m, 0 below 4 m)
+town seed  35: build 0.14 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 82 m, straight 58, free 370758)  floating 0
+    houses~67 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 3  wires 8900 (lowest 3.19 m, 117 below 4 m)
+town seed  36: build 0.11 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 73 m, straight 52, free 403758)  floating 0
+    houses~40 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 6  wires 9111 (lowest 3.19 m, 219 below 4 m)
+town seed  37: build 0.14 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 80 m, straight 58, free 365629)  floating 0
+    houses~72 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 17  wires 8609 (lowest 3.19 m, 42 below 4 m)
+town seed  38: build 0.11 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 110 m, straight 81, free 406695)  floating 0
+    houses~40 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 0  wires 10121 (lowest 3.19 m, 222 below 4 m)
+town seed  39: build 0.11 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 119 m, straight 87, free 400265)  floating 0
+    houses~36 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 20  wires 9309 (lowest 3.19 m, 49 below 4 m)
+town seed  40: build 0.13 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 85 m, straight 61, free 371357)  floating 0
+    houses~72 (door cells/34)  on-street walls/hedges 0  over-road 1.6-4 m 0  wires 8517 (lowest 3.19 m, 137 below 4 m)
+woodland seed   1: build 0.70 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 76 m, straight 66, free 155478)  floating 1 leaves=1
+    water 21051 (unsupported 0)  bark cells at 3 m 3396  spawn ground 0.30 goal ground 0.77
+woodland seed   2: build 0.76 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 75 m, straight 66, free 153254)  floating 0
+    water 20448 (unsupported 0)  bark cells at 3 m 3192  spawn ground 1.25 goal ground 0.98
+woodland seed   3: build 0.80 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 77 m, straight 66, free 147456)  floating 0
+    water 18343 (unsupported 0)  bark cells at 3 m 3519  spawn ground 0.86 goal ground 1.44
+woodland seed   4: build 0.83 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 76 m, straight 66, free 152407)  floating 0
+    water 20152 (unsupported 0)  bark cells at 3 m 3251  spawn ground 1.04 goal ground 2.00
+woodland seed   5: build 0.76 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 80 m, straight 67, free 150515)  floating 0
+    water 19060 (unsupported 0)  bark cells at 3 m 3391  spawn ground 0.72 goal ground 0.76
+woodland seed   6: build 0.77 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 79 m, straight 66, free 152457)  floating 0
+    water 19558 (unsupported 0)  bark cells at 3 m 3582  spawn ground 0.57 goal ground 0.87
+woodland seed   7: build 0.75 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 80 m, straight 66, free 157024)  floating 0
+    water 20439 (unsupported 0)  bark cells at 3 m 3056  spawn ground 1.45 goal ground 1.64
+woodland seed   8: build 0.80 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 76 m, straight 67, free 147321)  floating 0
+    water 17281 (unsupported 0)  bark cells at 3 m 3297  spawn ground 0.97 goal ground 1.05
+woodland seed   9: build 0.88 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 74 m, straight 66, free 162477)  floating 0
+    water 21687 (unsupported 0)  bark cells at 3 m 3366  spawn ground 0.32 goal ground 2.00
+woodland seed  10: build 0.81 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 79 m, straight 66, free 157397)  floating 1 conifer=1
+    water 21696 (unsupported 0)  bark cells at 3 m 3183  spawn ground 1.54 goal ground 1.16
+woodland seed  11: build 0.78 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 76 m, straight 67, free 157099)  floating 0
+    water 20579 (unsupported 0)  bark cells at 3 m 3232  spawn ground 1.55 goal ground 1.05
+woodland seed  12: build 0.90 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 75 m, straight 67, free 144033)  floating 0
+    water 19727 (unsupported 0)  bark cells at 3 m 3360  spawn ground 2.00 goal ground 1.03
+woodland seed  13: build 0.73 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 77 m, straight 66, free 153037)  floating 1 conifer=1
+    water 16863 (unsupported 0)  bark cells at 3 m 3326  spawn ground 1.68 goal ground 0.63
+woodland seed  14: build 0.85 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 73 m, straight 66, free 145502)  floating 1 leaves=1
+    water 16696 (unsupported 0)  bark cells at 3 m 3458  spawn ground 0.71 goal ground 0.73
+woodland seed  15: build 0.87 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 78 m, straight 66, free 161784)  floating 0
+    water 18679 (unsupported 0)  bark cells at 3 m 3498  spawn ground 1.62 goal ground 1.60
+woodland seed  16: build 0.73 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 74 m, straight 66, free 156464)  floating 1 leaves=1
+    water 20890 (unsupported 0)  bark cells at 3 m 3367  spawn ground 0.31 goal ground 0.65
+woodland seed  17: build 0.81 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 78 m, straight 66, free 146304)  floating 0
+    water 22220 (unsupported 0)  bark cells at 3 m 3622  spawn ground 1.10 goal ground 0.99
+woodland seed  18: build 0.76 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 74 m, straight 66, free 147961)  floating 1 leaves=1
+    water 16997 (unsupported 0)  bark cells at 3 m 3310  spawn ground 0.81 goal ground 1.63
+woodland seed  19: build 1.00 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 76 m, straight 67, free 150129)  floating 2 leaves=2
+    water 18077 (unsupported 0)  bark cells at 3 m 3447  spawn ground 1.50 goal ground 1.15
+woodland seed  20: build 0.76 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 76 m, straight 66, free 145841)  floating 1 conifer=1
+    water 21272 (unsupported 0)  bark cells at 3 m 3579  spawn ground 1.43 goal ground 0.88
+woodland seed  21: build 0.76 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 80 m, straight 66, free 148762)  floating 0
+    water 17816 (unsupported 0)  bark cells at 3 m 3418  spawn ground 0.72 goal ground 1.79
+woodland seed  22: build 0.81 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 76 m, straight 67, free 160031)  floating 1 leaves=1
+    water 21229 (unsupported 0)  bark cells at 3 m 3291  spawn ground 1.36 goal ground 0.62
+woodland seed  23: build 0.78 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 76 m, straight 67, free 154331)  floating 0
+    water 21229 (unsupported 0)  bark cells at 3 m 3337  spawn ground 1.20 goal ground 0.71
+woodland seed  24: build 1.05 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 74 m, straight 66, free 159681)  floating 0
+    water 20423 (unsupported 0)  bark cells at 3 m 3199  spawn ground 1.12 goal ground 0.85
+woodland seed  25: build 0.87 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 77 m, straight 67, free 156204)  floating 0
+    water 19450 (unsupported 0)  bark cells at 3 m 3409  spawn ground 0.30 goal ground 1.09
+woodland seed  26: build 0.86 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 80 m, straight 66, free 152561)  floating 0
+    water 21150 (unsupported 0)  bark cells at 3 m 3263  spawn ground 1.31 goal ground 0.75
+woodland seed  27: build 0.82 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 75 m, straight 66, free 154434)  floating 0
+    water 21401 (unsupported 0)  bark cells at 3 m 3254  spawn ground 1.67 goal ground 1.73
+woodland seed  28: build 1.30 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 80 m, straight 67, free 159898)  floating 1 leaves=1
+    water 23903 (unsupported 0)  bark cells at 3 m 3414  spawn ground 1.47 goal ground 1.51
+woodland seed  29: build 0.90 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 74 m, straight 66, free 146729)  floating 0
+    water 19979 (unsupported 0)  bark cells at 3 m 3474  spawn ground 1.40 goal ground 0.71
+woodland seed  30: build 0.79 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 75 m, straight 67, free 161963)  floating 1 leaves=1
+    water 20725 (unsupported 0)  bark cells at 3 m 3241  spawn ground 1.12 goal ground 1.08
+woodland seed  31: build 0.82 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 77 m, straight 67, free 153035)  floating 1 leaves=1
+    water 20956 (unsupported 0)  bark cells at 3 m 3297  spawn ground 1.11 goal ground 1.76
+woodland seed  32: build 0.76 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 75 m, straight 66, free 149493)  floating 0
+    water 17420 (unsupported 0)  bark cells at 3 m 3262  spawn ground 1.13 goal ground 1.62
+woodland seed  33: build 0.81 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 73 m, straight 66, free 157838)  floating 0
+    water 18255 (unsupported 0)  bark cells at 3 m 3273  spawn ground 1.02 goal ground 0.87
+woodland seed  34: build 0.79 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 74 m, straight 66, free 153317)  floating 1 leaves=1
+    water 19376 (unsupported 0)  bark cells at 3 m 3159  spawn ground 1.38 goal ground 1.08
+woodland seed  35: build 0.79 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 76 m, straight 67, free 144473)  floating 1 birch=1
+    water 20798 (unsupported 0)  bark cells at 3 m 3437  spawn ground 1.31 goal ground 0.32
+woodland seed  36: build 0.78 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 76 m, straight 66, free 162131)  floating 0
+    water 21271 (unsupported 0)  bark cells at 3 m 3390  spawn ground 1.00 goal ground 0.53
+woodland seed  37: build 0.78 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 74 m, straight 66, free 157385)  floating 0
+    water 20736 (unsupported 0)  bark cells at 3 m 3179  spawn ground 1.73 goal ground 0.90
+woodland seed  38: build 0.79 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 74 m, straight 67, free 159756)  floating 0
+    water 19376 (unsupported 0)  bark cells at 3 m 3274  spawn ground 0.62 goal ground 1.11
+woodland seed  39: build 0.84 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 76 m, straight 66, free 151007)  floating 0
+    water 16947 (unsupported 0)  bark cells at 3 m 3321  spawn ground 1.41 goal ground 1.10
+woodland seed  40: build 0.87 s  spawn room 0.96:1 0.6:1  goal REACHABLE (path 76 m, straight 66, free 147048)  floating 0
+    water 19293 (unsupported 0)  bark cells at 3 m 3231  spawn ground 1.24 goal ground 1.23

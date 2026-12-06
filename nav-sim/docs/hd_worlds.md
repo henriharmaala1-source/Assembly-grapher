@@ -65,6 +65,10 @@ a one-voxel step down the middle that caught the sky as a white line.
   and writes street, junction, overhead, garden, trail, stream and canopy
   views -- the way to look at them without flying.
 
+**Tested in depth: [hd_worlds_testing.md](hd_worlds_testing.md)** -- the
+generator faults below, what stereo and the map make of each material, the
+planners on 24 runs each, and the aircraft's own stack in SITL.
+
 ## Generator fixes from testing (2026-12-06)
 
 A sweep of 40 seeds per world (spawn room, 3D reachability of the goal with

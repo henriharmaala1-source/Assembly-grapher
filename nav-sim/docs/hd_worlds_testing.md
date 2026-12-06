@@ -146,7 +146,8 @@ legs, STUCK after 43 s of scanning. Its map's honest range is ~1.9 m at that
 resolution; in an open junction the only things in range are asphalt
 (47% matched), road paint (0.5%) and sky -- nothing to confirm a leg on.
 At 848x480 the same seeds fly (kinematic 34-47 m; SITL seed 101: 42.4 m,
-22 legs, closest 0.65 m, no contact). A car park or a plaza is the same
+22 legs, closest 0.65 m, no contact; seed 102: 40.2 m, 20 legs, closest
+0.58 m, no contact -- SITL slowed to x0.2-0.24 of real time to render it). A car park or a plaza is the same
 place to this camera.
 
 **REVELATION: ArduPilot will not arm in the woodland.** Both SITL seeds

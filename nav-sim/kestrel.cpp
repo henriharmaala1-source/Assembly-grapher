@@ -405,12 +405,15 @@ int cmdBench(std::vector<std::string> args) {
             // WHERE IT HIT, against the map the planner had built: UNKNOWN
             // (nothing had looked there -- the veto was blind) or MAPPED
             // (the cell was already OCCUPIED -- with the veto on, a bug).
-            const char* oc = !st.collisions ? "flew the whole budget"
+            std::string oc = !st.collisions ? "flew the whole budget"
                            : st.hitUnknown  ? "COLLIDED(unknown)"
                                             : "COLLIDED(mapped)";
+            // In a world with materials, what it hit as well.
+            if (st.collisions && st.hitMaterial >= 0)
+                oc = oc.substr(0, oc.size() - 1) + ":" + sim::materialName(uint8_t(st.hitMaterial)) + ")";
             const float loops = st.travelM / std::max(0.1f, st.netDispM);
             std::printf("%-8s %-8s %-5d %-21s %9.1f %8.1f %6d %6.1fx %9.2f\n",
-                        polName(pol), w.c_str(), s, oc, st.travelM,
+                        polName(pol), w.c_str(), s, oc.c_str(), st.travelM,
                         st.netDispM, st.cellsVisited, loops, st.minClearM);
             std::fflush(stdout);
             sum += st.travelM; sumNet += st.netDispM; sumCells += st.cellsVisited;

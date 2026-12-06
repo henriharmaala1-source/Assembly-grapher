@@ -965,6 +965,19 @@ EnvStep VoxelEnv::step(int action) {
     // should not be reachable; if it is, the veto has a bug. UNKNOWN is the
     // honest failure and points at sensing range instead.
     if (hit) out.hitUnknown = I.map.stateAt(I.px, I.py, I.pz) != VoxelMap::OCCUPIED;
+    if (hit && I.world.hasMaterials()) {
+        const float c = I.world.cell(), R = cfg_.robotR + c;
+        float bd = 1e9f;
+        for (float dz = -R; dz <= R; dz += c)
+            for (float dy = -R; dy <= R; dy += c)
+                for (float dx = -R; dx <= R; dx += c) {
+                    int i, j, k;
+                    I.world.worldToCell(I.px + dx, I.py + dy, I.pz + dz, i, j, k);
+                    if (!I.world.solid(i, j, k)) continue;
+                    const float d = dx * dx + dy * dy + dz * dz;
+                    if (d < bd) { bd = d; out.hitMaterial = I.world.matAt(i, j, k); }
+                }
+    }
 
     // --- sense: render, integrate. The map is one the policy BUILT ---------
     CamPose pose; pose.e = I.px; pose.n = I.py; pose.u = I.pz; pose.yawDeg = I.yaw;

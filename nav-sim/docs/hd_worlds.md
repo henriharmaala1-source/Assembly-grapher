@@ -65,7 +65,35 @@ a one-voxel step down the middle that caught the sky as a white line.
   and writes street, junction, overhead, garden, trail, stream and canopy
   views -- the way to look at them without flying.
 
-## First numbers
+## Generator fixes from testing (2026-12-06)
+
+A sweep of 40 seeds per world (spawn room, 3D reachability of the goal with
+0.6 m of clearance, isolated voxels, overlaps, wire heights) and overhead
+renders found:
+
+- **Every town seed had the same street grid** -- the same junction to
+  start at and the same 79 m route to the goal; only the houses varied.
+  Street spacing and offset are now drawn per seed and per axis.
+- **The town was sparse** (~10 houses): lots deeper than half a block let
+  one side of a block take all of it, and lots stepped 3 m at a time past
+  anything taken. Lots now fit two rows per block, and each block side is
+  split evenly. Moving the streets off whole metres then exposed an
+  off-by-one in the lot test (edges rounded outward into the pavement's
+  margin), which refused nearly every lot.
+- **Thin rods broke into floating fragments**: wires and dead twigs drawn at
+  the minimum ball radius dropped cells on a diagonal (2-38 isolated voxels
+  per world). Rods thinner than a cell are now drawn as connected lines.
+- **The woodland trail was roofed with spruce** at flight height (whorls
+  reach 2.75 m from a trunk kept 1.8 m away), and on 1 seed in 40 the goal
+  sat inside a spruce. The trail is now cut back to 2.6 m over 2.1 m.
+- **Street trees hung over the carriageway** to ~2 m; they are now lifted
+  as real street trees are.
+
+After the fixes: 0 of 80 seeds with an unreachable goal or no room at the
+spawn, no floating fragments in the town, at most 2 lone leaf voxels in the
+wood.
+
+## First numbers (SUPERSEDED: measured on the generators before the fixes above)
 
 `kestrel bench --worlds town woodland --seeds 101 104 --steps 3000`, truth
 depth, four seeds per world. Raw: [hd_worlds_3000.txt](hd_worlds_3000.txt).

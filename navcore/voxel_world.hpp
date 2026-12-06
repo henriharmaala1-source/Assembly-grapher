@@ -64,6 +64,15 @@ enum Material : uint8_t {
     M_BARK, M_BIRCH, M_LEAF, M_LEAF2, M_CONIFER, M_HEDGE, M_DEADWOOD,
     M_COUNT
 };
+inline const char* materialName(uint8_t m) {
+    static const char* N[M_COUNT] = {
+        "none", "grass", "dirt", "litter", "moss", "gravel", "rock", "water",
+        "asphalt", "paint", "concrete", "kerb",
+        "brick", "plaster", "plaster", "roof", "roof", "glass", "frame", "door", "wood",
+        "metal", "wire", "car", "car", "car", "car", "tyre",
+        "bark", "birch", "leaves", "leaves", "conifer", "hedge", "deadwood"};
+    return m < M_COUNT ? N[m] : "?";
+}
 
 class VoxelWorld {
 public:

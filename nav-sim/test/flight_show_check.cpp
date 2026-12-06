@@ -5,7 +5,8 @@
 //   flight_show_check SECONDS SEED...       longer flights, more layouts
 //   FLIGHT_LOWRES=1                         at 424x240 (default: 848x480, the
 //                                           mode that flies)
-//   FLIGHT_WORLD=gallery|hall               one world only
+//   FLIGHT_WORLD=gallery|hall|town|woodland one world only (the last two
+//                                           only when named)
 //   FLIGHT_PITCH=min,max FLIGHT_WALLFRAC=f  a different layout (sweeps)
 //
 // What it holds the maps to is CLAUDE.md's objective, not a goal: the aircraft
@@ -29,9 +30,13 @@ int main(int argc, char** argv) {
     const bool verbose = std::getenv("FLIGHT_VERBOSE") != nullptr;
 
     int fails = 0;
-    for (const char* world : {"gallery", "hall"}) {
-        if (const char* only = std::getenv("FLIGHT_WORLD"))
-            if (std::strcmp(only, world) != 0) continue;
+    for (const char* world : {"gallery", "hall", "town", "woodland"}) {
+        // town and woodland (the high-definition worlds) only when named:
+        // the default run is the two it always was.
+        const char* only = std::getenv("FLIGHT_WORLD");
+        if (only ? std::strcmp(only, world) != 0
+                 : (std::strcmp(world, "town") == 0 || std::strcmp(world, "woodland") == 0))
+            continue;
         for (unsigned seed : seeds) {
             kshow::FlightParams p;
             p.world = world; p.seed = seed;

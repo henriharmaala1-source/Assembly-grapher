@@ -107,6 +107,21 @@ struct Painter {
     // A rod from A to B of radius r: limbs, branches, logs, wires. Never
     // thinner than one cell, so a wire is a connected line of voxels.
     void capsule(float ax, float ay, float az, float bx, float by, float bz, float r, uint8_t m) {
+        // THINNER THAN A CELL: a line of cells, stepped at a quarter cell so
+        // no cell along it is missed. The ball test below, at its minimum
+        // radius, dropped cells on a diagonal and left wires and twigs as
+        // floating fragments (the generator sweep found 2-38 per world).
+        if (r < c * 0.6f) {
+            const float L = std::sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay) + (bz - az) * (bz - az));
+            const int steps = std::max(1, int(std::ceil(L / (c * 0.25f))));
+            for (int q = 0; q <= steps; ++q) {
+                const float t = float(q) / float(steps);
+                int i, j, k;
+                w.worldToCell(ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t, i, j, k);
+                put(i, j, k, m);
+            }
+            return;
+        }
         const float rr = std::max(r, c * 0.55f);
         int i0, i1, j0, j1, k0, k1;
         range(std::min(ax, bx) - rr, std::max(ax, bx) + rr, w.ox(), i0, i1);
@@ -163,16 +178,22 @@ void genTown(VoxelWorld& w, const TownParams& p, WorldSpawn* spawn) {
     const float g = c;                         // the ground's top (one-cell slab)
 
     // --- the street grid, centred in the plot -----------------------------
-    std::vector<float> st;                     // centre lines, used for both axes
-    {
-        const int k = std::max(1, int((S - 20.f) / p.blockM) + 1);
-        const float first = (S - float(k - 1) * p.blockM) * 0.5f;
-        for (int i = 0; i < k; ++i) st.push_back(first + float(i) * p.blockM);
-    }
+    // Centre lines: stX are the streets running north-south (constant x),
+    // stY east-west. Spacing and offset drawn per seed and per axis: with one
+    // fixed grid every seed had the same streets, the same junction to start
+    // at and the same 79 m route to the goal (the generator sweep).
+    std::vector<float> stX, stY;
+    auto layout = [&](std::vector<float>& v) {
+        const float bm = p.blockM * u(0.88f, 1.12f);
+        const int k = std::max(1, int((S - 20.f) / bm) + 1);
+        const float first = (S - float(k - 1) * bm) * 0.5f + u(-4.f, 4.f);
+        for (int i = 0; i < k; ++i) v.push_back(first + float(i) * bm + (i ? u(-3.f, 3.f) : 0.f));
+    };
+    layout(stX); layout(stY);
     const float half = p.roadM * 0.5f, outer = half + p.pavementM;
-    auto nearSt = [&](float v, float& d) {
+    auto nearIn = [&](const std::vector<float>& v, float q, float& d) {
         d = 1e9f; float best = 0;
-        for (float s : st) if (std::fabs(v - s) < d) { d = std::fabs(v - s); best = s; }
+        for (float s : v) if (std::fabs(q - s) < d) { d = std::fabs(q - s); best = s; }
         return best;
     };
 
@@ -182,7 +203,7 @@ void genTown(VoxelWorld& w, const TownParams& p, WorldSpawn* spawn) {
             float x, y, z;
             w.cellCentre(i, j, 0, x, y, z);
             float dxv, dyh;
-            const float sxv = nearSt(x, dxv), syh = nearSt(y, dyh);
+            const float sxv = nearIn(stX, x, dxv), syh = nearIn(stY, y, dyh);
             (void)sxv; (void)syh;
             const bool roadV = dxv < half, roadH = dyh < half;
             const bool pavV = dxv < outer, pavH = dyh < outer;
@@ -215,13 +236,17 @@ void genTown(VoxelWorld& w, const TownParams& p, WorldSpawn* spawn) {
     for (int y = 0; y < rn; ++y)
         for (int x = 0; x < rn; ++x) {
             float dv, dh;
-            nearSt(float(x) + 0.5f, dv); nearSt(float(y) + 0.5f, dh);
+            nearIn(stX, float(x) + 0.5f, dv); nearIn(stY, float(y) + 0.5f, dh);
             if (dv < outer + 0.4f || dh < outer + 0.4f) taken[size_t(y) * rn + x] = 1;
         }
+    // Cells whose CENTRES are inside the rectangle. Rounding the edges
+    // outward took the pavement's margin cell into every lot once the
+    // streets stopped sitting on whole metres, and refused nearly all of
+    // them (2 houses in a 96 m town).
     auto isFree = [&](float x0, float y0, float x1, float y1) {
         if (x0 < 1.f || y0 < 1.f || x1 > S - 1.f || y1 > S - 1.f) return false;
-        for (int y = int(y0); y <= int(y1); ++y)
-            for (int x = int(x0); x <= int(x1); ++x)
+        for (int y = int(std::ceil(y0 - 0.5f)); y <= int(std::floor(y1 - 0.5f)); ++y)
+            for (int x = int(std::ceil(x0 - 0.5f)); x <= int(std::floor(x1 - 0.5f)); ++x)
                 if (taken[size_t(y) * rn + x]) return false;
         return true;
     };
@@ -333,8 +358,10 @@ void genTown(VoxelWorld& w, const TownParams& p, WorldSpawn* spawn) {
             P.blob(x, y, g + hh * 0.5f, 0.45f, 0.45f, hh * 0.55f, 0.9f, hash3(int(x * 8), int(y * 8), 1, p.seed), M_HEDGE);
         }
     };
-    auto tree = [&](float x, float y, float scale) {
-        const float th = u(2.4f, 3.4f) * scale;
+    // Street trees are lifted clear of traffic, as real ones are: their
+    // canopies hung to ~2 m over the carriageway, at flight height.
+    auto tree = [&](float x, float y, float scale, bool street = false) {
+        const float th = street ? u(3.8f, 4.6f) : u(2.4f, 3.4f) * scale;
         P.cylZ(x, y, g, g + th, 0.14f * scale, M_BARK);
         const uint32_t s = hash3(int(x * 10), int(y * 10), 3, p.seed);
         const uint8_t leaf = (s & 1) ? M_LEAF : M_LEAF2;
@@ -350,23 +377,53 @@ void genTown(VoxelWorld& w, const TownParams& p, WorldSpawn* spawn) {
 
     // Lots along both sides of every street, both directions.
     for (int dir = 0; dir < 2; ++dir)                       // 0: street along y, 1: along x
-        for (float sc : st)
+        for (float sc : (dir == 0 ? stX : stY))
             for (int side = -1; side <= 1; side += 2) {
-                float a = 2.f;
-                while (a < S - 4.f) {
-                    const float frontage = u(11.5f, 14.f), depth = u(13.f, 15.f);
+                // As deep as fits: half the block to the next street that way
+                // (so the block takes a row of lots from each side), or to
+                // the edge of the plot. Lots deeper than half a block let one
+                // side take the whole block: ~10 houses in a 96 m town.
+                const std::vector<float>& L = dir == 0 ? stX : stY;
+                float lim = 1e9f;
+                for (float o : L) if ((o - sc) * float(side) > 0.f) lim = std::min(lim, std::fabs(o - sc));
+                const float room = lim < 1e8f ? (lim - 2.f * outer - 1.0f) * 0.5f
+                                              : (side > 0 ? S - sc : sc) - outer - 1.5f;
+                if (room < 9.f) continue;
+                // THE BLOCK SIDES, SPLIT EVENLY: the free spans along this
+                // street between the cross streets' pavements, each cut into
+                // lots of ~12.5 m. Stepping 3 m at a time past anything taken
+                // fitted one lot where a block side had room for 1.7.
+                std::vector<std::pair<float, float>> lotsAt;
+                {
+                    std::vector<float> cross = dir == 0 ? stY : stX;
+                    std::sort(cross.begin(), cross.end());
+                    float a0 = 1.5f;
+                    cross.push_back(S + outer + 1.0f);
+                    for (float cs : cross) {
+                        const float a1 = std::min(S - 1.5f, cs - outer - 0.7f);
+                        const float len = a1 - a0;
+                        if (len >= 10.f) {
+                            const int nl = std::max(1, int(len / 12.5f));
+                            const float fr = len / float(nl);
+                            for (int q = 0; q < nl; ++q) lotsAt.push_back({a0 + fr * float(q), fr - 0.4f});
+                        }
+                        a0 = cs + outer + 0.7f;
+                    }
+                }
+                for (const auto& lot : lotsAt) {
+                    const float a = lot.first;
+                    const float frontage = lot.second, depth = std::min(u(13.f, 15.f), room);
                     // the lot rectangle: across from the pavement, along the street
                     const float n0 = sc + float(side) * (outer + 0.5f);
                     const float n1 = n0 + float(side) * depth;
                     float x0, y0, x1, y1;
                     if (dir == 0) { x0 = std::min(n0, n1); x1 = std::max(n0, n1); y0 = a; y1 = a + frontage; }
                     else          { y0 = std::min(n0, n1); y1 = std::max(n0, n1); x0 = a; x1 = a + frontage; }
-                    if (!isFree(x0, y0, x1, y1)) { a += 3.f; continue; }
-                    reserve(x0 - 0.5f, y0 - 0.5f, x1 + 0.5f, y1 + 0.5f);
-                    a += frontage + 0.5f;
+                    if (!isFree(x0, y0, x1, y1)) continue;
+                    reserve(x0 - 0.2f, y0 - 0.2f, x1 + 0.2f, y1 + 0.2f);
                     // The house, set back from the street.
                     const float back = u(3.2f, 4.8f);
-                    const float hw = u(7.0f, 9.0f) * 0.5f, hd = u(7.5f, 9.5f);
+                    const float hw = u(7.0f, 9.0f) * 0.5f, hd = std::min(u(7.5f, 9.5f), depth - back - 1.6f);
                     const float am = (dir == 0 ? (y0 + y1) : (x0 + x1)) * 0.5f + u(-1.f, 1.f);
                     const float f0 = n0 + float(side) * back, f1 = f0 + float(side) * hd;
                     int front;
@@ -431,18 +488,18 @@ void genTown(VoxelWorld& w, const TownParams& p, WorldSpawn* spawn) {
     };
     struct Pole { float x, y; };
     for (int dir = 0; dir < 2; ++dir)
-        for (float sc : st) {
+        for (float sc : (dir == 0 ? stX : stY)) {
             auto at = [&](float across, float along, float& x, float& y) {
                 if (dir == 0) { x = sc + across; y = along; } else { x = along; y = sc + across; }
             };
             auto inJunction = [&](float along, float pad) {
-                float d; nearSt(along, d); return d < outer + pad;
+                float d; nearIn(dir == 0 ? stY : stX, along, d); return d < outer + pad;
             };
             // street trees and lamps on one side, poles on the other
             for (float a = 4.f; a < S - 2.f; a += u(9.f, 12.f)) {
                 if (inJunction(a, 2.f)) continue;
                 float x, y; at(-(outer - 0.7f), a, x, y);
-                tree(x, y, u(0.9f, 1.2f));
+                tree(x, y, u(0.9f, 1.2f), true);
             }
             for (float a = 8.f; a < S - 2.f; a += 22.f) {
                 if (inJunction(a, 1.f)) continue;
@@ -509,9 +566,9 @@ void genTown(VoxelWorld& w, const TownParams& p, WorldSpawn* spawn) {
         }
 
     if (spawn) {
-        spawn->sx = st.front(); spawn->sy = st.front(); spawn->sGround = g;
-        spawn->gx = st.back(); spawn->gy = st.back(); spawn->gGround = g;
-        if (st.size() == 1) { spawn->gx = st.front(); spawn->gy = S - 6.f; }
+        spawn->sx = stX.front(); spawn->sy = stY.front(); spawn->sGround = g;
+        spawn->gx = stX.back(); spawn->gy = stY.back(); spawn->gGround = g;
+        if (stX.size() == 1 && stY.size() == 1) { spawn->gx = stX.front(); spawn->gy = S - 6.f; }
     }
 }
 
@@ -727,6 +784,28 @@ void genWoodland(VoxelWorld& w, const WoodlandParams& p, WorldSpawn* spawn) {
         P.blob(x, y, ground(x, y) + r * 0.25f, r, r * u(0.7f, 1.2f), r * u(0.5f, 0.8f), 1.f,
                uint32_t(k) * 11u + sd, M_ROCK, M_MOSS);
     }
+
+    // A MAINTAINED TRAIL: cut back to 2.6 m over a 2.1 m width, as walking
+    // trails are. Without it spruce whorls (up to 2.75 m out, from 1.6 m up)
+    // roofed the trail at flight height, and on one seed in forty the goal
+    // itself sat inside a spruce (the generator sweep). Ground and water are
+    // never cut; a log across the trail is left with a gap sawn through it.
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < n; ++i) {
+            float x, y, z;
+            w.cellCentre(i, j, 0, x, y, z);
+            if (trailD(x, y) >= 1.05f) continue;
+            const float g = ground(x, y);
+            int k0, k1, tmp;
+            w.worldToCell(x, y, g + 0.2f, tmp, tmp, k0);
+            w.worldToCell(x, y, g + 2.6f, tmp, tmp, k1);
+            for (int k = k0; k <= k1; ++k) {
+                if (!w.solid(i, j, k)) continue;
+                const uint8_t m = w.matAt(i, j, k);
+                if (m == M_WATER || m == M_DIRT || m == M_GRAVEL) continue;
+                P.clear(i, j, k);
+            }
+        }
 
     if (spawn) {
         spawn->sy = 6.f; spawn->sx = trailX(6.f); spawn->sGround = ground(spawn->sx, spawn->sy);

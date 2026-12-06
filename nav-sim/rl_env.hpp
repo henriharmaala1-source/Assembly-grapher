@@ -336,6 +336,10 @@ struct EnvStep {
     float netDispM    = 0.f;
     int   cellsVisited = 0;
     bool  hitUnknown  = false;
+    // ...and, in a world built with materials (genTown, genWoodland), WHAT
+    // it hit: the nearest true solid voxel to the body's centre (a Material;
+    // -1 when the world has none).
+    int   hitMaterial = -1;
 };
 
 // The classical planners the learned one is measured against. ONE definition,

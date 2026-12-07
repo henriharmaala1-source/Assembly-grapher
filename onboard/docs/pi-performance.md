@@ -91,21 +91,42 @@ Wobbling town, 300 frames, desktop core, two alternating rounds each:
 | run(), p95 | 47.7 ms | **24.1 ms** |
 | map + plan, mean | 27.3 ms | 16.7 ms |
 
-Instruction counts (callgrind, deterministic): being measured.
+**Most of that is cores, not less work.** Instruction counts over the same
+run (callgrind, which is deterministic and counts every thread's work):
+
+| | before | after |
+|---|---|---|
+| whole run | 81.8 G | 74.5 G (-9%) |
+| bearing table rebuild | 25.6 G | 23.0 G |
+| VIO (`DepthVio::step`) | 28.9 G | 25.0 G |
+| of which LK | 23.8 G | 18.2 G |
+| map integration | 15.3 G | 11.0 G |
+| obstacle ring | 3.7 G | 2.1 G |
+| planner | 2.9 G | 2.9 G |
+
+The latency halved because the VIO now overlaps the map and the table
+rebuild is split four ways; the total work fell 9%. On the Pi that matters:
+the four cores are also what the camera driver, the fly loop and the GCS
+link run on, so the headroom the latency gain implies is not all free.
+
+**THE TABLE REBUILD IS STILL 31% OF ALL THE WORK** -- about 96 M instructions
+per still frame, perhaps 20 ms of one A76 core. It is the next thing to cut
+(below).
 
 ## What is left, in order
 
-- **The map's integration** is now the largest serial cost (~3.5 M DDA steps
+- **The map's integration** is the largest serial cost after it (~3.5 M DDA steps
   per still frame). It is not trivially parallel: log-odds updates clamp, so
   a cell's result depends on the order of its hits and misses. It can be
   split exactly by contiguous ROW BANDS -- serial order is then band 0's rays,
   then band 1's -- if each band records its per-cell operations and they are
   applied in band order; on a 5.5 M-cell map that is ~22 MB of private state
   per thread, so measure on the Pi before building it.
-- **The bearing table** still costs ~4-5 ms of a desktop core per still
-  frame, split across cores. Exactly, it cannot get cheaper (an `atan2` and an
-  `asin` per pixel). Inexactly it can: rebuild only when roll or pitch move
-  more than ~0.05 deg -- below the camera IMU's own noise, but not bit-exact,
-  so it wants an A/B on the planner bench, not this one.
+- **The bearing table** first, by the counts above: 31% of all work, ~4-5 ms
+  of latency on four desktop cores. Exactly, it cannot get cheaper (an `atan2`
+  and an `asin` per pixel). Inexactly it can: rebuild only when roll or pitch
+  move more than ~0.05 deg -- below the camera IMU's own noise -- which turns
+  a hover's rebuild-every-frame into one every few frames. Not bit-exact, so
+  it wants an A/B of what the planner decides (four seeds), not this bench.
 - **The planner** (5% of instructions) could evaluate primitives in
   parallel; small.

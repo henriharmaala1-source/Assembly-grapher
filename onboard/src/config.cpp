@@ -136,10 +136,13 @@ Tunables load_tunables(Config& c) {
     t.mission.voxIntegrateMoving = c.b("nav.vox_integrate_moving", t.mission.voxIntegrateMoving);
     t.mission.voxVio           = c.b("nav.vox_vio",          t.mission.voxVio);
     t.mission.voxVioToFc       = c.b("nav.vox_vio_to_fc",    t.mission.voxVioToFc);
+    t.mission.prxGroundHold    = c.b("nav.prx_ground_hold",  t.mission.prxGroundHold);
+    t.mission.prxHoldAltM      = c.f("nav.prx_hold_alt_m",   t.mission.prxHoldAltM);
     t.mission.voxSlam          = c.b("nav.vox_slam",         t.mission.voxSlam);
     t.mission.voxSlamSocket    = c.s("nav.vox_slam_socket",  t.mission.voxSlamSocket);
     t.mission.voxSlamInertial  = c.b("nav.vox_slam_inertial", t.mission.voxSlamInertial);
     t.mission.voxEmitter       = c.s("nav.vox_emitter",      t.mission.voxEmitter);
+    t.mission.realsensePin     = c.s("nav.realsense_pin",    t.mission.realsensePin);
     t.mission.map.sizeM        = c.f("nav.grid_size_m",    t.mission.map.sizeM);
     t.mission.map.cellM        = c.f("nav.grid_cell_m",    t.mission.map.cellM);
 

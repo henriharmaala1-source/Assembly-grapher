@@ -119,7 +119,10 @@ void FcLink::loop_() {
                     doProx = true;
                 }
             }
-            if (doProx && fc_->sendProximity(d, n)) proxSent_.fetch_add(1);
+            if (doProx) {
+                if (prxHold_.apply(d, n, t.armed, t.baroAltM)) proxHeld_.fetch_add(1);
+                if (fc_->sendProximity(d, n)) proxSent_.fetch_add(1);
+            }
         }
         // Vision odometry: the same rule, at <= 30 Hz.
         {

@@ -130,6 +130,11 @@ public:
         // that otherwise needs a flow sensor. Needs VISO_TYPE=1 and the EK3
         // source params; off by default.
         bool  voxVioToFc      = false;
+        // The obstacle ring held as "no reading" until armed and this high
+        // (prox_ground_hold.hpp): ArduPilot's proximity pre-arm check otherwise
+        // refuses to arm on rough ground. Off: it costs that check.
+        bool  prxGroundHold   = false;
+        float prxHoldAltM     = 1.0f;
         // ORB-SLAM3 through the kestrel-orbslam bridge instead of DepthVio
         // (VoxelNavModule::Params::slam; onboard/orbslam/README.md). Its poses
         // go where DepthVio's do, so voxVioToFc feeds them to EKF3 the same way.
@@ -138,6 +143,11 @@ public:
         bool        voxSlamInertial  = false;
         // The projector while tracking: "strobe" (default), "off", "on".
         std::string voxEmitter       = "strobe";
+        // THE librealsense VERSION THIS AIRCRAFT WAS BROUGHT UP ON ("2.58.2";
+        // empty = none recorded). The SDK does not support or test the Pi, so
+        // the version that passed bring-up is the only one known to work on
+        // it; any other loaded is warned about on every start.
+        std::string realsensePin     = "";
         float voxAlignDeg     = 10.f;  // no forward pitch until the nose is
                                        // within this of the leg bearing: the
                                        // leg is certified on ITS line only

@@ -248,6 +248,11 @@ bool resolveAll(std::string* missing) {
 bool loaded() { return g_handle != nullptr; }
 const std::string& libraryPath() { return g_path; }
 int apiVersion() { return g_api; }
+std::string versionString() {
+    if (!g_handle) return "";
+    return std::to_string(g_api / 10000) + "." + std::to_string((g_api / 100) % 100) + "." +
+           std::to_string(g_api % 100);
+}
 
 bool load(std::string* err) {
     if (g_handle) return true;

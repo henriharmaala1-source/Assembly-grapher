@@ -113,20 +113,59 @@ link run on, so the headroom the latency gain implies is not all free.
 per still frame, perhaps 20 ms of one A76 core. It is the next thing to cut
 (below).
 
+## Then: the map's integration across cores, the same map to the bit
+
+(2026-12-07, after the research deck's slide 6: wavemap's README claims "up
+to 10x faster" from multi-threaded integrators; its integrators are
+projective -- each cell updated once per frame, order-free -- which would be
+a different map. This keeps ours and splits it.)
+
+Log-odds updates clamp, so a cell's value depends on the ORDER of its hits
+and misses -- but only for a cell that takes a hit this frame. Misses are all
+one operation; k of them give one value in any order. So
+`VoxelMap::integrateBanded` (`VoxelMapParams::integrateBands`, default 8):
+
+1. in parallel over bands of whole image rows: each ray's carve and unit
+   direction -- the same functions as the serial loop (`carveLimit`,
+   `walkRay`, `endpointCell`) -- and a mark on every cell some ray ENDS in;
+2. in parallel: the walks. A miss on an unmarked cell is applied atomically
+   (a compare-and-swap; skipped once the cell is at the floor, where a miss
+   changes nothing); every operation on a marked cell is logged per band;
+3. the logs replayed band after band. Bands are contiguous rows, so band 0's
+   rays all come before band 1's in the serial loop: that IS each marked
+   cell's serial history.
+
+`nav-sim/test/integrate_bands_check` compares every cell's log-odds, serial
+against banded, after every frame: town and woodland, a turning, wobbling,
+moving camera, 3/8/13 bands, the fine map and a strided coarse one --
+identical. Broken on purpose (marked cells' misses sent down the order-free
+path) it fails on the first frame: a cell at -4 where the serial loop has
+-3.15.
+
+| wobbling town, desktop | before | after |
+|---|---|---|
+| map + plan, mean | 16.7 ms | 12.1 ms |
+| run(), mean | 16.1 ms | 12.2 ms |
+| level: map + plan | ~9.7 ms | 6.8 ms |
+
+Fingerprints unchanged (`b4aad1ea620d2999`, `ddc7341efbdbd7e5`). Against the
+start of the day: run() 29.6 -> 12.2 ms mean on the wobbling flight.
+
+**Not done: ROG-Map's inflated layer** (one lookup per collision query
+instead of a ball scan). The planner is ~12 M instructions per frame, about
+a sixth of the critical path, and the layer must be kept in step by every
+writer of the map -- recentre, decay, seeding, import, imprint, both
+integrators. One missed writer is a collision check that answers "clear"
+when it is not. It earns that risk when SUPER-style backup-trajectory checks
+multiply the queries; build it with them, under the same cell-by-cell test.
+
 ## What is left, in order
 
-- **The map's integration** is the largest serial cost after it (~3.5 M DDA steps
-  per still frame). It is not trivially parallel: log-odds updates clamp, so
-  a cell's result depends on the order of its hits and misses. It can be
-  split exactly by contiguous ROW BANDS -- serial order is then band 0's rays,
-  then band 1's -- if each band records its per-cell operations and they are
-  applied in band order; on a 5.5 M-cell map that is ~22 MB of private state
-  per thread, so measure on the Pi before building it.
-- **The bearing table** first, by the counts above: 31% of all work, ~4-5 ms
-  of latency on four desktop cores. Exactly, it cannot get cheaper (an `atan2`
-  and an `asin` per pixel). Inexactly it can: rebuild only when roll or pitch
-  move more than ~0.05 deg -- below the camera IMU's own noise -- which turns
-  a hover's rebuild-every-frame into one every few frames. Not bit-exact, so
-  it wants an A/B of what the planner decides (four seeds), not this bench.
+- **The bearing table**: 31% of all work, ~4-5 ms of latency on four desktop
+  cores. Exactly, it cannot get cheaper (an `atan2` and an `asin` per pixel).
+  Inexactly it can: rebuild only when roll or pitch move more than ~0.05 deg
+  -- below the camera IMU's own noise -- which turns a hover's
+  rebuild-every-frame into one every few frames. Not bit-exact, so it wants
+  an A/B of what the planner decides (four seeds), not this bench.
 - **The planner** (5% of instructions) could evaluate primitives in
   parallel; small.

@@ -84,6 +84,7 @@ bool load(std::string* err = nullptr);
 bool loaded();
 const std::string& libraryPath();     // what actually got loaded, "" if none
 int  apiVersion();                    // the LIBRARY's version, not ours
+std::string versionString();          // "2.58.2", "" if not loaded
 
 // A depth stream, opened. Everything here returns false rather than throwing;
 // `error()` holds the last librealsense message.

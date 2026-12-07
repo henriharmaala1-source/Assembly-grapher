@@ -1,5 +1,6 @@
 #pragma once
 
+#include "prox_ground_hold.hpp"
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -67,6 +68,10 @@ public:
     // picture of the world. Counted, so a log can show it was really sent.
     void proximity(const float* distM, int n, double stampS);
     long proximitySent() const { return proxSent_.load(); }
+    // Hold the ring back on the ground (prox_ground_hold.hpp): every bearing
+    // "no reading" until armed and releaseAltM up. Call before start().
+    void proximityGroundHold(bool on, float releaseAltM) { prxHold_.configure(on, releaseAltM); }
+    long proximityHeld() const { return proxHeld_.load(); }
     // VISUAL ODOMETRY for the FC's estimator. The same contract as proximity:
     // the LATEST pose, at <= 30 Hz, once, and only while fresher than
     // visionStaleSec -- a stale pose is not repeated; EKF3 then times the
@@ -112,6 +117,8 @@ private:
     std::atomic<bool> run_{false};
     std::atomic<long> framesSent_{0};
     std::atomic<long> proxSent_{0};
+    std::atomic<long> proxHeld_{0};
+    ProxGroundHold prxHold_;     // the I/O thread only, after configure
     std::atomic<long> visSent_{0};
     std::atomic<long> statusSent_{0};
     std::thread       thr_;

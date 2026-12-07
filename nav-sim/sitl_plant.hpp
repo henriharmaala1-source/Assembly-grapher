@@ -30,6 +30,7 @@
 // a refusal says why.
 // ---------------------------------------------------------------------------
 
+#include "prox_ground_hold.hpp"
 #include <memory>
 #include <string>
 
@@ -59,6 +60,10 @@ struct SitlParams {
     // pilot than the Pi's own planner?
     bool oa = false;
     float oaLegM = 8.f;
+    // The obstacle ring held as "no reading" until armed and prxHoldAltM up
+    // (onboard/include/prox_ground_hold.hpp) -- the aircraft's FcLink rule.
+    bool prxHold = false;
+    float prxHoldAltM = 1.0f;
     bool verbose = true;
 };
 
@@ -81,6 +86,7 @@ public:
     // PRX1_TYPE 2 (nav-sim/sitl/kestrel_sitl.parm).
     void proximity(const float* distM, int n) override;
     long proximitySent() const { return proxSent_; }
+    long proximityHeld() const { return proxHeld_; }
     // SITL's simulated clock (ATTITUDE time_boot_ms), -1 before it is known.
     double timeS() const override;
     // ArduPilot's HIGHRES_IMU, body FRD -> the camera's axes (it looks along
@@ -118,7 +124,8 @@ private:
     double t0_ = 0, stageT_ = 0, lastAskS_ = -1e9;
     double simT0_ = -1.0;                  // SITL's clock when first seen
     long textSeen_ = 0;
-    long visSent_ = 0, proxSent_ = 0;
+    long visSent_ = 0, proxSent_ = 0, proxHeld_ = 0;
+    ProxGroundHold prxHold_;
     double lastProxT_ = -1e9;
     // --oa
     bool oaPending_ = false, oaActive_ = false;

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <cstddef>
 #include <vector>
 
 #include <opencv2/core.hpp>
@@ -154,6 +155,18 @@ struct VoxelMapParams {
     // On the FINE map leave this at 1. There the rays are not redundant; that
     // is the whole point of a fine map.
     int   integrateStride = 1;
+
+    // ACROSS CORES, AND THE SAME MAP TO THE BIT. Log-odds updates clamp, so a
+    // cell's value depends on the ORDER of its hits and misses -- but only for
+    // a cell that takes a hit this frame: misses are all the same operation,
+    // and k of them give the same value in any order. So integrate() splits the
+    // image into this many bands of whole rows: it marks every cell some ray
+    // ends in, walks the bands' rays in parallel applying misses to unmarked
+    // cells atomically, logs every operation on a marked cell per band, and
+    // replays the logs band after band -- which, bands being contiguous rows,
+    // is each marked cell's history in the serial loop's order. 1 = the
+    // serial loop (kept: it is the reference, and the path with texture).
+    int   integrateBands = 8;
 };
 
 // Rendering knobs for the first-person raycast render. The defaults ARE the
@@ -508,10 +521,25 @@ private:
     size_t idx(int x, int y, int z) const { return (size_t(z) * p_.ny + y) * p_.nx + x; }
     void rayInsert(float px, float py, float pz, float dx, float dy, float dz,
                    float carveTo, float hitAt);
+    template <class OnCell>
+    void walkRay(float px, float py, float pz, float dx, float dy, float dz,
+                 float range, OnCell&& onCell) const;
+    bool endpointCell(float px, float py, float pz, float dx, float dy, float dz,
+                      float hitAt, ptrdiff_t& at) const;
+    float carveLimit(const float* const* lmRow, size_t nLev, const float* lmWinPx,
+                     float floorWinPx, float cellPx, int u, float r) const;
+    void integrateBanded(const cv::Mat& depth, const DepthCamera& cam, const CamPose& pose,
+                         const std::vector<cv::Mat>& lmPyr, const std::vector<float>& lmWinPx,
+                         float floorWinPx, float cellPx, int stride);
 
     VoxelMapParams p_;
     std::vector<float> log_;
     std::vector<uint8_t> tex_;         // per-cell intensity; empty until used
+    // integrateBanded's working state, kept to reuse its allocations.
+    struct RayJob { float dx, dy, dz, range; ptrdiff_t hitAt; };   // unit ray; hitAt -1 = none
+    std::vector<std::vector<RayJob>>   bandJobs_;
+    std::vector<std::vector<uint32_t>> bandEvents_;   // cell | 1<<31 for a hit
+    std::vector<uint64_t>              hitBits_;      // cells some ray ends in, this frame
     float ox_ = 0, oy_ = 0, oz_ = 0;   // world coord of cell (0,0,0) min corner
 };
 

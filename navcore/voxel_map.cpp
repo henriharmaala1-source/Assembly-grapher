@@ -10,8 +10,45 @@
 #include <cstdlib>
 
 #include <opencv2/imgproc.hpp>
+#include <opencv2/core/utility.hpp>
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
 
 namespace sim {
+
+namespace {
+// Relaxed atomics on the map's own float cells, for integrateBanded. C++17
+// has no atomic_ref, so these are the compilers' intrinsics -- one line each,
+// the same logic on every platform.
+inline uint32_t loadBits(const float* p) {
+#if defined(_MSC_VER)
+    return uint32_t(__iso_volatile_load32(reinterpret_cast<const volatile __int32*>(p)));
+#else
+    return __atomic_load_n(reinterpret_cast<const uint32_t*>(p), __ATOMIC_RELAXED);
+#endif
+}
+inline bool casBits(float* p, uint32_t& expected, uint32_t desired) {
+#if defined(_MSC_VER)
+    const uint32_t prev = uint32_t(_InterlockedCompareExchange(reinterpret_cast<volatile long*>(p), long(desired), long(expected)));
+#else
+    uint32_t prev = expected;
+    __atomic_compare_exchange_n(reinterpret_cast<uint32_t*>(p), &prev, desired, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+#endif
+    const bool ok = prev == expected;
+    expected = prev;
+    return ok;
+}
+inline void orBits(uint64_t* p, uint64_t m) {
+#if defined(_MSC_VER)
+    _InterlockedOr64(reinterpret_cast<volatile __int64*>(p), __int64(m));
+#else
+    __atomic_fetch_or(p, m, __ATOMIC_RELAXED);
+#endif
+}
+inline uint32_t bitsOf(float f) { uint32_t b; std::memcpy(&b, &f, 4); return b; }
+inline float floatOf(uint32_t b) { float f; std::memcpy(&f, &b, 4); return f; }
+}  // namespace
 
 // Half-width of the height colour key, metres: red at your altitude, green at
 // HEIGHT_KEY_M below, blue at HEIGHT_KEY_M above. Shared by the isometric and
@@ -451,14 +488,14 @@ bool VoxelMap::sphereClearSlow(float x, float y, float z, float r, float coreFra
     return true;
 }
 
-void VoxelMap::rayInsert(float px, float py, float pz,
-                         float dx, float dy, float dz,
-                         float carveTo, float hitAt) {
-    const float range = carveTo;
-    float len = std::sqrt(dx * dx + dy * dy + dz * dz);
-    if (len < 1e-9f) return;
-    dx /= len; dy /= len; dz /= len;
-
+// THE RAY WALK, shared by rayInsert and the banded integrate. Amanatides-Woo
+// from (px,py,pz) along the UNIT direction (dx,dy,dz) while t < range, calling
+// onCell(index) for every in-bounds cell entered. The parameters are copied
+// out of the loop (floats like the cells written, so the compiler would
+// otherwise reload them per step) and the index moves with the walk.
+template <class OnCell>
+void VoxelMap::walkRay(float px, float py, float pz, float dx, float dy, float dz,
+                       float range, OnCell&& onCell) const {
     int x, y, z; worldToCell(px, py, pz, x, y, z);
     const int sx = dx > 0 ? 1 : (dx < 0 ? -1 : 0);
     const int sy = dy > 0 ? 1 : (dy < 0 ? -1 : 0);
@@ -476,36 +513,110 @@ void VoxelMap::rayInsert(float px, float py, float pz,
     const float tdy = sy ? p_.cell / std::fabs(dy) : INF;
     const float tdz = sz ? p_.cell / std::fabs(dz) : INF;
 
-    // The walk is the map's hottest loop (every pixel of every still frame).
-    // The parameters are copied out because they are floats like the cells
-    // written here, so the compiler must otherwise reload them on every step;
-    // the cell's index moves with the walk instead of being recomputed. The
-    // cells visited, and the arithmetic on each, are unchanged.
-    const float lMiss = p_.lMiss, lFloor = -p_.lClamp;
     const int nx = p_.nx, ny = p_.ny, nz = p_.nz;
     const ptrdiff_t stepX = sx, stepY = ptrdiff_t(sy) * nx, stepZ = ptrdiff_t(sz) * nx * ny;
-    float* const cells = log_.data();
     ptrdiff_t at = (ptrdiff_t(z) * ny + y) * nx + x;
     float t = 0.f;
     for (int guard = 0; guard < 20000 && t < range; ++guard) {
-        if (unsigned(x) < unsigned(nx) && unsigned(y) < unsigned(ny) && unsigned(z) < unsigned(nz)) {
-            float& l = cells[at];
-            l = std::max(l - lMiss, lFloor);
-        }
+        if (unsigned(x) < unsigned(nx) && unsigned(y) < unsigned(ny) && unsigned(z) < unsigned(nz))
+            onCell(at);
         if (tMaxX < tMaxY && tMaxX < tMaxZ) { t = tMaxX; x += sx; at += stepX; tMaxX += tdx; }
         else if (tMaxY < tMaxZ)             { t = tMaxY; y += sy; at += stepY; tMaxY += tdy; }
         else                                { t = tMaxZ; z += sz; at += stepZ; tMaxZ += tdz; }
     }
+}
+
+// The cell a UNIT ray's return at `hitAt` lands in; false outside the map.
+bool VoxelMap::endpointCell(float px, float py, float pz, float dx, float dy, float dz,
+                            float hitAt, ptrdiff_t& at) const {
+    int ex, ey, ez;
+    worldToCell(px + dx * hitAt, py + dy * hitAt, pz + dz * hitAt, ex, ey, ez);
+    if (!inBounds(ex, ey, ez)) return false;
+    at = ptrdiff_t(idx(ex, ey, ez));
+    return true;
+}
+
+void VoxelMap::rayInsert(float px, float py, float pz,
+                         float dx, float dy, float dz,
+                         float carveTo, float hitAt) {
+    float len = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (len < 1e-9f) return;
+    dx /= len; dy /= len; dz /= len;
+    const float lMiss = p_.lMiss, lFloor = -p_.lClamp;
+    float* const cells = log_.data();
+    walkRay(px, py, pz, dx, dy, dz, carveTo, [&](ptrdiff_t at) {
+        float& l = cells[at];
+        l = std::max(l - lMiss, lFloor);
+    });
     // Endpoint: occupied. Note this happens AFTER the free carve so a cell that
     // is both traversed and terminated-in ends up occupied, which is correct --
     // the return is the stronger evidence.
     if (hitAt < 0.f) return;         // far return: free space only, no obstacle
-    int ex, ey, ez;
-    worldToCell(px + dx * hitAt, py + dy * hitAt, pz + dz * hitAt, ex, ey, ez);
-    if (inBounds(ex, ey, ez)) {
-        float& l = log_[idx(ex, ey, ez)];
+    ptrdiff_t at;
+    if (endpointCell(px, py, pz, dx, dy, dz, hitAt, at)) {
+        float& l = log_[size_t(at)];
         l = std::min(l + p_.lHit, p_.lClamp);
     }
+}
+
+// HOW FAR ONE RAY MAY CARVE. The per-pixel half of integrate(), shared by the
+// serial loop and the banded one so the two cannot drift apart. `lmRow` holds
+// each pyramid level's row for this pixel's v.
+float VoxelMap::carveLimit(const float* const* lmRow, size_t nLev, const float* lmWinPx,
+                           float floorWinPx, float cellPx, int u, float r) const {
+    // How far can this ray's free space be trusted? Up to the hit minus
+    // a few sigma of its own depth uncertainty, capped at maxCarveM.
+    float sig = p_.depthSigCoef > 0.f ? p_.depthSigCoef * r * r : 0.f;
+    float carve = std::min(p_.maxCarveM, r - p_.carveSigK * sig);
+    // Never claim free space beyond the nearest thing seen nearby.
+    for (size_t k = 0; k < nLev; ++k) {
+        const float lm = lmRow[k][u >> k];
+        if (lm > 1e8f) continue;         // nothing valid in this window
+        // Two ways a level may speak, and it needs BOTH.
+        //
+        // (1) The angular test: does a surface at lm, seen this far off
+        //     axis, share a CELL with the ray? Only then may it
+        //     constrain the carve. Without it the widest level would
+        //     clamp on anything anywhere in the frame and the map would
+        //     never call anything free -- which is a vehicle that never
+        //     moves, a failure this project has already had.
+        //
+        // (2) carveWinPx as a FLOOR, always. The angular test alone is
+        //     a REGRESSION where cells are fine and the surface is far:
+        //     0.25 m cells at 8 m span 7 px, so it would consult a 6 px
+        //     window where the old code used 9, and a foliage gap of 8
+        //     px then carves straight through. Measured, that exact
+        //     case: 30 occupied samples before, 0 after. The angular
+        //     rule is allowed to WIDEN the guard and never to narrow
+        //     it, because the fixed window was not wrong, only blind
+        //     past its own width.
+        if (lmWinPx[k] > floorWinPx && lm * lmWinPx[k] > cellPx) continue;
+        // MINUS ONE CELL, and this is the whole point of the clamp.
+        //
+        // Carving to `lm + slack` stops 0.5 m past the nearest
+        // neighbourhood return. On a 0.25 m map that is two cells past
+        // it, which is the intended tolerance. On a 4 m map it is an
+        // eighth of a cell -- so the carve runs straight through the
+        // middle of the very cell the return came from, and the guard
+        // does nothing at all.
+        //
+        // Every anti-carve-through mechanism in this file was written in
+        // METRES against 0.25 m cells: carveSigK*sigma is 1.43 m at 8 m,
+        // which is 5.7 fine cells and 0.36 coarse ones. On the coarse
+        // layer they all stop inside the obstacle. That is why a hedge
+        // plainly visible at 8 m produced no voxels: the rays passing
+        // through its gaps carved the cell its own twigs had marked.
+        //
+        // So the rule is CELLS, not metres: carve up to, never INTO,
+        // the cell holding the nearest neighbourhood return. That is
+        // `lm - cell`, and it supersedes carveSlackM in this expression
+        // -- a positive tolerance is what let the carve overshoot in the
+        // first place. My first attempt kept the slack (lm + 0.5 - cell)
+        // and the new test failed on the FINE grid too, because
+        // lm + 0.25 is still past lm.
+        carve = std::min(carve, lm - p_.cell);
+    }
+    return carve;
 }
 
 void VoxelMap::integrate(const cv::Mat& depth, const DepthCamera& cam,
@@ -589,6 +700,10 @@ void VoxelMap::integrate(const cv::Mat& depth, const cv::Mat& intensity,
     const float floorWinPx = float(p_.carveWinPx) * 1.5f;
 
     const int stride = std::max(1, p_.integrateStride);
+    if (!wantTex && p_.integrateBands > 1 && log_.size() < (size_t(1) << 31)) {
+        integrateBanded(depth, cam, pose, lmPyr, lmWinPx, floorWinPx, cellPx, stride);
+        return;
+    }
     const CamRot rot(pose);
     for (int v = 0; v < depth.rows; v += stride) {
         const float* row = depth.ptr<float>(v);
@@ -609,58 +724,7 @@ void VoxelMap::integrate(const cv::Mat& depth, const cv::Mat& intensity,
             // measurement either. Same rule, same reason. See minIntegM.
             if (r < p_.minIntegM) continue;
             float dx, dy, dz; cam.rayFor(rot, u, v, dx, dy, dz);
-            // How far can this ray's free space be trusted? Up to the hit minus
-            // a few sigma of its own depth uncertainty, capped at maxCarveM.
-            float sig = p_.depthSigCoef > 0.f ? p_.depthSigCoef * r * r : 0.f;
-            float carve = std::min(p_.maxCarveM, r - p_.carveSigK * sig);
-            // Never claim free space beyond the nearest thing seen nearby.
-            for (size_t k = 0; k < nLev; ++k) {
-                const float lm = lmRow[k][u >> k];
-                if (lm > 1e8f) continue;         // nothing valid in this window
-                // Two ways a level may speak, and it needs BOTH.
-                //
-                // (1) The angular test: does a surface at lm, seen this far off
-                //     axis, share a CELL with the ray? Only then may it
-                //     constrain the carve. Without it the widest level would
-                //     clamp on anything anywhere in the frame and the map would
-                //     never call anything free -- which is a vehicle that never
-                //     moves, a failure this project has already had.
-                //
-                // (2) carveWinPx as a FLOOR, always. The angular test alone is
-                //     a REGRESSION where cells are fine and the surface is far:
-                //     0.25 m cells at 8 m span 7 px, so it would consult a 6 px
-                //     window where the old code used 9, and a foliage gap of 8
-                //     px then carves straight through. Measured, that exact
-                //     case: 30 occupied samples before, 0 after. The angular
-                //     rule is allowed to WIDEN the guard and never to narrow
-                //     it, because the fixed window was not wrong, only blind
-                //     past its own width.
-                if (lmWinPx[k] > floorWinPx && lm * lmWinPx[k] > cellPx) continue;
-                // MINUS ONE CELL, and this is the whole point of the clamp.
-                //
-                // Carving to `lm + slack` stops 0.5 m past the nearest
-                // neighbourhood return. On a 0.25 m map that is two cells past
-                // it, which is the intended tolerance. On a 4 m map it is an
-                // eighth of a cell -- so the carve runs straight through the
-                // middle of the very cell the return came from, and the guard
-                // does nothing at all.
-                //
-                // Every anti-carve-through mechanism in this file was written in
-                // METRES against 0.25 m cells: carveSigK*sigma is 1.43 m at 8 m,
-                // which is 5.7 fine cells and 0.36 coarse ones. On the coarse
-                // layer they all stop inside the obstacle. That is why a hedge
-                // plainly visible at 8 m produced no voxels: the rays passing
-                // through its gaps carved the cell its own twigs had marked.
-                //
-                // So the rule is CELLS, not metres: carve up to, never INTO,
-                // the cell holding the nearest neighbourhood return. That is
-                // `lm - cell`, and it supersedes carveSlackM in this expression
-                // -- a positive tolerance is what let the carve overshoot in the
-                // first place. My first attempt kept the slack (lm + 0.5 - cell)
-                // and the new test failed on the FINE grid too, because
-                // lm + 0.25 is still past lm.
-                carve = std::min(carve, lm - p_.cell);
-            }
+            const float carve = carveLimit(lmRow, nLev, lmWinPx.data(), floorWinPx, cellPx, u, r);
             bool markHit = (r <= p_.maxIntegM);
             if (carve <= 0.f && !markHit) continue;
             rayInsert(pose.e, pose.n, pose.u, dx, dy, dz,
@@ -674,6 +738,92 @@ void VoxelMap::integrate(const cv::Mat& depth, const cv::Mat& intensity,
             }
         }
     }
+}
+
+void VoxelMap::integrateBanded(const cv::Mat& depth, const DepthCamera& cam, const CamPose& pose,
+                               const std::vector<cv::Mat>& lmPyr,
+                               const std::vector<float>& lmWinPx,
+                               float floorWinPx, float cellPx, int stride) {
+    const int nRows = (depth.rows + stride - 1) / stride;      // sampled rows
+    const int B = std::max(1, std::min(p_.integrateBands, nRows));
+    bandJobs_.resize(size_t(B));
+    bandEvents_.resize(size_t(B));
+    hitBits_.assign((log_.size() + 63) / 64, 0ull);
+    const CamRot rot(pose);
+    const float px = pose.e, py = pose.n, pz = pose.u;
+    const float lMiss = p_.lMiss, lFloor = -p_.lClamp, lHit = p_.lHit, lCeil = p_.lClamp;
+    float* const cells = log_.data();
+    uint64_t* const marks = hitBits_.data();
+    const size_t nLev = std::min(lmPyr.size(), size_t(16));
+    const uint32_t HIT = 0x80000000u;
+
+    // 1. Every ray's carve and unit direction, exactly as the serial loop and
+    //    rayInsert compute them; and the cells that take a hit, marked.
+    cv::parallel_for_(cv::Range(0, B), [&](const cv::Range& br) {
+        for (int b = br.start; b < br.end; ++b) {
+            std::vector<RayJob>& J = bandJobs_[size_t(b)];
+            J.clear();
+            for (int i = b * nRows / B; i < (b + 1) * nRows / B; ++i) {
+                const int v = i * stride;
+                const float* row = depth.ptr<float>(v);
+                const float* lmRow[16];
+                for (size_t k = 0; k < nLev; ++k) lmRow[k] = lmPyr[k].ptr<float>(v >> k);
+                for (int u = 0; u < depth.cols; u += stride) {
+                    const float r = row[u];
+                    if (!(r > 0.f)) continue;            // no measurement: no information
+                    if (r < p_.minIntegM) continue;
+                    float dx, dy, dz; cam.rayFor(rot, u, v, dx, dy, dz);
+                    const float carve = carveLimit(lmRow, nLev, lmWinPx.data(), floorWinPx, cellPx, u, r);
+                    const bool markHit = (r <= p_.maxIntegM);
+                    if (carve <= 0.f && !markHit) continue;
+                    // rayInsert's own preamble.
+                    const float len = std::sqrt(dx * dx + dy * dy + dz * dz);
+                    if (len < 1e-9f) continue;
+                    dx /= len; dy /= len; dz /= len;
+                    RayJob j{dx, dy, dz, std::max(0.f, carve), -1};
+                    ptrdiff_t at;
+                    if (markHit && endpointCell(px, py, pz, dx, dy, dz, r, at)) {
+                        j.hitAt = at;
+                        orBits(&marks[size_t(at) >> 6], 1ull << (size_t(at) & 63));
+                    }
+                    J.push_back(j);
+                }
+            }
+        }
+    });
+
+    // 2. The walks. A cell nobody hits this frame takes only misses, and k
+    //    misses give one value in any order: applied here, atomically, and
+    //    skipped outright once the cell sits at the floor (the miss is then
+    //    the identity). Every operation on a marked cell is logged instead.
+    cv::parallel_for_(cv::Range(0, B), [&](const cv::Range& br) {
+        for (int b = br.start; b < br.end; ++b) {
+            std::vector<uint32_t>& E = bandEvents_[size_t(b)];
+            E.clear();
+            for (const RayJob& j : bandJobs_[size_t(b)]) {
+                walkRay(px, py, pz, j.dx, j.dy, j.dz, j.range, [&](ptrdiff_t at) {
+                    if ((marks[size_t(at) >> 6] >> (size_t(at) & 63)) & 1ull) {
+                        E.push_back(uint32_t(at));
+                        return;
+                    }
+                    float* c = cells + at;
+                    uint32_t cur = loadBits(c);
+                    for (;;) {
+                        const uint32_t nb = bitsOf(std::max(floatOf(cur) - lMiss, lFloor));
+                        if (nb == cur || casBits(c, cur, nb)) break;
+                    }
+                });
+                if (j.hitAt >= 0) E.push_back(uint32_t(j.hitAt) | HIT);
+            }
+        }
+    });
+
+    // 3. The marked cells' histories, band after band: the serial order.
+    for (int b = 0; b < B; ++b)
+        for (const uint32_t e : bandEvents_[size_t(b)]) {
+            float& l = cells[e & ~HIT];
+            l = (e & HIT) ? std::min(l + lHit, lCeil) : std::max(l - lMiss, lFloor);
+        }
 }
 
 bool VoxelMap::exportXyz(const std::string& path) const {

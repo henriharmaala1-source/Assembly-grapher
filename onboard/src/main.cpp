@@ -39,6 +39,7 @@
 #include <string>
 #include <thread>
 
+#include "realsense_dyn.hpp"   // navcore: the loaded SDK's version
 #include "perf_stats.hpp"
 #include "black_box.hpp"
 #include "config.hpp"
@@ -221,6 +222,7 @@ int main(int argc, char** argv) {
         "{voxel-fps      | 15    | D435i depth rate (30 with --voxel-vio: VIO gets every other frame) }"
         "{voxel-vio      | false | visual odometry on the D435i IR (emitter strobes); the displacement source when there is no other (nav.vox_vio) }"
         "{voxel-vio-fc   | false | also feed that VIO to the FC's EKF3 as ExternalNav, so it can hold position on it (nav.vox_vio_to_fc) }"
+        "{prx-ground-hold| false | send the obstacle ring as 'no reading' until armed and nav.prx_hold_alt_m (1 m) up, so ArduPilot's proximity pre-arm check does not refuse on rough ground; costs that check (nav.prx_ground_hold, prox_ground_hold.hpp) }"
         "{voxel-slam     | false | ORB-SLAM3 via the kestrel-orbslam bridge instead of the built-in VIO; start the bridge first (nav.vox_slam, orbslam/README.md) }"
         "{depth-backend  | midas | midas|dav2 }"
         "{detect-model   |       | ONNX YOLOv8 model (enables detect) }"
@@ -350,6 +352,19 @@ int main(int argc, char** argv) {
             tune.mission.useVoxel = true;
             std::printf("[voxel] D435i -> voxel -> plan ON (%s); the mission flies its plan\n",
                         voxnav->source()->name());
+            // THE PIN (nav.realsense_pin): the SDK is not tested on the Pi, so
+            // the version that passed this aircraft's bring-up is the known one.
+            const std::string rsHave = rsdyn::versionString();
+            if (!rsHave.empty()) {
+                if (tune.mission.realsensePin.empty())
+                    std::printf("[voxel] librealsense %s, no version pinned: once the bring-up checklist "
+                                "passes on it, set nav.realsense_pin = %s\n", rsHave.c_str(), rsHave.c_str());
+                else if (rsHave != tune.mission.realsensePin)
+                    std::fprintf(stderr, "[voxel] WARNING: librealsense %s loaded, but this aircraft was "
+                                         "brought up on %s (nav.realsense_pin). The SDK is not tested on the "
+                                         "Pi: re-run the D435i bring-up checks before flying on it.\n",
+                                 rsHave.c_str(), tune.mission.realsensePin.c_str());
+            }
             if (vp.vio || vp.slam)
                 std::printf("[voxel] %s ON (emitter %s): displacement source when the Pi "
                             "estimate and FC flow are both absent%s\n",
@@ -426,6 +441,14 @@ int main(int argc, char** argv) {
     FcLink fcLink(std::move(fc));
     fcLink.configure(assistMode, tune.rthAuxIdx, tune.rthAuxUs, tune.battCells);
     if (tune.rt.enable) fcLink.setRealtime(tune.rt.fcLinkPrio, tune.rt.controlCpu);  // F9
+    {
+        const bool hold = tune.mission.prxGroundHold || parser.get<bool>("prx-ground-hold");
+        fcLink.proximityGroundHold(hold, tune.mission.prxHoldAltM);
+        if (hold)
+            std::printf("[prx] ground hold: the obstacle ring is sent as 'no reading' until armed and "
+                        "%.1f m up -- ArduPilot's proximity pre-arm check is not a check while it holds\n",
+                        double(tune.mission.prxHoldAltM));
+    }
     fcLink.start();
 
     Controller       controller(tune.gains);

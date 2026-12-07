@@ -126,7 +126,7 @@ text menu rather than dying. A build without OpenCV highgui does the same.
                [--seed N] [--seconds S] [--alt M] [--script FILE.kms]
                [--lowres] [--keep-going] [--speedup X] [--realtime]
                [--vio | --slam | --slam-inertial] [--slam-socket PATH]
-               [--oa [--oa-leg M]] [--csv FILE] [--shot PREFIX]
+               [--oa [--oa-leg M]] [--prx-hold] [--csv FILE] [--shot PREFIX]
         THE SAME AUTONOMY FLYING ARDUPILOT. Everything `mission sim` flies --
         onboard's voxel module, MissionController, SCRIPT mode -- but the
         airframe is ArduCopter SITL: the commands go through onboard's own
@@ -185,6 +185,14 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         assumes a 360-degree sensor, and with the camera on the destination it
         slid sideways into walls it never saw). The report counts the targets
         reached and stopped short. Results: docs/frontier_bench.md.
+        ON ROUGH GROUND: --prx-hold (the window: "ring held on the ground").
+        Sitting on the ground the camera sees the terrain at the edge of its
+        view, and ArduPilot refuses to arm: "Arm: Proximity 320 deg, 0.45m
+        (want > 0.6m)" -- every woodland seed. This sends the 72 distances as
+        "no reading" until the aircraft is armed and 1 m up, then the real
+        ones until it disarms. It COSTS that pre-arm check (ARMING_SKIPCHK
+        cannot skip it alone: it is filed under PARAMETERS). The aircraft's
+        own switch is kestrel --prx-ground-hold (nav.prx_ground_hold).
         Every run reports how well the aircraft HOLDS STILL while the mission
         commands zero velocity (THINK/SCAN): the true speed's RMS. --csv
         appends one row per run; --shot writes PREFIX_mission.png, _chase.png,

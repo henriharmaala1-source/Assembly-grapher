@@ -59,6 +59,13 @@ this is an experiment with pass/fail criteria, not a purchase.
 **The D435i itself** (depth + its own IMU; the acceptance checks are in
 `d435i-acceptance-checklist.md`):
 
+- [ ] **Pin the librealsense version.** The SDK's maintainers state the Pi is
+      not officially supported or tested, so the only version known to work
+      on it is the one that passes THIS checklist. kestrel prints the one it
+      loaded (`[voxel] ... librealsense X.Y.Z`). When Stage 2 passes, set
+      `nav.realsense_pin = X.Y.Z` in the aircraft's config; every later start
+      warns if a different library is loaded (an `apt upgrade`, a rebuild),
+      and the D435i checks are then re-run before flying on it.
 - [ ] **Calibrate the IMU once**, with Intel's `rs-imu-calibration` tool from
       the librealsense repository (`tools/rs-imu-calibration`): it walks the
       camera through six orientations and writes the accelerometer and gyro

@@ -22,6 +22,7 @@ double nowS() {
 }  // namespace
 
 SitlPlant::SitlPlant(const SitlParams& p) : p_(p) {
+    prxHold_.configure(p_.prxHold, p_.prxHoldAltM);
     // THE KINEMATIC PLANT'S STICK, so every gain tuned on it means the same
     // speed here: pitch 1 = 4 m/s (MissionController cruise 0.25 = 1 m/s),
     // yaw 1 = 90 deg/s, throttle 1 = 0.8 m/s (FlightShow's script climb).
@@ -236,7 +237,13 @@ void SitlPlant::proximity(const float* distM, int n) {
     const double t = timeS() >= 0.0 ? timeS() : nowS();
     if (t >= lastProxT_ && t - lastProxT_ < 0.1) return;
     lastProxT_ = t;
-    if (fc_.sendProximity(distM, n)) ++proxSent_;
+    float d[72];
+    n = std::max(0, std::min(72, n));
+    for (int i = 0; i < n; ++i) d[i] = distM[i];
+    FcTelemetry tel;
+    fc_.poll(tel);
+    if (prxHold_.apply(d, n, tel.armed, tel.baroAltM)) ++proxHeld_;
+    if (fc_.sendProximity(d, n)) ++proxSent_;
 }
 
 void SitlPlant::crash() {

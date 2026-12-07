@@ -98,6 +98,7 @@ bool parse(const std::vector<std::string>& a, Options& o) {
         else if (a[i] == "--realtime") o.realtime = true;
         else if (a[i] == "--oa") o.sitl.oa = true;
         else if (a[i] == "--oa-leg" && more) o.sitl.oaLegM = float(std::atof(a[++i].c_str()));
+        else if (a[i] == "--prx-hold") o.sitl.prxHold = true;
         else { std::fprintf(stderr, "[sitl] unknown argument: %s\n", a[i].c_str()); return false; }
     }
     if (o.fp.world != "gallery" && o.fp.world != "hall" && o.fp.world != "town" && o.fp.world != "woodland") {
@@ -127,6 +128,9 @@ bool parse(const std::vector<std::string>& a, Options& o) {
                              "the bridge on --fast 12 5 (onboard/orbslam/README.md).\n",
                      o.fp.camW, o.fp.camH);
     o.sitl.takeoffM = o.fp.altM;
+    // Released below the take-off height, so the real ring is back before
+    // the aircraft reaches the height it flies at.
+    o.sitl.prxHoldAltM = std::min(1.0f, 0.7f * o.fp.altM);
     return true;
 }
 
@@ -137,7 +141,7 @@ const char* usageText() {
         "kestrel sitl [--connect SPEC] [--world gallery|hall|town|woodland] [--seed N] [--seconds S]\n"
         "             [--alt M] [--script FILE.kms|.kmb] [--lowres] [--keep-going]\n"
         "             [--speedup X] [--realtime] [--vio | --slam | --slam-inertial]\n"
-        "             [--slam-socket P] [--oa [--oa-leg M]]\n"
+        "             [--slam-socket P] [--oa [--oa-leg M]] [--prx-hold]\n"
         "             [--csv FILE] [--shot PREFIX]\n"
         "  The aircraft's own autonomy flying ArduPilot SITL: commands through\n"
         "  onboard's MAVLink backend, the simulated D435i rendered from SITL's TRUE\n"
@@ -163,6 +167,10 @@ const char* usageText() {
         "              what the Pi has confirmed free) and its own path planner\n"
         "              (BendyRuler) and avoidance fly it. Start SITL with\n"
         "              nav-sim/sitl/kestrel_oa.parm as well\n"
+        "  --prx-hold  ON THE GROUND the obstacle ring goes as 'no reading' until armed\n"
+        "              and 1 m up (0.7 x --alt if lower): ArduPilot's proximity pre-arm\n"
+        "              check refuses to arm on rough ground (the woodland) otherwise.\n"
+        "              It costs that check; the aircraft's own is --prx-ground-hold\n"
         "  --csv       append one row of the result to FILE\n"
         "  --shot      write PREFIX_mission.png, _chase.png and _depth.png at the end\n"
         "  exit: 0 flown clean, 1 contact, 2 usage, 3 SITL not reached or not airborne\n";
@@ -196,6 +204,9 @@ int run(const std::vector<std::string>& args) {
     if (o.sitl.oa)
         std::printf("[sitl] ARDUPILOT FLIES THE LEGS: position targets %.1f m along each leg's bearing\n",
                     double(o.sitl.oaLegM));
+    if (o.sitl.prxHold)
+        std::printf("[sitl] proximity GROUND HOLD: the ring is 'no reading' until armed and %.1f m up\n",
+                    double(o.sitl.prxHoldAltM));
     size_t oaLegsSeen = 0;
 
     // THE LOOP: one FlightShow tick per kDt of SITL's time.
@@ -351,6 +362,9 @@ int run(const std::vector<std::string>& args) {
     if (o.sitl.oa)
         std::printf("[sitl] ArduPilot flew %d targets: %d reached, %d stopped short (no progress for 8 s)\n",
                     plant->oaTargets(), plant->oaReached(), plant->oaStalled());
+    if (o.sitl.prxHold)
+        std::printf("[sitl] proximity ground hold: %ld of %ld rings sent as 'no reading' (on the ground)\n",
+                    plant->proximityHeld(), plant->proximitySent());
     const double holdRms = holdN ? std::sqrt(holdSq / double(holdN)) : -1.0;
     std::printf("[sitl] holding still (THINK/SCAN, zero commanded): true speed rms %.2f m/s "
                 "over %.1f s\n", holdRms, double(holdN) * kshow::FlightShow::kDt);

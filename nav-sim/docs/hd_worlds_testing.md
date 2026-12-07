@@ -160,6 +160,19 @@ for whoever flies it: take off from a clear patch; the companion holds the
 obstacle ring back until airborne; returns below some height dropped from
 the ring; or that arming check skipped.
 
+**Followed up (2026-12-07): the ground hold.** The check has no
+`ARMING_SKIPCHK` bit of its own -- it is filed under PARAMETERS, so skipping
+it skips every parameter check -- and sending no ring at all is "PRX1: No
+Data", which also refuses. So the companion keeps sending, with every bearing
+"no reading", until armed and 1 m up (`onboard/include/prox_ground_hold.hpp`;
+`kestrel sitl --prx-hold`, aircraft `--prx-ground-hold`; off by default).
+Same two seeds, 424x240 (raw: [hd_prx_hold_sitl.txt](hd_prx_hold_sitl.txt)):
+live ring, neither armed in 120 s; held, both armed and flew -- 28.1 m and 12
+legs to a contact at 82 s (1.8 m up, 80 s after the hold had released: a
+woodland crash at low resolution, not the hold), and 25.0 m, 15 legs, no
+contact, closest 0.52 m. What it costs is ArduPilot's refusal to arm with
+something within 0.6 m.
+
 ## 5. Still to note
 
 - Service drops sag to 3.06 m over gardens on 28 of 40 town seeds -- real

@@ -310,4 +310,40 @@ cv::Mat renderFootage(const VoxelWorld& world, const CamPose& pose,
     return out;
 }
 
+cv::Mat renderOrtho(const VoxelWorld& world, float westE, float northN, int w, int h, float mpp,
+                    const FootageStyle& style, cv::Mat* truth) {
+    cv::Mat out(h, w, CV_8UC3);
+    if (truth) truth->create(h, w, CV_8U);
+    const float sl = std::sqrt(0.35f * 0.35f + 0.5f * 0.5f + 0.8f * 0.8f);
+    const float sx = -0.35f / sl, sy = 0.5f / sl, sz = 0.8f / sl;   // the footage's sun
+    const float c = world.cell();
+    const float top = world.oz() + float(world.nz()) * c + 0.5f;
+    const float range = float(world.nz()) * c + 1.f;
+    cv::parallel_for_(cv::Range(0, h), [&](const cv::Range& rows) {
+    for (int v = rows.start; v < rows.end; ++v) {
+        cv::Vec3b* row = out.ptr<cv::Vec3b>(v);
+        uint8_t* trow = truth ? truth->ptr<uint8_t>(v) : nullptr;
+        for (int u = 0; u < w; ++u) {
+            const float e = westE + (float(u) + 0.5f) * mpp, n = northN - (float(v) + 0.5f) * mpp;
+            const float t = world.raycast(e, n, top, 0.f, 0.f, -1.f, range, nullptr);
+            cv::Vec3f col = style.groundA;
+            uint8_t mat = M_NONE;
+            if (t < range) {
+                const float hz = top - t;
+                int cx, cy, cz;
+                world.worldToCell(e, n, hz - 1e-3f, cx, cy, cz);
+                mat = world.hasMaterials() ? world.matAt(cx, cy, cz) : M_NONE;
+                if (mat != M_NONE)
+                    col = shadeMaterial(world, mat, e, n, hz, cx, cy, cz, 0.f, 0.f, 1.f, 0.f, 0.f, -1.f, t,
+                                        sx, sy, sz, style.skyHor, style.skyTop, style);
+            }
+            if (trow) trow[u] = mat;
+            row[u] = cv::Vec3b(cv::saturate_cast<uint8_t>(col[0] * 255.f), cv::saturate_cast<uint8_t>(col[1] * 255.f),
+                               cv::saturate_cast<uint8_t>(col[2] * 255.f));
+        }
+    }
+    });
+    return out;
+}
+
 }  // namespace sim

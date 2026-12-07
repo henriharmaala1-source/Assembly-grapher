@@ -59,4 +59,14 @@ cv::Mat renderFootage(const VoxelWorld& world, const CamPose& pose,
                       float maxRangeM = 60.f, float groundZ = 0.3f,
                       const FootageStyle& style = FootageStyle());
 
+// AN ORTHOPHOTO of a world built with materials: straight down, one vertical
+// ray per pixel, shaded exactly as the footage is (material, pattern, sun,
+// cast shadow) -- what a satellite or a mapping drone would deliver, with no
+// lean. (westE, northN) is the north-west corner in world metres; row 0 is
+// north, column 0 west; `mpp` metres per pixel. `truth`, if given, receives
+// each pixel's top material (CV_8U, M_NONE where the column is empty): the
+// answer key an aerial detector is scored against.
+cv::Mat renderOrtho(const VoxelWorld& world, float westE, float northN, int w, int h, float mpp,
+                    const FootageStyle& style = materialStyle(), cv::Mat* truth = nullptr);
+
 }  // namespace sim

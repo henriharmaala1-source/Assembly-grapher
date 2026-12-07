@@ -201,6 +201,7 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         Needs a SITL running -- see ARDUPILOT SITL just below.
 
   kestrel gcs [--connect tcp:127.0.0.1:5762] [--tlog FILE] [--replay FILE]
+              [--objects] [--detector classic|FILE.onnx] [--labels FILE]
         A MAVLink ground station for ArduPilot, on onboard's own codec
         (onboard/docs/GCS_PLAN.md). One window, laid out like an instrument:
         a primary flight display (attitude, speed and altitude tapes,
@@ -287,6 +288,29 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         terrain is bare earth and says so). It runs python\fetch_map.py on
         a python that has rasterio, numpy and pillow -- if none has, it
         prints the pip line for one, by its full path.
+        OBJECTS FROM THE SATELLITE VIEW (nav-sim\docs\map_detect.md): on
+        the GPS tab click DETECT, drag a box over what to scan (right-drag
+        pans, the wheel zooms), and SCAN. The box is cut into squares of
+        the sharpest imagery there; each FLASHES while it is read, and the
+        buildings, cars, roads, trees and water found appear as they are
+        found, then are saved to DIR\objects\objects.geojson (QGIS opens
+        it). OBJECTS draws what is saved; --objects starts with it on.
+        Squares with no imagery are saved as NOT LOOKED AT, hatched, never
+        as empty. --detector classic is built in (scored on a rendered
+        town: buildings 1.00/0.93, cars 0.50/0.50 precision/recall, roads
+        IoU 0.68 -- real imagery is harder); --detector FILE.onnx runs an
+        aerial YOLOv8/11 model (boxes or oriented boxes), class names from
+        FILE.txt or --labels. Mind the licence of the model you load.
+          kestrel gcs --detect-map DIR --box all [--shot detect.png]
+                      the same scan without the window (--box LAT0,LON0,
+                      LAT1,LON1 for part of the folder)
+          kestrel gcs --synth-map synth_town [--world town|woodland]
+                      [--seed N]   NO INTERNET? A simulated town or wood
+                      rendered from straight above into a map folder at
+                      SITL's home -- try the GPS map, DETECT and OBJECTS on
+                      it; a SITL flight appears over it. Not a real place.
+        In the kestrel window: GCS -> "map objects" does both; "objects
+        on" and "classic rules" / "aerial model" set the station's.
         If the companion panel says "!! on the GCS sysid 255", ArduPilot's
         ground-link failsafe CANNOT fire while that companion runs -- measured
         in SITL, onboard/docs/gcs_m0_sitl.txt. `kestrel sitl` is such a

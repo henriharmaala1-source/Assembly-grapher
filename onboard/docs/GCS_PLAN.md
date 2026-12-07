@@ -830,3 +830,16 @@ A satellite photo under a drifting estimate otherwise makes it look exact.
 Esri, OpenStreetMap and Earth Search; Sentinel-2 and the terrain tiles were
 fetched for real.
 
+
+## 9. Objects from the satellite view (added 2026-12-07)
+
+The GPS tab's DETECT: drag a box, it is cut into squares of the sharpest
+imagery in the map folder, each read by a detector as the operator watches
+(the square being read flashes), and the buildings, cars, roads, trees and
+water found are saved beside the imagery as GeoJSON
+(`DIR/objects/objects.geojson`); OBJECTS draws them. Squares with no imagery
+are saved as NOT LOOKED AT. Built-in rule detector, or any aerial ONNX model
+in the Ultralytics layouts; `--detect-map` runs a scan headless,
+`--synth-map` makes a synthetic map folder to try it with no internet. Design
+and the measured scores (a rendered town: buildings P 1.00 R 0.93, cars
+0.50/0.50, roads IoU 0.68): `nav-sim/docs/map_detect.md`.

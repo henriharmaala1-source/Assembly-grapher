@@ -27,6 +27,9 @@
 #include "kestrel_gcs_core.hpp"
 #include "kestrel_map.hpp"
 #include "kestrel_ui.hpp"
+#include "map_detect.hpp"
+#include "map_synth.hpp"
+#include "voxel_world.hpp"
 #include "ap_param_rules.hpp"
 
 #include <algorithm>
@@ -38,7 +41,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <limits>
+#include <map>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -131,6 +137,7 @@ enum HotId {
     H_NONE = 0, H_ARM, H_DISARM, H_TAKEOFF, H_TALT_M, H_TALT_P, H_GUIDED, H_LOITER, H_ALTHOLD, H_BRAKE, H_RTL,
     H_LAND, H_FORCE, H_TAB_LOCAL, H_TAB_GPS, H_TAB_3D, H_ZOOM_IN, H_ZOOM_OUT, H_TURN_L, H_TURN_R,
     H_TAB_PARAMS, H_P_CHECK, H_P_REFETCH, H_P_EDIT, H_P_SET, H_P_CANCEL,
+    H_DETECT, H_OBJECTS, H_SCAN, H_BOX_CANCEL,
     H_P_ROW0 = 1000                  // + the visible row
 };
 struct Hot { cv::Rect r; int id; };
@@ -159,7 +166,28 @@ struct Ui {
     bool editing = false, checkView = false;
     int scroll = 0, rowsVisible = 1;
     std::vector<std::string> rowNames;   // the visible rows, top to bottom
+    // OBJECTS FROM THE SATELLITE VIEW (map_detect.hpp), on the GPS tab.
+    // DETECT freezes the view (so a box stays where it was drawn; right-drag
+    // pans it), a left-drag draws the box, SCAN runs the job on its own
+    // thread; OBJECTS draws what DIR/objects/objects.geojson holds.
+    bool objectsOn = false, detectOn = false;
+    kmap::View frozenView, lastView;
+    double frozenBias = 0;
+    cv::Rect mapArea;                // the map's pixels on screen
+    bool dragging = false, haveBox = false;
+    cv::Point dragA, dragB;          // map-area pixels
+    double boxLatA = 0, boxLonA = 0, boxLatB = 0, boxLonB = 0;
+    kdet::Plan plan;
+    std::string detector = "classic", labels, detectMsg;
+    double detectMsgUntil = 0;
+    std::shared_ptr<kdet::ScanJob> job;
+    kdet::ObjectStore objects;
 };
+
+double wallS() {
+    using namespace std::chrono;
+    return duration<double>(steady_clock::now().time_since_epoch()).count();
+}
 
 const char* MAP_MODE[] = {"local", "gps", "3d", "params"};
 constexpr int N_MAP_MODES = 4;
@@ -1141,6 +1169,63 @@ void drawParams(cv::Mat& im, const cv::Rect& A, const Vehicle& v, double now, Ui
     if (!w.empty()) T(im, kui::fit(w, A.width - 20, 11), x, ey + 46, 11, c);
 }
 
+// A button drawn ON the map, for the detection steps.
+void mapButton(cv::Mat& im, const cv::Rect& r, const std::string& label, int id, const cv::Scalar& c, Ui& ui) {
+    const bool hover = r.contains(ui.mouse);
+    cv::rectangle(im, r, hover ? cv::Scalar(52, 46, 38) : cv::Scalar(34, 31, 28), cv::FILLED);
+    cv::rectangle(im, r, c, 1);
+    T(im, label, r.x + r.width / 2, r.y + r.height / 2 + 5, 12, c, SANS_BOLD, kui::CENTER);
+    ui.hots.push_back({r, id});
+}
+
+// DETECT on the GPS map: a box being drawn, a box planned (SCAN / CANCEL),
+// or a scan under way (squares flashing as they are read; STOP).
+void drawDetect(cv::Mat& im, const cv::Rect& area, const kmap::View& view, Ui& ui, std::vector<std::string>& legend) {
+    cv::Mat a = im(area);
+    // A scan that has finished: reload what it saved, show it, and say so.
+    if (ui.job && !ui.job->active()) {
+        const kdet::ScanJob::Progress p = ui.job->progress();
+        if (p.finished) {
+            ui.job->wait();
+            ui.objects.load(ui.store.dir());
+            ui.objectsOn = true;
+            ui.haveBox = false;
+            std::map<std::string, int> n;
+            for (const kdet::Object& o : p.found) ++n[o.cls];
+            std::string what;
+            for (const auto& kv : n) what += (what.empty() ? "" : ", ") + std::to_string(kv.second) + " " + kv.first;
+            ui.detectMsg = p.saved ? "saved " + std::to_string(p.found.size()) + " objects (" + what + ")"
+                                   : "DETECT: " + p.status;
+            ui.detectMsgUntil = wallS() + 10.0;
+            ui.job.reset();
+        }
+    }
+    const int bx = area.x + area.width - 12, by = area.y + area.height - 40;
+    if (ui.job) {
+        kdet::drawScan(a, view, ui.job->progress(), wallS(), legend);
+        mapButton(im, {bx - 80, by, 80, 28}, "STOP", H_BOX_CANCEL, cv::Scalar(60, 170, 235), ui);
+        return;
+    }
+    if (ui.dragging) {
+        cv::rectangle(a, cv::Rect(ui.dragA, ui.dragB), cv::Scalar(20, 20, 20), 4);
+        cv::rectangle(a, cv::Rect(ui.dragA, ui.dragB), cv::Scalar(255, 255, 0), 2);
+        legend.push_back("release to see the squares it is cut into");
+        return;
+    }
+    if (ui.haveBox) {
+        kdet::drawBox(a, view, ui.plan, ui.boxLatA, ui.boxLonA, ui.boxLatB, ui.boxLonB, legend);
+        legend.push_back("detector: " + ui.detector);
+        mapButton(im, {bx - 80, by, 80, 28}, "CANCEL", H_BOX_CANCEL, cv::Scalar(150, 150, 150), ui);
+        if (ui.plan.ok)
+            mapButton(im, {bx - 80 - 8 - 150, by, 150, 28}, "SCAN " + std::to_string(ui.plan.squares.size()) +
+                          " squares", H_SCAN, cv::Scalar(255, 255, 0), ui);
+        return;
+    }
+    if (ui.detectMsg.empty() || wallS() >= ui.detectMsgUntil)
+        legend.push_back(ui.store.isOpen() ? "DETECT: drag a box over what to scan -- right-drag pans, wheel zooms"
+                                           : "DETECT needs a map folder: --tiles DIR");
+}
+
 void drawMapPanel(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now, Ui& ui) {
     panel(im, R, ui.mapMode == 3 ? "PARAMETERS" : "MAP");
     // Tabs and controls on the title row.
@@ -1166,6 +1251,11 @@ void drawMapPanel(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now, 
         small("-", H_ZOOM_OUT, false, 20);
         x -= 10;
     }
+    if (ui.mapMode == 1) {
+        small("OBJECTS", H_OBJECTS, ui.objectsOn, 62);
+        small("DETECT", H_DETECT, ui.detectOn, 56);
+        x -= 10;
+    }
     for (int k = 3; k >= 0; --k)
         small(tabs[k], k == 3 ? H_TAB_PARAMS : H_TAB_LOCAL + k, ui.mapMode == k, k == 0 ? 52 : k == 3 ? 60 : 40);
 
@@ -1181,9 +1271,19 @@ void drawMapPanel(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now, 
         drawLocal(a, v, now, ui.zoomBias, legend);
     } else {
         const kmap::Overlay o = overlayOf(v, now, ui.driftPct);
-        const kmap::View view = viewOf(o, ui, a.cols, a.rows);
-        if (ui.mapMode == 1) kmap::drawGps(a, ui.store, view, o, legend);
-        else {
+        kmap::View view = viewOf(o, ui, a.cols, a.rows);
+        if (ui.mapMode == 1 && ui.detectOn) {
+            view = ui.frozenView;
+            view.zoom = std::max(2.0, std::min(21.0, ui.frozenView.zoom + ui.zoomBias - ui.frozenBias));
+        }
+        ui.lastView = view;
+        ui.mapArea = area;
+        if (ui.mapMode == 1) {
+            kmap::drawGps(a, ui.store, view, o, legend);
+            if (ui.objectsOn) kdet::drawObjects(a, view, ui.objects, legend);
+            if (ui.detectOn) drawDetect(im, area, view, ui, legend);
+            if (!ui.detectMsg.empty() && wallS() < ui.detectMsgUntil) legend.push_back(ui.detectMsg);
+        } else {
             kmap::draw3d(a, ui.store, view, o, ui.azimuth, 35.0, 1.5, legend);
             static const char* kDir[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
             const int k = int(std::lround(wrap360(ui.azimuth) / 45.0)) % 8;
@@ -1292,6 +1392,44 @@ void click(int id, Ui& ui, GcsLink& g, double now) {
         return;
     }
     ui.confirmId = H_NONE;
+    // DETECT and OBJECTS are the map's tools: they send nothing to the aircraft.
+    if (id == H_DETECT) {
+        if (ui.detectOn) {
+            if (ui.job) ui.job->cancel();          // leaving DETECT stops a scan; nothing is saved
+            ui.detectOn = ui.dragging = ui.haveBox = false;
+        } else if (!ui.store.isOpen()) {
+            ui.detectMsg = "DETECT needs a map folder: --tiles DIR (or --synth-map DIR to make one)";
+            ui.detectMsgUntil = wallS() + 8.0;
+        } else {
+            ui.detectOn = true;
+            ui.frozenView = ui.lastView;
+            ui.frozenBias = ui.zoomBias;
+        }
+        return;
+    }
+    if (id == H_OBJECTS) {
+        ui.objectsOn = !ui.objectsOn;
+        if (ui.objectsOn && ui.store.isOpen()) ui.objects.load(ui.store.dir());
+        return;
+    }
+    if (id == H_SCAN) {
+        auto job = std::make_shared<kdet::ScanJob>();
+        job->setPace(0.15);                        // each square visibly read
+        std::string why;
+        if (job->start(ui.store.dir(), ui.boxLatA, ui.boxLonA, ui.boxLatB, ui.boxLonB, ui.detector, ui.labels, -1,
+                       why)) {
+            ui.job = job;
+        } else {
+            ui.detectMsg = "DETECT could not start: " + why;
+            ui.detectMsgUntil = wallS() + 10.0;
+        }
+        return;
+    }
+    if (id == H_BOX_CANCEL) {
+        if (ui.job) ui.job->cancel();
+        else ui.haveBox = false;
+        return;
+    }
     if (id >= H_P_ROW0) {
         const size_t i = size_t(id - H_P_ROW0);
         if (i < ui.rowNames.size() && ui.rowNames[i] != ui.sel) { ui.sel = ui.rowNames[i]; ui.editing = false; }
@@ -1406,12 +1544,59 @@ bool paramsKey(Key k, char ch, Ui& ui) {
 }
 
 #ifdef SIM_HAVE_HIGHGUI
-struct MouseState { cv::Point pos{-1, -1}; std::vector<cv::Point> clicks; int wheel = 0; };
+struct MouseState {
+    cv::Point pos{-1, -1};
+    std::vector<cv::Point> clicks, releases;
+    int wheel = 0;
+    bool left = false, right = false;
+    cv::Point rightLast, pan{0, 0};   // right-drag: the map pans (DETECT)
+};
 void onMouse(int ev, int x, int y, int flags, void* u) {
     auto* m = static_cast<MouseState*>(u);
     if (ev == cv::EVENT_MOUSEWHEEL) { m->wheel += cv::getMouseWheelDelta(flags) > 0 ? -3 : 3; return; }
     m->pos = {x, y};
-    if (ev == cv::EVENT_LBUTTONDOWN) m->clicks.push_back({x, y});
+    if (ev == cv::EVENT_LBUTTONDOWN) { m->clicks.push_back({x, y}); m->left = true; }
+    if (ev == cv::EVENT_LBUTTONUP) { m->releases.push_back({x, y}); m->left = false; }
+    if (ev == cv::EVENT_RBUTTONDOWN) { m->right = true; m->rightLast = {x, y}; }
+    if (ev == cv::EVENT_RBUTTONUP) m->right = false;
+    if (ev == cv::EVENT_MOUSEMOVE && m->right && (flags & cv::EVENT_FLAG_RBUTTON)) {
+        m->pan += cv::Point(x, y) - m->rightLast;
+        m->rightLast = {x, y};
+    }
+}
+
+// DETECT's mouse: a left-drag on the map draws the box; release plans it.
+void detectMouse(MouseState& ms, Ui& ui) {
+    const cv::Rect& A = ui.mapArea;
+    auto inArea = [&](cv::Point p) {
+        return cv::Point(std::max(0, std::min(A.width - 1, p.x - A.x)), std::max(0, std::min(A.height - 1, p.y - A.y)));
+    };
+    if (ui.detectOn && !ui.job && ms.pan != cv::Point(0, 0)) {
+        const cv::Point2d c = kmap::lonLatToWorld(ui.frozenView.lat, ui.frozenView.lon, ui.lastView.zoom);
+        kmap::worldToLatLon({c.x - ms.pan.x, c.y - ms.pan.y}, ui.lastView.zoom, ui.frozenView.lat, ui.frozenView.lon);
+    }
+    ms.pan = {0, 0};
+    if (!ui.detectOn || ui.mapMode != 1 || ui.job) { ui.dragging = false; return; }
+    for (const cv::Point& p : ms.clicks) {
+        bool onHot = false;
+        for (const Hot& h : ui.hots) onHot = onHot || h.r.contains(p);
+        if (!onHot && A.contains(p)) {
+            ui.dragging = true;
+            ui.haveBox = false;
+            ui.dragA = ui.dragB = inArea(p);
+        }
+    }
+    if (ui.dragging) ui.dragB = inArea(ms.pos);
+    if (ui.dragging && (!ms.releases.empty() || !ms.left)) {
+        ui.dragging = false;
+        if (!ms.releases.empty()) ui.dragB = inArea(ms.releases.back());
+        if (std::abs(ui.dragB.x - ui.dragA.x) >= 6 && std::abs(ui.dragB.y - ui.dragA.y) >= 6) {
+            kdet::toEarth(ui.lastView, A.size(), ui.dragA, ui.boxLatA, ui.boxLonA);
+            kdet::toEarth(ui.lastView, A.size(), ui.dragB, ui.boxLatB, ui.boxLonB);
+            ui.plan = kdet::planScan(ui.store, ui.boxLatA, ui.boxLonA, ui.boxLatB, ui.boxLonB);
+            ui.haveBox = true;
+        }
+    }
 }
 #endif
 
@@ -1423,6 +1608,7 @@ const char* usageText() {
            "                   [--map local|gps|3d] [--tiles DIR] [--drift-pct N]\n"
            "                   [--allow-commands] [--do \"STEPS\"]\n"
            "                   [--params-save FILE] [--params-load FILE] [--check-gnss-denied]\n"
+           "                   [--objects] [--detector classic|FILE.onnx] [--labels FILE]\n"
            "  A MAVLink ground station for ArduPilot (onboard/docs/GCS_PLAN.md): a primary\n"
            "  flight display, a local / GPS / 3D map, ranked alerts, systems, messages,\n"
            "  the companion's K line, and commands with their results in words.\n"
@@ -1467,6 +1653,16 @@ const char* usageText() {
            "              with the companion's own rules and words\n"
            "              (onboard/include/ap_param_rules.hpp); exit 5 on a problem\n"
            "  With --headless 0 these run, then --do, and the station exits.\n"
+           "  OBJECTS FROM THE SATELLITE VIEW (the GPS tab, with --tiles): DETECT, then\n"
+           "  drag a box; it is cut into squares of the sharpest imagery there, each read\n"
+           "  by the detector as you watch, and what is found -- buildings, cars, roads,\n"
+           "  trees, water -- is saved to DIR/objects/objects.geojson. OBJECTS draws it.\n"
+           "  Squares with no imagery are saved as NOT LOOKED AT, never as empty.\n"
+           "  --objects   start with the OBJECTS layer on\n"
+           "  --detector  classic (built in: colour, texture and shape rules; scored in\n"
+           "              nav-sim/docs/map_detect.md) or an aerial ONNX model in the\n"
+           "              Ultralytics layouts (YOLOv8/11 boxes, or oriented boxes)\n"
+           "  --labels    its class names, one per line (default: FILE.txt beside it)\n"
            "\n"
            "kestrel gcs --fetch-map DIR (--at LAT LON | --at-tlog FILE) [--radius KM]\n"
            "            [--hires esri|none|URL] [--hires-zoom Z] [--changes auto|off|sentinel:DAYS]\n"
@@ -1475,7 +1671,18 @@ const char* usageText() {
            "  the newest clear Sentinel-2 pass (10 m, free), sharp but older imagery\n"
            "  (Esri, or any {z}/{x}/{y} URL), elevation for the 3D view (AWS Terrain\n"
            "  Tiles), your own OpenDroneMap orthophoto / surface model, and outlines of\n"
-           "  POSSIBLE CHANGE where the fresh pass and the older picture disagree.\n";
+           "  POSSIBLE CHANGE where the fresh pass and the older picture disagree.\n"
+           "\n"
+           "kestrel gcs --detect-map DIR --box LAT0,LON0,LAT1,LON1|all [--detector X]\n"
+           "            [--labels FILE] [--shot FILE]\n"
+           "  The DETECT scan without the window: the box (or the whole fetched area),\n"
+           "  saved to DIR/objects/objects.geojson; --shot draws the result. Exit 0 done,\n"
+           "  2 usage, 3 it could not start.\n"
+           "\n"
+           "kestrel gcs --synth-map DIR [--world town|woodland] [--seed N]\n"
+           "  A SYNTHETIC map folder: a simulated world rendered from straight above into\n"
+           "  the tiles a fetch writes, placed at ArduPilot SITL's home -- to try the GPS\n"
+           "  map, DETECT and OBJECTS with no internet. Not a place on earth.\n";
 }
 
 namespace {
@@ -1529,9 +1736,140 @@ int runFetch(const std::vector<std::string>& args, const Host& host) {
 }
 }  // namespace
 
+namespace {
+
+// The default labels file for a model: FILE.txt beside FILE.onnx.
+std::string labelsFor(const std::string& detector, const std::string& labels) {
+    if (!labels.empty() || detector.empty() || detector == "classic") return labels;
+    const std::string t = detector.substr(0, detector.find_last_of('.')) + ".txt";
+    return std::ifstream(t).good() ? t : "";
+}
+
+// --detect-map: one scan, headless.
+int runDetectMap(const std::vector<std::string>& args) {
+    std::string dir, box, detector = "classic", labels, shot;
+    for (size_t i = 0; i < args.size(); ++i) {
+        const std::string& a = args[i];
+        const bool more = i + 1 < args.size();
+        if (a == "--detect-map" && more) dir = args[++i];
+        else if (a == "--box" && more) box = args[++i];
+        else if (a == "--detector" && more) detector = args[++i];
+        else if (a == "--labels" && more) labels = args[++i];
+        else if (a == "--shot" && more) shot = args[++i];
+        else { std::fprintf(stderr, "kestrel gcs --detect-map: bad argument '%s'\n%s", a.c_str(), usageText()); return 2; }
+    }
+    if (dir.empty() || box.empty()) {
+        std::fprintf(stderr, "kestrel gcs --detect-map DIR needs --box LAT0,LON0,LAT1,LON1 or --box all\n");
+        return 2;
+    }
+    kmap::MapStore m;
+    std::string why;
+    if (!m.open(dir, why)) { std::fprintf(stderr, "kestrel gcs: %s\n", why.c_str()); return 3; }
+    double la0, lo0, la1, lo1;
+    if (box == "all") {
+        const double r = std::max(0.05, m.radiusKm()) * 1000.0;
+        la0 = m.areaLat() - r / 111320.0; la1 = m.areaLat() + r / 111320.0;
+        const double d = r / (111320.0 * std::cos(m.areaLat() * kPi / 180.0));
+        lo0 = m.areaLon() - d; lo1 = m.areaLon() + d;
+    } else if (std::sscanf(box.c_str(), "%lf,%lf,%lf,%lf", &la0, &lo0, &la1, &lo1) != 4) {
+        std::fprintf(stderr, "kestrel gcs: --box is LAT0,LON0,LAT1,LON1 (or all), got '%s'\n", box.c_str());
+        return 2;
+    }
+    kdet::ScanJob job;
+    if (!job.start(dir, la0, lo0, la1, lo1, detector, labelsFor(detector, labels), -1, why)) {
+        std::fprintf(stderr, "kestrel gcs --detect-map: %s\n", why.c_str());
+        return 3;
+    }
+    kdet::ScanJob::Progress p = job.progress();
+    std::printf("[detect] %s: %zu squares of %s at z%d (%.2f m/px), detector %s\n", dir.c_str(),
+                p.plan.squares.size(), m.layers()[size_t(p.plan.layer)].name.c_str(), p.plan.zoom, p.plan.mpp,
+                detector.c_str());
+    if (!p.plan.why.empty()) std::printf("[detect] %s\n", p.plan.why.c_str());
+    int lastDone = -1;
+    while (job.active()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        p = job.progress();
+        if (p.done != lastDone && (p.done % 10 == 0 || p.done == int(p.plan.squares.size()))) {
+            std::printf("[detect] %d of %zu squares, %zu found\n", p.done, p.plan.squares.size(), p.found.size());
+            std::fflush(stdout);
+            lastDone = p.done;
+        }
+    }
+    job.wait();
+    p = job.progress();
+    std::map<std::string, int> n;
+    int holes = 0;
+    for (const kdet::Object& o : p.found) ++n[o.cls];
+    for (kdet::ScanJob::Square sq : p.state) holes += sq == kdet::ScanJob::NO_IMAGERY;
+    std::printf("[detect] %s in %.1f s:", p.status.c_str(), p.seconds);
+    for (const auto& kv : n) std::printf(" %d %s", kv.second, kv.first.c_str());
+    std::printf("%s\n", n.empty() ? " nothing found" : "");
+    if (holes) std::printf("[detect] %d squares had no imagery: NOT LOOKED AT (saved as such)\n", holes);
+    if (p.saved) std::printf("[detect] saved %s\n", p.savedTo.c_str());
+    if (!shot.empty()) {
+        cv::Mat im(720, 960, CV_8UC3, cv::Scalar(17, 15, 14));
+        kmap::View v;
+        v.lat = 0.5 * (la0 + la1); v.lon = 0.5 * (lo0 + lo1);
+        v.zoom = std::min(21.0, kmap::fitZoom(std::min(la0, la1), std::min(lo0, lo1), std::max(la0, la1),
+                                              std::max(lo0, lo1), im.cols, im.rows) - 0.1);
+        std::vector<std::string> legend;
+        kmap::drawGps(im, m, v, kmap::Overlay(), legend);
+        kdet::ObjectStore st;
+        st.load(dir);
+        kdet::drawObjects(im, v, st, legend);
+        int y = 8;
+        for (const std::string& l : legend) {
+            cv::Mat band = im(cv::Rect(4, y, std::min(im.cols - 8, TW(l, 13) + 14), 20));
+            band.convertTo(band, -1, 0.3, 0);
+            T(im, l, 11, y + 15, 13, INK);
+            y += 22;
+        }
+        if (cv::imwrite(shot, im)) std::printf("[detect] wrote %s\n", shot.c_str());
+    }
+    return p.saved || p.cancelled ? 0 : 3;
+}
+
+// --synth-map: a rendered world as a map folder.
+int runSynthMap(const std::vector<std::string>& args) {
+    std::string dir, world = "town";
+    unsigned seed = 3;
+    for (size_t i = 0; i < args.size(); ++i) {
+        const std::string& a = args[i];
+        const bool more = i + 1 < args.size();
+        if (a == "--synth-map" && more) dir = args[++i];
+        else if (a == "--world" && more) world = args[++i];
+        else if (a == "--seed" && more) seed = unsigned(std::atoi(args[++i].c_str()));
+        else { std::fprintf(stderr, "kestrel gcs --synth-map: bad argument '%s'\n%s", a.c_str(), usageText()); return 2; }
+    }
+    sim::VoxelWorld w;
+    if (dir.empty() || !kmapsynth::buildWorld(world, seed, w)) {
+        std::fprintf(stderr, "kestrel gcs --synth-map DIR [--world town|woodland] [--seed N]\n");
+        return 2;
+    }
+    kmapsynth::Placed at;
+    at.cxM = w.ox() + 0.5 * w.nx() * w.cell();
+    at.cyM = w.oy() + 0.5 * w.ny() * w.cell();
+    std::string why;
+    const std::string label = "gen" + std::string(world == "town" ? "Town" : "Woodland") + " seed " + std::to_string(seed);
+    if (!kmapsynth::writeMap(w, at, dir, 15, 20, label, why)) {
+        std::fprintf(stderr, "kestrel gcs --synth-map: %s\n", why.c_str());
+        return 3;
+    }
+    std::printf("[gcs] wrote %s: %s, rendered from above at z15-20, placed at %.4f %.4f (SITL's home)\n"
+                "[gcs] try it: kestrel gcs --tiles %s --map gps   (then DETECT and drag a box)\n",
+                dir.c_str(), label.c_str(), at.lat, at.lon, dir.c_str());
+    return 0;
+}
+
+}  // namespace
+
 int run(const std::vector<std::string>& args, const Host& host) {
     for (const std::string& a : args)
         if (a == "--fetch-map") return runFetch(args, host);
+    for (const std::string& a : args)
+        if (a == "--detect-map") return runDetectMap(args);
+    for (const std::string& a : args)
+        if (a == "--synth-map") return runSynthMap(args);
     GcsLink::Options o;
     double headless = -1;
     std::string shot, tiles, script;
@@ -1558,6 +1896,9 @@ int run(const std::vector<std::string>& args, const Host& host) {
         else if (a == "--params-save" && i + 1 < args.size()) jobs.save = args[++i];
         else if (a == "--params-load" && i + 1 < args.size()) jobs.load = args[++i];
         else if (a == "--check-gnss-denied") jobs.check = true;
+        else if (a == "--objects") ui.objectsOn = true;
+        else if (a == "--detector" && i + 1 < args.size()) ui.detector = args[++i];
+        else if (a == "--labels" && i + 1 < args.size()) ui.labels = args[++i];
         else if (a == "--map" && i + 1 < args.size()) {
             const std::string m = args[++i];
             for (int k = 0; k < N_MAP_MODES; ++k) if (m == MAP_MODE[k]) mapMode = k;
@@ -1590,7 +1931,11 @@ int run(const std::vector<std::string>& args, const Host& host) {
             std::printf("[gcs]   %-10s %-9s %s  %s\n", L.name.c_str(), L.kind.c_str(), L.date.c_str(),
                         L.source.c_str());
         for (const std::string& n : ui.store.notes()) std::printf("[gcs]   note: %s\n", n.c_str());
+        ui.objects.load(tiles);
+        if (!ui.objects.objects().empty())
+            std::printf("[gcs]   %zu detected objects saved here (OBJECTS draws them)\n", ui.objects.objects().size());
     }
+    ui.labels = labelsFor(ui.detector, ui.labels);
     ui.mapMode = mapMode >= 0 ? mapMode : jobs.check ? 3 : (tiles.empty() ? 0 : 1);
     ui.checkView = jobs.check;
     const bool replay = !o.replay.empty();
@@ -1697,9 +2042,12 @@ int run(const std::vector<std::string>& args, const Host& host) {
             for (const cv::Point& p : ms.clicks)
                 for (const Hot& h : ui.hots)
                     if (h.r.contains(p)) { click(h.id, ui, g, now); break; }
+            detectMouse(ms, ui);
             ms.clicks.clear();
+            ms.releases.clear();
             cv::imshow(WIN, last);
             if (ms.wheel && ui.mapMode == 3) ui.scroll += ms.wheel;
+            if (ms.wheel && ui.mapMode == 1 && ui.mapArea.contains(ms.pos)) ui.zoomBias -= 0.5 * (ms.wheel / 3);
             ms.wheel = 0;
             const int k = cv::waitKeyEx(40);
             // Keys only for the view: no command is ever one keypress away.

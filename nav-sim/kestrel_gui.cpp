@@ -351,6 +351,13 @@ void refreshTlogs(const std::string& dir) {
 // folders `kestrel gcs --fetch-map` made, and OpenDroneMap outputs to import.
 // And PARAMETER FILES (.parm / .params) for --params-load.
 std::vector<std::string> g_mapDirs, g_tifs, g_parms;
+// AERIAL DETECTORS for `gcs --detector`: .onnx files beside the exe or in models/.
+std::vector<std::string> g_aerial;
+const char* SYNTH_WORLD[] = {"town", "woodland"};
+const char* SYNTH_SEED[] = {"3", "7", "11", "15"};
+std::string detectorName(int i) {
+    return i > 0 && i <= int(g_aerial.size()) ? g_aerial[size_t(i - 1)] : std::string("classic");
+}
 void refreshMaps(const std::string& dir) {
     std::vector<std::string> out, seen;
     auto add = [&](const std::string& f) {
@@ -368,6 +375,14 @@ void refreshMaps(const std::string& dir) {
                 add(base == "." ? it->path().filename().string() : it->path().string());
     }
     g_mapDirs = out;
+    out.clear(); seen.clear();
+    // Not the person detector the demo embeds: it is trained on people from
+    // the ground and finds nothing from above.
+    for (const std::string& f : filesIn(".", {".onnx"}, 8))
+        if (f.find("yolox") == std::string::npos) add(f);
+    for (const std::string& f : filesIn("models", {".onnx"}, 8))
+        if (f.find("yolox") == std::string::npos) add(f);
+    g_aerial = out;
     out.clear(); seen.clear();
     for (const std::string& f : filesIn(".", {".tif", ".tiff"}, 8)) add(f);
     for (const std::string& f : filesIn(dir, {".tif", ".tiff"}, 8)) add(f);
@@ -725,6 +740,12 @@ struct Cfg {
     // fetch: gAt 0 is SITL's home (CMAC), k > 0 the home in g_tlogs[k-1];
     // gOrtho / gDsm -1 none, else g_tifs.
     int   gAt = 0, gRadius = 1, gHires = 0, gHiresZoom = 1, gChanges = 0, gOrtho = -1, gDsm = -1;
+    // OBJECTS FROM THE SATELLITE VIEW: the window's layer and detector, and
+    // the "map objects" source -- a headless scan of a folder, or a
+    // synthetic map folder to try it on.
+    bool  gObjects = false, gDetShot = true;
+    int   gDetector = 0;                            // 0 classic, else g_aerial[gDetector - 1]
+    int   gObjAct = 0, gSynthWorld = 0, gSynthSeed = 0;
 };
 
 const char* MISSION_ACTION[] = {"check", "compile", "sim", "editor", "playground", "scenarios"};
@@ -944,6 +965,22 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.sShot) { a.push_back("--shot"); a.push_back("sitl"); }
             break;
         case GCS:
+            if (c.gSrc == 3) {
+                if (c.gObjAct == 1) {
+                    a.push_back("--synth-map");
+                    a.push_back(std::string("synth_") + SYNTH_WORLD[c.gSynthWorld] + SYNTH_SEED[c.gSynthSeed]);
+                    a.push_back("--world"); a.push_back(SYNTH_WORLD[c.gSynthWorld]);
+                    a.push_back("--seed"); a.push_back(SYNTH_SEED[c.gSynthSeed]);
+                } else {
+                    a.push_back("--detect-map");
+                    a.push_back(c.gMapDir >= 0 && c.gMapDir < int(g_mapDirs.size()) ? g_mapDirs[size_t(c.gMapDir)]
+                                                                                    : std::string("?"));
+                    a.push_back("--box"); a.push_back("all");
+                    if (c.gDetector) { a.push_back("--detector"); a.push_back(detectorName(c.gDetector)); }
+                    if (c.gDetShot) { a.push_back("--shot"); a.push_back("detect.png"); }
+                }
+                break;
+            }
             if (c.gSrc == 2) {
                 a.push_back("--fetch-map"); a.push_back(fetchDir(c.gAt));
                 if (c.gAt > 0 && c.gAt <= int(g_tlogs.size())) {
@@ -973,6 +1010,8 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.gMapMode) { a.push_back("--map"); a.push_back(GCS_MAPMODE[c.gMapMode]); }
             if (c.gMapDir >= 0 && c.gMapDir < int(g_mapDirs.size())) { a.push_back("--tiles"); a.push_back(g_mapDirs[size_t(c.gMapDir)]); }
             if (c.gDrift != 1) { a.push_back("--drift-pct"); a.push_back(GCS_DRIFT[c.gDrift]); }
+            if (c.gObjects) a.push_back("--objects");
+            if (c.gDetector) { a.push_back("--detector"); a.push_back(detectorName(c.gDetector)); }
             if (c.gSrc == 0 && c.gCommands) a.push_back("--allow-commands");
             if (c.gSrc == 0 && c.gScript) { a.push_back("--do"); a.push_back(GCS_SCRIPT[c.gScript]); }
             // After --do on the line (the script is one long token), though
@@ -1078,6 +1117,8 @@ std::string blocker(const Cfg& c, const std::vector<TrackInput>& inputs,
         return "ArduPilot flies AUTONOMY's legs: pick no script";
     if (c.mode == GCS && c.gSrc == 0 && c.gPLoad >= int(g_parms.size()))
         return "that .parm is gone - pick another, or none";
+    if (c.mode == GCS && c.gSrc == 3 && c.gObjAct == 0 && !(c.gMapDir >= 0 && c.gMapDir < int(g_mapDirs.size())))
+        return "detect needs a map folder: fetch one, or make a synthetic one here first";
     if (c.mode == GCS && c.gSrc == 2 && c.gAt > int(g_tlogs.size()))
         return "that .tlog is gone - pick another area";
     if (c.mode == MISSION && !missionOpensPage(c.mAction) &&
@@ -1161,6 +1202,7 @@ enum {
     ID_G_SHOT, ID_G_MAPMODE, ID_G_MAPDIR, ID_G_DRIFT, ID_G_COMMANDS, ID_G_SCRIPT,
     ID_G_AT = 1130, ID_G_RADIUS, ID_G_HIRES, ID_G_HIRESZ, ID_G_CHANGES, ID_G_ORTHO, ID_G_DSM,
     ID_G_PSAVE = 1140, ID_G_PLOAD, ID_G_CHECK,
+    ID_G_OBJECTS = 1150, ID_G_DETECTOR, ID_G_OBJACT, ID_G_SYNTHW, ID_G_SYNTHSEED, ID_G_DETSHOT,
 };
 
 void panelTrack(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c,
@@ -1752,6 +1794,9 @@ const FlagBtn FLAG_BTNS[] = {
     {GCS,   ID_G_PSAVE,     "--params-save"},
     {GCS,   ID_G_PLOAD,     "--params-load"},
     {GCS,   ID_G_CHECK,     "--check-gnss-denied"},
+    {GCS,   ID_G_OBJECTS,   "--objects"},
+    {GCS,   ID_G_DETECTOR,  "--detector"},
+    {GCS,   ID_G_DETSHOT,   "--shot"},
     {MISSION, ID_M_SHOW,    "--show"},
     {DEMO,  ID_D_EMITTER,   "--no-emitter"},
     {BENCH, ID_BENCH_STEREO, "--stereo"},
@@ -2016,6 +2061,45 @@ void panelGcs(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
     bs.push_back({cv::Rect(x, 196, 160, 36), "live link", ID_G_SRC + 0, c.gSrc == 0});
     bs.push_back({cv::Rect(x + 170, 196, 170, 36), "replay a .tlog", ID_G_SRC + 1, c.gSrc == 1});
     bs.push_back({cv::Rect(x + 350, 196, 160, 36), "fetch a map", ID_G_SRC + 2, c.gSrc == 2});
+    bs.push_back({cv::Rect(x + 520, 196, 170, 36), "map objects", ID_G_SRC + 3, c.gSrc == 3});
+
+    if (c.gSrc == 3) {
+        bs.push_back({cv::Rect(x, 246, 300, 36), c.gObjAct == 0 ? "detect objects in a folder" : "make a synthetic map",
+                      ID_G_OBJACT, c.gObjAct != 0});
+        if (c.gObjAct == 0) {
+            const bool haveMap = c.gMapDir >= 0 && c.gMapDir < int(g_mapDirs.size());
+            bs.push_back({cv::Rect(x, 296, 380, 36),
+                          haveMap ? "folder: " + name(g_mapDirs[size_t(c.gMapDir)]) : std::string("no map folder"),
+                          ID_G_MAPDIR, haveMap});
+            bs.push_back({cv::Rect(x, 346, 520, 36),
+                          c.gDetector ? "model: " + name(detectorName(c.gDetector)) : std::string("classic rules"),
+                          ID_G_DETECTOR, c.gDetector != 0});
+            bs.push_back({cv::Rect(x + 530, 346, 180, 36), c.gDetShot ? "write detect.png" : "no picture",
+                          ID_G_DETSHOT, c.gDetShot});
+            txt(im, "The whole folder's area, cut into squares of its sharpest imagery and read by the",
+                x, 412, 0.42, DIM);
+            txt(im, "detector; buildings, cars, roads, trees and water saved to FOLDER/objects/objects.geojson",
+                x, 430, 0.42, DIM);
+            txt(im, "(any GIS opens it). Squares with no imagery are saved as NOT LOOKED AT, never as empty.",
+                x, 448, 0.42, DIM);
+            txt(im, "In the station: the GPS tab's DETECT draws a box and scans it as you watch; OBJECTS",
+                x, 474, 0.42, DIM);
+            txt(im, "draws what is saved. Models: aerial .onnx beside the exe or in models/ (YOLOv8/11).",
+                x, 492, 0.42, DIM);
+            txt(im, "'classic rules' is built in, and scored in nav-sim/docs/map_detect.md.", x, 510, 0.42, DIM);
+        } else {
+            bs.push_back({cv::Rect(x, 296, 200, 36), std::string("world: ") + SYNTH_WORLD[c.gSynthWorld],
+                          ID_G_SYNTHW, c.gSynthWorld != 0});
+            bs.push_back({cv::Rect(x + 210, 296, 120, 36), std::string("seed ") + SYNTH_SEED[c.gSynthSeed],
+                          ID_G_SYNTHSEED, c.gSynthSeed != 0});
+            txt(im, "A simulated world rendered from straight above into the tiles a fetch writes, placed",
+                x, 362, 0.42, DIM);
+            txt(im, "at SITL's home: the GPS map, DETECT and OBJECTS can be tried with no internet, and a",
+                x, 380, 0.42, DIM);
+            txt(im, "SITL flight appears over it. Not a place on earth -- its legend says so.", x, 398, 0.42, DIM);
+        }
+        return;
+    }
 
     if (c.gSrc == 2) {
         const bool tlogArea = c.gAt > 0 && c.gAt <= int(g_tlogs.size());
@@ -2067,12 +2151,12 @@ void panelGcs(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
                           (c.gSpeed == 3 ? "" : GCS_SPEED[c.gSpeed]),
                       ID_G_SPEED, c.gSpeed != 0});
     }
-    bs.push_back({cv::Rect(x, 296, 200, 36), std::string("our sysid ") + GCS_SYSID[c.gSysid], ID_G_SYSID,
+    bs.push_back({cv::Rect(x, 296, 150, 36), std::string("our sysid ") + GCS_SYSID[c.gSysid], ID_G_SYSID,
                   c.gSysid != 0});
-    bs.push_back({cv::Rect(x + 210, 296, 220, 36),
+    bs.push_back({cv::Rect(x + 160, 296, 210, 36),
                   c.gHeadless ? std::string("no window, ") + GCS_HEADLESS[c.gHeadless] + " s" : "open the window",
                   ID_G_HEADLESS, c.gHeadless != 0});
-    bs.push_back({cv::Rect(x + 440, 296, 190, 36), c.gShot ? "write gcs.png" : "no picture", ID_G_SHOT,
+    bs.push_back({cv::Rect(x + 380, 296, 140, 36), c.gShot ? "write gcs.png" : "no picture", ID_G_SHOT,
                   c.gShot});
     const bool haveMap = c.gMapDir >= 0 && c.gMapDir < int(g_mapDirs.size());
     bs.push_back({cv::Rect(x, 346, 170, 36), std::string("map: ") + GCS_MAPMODE[c.gMapMode], ID_G_MAPMODE,
@@ -2082,6 +2166,11 @@ void panelGcs(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
                   ID_G_MAPDIR, haveMap});
     bs.push_back({cv::Rect(x + 570, 346, 210, 36), std::string("no-GNSS drift ") + GCS_DRIFT[c.gDrift] + " %",
                   ID_G_DRIFT, c.gDrift != 1});
+    // The map's objects (GPS tab: DETECT / OBJECTS), and which detector DETECT uses.
+    bs.push_back({cv::Rect(x + 530, 296, 110, 36), c.gObjects ? "objects on" : "objects off", ID_G_OBJECTS,
+                  c.gObjects});
+    bs.push_back({cv::Rect(x + 650, 296, 130, 36), c.gDetector ? "aerial model" : "classic rules", ID_G_DETECTOR,
+                  c.gDetector != 0});
 
     if (c.gSrc == 0) {
         bs.push_back({cv::Rect(x, 396, 230, 36), c.gCommands ? "COMMANDS ON" : "read-only",
@@ -2112,7 +2201,7 @@ void panelGcs(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
             x, ny + 36, 0.42, pLoad ? cv::Scalar(60, 170, 235) : DIM);
     const int my = c.gSrc == 0 ? ny + 62 : ny + 44;
     const bool mapNeedsDir = c.gMapMode == 1 || c.gMapMode == 2;
-    txt(im, haveMap || !mapNeedsDir ? "In the window: map tabs, + - to zoom, < > to turn the 3D view."
+    txt(im, haveMap || !mapNeedsDir ? "In the window: map tabs, + - zoom, < > turn 3D; GPS: DETECT a box, OBJECTS."
                                     : "gps / 3d need a map folder: 'fetch a map' first.",
         x, my, 0.42, haveMap || !mapNeedsDir ? DIM : cv::Scalar(90, 150, 230));
     txt(im, "Without GNSS the aircraft's map position carries a circle: the drift ASSUMED above.",
@@ -2260,7 +2349,13 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_S_RT)     { c.sRealtime = !c.sRealtime; return; }
     if (id == ID_S_OA)     { c.sOa = !c.sOa; return; }
     if (id == ID_S_PRX)    { c.sPrxHold = !c.sPrxHold; return; }
-    if (id >= ID_G_SRC && id < ID_G_SRC + 3) { c.gSrc = id - ID_G_SRC; return; }
+    if (id >= ID_G_SRC && id < ID_G_SRC + 4) { c.gSrc = id - ID_G_SRC; return; }
+    if (id == ID_G_OBJECTS) { c.gObjects = !c.gObjects; return; }
+    if (id == ID_G_DETECTOR) { c.gDetector = (c.gDetector + 1) % (int(g_aerial.size()) + 1); return; }
+    if (id == ID_G_OBJACT)  { c.gObjAct = (c.gObjAct + 1) % 2; return; }
+    if (id == ID_G_SYNTHW)  { c.gSynthWorld = (c.gSynthWorld + 1) % 2; return; }
+    if (id == ID_G_SYNTHSEED) { c.gSynthSeed = (c.gSynthSeed + 1) % 4; return; }
+    if (id == ID_G_DETSHOT) { c.gDetShot = !c.gDetShot; return; }
     if (id == ID_G_CONN)   { c.gConn = (c.gConn + 1) % NGCS_CONN; return; }
     if (id == ID_G_BAUD)   { c.gBaud = (c.gBaud + 1) % 3; return; }
     if (id == ID_G_SYSID)  { c.gSysid = (c.gSysid + 1) % 3; return; }
@@ -2634,7 +2729,11 @@ int check() {
         // the only state that makes blocker() return a string -- so until it
         // existed the "pick at least one world" line was never laid out by the
         // check at all, and could overflow its column unnoticed.
-        for (int variant = 0; variant < 4; ++variant) {
+        // SIX passes; every mode but the ground station repeats its four
+        // (variant = pass % 4), whose arrays are indexed by them. The station
+        // uses passes 4 and 5 for its "map objects" source.
+        for (int pass = 0; pass < 6; ++pass) {
+            const int variant = pass % 4;
             // Panels change shape with their own settings -- sim grows a file
             // list, track swaps its hints -- so each is laid out in more than
             // one state rather than only its default.
@@ -2681,7 +2780,9 @@ int check() {
             // gcs: the live link in variant 0 (every button clicked there),
             // a replay in 1 and 2, and in 3 a replay whose file has gone --
             // the refused state.
-            const std::vector<std::string> savedMapDirs = g_mapDirs, savedTifs = g_tifs, savedParms = g_parms;
+            const std::vector<std::string> savedMapDirs = g_mapDirs, savedTifs = g_tifs, savedParms = g_parms,
+                                           savedAerial = g_aerial;
+            g_aerial = {"models/a_rather_long_aerial_model_name_v8.onnx"};
             g_parms = variant == 3 ? std::vector<std::string>{}
                                    : std::vector<std::string>{"params.parm", "a_rather_long_vehicle_backup_2026.parm"};
             g_mapDirs = variant == 3 ? std::vector<std::string>{}
@@ -2693,7 +2794,13 @@ int check() {
             // a replay in 1, the map fetch in 2 (around a .tlog's home, with
             // your own files), and in 3 a replay whose file has gone -- the
             // refused state.
-            c.gSrc = variant == 0 ? 0 : variant == 1 ? 1 : variant == 2 ? 2 : 1;
+            c.gSrc = pass >= 4 ? 3 : variant == 0 ? 0 : variant == 1 ? 1 : variant == 2 ? 2 : 1;
+            // Passes 4 and 5: the "map objects" source -- a scan with a model,
+            // and a synthetic map with the longer world name.
+            c.gObjAct = pass == 5 ? 1 : 0;
+            c.gSynthWorld = pass == 5 ? 1 : 0;
+            c.gObjects = variant == 1;
+            c.gDetector = pass == 4 || variant == 1 ? 1 : 0;
             c.gFile = variant == 3 ? 0 : 1;
             c.gConn = variant % NGCS_CONN;
             c.gSpeed = variant;
@@ -2749,7 +2856,7 @@ int check() {
             const cv::Mat im = compose(c, inputs, recs, bs);
             g_textBoxes = nullptr;
             const std::string tag =
-                std::string(MODE_NAME[m]) + "/" + std::to_string(variant);
+                std::string(MODE_NAME[m]) + "/" + std::to_string(pass);
 
             // Text running underneath a button. This is the case the check was
             // blind to: it compared buttons against buttons, so a paragraph
@@ -2900,6 +3007,7 @@ int check() {
             g_missions = savedMissions;
             g_tlogs = savedTlogs;
             g_mapDirs = savedMapDirs;
+            g_aerial = savedAerial;
             g_parms = savedParms;
             g_tifs = savedTifs;
 

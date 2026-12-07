@@ -432,6 +432,10 @@ add_executable(kestrel
   kestrel_gcs_core.cpp
   kestrel_gcs.cpp
   kestrel_map.cpp
+  # Objects from the satellite view (DETECT / OBJECTS on the GPS map), and
+  # the synthetic map folder it is scored on and can be tried with.
+  map_detect.cpp
+  map_synth.cpp
   ../onboard/src/mavlink_backend.cpp
   ../onboard/src/mavlink_v2.cpp
   ../onboard/src/byte_link.cpp
@@ -818,6 +822,30 @@ add_executable(gcs_map_check test/gcs_map_check.cpp kestrel_map.cpp)
 target_include_directories(gcs_map_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(gcs_map_check PRIVATE ${OpenCV_LIBS} kui)
 add_test(NAME gcs_map_check COMMAND gcs_map_check)
+
+# The detection engine end to end on a rendered town with a known answer
+# (test/map_detect_check.cpp): precision and recall per class, nothing found
+# twice across squares, no-imagery squares as NOT LOOKED AT, the store.
+add_executable(map_detect_check test/map_detect_check.cpp map_detect.cpp map_synth.cpp kestrel_map.cpp)
+target_include_directories(map_detect_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(map_detect_check PRIVATE navcore ${OpenCV_LIBS} kui)
+add_test(NAME map_detect_check COMMAND map_detect_check)
+if(BUILD_TESTS)
+  # The CLI end to end: a synthetic town as a map folder, the DETECT scan of
+  # its whole area headless, and the station drawn over it with the OBJECTS
+  # layer on (a replayed SITL flight -- SITL's home is where the town is put).
+  add_test(NAME kestrel_gcs_synth_map COMMAND kestrel gcs --synth-map gcs_synth_town --world town --seed 7)
+  add_test(NAME kestrel_gcs_detect_map
+           COMMAND kestrel gcs --detect-map gcs_synth_town --box all --shot gcs_detect.png)
+  set_tests_properties(kestrel_gcs_synth_map PROPERTIES FIXTURES_SETUP gcs_synth)
+  set_tests_properties(kestrel_gcs_detect_map PROPERTIES FIXTURES_REQUIRED gcs_synth
+                       FIXTURES_SETUP gcs_objects PASS_REGULAR_EXPRESSION "saved .*objects.geojson")
+  add_test(NAME kestrel_gcs_objects
+           COMMAND kestrel gcs --replay gcs_replay_fixture.tlog --speed 0 --headless 0
+                   --tiles gcs_synth_town --map gps --objects --shot gcs_objects.png)
+  set_tests_properties(kestrel_gcs_objects PROPERTIES FIXTURES_REQUIRED "gcs_tlog;gcs_objects"
+                       PASS_REGULAR_EXPRESSION "detected objects saved here")
+endif()
 if(BUILD_TESTS)
   set_tests_properties(gcs_map_check PROPERTIES FIXTURES_SETUP gcs_map)
   add_test(NAME kestrel_gcs_map_gps

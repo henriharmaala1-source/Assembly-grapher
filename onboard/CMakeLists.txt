@@ -149,8 +149,11 @@ target_include_directories(tracker_bench PRIVATE include)
 # Cortex-A76 tuning when building natively on the Pi 5.
 include(CheckCXXCompilerFlag)
 check_cxx_compiler_flag("-mcpu=cortex-a76" HAS_A76)
+# voxnav_bench compiles the module itself, so it gets the same tuning: its
+# numbers are meant to be the aircraft's.
 if(HAS_A76 AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
   target_compile_options(kestrel PRIVATE -mcpu=cortex-a76)
+  target_compile_options(voxnav_bench PRIVATE -mcpu=cortex-a76)
 endif()
 
 # ---------------------------------------------------------------------------

@@ -178,6 +178,16 @@ struct CamPose {
     float yawDeg = 0, pitchDeg = 0, rollDeg = 0;
 };
 
+// A CamPose's camera->world rotation, its sines and cosines taken ONCE.
+// DepthCamera::camToWorld is CamRot(pose).apply(...): there is still exactly
+// one definition of the rotation, and a per-pixel loop that builds a CamRot
+// before it gets the same floats as one that calls camToWorld per pixel.
+struct CamRot {
+    float cr, sr, cp, sp, cy, sy;
+    explicit CamRot(const CamPose& pose);
+    void apply(float rx, float ry, float rz, float& dx, float& dy, float& dz) const;
+};
+
 class DepthCamera {
 public:
     explicit DepthCamera(const CamParams& p = CamParams());
@@ -212,6 +222,11 @@ public:
     // Unit ray direction in WORLD coords for pixel (u,v). Exposed because the
     // voxel mapper needs exactly the same rays to carve free space along.
     void rayFor(const CamPose& pose, int u, int v,
+                float& dx, float& dy, float& dz) const;
+    // The same, with the rotation built once (CamRot below) -- for a loop over
+    // every pixel of a frame, which otherwise takes six sines and cosines of
+    // the same three angles per pixel. Identical results, bit for bit.
+    void rayFor(const CamRot& rot, int u, int v,
                 float& dx, float& dy, float& dz) const;
 
     // Rotate a CAMERA-frame vector (+x right, +y down, +z forward) into world

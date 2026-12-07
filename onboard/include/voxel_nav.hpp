@@ -36,8 +36,13 @@
 // loop -- the scheduler slot in main.cpp puts it there.
 // ---------------------------------------------------------------------------
 
+#include <condition_variable>
+#include <exception>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 
 #include "frame_source.hpp"   // navcore
 #include "nav_pipeline.hpp"   // navcore
@@ -134,6 +139,16 @@ public:
         // image. live() uses Strobe when vio or slam is on, else On.
         using Emitter = sim::EmitterMode;
         Emitter emitter = Emitter::Strobe;
+
+        // THE VIO ON ITS OWN CORE. Within a frame the camera's pose estimate
+        // and the map are independent -- the map is placed by the FC's
+        // attitude (or, with persistMap, by the estimator's last pose, read
+        // before either starts), never by this frame's VIO -- so the VIO runs
+        // on a worker thread while the obstacle ring, the map and the planner
+        // run here, and is joined before run() returns. The outputs are the
+        // same bit for bit (tools/voxnav_bench's fingerprint); the frame takes
+        // the longer of the two instead of their sum. The Pi 5 has four cores.
+        bool parallelVio = true;
     };
 
     // Own a source. `src` null means "no camera": isReady() is false and the
@@ -170,4 +185,23 @@ private:
     // WHERE THE CAMERA IS, when vio or slam is on -- navcore's VisualPose,
     // the same object voxel_live and the demo run.
     sim::VisualPose   visual_;
+
+    // One persistent worker for Params::parallelVio: started on the first
+    // frame, by the thread that runs the module, so it inherits that thread's
+    // scheduling (the Deliberator's, never the fly loop's).
+    class Lane {
+    public:
+        ~Lane();
+        void start(std::function<void()> job);
+        void wait();               // rethrows anything the job threw
+    private:
+        void loop();
+        std::thread t_;
+        std::mutex m_;
+        std::condition_variable cv_;
+        std::function<void()> job_;
+        std::exception_ptr err_;
+        bool busy_ = false, quit_ = false;
+    };
+    Lane lane_;
 };

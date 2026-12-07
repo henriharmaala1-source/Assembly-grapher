@@ -4,13 +4,15 @@
 #include <cmath>
 #include <limits>
 
+#include <opencv2/core/utility.hpp>
+
 namespace sim {
 
 static const float PI_F_ = 3.14159265358979f;
 
 void BearingField::init(const BearingFieldParams& p) {
     p_ = p;
-    p_.nAz = std::max(8, p_.nAz);
+    p_.nAz = std::min(32767, std::max(8, p_.nAz));   // binAz_ is int16
     p_.nEl = std::max(1, p_.nEl);
     r_.assign(size_t(p_.nAz) * p_.nEl, kNone);
     age_.assign(r_.size(), -1);
@@ -40,14 +42,16 @@ void BearingField::rebuildTable(const DepthCamera& cam, float pitchDeg,
                                 float rollDeg, int rows, int cols) {
     tblRows_ = rows; tblCols_ = cols; tblPitch_ = pitchDeg; tblRoll_ = rollDeg;
     sigCoef_ = p_.subpixelPx / std::max(1e-6f, cam.fpx() * 0.05f);
-    bin_.assign(size_t(rows) * cols, -1);
+    binRow_.assign(size_t(rows) * cols, -1);
+    binAz_.assign(size_t(rows) * cols, 0);
     const float cr = std::cos(rollDeg * PI_F_ / 180.f);
     const float sr = std::sin(rollDeg * PI_F_ / 180.f);
     const float cpi = std::cos(pitchDeg * PI_F_ / 180.f);
     const float spi = std::sin(pitchDeg * PI_F_ / 180.f);
     const float f = cam.fpx(), fy = cam.fy(), ppx = cam.ppx(), ppy = cam.ppy();
     const float elSpan = p_.elMaxDeg - p_.elMinDeg;
-    for (int v = 0; v < rows; ++v) {
+    cv::parallel_for_(cv::Range(0, rows), [&](const cv::Range& rr) {
+    for (int v = rr.start; v < rr.end; ++v) {
         const float ry0 = (float(v) - ppy) / fy;
         for (int u = 0; u < cols; ++u) {
             const float rx = (float(u) - ppx) / f;
@@ -61,10 +65,12 @@ void BearingField::rebuildTable(const DepthCamera& cam, float pitchDeg,
                            * 180.f / PI_F_;
             if (el < p_.elMinDeg || el >= p_.elMaxDeg) continue;
             const int ie = int((el - p_.elMinDeg) / elSpan * p_.nEl);
-            bin_[size_t(v) * cols + u] = int32_t(ie) * p_.nAz + int32_t(azIdx(
-                std::atan2(dx, dy) * 180.f / PI_F_));
+            const size_t i = size_t(v) * cols + u;
+            binRow_[i] = int32_t(ie) * p_.nAz;
+            binAz_[i] = int16_t(azIdx(std::atan2(dx, dy) * 180.f / PI_F_));
         }
     }
+    });
 }
 
 void BearingField::update(const cv::Mat& depth, const DepthCamera& cam,
@@ -98,14 +104,14 @@ void BearingField::update(const cv::Mat& depth, const DepthCamera& cam,
                            % p_.nAz) + p_.nAz) % p_.nAz;
     for (int v = 0; v < depth.rows; v += s) {
         const float* row = depth.ptr<float>(v);
-        const int32_t* brow = &bin_[size_t(v) * depth.cols];
+        const int32_t* brow = &binRow_[size_t(v) * depth.cols];
+        const int16_t* arow = &binAz_[size_t(v) * depth.cols];
         for (int u = 0; u < depth.cols; u += s) {
-            const int32_t b = brow[u];
-            if (b < 0) continue;
-            const int ie = b / p_.nAz;
-            int ia = b % p_.nAz + yawShift;
+            const int32_t base = brow[u];
+            if (base < 0) continue;
+            int ia = arow[u] + yawShift;
             if (ia >= p_.nAz) ia -= p_.nAz;
-            const size_t k = size_t(ie) * p_.nAz + ia;
+            const size_t k = size_t(base) + size_t(ia);
             // EVERY sampled pixel counts as a LOOK, whether it returned or not.
             // That denominator is the whole point: without it there is no way to
             // tell a surface from a few noise matches in an empty sky.

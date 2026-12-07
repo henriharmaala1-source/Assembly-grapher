@@ -189,12 +189,13 @@ cv::Mat renderFootage(const VoxelWorld& world, const CamPose& pose,
     // Rows are independent and every call below is const, so they split
     // across cores. Single-threaded this was 55-66 ms at 480x360 -- as much as
     // the step and the belief render together, halving the demo pane's rate.
+    const CamRot rot(pose);
     cv::parallel_for_(cv::Range(0, cp.height), [&](const cv::Range& rows) {
     for (int v = rows.start; v < rows.end; ++v) {
         cv::Vec3b* row = out.ptr<cv::Vec3b>(v);
         for (int u = 0; u < cp.width; ++u) {
             float dx, dy, dz;
-            cam.rayFor(pose, u, v, dx, dy, dz);
+            cam.rayFor(rot, u, v, dx, dy, dz);
             float tex = 0.f;
             const float t = world.raycast(pose.e, pose.n, pose.u, dx, dy, dz,
                                           maxRangeM, &tex);

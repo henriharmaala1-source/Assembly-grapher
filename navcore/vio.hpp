@@ -167,6 +167,12 @@ private:
     int       lostRun_ = 0;              // frames since the last valid one
     bool      lastValid_ = false;
     cv::Mat   prevImg_;
+    // ITS PYRAMID, with the Sharr derivatives LK needs: built once per frame
+    // and kept, where the forward and backward calcOpticalFlowPyrLK calls each
+    // used to build both of theirs -- four builds a frame for one image's
+    // worth. buildOpticalFlowPyramid is what those calls run inside, with the
+    // same borders, so the tracks are the same to the bit.
+    std::vector<cv::Mat> prevPyr_;
     std::vector<cv::Point2f> prevPts_;   // tracked corners, previous frame
     std::vector<cv::Point3f> worldPts_;  // their anchored world points
 };

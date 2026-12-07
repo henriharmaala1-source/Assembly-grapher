@@ -2,9 +2,9 @@
 // of everything it decided, so an optimisation can be shown to change the
 // time and nothing else.
 //
-//   voxnav_bench [town|woodland|gallery] [stops] [--no-vio] [--width W]
-//                [--cache FILE]   (rendered frames saved / replayed: the
-//                                  world must still be built for the camera)
+//   voxnav_bench [town|woodland|gallery] [stops] [--no-vio] [--serial] [--level]
+//                [--width W] [--cache FILE]   (rendered frames saved / replayed:
+//                                              the world is still built)
 //
 // The REAL VoxelNavModule (onboard/src/voxel_nav.cpp) at the aircraft's
 // settings -- 848x480 stereo depth, 87 deg, 5 cm baseline, VIO on the IR --
@@ -13,6 +13,14 @@
 // the planner runs), then a 2.5 m leg in fifteen moving frames (only the
 // obstacle ring and the VIO run). Every depth and IR frame is rendered BEFORE
 // the clock starts and replayed, so only onboard work is timed.
+//
+// THE AIRCRAFT WOBBLES. A hovering multirotor holds attitude to a few tenths
+// of a degree, never exactly, and the camera's IMU reports every bit of it --
+// so the roll and pitch the module is handed differ on every frame. Anything
+// cached on attitude (BearingField's pixel->bin table) is rebuilt per frame in
+// the air and never with a perfectly level script, which is what this bench
+// first ran and what hid that cost. Each frame is rendered, and reported, at
+// a small deterministic roll and pitch (+-0.4 deg); --level for exactly zero.
 //
 // Prints each stage's mean / p95 / max ms (perf_stats.hpp, the same numbers
 // `kestrel --perf` prints on the Pi) and the whole run() per frame, and a
@@ -92,10 +100,12 @@ double nowMs() {
 int main(int argc, char** argv) {
     std::string world = "town";
     int stops = 4, width = 848;
-    bool vio = true;
+    bool vio = true, serial = false, level = false;
     std::string cacheFile;
     for (int a = 1; a < argc; ++a) {
         if (!std::strcmp(argv[a], "--no-vio")) vio = false;
+        else if (!std::strcmp(argv[a], "--serial")) serial = true;   // VIO on this thread
+        else if (!std::strcmp(argv[a], "--level")) level = true;     // no attitude wobble
         else if (!std::strcmp(argv[a], "--cache") && a + 1 < argc) cacheFile = argv[++a];
         else if (!std::strcmp(argv[a], "--width") && a + 1 < argc) width = std::atoi(argv[++a]);
         else if (argv[a][0] >= '0' && argv[a][0] <= '9') stops = std::atoi(argv[a]);
@@ -127,12 +137,19 @@ int main(int argc, char** argv) {
     std::vector<Frame> frames;
     const double r0 = nowMs();
     float x = sx, y = sy;
+    auto wobble = [&](Frame& f) {
+        if (level) return;
+        const float i = float(frames.size());
+        f.pose.rollDeg = 0.4f * std::sin(0.71f * i);
+        f.pose.pitchDeg = 0.4f * std::sin(0.53f * i + 1.f);
+    };
     for (int s = 0; s < stops; ++s) {
         for (int k = 0; k < 12; ++k)
             for (int h = 0; h < 5; ++h) {
                 Frame f;
                 f.pose.e = x; f.pose.n = y; f.pose.u = sz; f.pose.yawDeg = heading + 30.f * float(k);
                 f.still = true;
+                wobble(f);
                 frames.push_back(f);
             }
         for (int m = 1; m <= 15; ++m) {
@@ -142,6 +159,7 @@ int main(int argc, char** argv) {
             f.pose.n = y + t * std::cos(heading * 3.14159265f / 180.f);
             f.pose.u = sz; f.pose.yawDeg = heading;
             f.still = false;
+            wobble(f);
             frames.push_back(f);
         }
         x += 2.5f * std::sin(heading * 3.14159265f / 180.f);
@@ -151,9 +169,12 @@ int main(int argc, char** argv) {
     // profiler should see the module, not the renderer.
     bool loaded = false;
     if (!cacheFile.empty()) {
+        // Header: what was rendered. A cache from another script is re-rendered.
         std::ifstream in(cacheFile, std::ios::binary);
         size_t n = 0;
-        if (in.read(reinterpret_cast<char*>(&n), sizeof n) && n == frames.size()) {
+        int hdr[4] = {0, 0, 0, 0};
+        if (in.read(reinterpret_cast<char*>(&n), sizeof n) && in.read(reinterpret_cast<char*>(hdr), sizeof hdr) &&
+            n == frames.size() && hdr[0] == 0x56584231 && hdr[1] == width && hdr[2] == height && hdr[3] == int(level)) {
             for (Frame& f : frames) {
                 f.depth.create(height, width, CV_32F);
                 f.ir.create(height, width, CV_8U);
@@ -171,20 +192,24 @@ int main(int argc, char** argv) {
         if (!cacheFile.empty()) {
             std::ofstream out(cacheFile, std::ios::binary);
             const size_t n = frames.size();
+            const int hdr[4] = {0x56584231, width, height, int(level)};
             out.write(reinterpret_cast<const char*>(&n), sizeof n);
+            out.write(reinterpret_cast<const char*>(hdr), sizeof hdr);
             for (const Frame& f : frames) {
                 out.write(reinterpret_cast<const char*>(f.depth.data), std::streamsize(f.depth.total() * 4));
                 out.write(reinterpret_cast<const char*>(f.ir.data), std::streamsize(f.ir.total()));
             }
         }
     }
-    std::printf("voxnav_bench: %s, %dx%d, %zu frames (%d stops), VIO %s; %s in %.1f s (not timed)\n",
-                world.c_str(), width, height, frames.size(), stops, vio ? "on" : "off",
+    std::printf("voxnav_bench: %s, %dx%d, %zu frames (%d stops), %s, VIO %s; %s in %.1f s (not timed)\n",
+                world.c_str(), width, height, frames.size(), stops, level ? "level" : "wobbling",
+                !vio ? "off" : serial ? "on (serial)" : "on (own thread)",
                 loaded ? "loaded from the cache" : "rendered", (nowMs() - r0) / 1e3);
 
     // The aircraft's module, as FlightShow configures it.
     VoxelNavModule::Params vp;
     vp.vio = vio;
+    vp.parallelVio = !serial;
     vp.emitter = sim::EmitterMode::Off;
     auto* src = new ReplaySource(cp, frames);
     VoxelNavModule mod(std::unique_ptr<sim::FrameSource>(src), vp);
@@ -203,7 +228,7 @@ int main(int argc, char** argv) {
             s.missionPhase = f.still ? "THINK" : "MOVE";
             s.vehGroundspeed = f.still ? 0.f : 1.0f;
             s.vehYawDeg = f.pose.yawDeg;
-            s.vehRollDeg = 0.f; s.vehPitchDeg = 0.f;
+            s.vehRollDeg = f.pose.rollDeg; s.vehPitchDeg = f.pose.pitchDeg;
         });
         const double a = nowMs();
         mod.run(cv::Mat(), wm);

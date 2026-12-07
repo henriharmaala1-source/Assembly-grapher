@@ -584,6 +584,12 @@ ms/frame and memory for the detector, VIO, voxel map and planner on the
 aircraft's own board. Then the Zero 2 W question is a measurement, not a
 guess.
 
+Instrument built: `onboard/tools/voxnav_bench` (stage times plus a fingerprint
+of every output). On a desktop core it found the bearing field's pixel table
+rebuilt on every hovering frame -- 25-31 ms of map+plan -- and the module is
+now ~1.8x faster at the same outputs bit for bit (onboard/docs/pi-performance.md).
+Still to do: run it on the Pi.
+
 ### P7.2 — Global-shutter downward camera (S, hardware)
 Measured: a 30 ms rolling-shutter readout raises downward-VIO drift from
 0.34 % to 2.15 % at 5 m/s, with no frame lost (a silent bias). An OV9281

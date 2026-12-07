@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <exception>
 #include <vector>
 
 VoxelNavModule::VoxelNavModule(std::unique_ptr<sim::FrameSource> src,
@@ -23,6 +24,50 @@ VoxelNavModule::VoxelNavModule(std::unique_ptr<sim::FrameSource> src,
             vp.slamInertial = p_.slamInertial;
             visual_.init(*src_, vp);
         }
+    }
+}
+
+VoxelNavModule::Lane::~Lane() {
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        quit_ = true;
+    }
+    cv_.notify_all();
+    if (t_.joinable()) t_.join();
+}
+
+void VoxelNavModule::Lane::start(std::function<void()> job) {
+    if (!t_.joinable()) t_ = std::thread([this] { loop(); });
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        job_ = std::move(job);
+        busy_ = true;
+    }
+    cv_.notify_all();
+}
+
+void VoxelNavModule::Lane::wait() {
+    std::unique_lock<std::mutex> lk(m_);
+    cv_.wait(lk, [this] { return !busy_; });
+    if (err_) {
+        std::exception_ptr e = err_;
+        err_ = nullptr;
+        std::rethrow_exception(e);
+    }
+}
+
+void VoxelNavModule::Lane::loop() {
+    std::unique_lock<std::mutex> lk(m_);
+    for (;;) {
+        cv_.wait(lk, [this] { return quit_ || job_; });
+        if (!job_) return;                       // quit, nothing pending
+        std::function<void()> f = std::move(job_);
+        job_ = nullptr;
+        lk.unlock();
+        try { f(); } catch (...) { lk.lock(); err_ = std::current_exception(); lk.unlock(); }
+        lk.lock();
+        busy_ = false;
+        cv_.notify_all();
     }
 }
 
@@ -54,6 +99,43 @@ void VoxelNavModule::run(const cv::Mat& /*colour -- see header*/, WorldModel& wm
 
     const WorldState s = wm.snapshot();
 
+    // WHERE THE CAMERA IS (VIO or SLAM), on every frame and before the
+    // gate: it is the estimate the persistMap branch is placed by. Published
+    // as vio* whenever it produced something new. Nothing below reads it, so
+    // with Params::parallelVio it runs on the worker while the rest of the
+    // frame runs here; `join` waits for it on every way out of run().
+    auto trackPose = [&] {
+        PerfStats::Scope t(perf(), p_.slam ? "vox.slam" : "vox.vio");
+        const sim::PoseEstimate& e = visual_.step(*src_, depth, attitudeFor(hint, s),
+                                                  s.vehYawDeg, monoNowS());
+        if (e.fresh)
+            wm.with([&](WorldState& w) {
+                w.vioValid = e.valid;
+                if (e.valid) {
+                    w.vioPe = e.e; w.vioPn = e.n; w.vioPu = e.u;
+                    w.vioVe = e.ve; w.vioVn = e.vn;
+                    w.vioYawDeg = e.yawDeg;
+                }
+                w.vioTracked = e.tracked;
+                w.vioResets = e.resets;
+                w.vioLost = e.lost;
+                w.vioStampS = monoNowS();
+            });
+    };
+    const bool tracking = p_.vio || p_.slam;
+    struct Join {
+        Lane* l = nullptr;
+        ~Join() noexcept(false) {
+            if (!l) return;
+            if (std::uncaught_exceptions() == 0) { l->wait(); return; }
+            try { l->wait(); } catch (...) {}     // already unwinding: keep the first
+        }
+    } join;
+    if (tracking && p_.parallelVio) {
+        lane_.start(trackPose);
+        join.l = &lane_;
+    }
+
     // PROXIMITY FIRST, and on EVERY frame -- before the stillness gate, because
     // it needs only attitude and is most needed while the aircraft moves.
     {
@@ -76,27 +158,7 @@ void VoxelNavModule::run(const cv::Mat& /*colour -- see header*/, WorldModel& wm
         });
     }
 
-    // WHERE THE CAMERA IS (VIO or SLAM), on every frame and before the
-    // gate: it is the estimate the persistMap branch is placed by. Published
-    // as vio* whenever it produced something new.
-    if (p_.vio || p_.slam) {
-        PerfStats::Scope t(perf(), p_.slam ? "vox.slam" : "vox.vio");
-        const sim::PoseEstimate& e = visual_.step(*src_, depth, attitudeFor(hint, s),
-                                                  s.vehYawDeg, monoNowS());
-        if (e.fresh)
-            wm.with([&](WorldState& w) {
-                w.vioValid = e.valid;
-                if (e.valid) {
-                    w.vioPe = e.e; w.vioPn = e.n; w.vioPu = e.u;
-                    w.vioVe = e.ve; w.vioVn = e.vn;
-                    w.vioYawDeg = e.yawDeg;
-                }
-                w.vioTracked = e.tracked;
-                w.vioResets = e.resets;
-                w.vioLost = e.lost;
-                w.vioStampS = monoNowS();
-            });
-    }
+    if (tracking && !p_.parallelVio) trackPose();
 
     // STILL OR NOT. Under a mission, only the phases the cycle defines as a
     // stable vantage count: THINK and SCAN (and ARMED, hovering for GO).

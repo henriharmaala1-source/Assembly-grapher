@@ -74,13 +74,14 @@ ScanMatch ScanMatcher::match(const VoxelMap& map, const cv::Mat& depth,
     std::vector<Pt> pts;
     pts.reserve(size_t((depth.rows / std::max(1, p_.strideY) + 1) *
                        (depth.cols / std::max(1, p_.strideX) + 1)));
+    const CamRot guessRot(guess);
     for (int v = 0; v < depth.rows; v += std::max(1, p_.strideY)) {
         const float* row = depth.ptr<float>(v);
         for (int u = 0; u < depth.cols; u += std::max(1, p_.strideX)) {
             const float z = row[u];
             if (!(z > p_.minRangeM) || z > maxR) continue;
             float dx, dy, dz;
-            cam.rayFor(guess, u, v, dx, dy, dz);
+            cam.rayFor(guessRot, u, v, dx, dy, dz);
             pts.push_back({guess.e + dx * z, guess.n + dy * z, guess.u + dz * z});
         }
     }

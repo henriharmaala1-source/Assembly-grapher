@@ -123,6 +123,7 @@ void DepthVio::reset(const CamPose& start) {
     lostRun_ = 0;
     lastValid_ = false;
     prevImg_.release();
+    prevPyr_.clear();
     prevPts_.clear();
     worldPts_.clear();
     started_ = true;
@@ -213,6 +214,10 @@ VioResult DepthVio::step(const cv::Mat& irRaw, const cv::Mat& depthM,
         seek.e = pose_.e + velHold_[0]; seek.n = pose_.n + velHold_[1]; seek.u = pose_.u + velHold_[2];
     }
 
+    const cv::Size win(p_.lkWin, p_.lkWin);
+    std::vector<cv::Mat> pyr;
+    cv::buildOpticalFlowPyramid(ir8, pyr, win, p_.lkLevels, true);
+
     if (prevImg_.empty() || prevPts_.empty()) {
         // First frame (or just re-anchored after a loss): nothing to track
         // yet. Anchor a keyframe at the prior and report the hold.
@@ -220,6 +225,7 @@ VioResult DepthVio::step(const cv::Mat& irRaw, const cv::Mat& depthM,
         prevPts_.clear(); worldPts_.clear();
         makeKeyframe(ir8, depthM);
         prevImg_ = ir8.clone();
+        prevPyr_ = std::move(pyr);
         out.pose = pose_; out.newKeyframe = true; out.resets = resets_;
         out.valid = false;
         out.ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -247,11 +253,10 @@ VioResult DepthVio::step(const cv::Mat& irRaw, const cv::Mat& depthM,
     }
     std::vector<uchar> st1, st2;
     std::vector<float> err;
-    const cv::Size win(p_.lkWin, p_.lkWin);
     const cv::TermCriteria term(cv::TermCriteria::COUNT | cv::TermCriteria::EPS, 30, 0.01);
-    cv::calcOpticalFlowPyrLK(prevImg_, ir8, prevPts_, cur, st1, err, win, p_.lkLevels,
+    cv::calcOpticalFlowPyrLK(prevPyr_, pyr, prevPts_, cur, st1, err, win, p_.lkLevels,
                              term, cv::OPTFLOW_USE_INITIAL_FLOW);
-    cv::calcOpticalFlowPyrLK(ir8, prevImg_, cur, back, st2, err, win, p_.lkLevels,
+    cv::calcOpticalFlowPyrLK(pyr, prevPyr_, cur, back, st2, err, win, p_.lkLevels,
                              term, cv::OPTFLOW_USE_INITIAL_FLOW);
     std::vector<cv::Point2f> img;
     std::vector<cv::Point3f> obj;
@@ -403,6 +408,7 @@ VioResult DepthVio::step(const cv::Mat& irRaw, const cv::Mat& depthM,
         out.newKeyframe = true;
     }
     prevImg_ = ir8.clone();
+    prevPyr_ = std::move(pyr);
     out.pose = pose_;
     out.resets = resets_;
     out.ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();

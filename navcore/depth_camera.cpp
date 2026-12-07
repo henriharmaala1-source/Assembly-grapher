@@ -22,17 +22,18 @@ float DepthCamera::urand() const {
     return float(rng_ & 0xFFFFFF) / float(0x1000000);
 }
 
-void DepthCamera::camToWorld(const CamPose& pose, float rx, float ry, float rz,
-                             float& dx, float& dy, float& dz) {
+CamRot::CamRot(const CamPose& pose) {
     // Rotate into world. Yaw is measured from +North, clockwise (matching
     // sim_world's bearing convention), so forward at yaw=0 is +y.
-    const float cr = std::cos(pose.rollDeg  * sim::PI_F / 180.f);
-    const float sr = std::sin(pose.rollDeg  * sim::PI_F / 180.f);
-    const float cp = std::cos(pose.pitchDeg * sim::PI_F / 180.f);
-    const float sp = std::sin(pose.pitchDeg * sim::PI_F / 180.f);
-    const float cy_ = std::cos(pose.yawDeg  * sim::PI_F / 180.f);
-    const float sy_ = std::sin(pose.yawDeg  * sim::PI_F / 180.f);
+    cr = std::cos(pose.rollDeg  * sim::PI_F / 180.f);
+    sr = std::sin(pose.rollDeg  * sim::PI_F / 180.f);
+    cp = std::cos(pose.pitchDeg * sim::PI_F / 180.f);
+    sp = std::sin(pose.pitchDeg * sim::PI_F / 180.f);
+    cy = std::cos(pose.yawDeg   * sim::PI_F / 180.f);
+    sy = std::sin(pose.yawDeg   * sim::PI_F / 180.f);
+}
 
+void CamRot::apply(float rx, float ry, float rz, float& dx, float& dy, float& dz) const {
     // roll about forward axis
     float x1 = rx * cr - ry * sr;
     float y1 = rx * sr + ry * cr;
@@ -44,9 +45,14 @@ void DepthCamera::camToWorld(const CamPose& pose, float rx, float ry, float rz,
     // Camera axes -> ENU: forward(z2)->North, right(x2)->East, down(y2)->-Up
     float fE = x2, fN = z2, fU = -y2;
     // yaw clockwise from North
-    dx = fE * cy_ + fN * sy_;
-    dy = -fE * sy_ + fN * cy_;
+    dx = fE * cy + fN * sy;
+    dy = -fE * sy + fN * cy;
     dz = fU;
+}
+
+void DepthCamera::camToWorld(const CamPose& pose, float rx, float ry, float rz,
+                             float& dx, float& dy, float& dz) {
+    CamRot(pose).apply(rx, ry, rz, dx, dy, dz);
 }
 
 // THE DEPTH CONVENTION IN THIS TREE IS RANGE ALONG THE RAY, not Z-depth, and
@@ -75,16 +81,22 @@ void DepthCamera::rayFor(const CamPose& pose, int u, int v,
                          float& dx, float& dy, float& dz) const {
     // Camera frame: +X right, +Y down, +Z forward. Pixel -> UNIT ray, which is
     // what the name has always promised and what range-along-the-ray needs.
+    rayFor(CamRot(pose), u, v, dx, dy, dz);
+}
+
+void DepthCamera::rayFor(const CamRot& rot, int u, int v,
+                         float& dx, float& dy, float& dz) const {
     const float s = 1.f / rangePerZ(u, v);
-    camToWorld(pose, (u - ppx_) / fpx_ * s, (v - ppy_) / fy_ * s, s, dx, dy, dz);
+    rot.apply((u - ppx_) / fpx_ * s, (v - ppy_) / fy_ * s, s, dx, dy, dz);
 }
 
 cv::Mat DepthCamera::renderTruth(const VoxelWorld& w, const CamPose& pose) const {
     cv::Mat d(p_.height, p_.width, CV_32F, cv::Scalar(-1.f));
+    const CamRot rot(pose);
     for (int v = 0; v < p_.height; ++v) {
         float* row = d.ptr<float>(v);
         for (int u = 0; u < p_.width; ++u) {
-            float dx, dy, dz; rayFor(pose, u, v, dx, dy, dz);
+            float dx, dy, dz; rayFor(rot, u, v, dx, dy, dz);
             float t = w.raycast(pose.e, pose.n, pose.u, dx, dy, dz, p_.maxRangeM, nullptr);
             row[u] = (t >= p_.maxRangeM) ? -1.f : t;
         }
@@ -108,12 +120,13 @@ cv::Mat DepthCamera::renderStereo(const VoxelWorld& w, const CamPose& pose,
     // nearly all of the cost: ~190 ms at 848x480 on one core.
     cv::Mat raw(p_.height, p_.width, CV_32F, cv::Scalar(-1.f));
     cv::Mat texM(p_.height, p_.width, CV_32F, cv::Scalar(0.f));
+    const CamRot rot(pose);
     cv::parallel_for_(cv::Range(0, p_.height), [&](const cv::Range& rows) {
     for (int v = rows.start; v < rows.end; ++v) {
         float* rr = raw.ptr<float>(v);
         float* tr = texM.ptr<float>(v);
         for (int u = 0; u < p_.width; ++u) {
-            float dx, dy, dz; rayFor(pose, u, v, dx, dy, dz);
+            float dx, dy, dz; rayFor(rot, u, v, dx, dy, dz);
             float tex = 0.f;
             float t = w.raycast(pose.e, pose.n, pose.u, dx, dy, dz, p_.maxRangeM, &tex);
             if (t >= p_.maxRangeM) continue;         // sky or beyond range
@@ -325,10 +338,11 @@ inline float vnoise(float x, float y, float z) {
 cv::Mat DepthCamera::renderIR(const VoxelWorld& w, const CamPose& pose) const {
     cv::Mat ir(p_.height, p_.width, CV_8U, cv::Scalar(0));
     const float LAT = 1.f / 0.04f;      // 4 cm primary feature scale
+    const CamRot rot(pose);
     for (int v = 0; v < p_.height; ++v) {
         uchar* row = ir.ptr<uchar>(v);
         for (int u = 0; u < p_.width; ++u) {
-            float dx, dy, dz; rayFor(pose, u, v, dx, dy, dz);
+            float dx, dy, dz; rayFor(rot, u, v, dx, dy, dz);
             float tex = 0.f;
             const float t = w.raycast(pose.e, pose.n, pose.u, dx, dy, dz,
                                       p_.maxRangeM, &tex);

@@ -39,13 +39,14 @@ std::vector<float> obstacleDistanceFromFrame(const cv::Mat& depthM,
     std::vector<int> hist(size_t(bins) * nb, 0), count(size_t(bins), 0);
     const float sinBand = std::sin(elBandDeg * 3.14159265f / 180.f);
     stride = std::max(1, stride);
+    const CamRot bodyRot(body);
     for (int v = 0; v < depthM.rows; v += stride) {
         const float* row = depthM.ptr<float>(v);
         for (int u = 0; u < depthM.cols; u += stride) {
             const float r = row[u];
             if (!(r > 0.f)) continue;
             float dx, dy, dz;
-            cam.rayFor(body, u, v, dx, dy, dz);        // unit ray, body frame
+            cam.rayFor(bodyRot, u, v, dx, dy, dz);     // unit ray, body frame
             if (std::fabs(dz) > sinBand) continue;       // not at our height
             const float horiz = r * std::sqrt(std::max(0.f, 1.f - dz * dz));
             if (horiz > maxM) continue;

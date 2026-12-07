@@ -1,5 +1,7 @@
 #include "voxel_map.hpp"
 
+#include <cstddef>
+
 #include <vector>
 #include <algorithm>
 #include <cstring>
@@ -474,15 +476,25 @@ void VoxelMap::rayInsert(float px, float py, float pz,
     const float tdy = sy ? p_.cell / std::fabs(dy) : INF;
     const float tdz = sz ? p_.cell / std::fabs(dz) : INF;
 
+    // The walk is the map's hottest loop (every pixel of every still frame).
+    // The parameters are copied out because they are floats like the cells
+    // written here, so the compiler must otherwise reload them on every step;
+    // the cell's index moves with the walk instead of being recomputed. The
+    // cells visited, and the arithmetic on each, are unchanged.
+    const float lMiss = p_.lMiss, lFloor = -p_.lClamp;
+    const int nx = p_.nx, ny = p_.ny, nz = p_.nz;
+    const ptrdiff_t stepX = sx, stepY = ptrdiff_t(sy) * nx, stepZ = ptrdiff_t(sz) * nx * ny;
+    float* const cells = log_.data();
+    ptrdiff_t at = (ptrdiff_t(z) * ny + y) * nx + x;
     float t = 0.f;
     for (int guard = 0; guard < 20000 && t < range; ++guard) {
-        if (inBounds(x, y, z)) {
-            float& l = log_[idx(x, y, z)];
-            l = std::max(l - p_.lMiss, -p_.lClamp);
+        if (unsigned(x) < unsigned(nx) && unsigned(y) < unsigned(ny) && unsigned(z) < unsigned(nz)) {
+            float& l = cells[at];
+            l = std::max(l - lMiss, lFloor);
         }
-        if (tMaxX < tMaxY && tMaxX < tMaxZ) { t = tMaxX; x += sx; tMaxX += tdx; }
-        else if (tMaxY < tMaxZ)             { t = tMaxY; y += sy; tMaxY += tdy; }
-        else                                { t = tMaxZ; z += sz; tMaxZ += tdz; }
+        if (tMaxX < tMaxY && tMaxX < tMaxZ) { t = tMaxX; x += sx; at += stepX; tMaxX += tdx; }
+        else if (tMaxY < tMaxZ)             { t = tMaxY; y += sy; at += stepY; tMaxY += tdy; }
+        else                                { t = tMaxZ; z += sz; at += stepZ; tMaxZ += tdz; }
     }
     // Endpoint: occupied. Note this happens AFTER the free carve so a cell that
     // is both traversed and terminated-in ends up occupied, which is correct --
@@ -577,9 +589,15 @@ void VoxelMap::integrate(const cv::Mat& depth, const cv::Mat& intensity,
     const float floorWinPx = float(p_.carveWinPx) * 1.5f;
 
     const int stride = std::max(1, p_.integrateStride);
+    const CamRot rot(pose);
     for (int v = 0; v < depth.rows; v += stride) {
         const float* row = depth.ptr<float>(v);
         const uchar* irow = wantTex ? intensity.ptr<uchar>(v) : nullptr;
+        // Each pyramid level's row for this v, found once per row, not per
+        // pixel per level.
+        const float* lmRow[16];
+        const size_t nLev = std::min(lmPyr.size(), size_t(16));
+        for (size_t k = 0; k < nLev; ++k) lmRow[k] = lmPyr[k].ptr<float>(v >> k);
         for (int u = 0; u < depth.cols; u += stride) {
             float r = row[u];
             // THE RULE. No measurement -> no information. Not free, not
@@ -590,14 +608,14 @@ void VoxelMap::integrate(const cv::Mat& depth, const cv::Mat& intensity,
             // ... and a return inside the sensor's minimum range is not a
             // measurement either. Same rule, same reason. See minIntegM.
             if (r < p_.minIntegM) continue;
-            float dx, dy, dz; cam.rayFor(pose, u, v, dx, dy, dz);
+            float dx, dy, dz; cam.rayFor(rot, u, v, dx, dy, dz);
             // How far can this ray's free space be trusted? Up to the hit minus
             // a few sigma of its own depth uncertainty, capped at maxCarveM.
             float sig = p_.depthSigCoef > 0.f ? p_.depthSigCoef * r * r : 0.f;
             float carve = std::min(p_.maxCarveM, r - p_.carveSigK * sig);
             // Never claim free space beyond the nearest thing seen nearby.
-            for (size_t k = 0; k < lmPyr.size(); ++k) {
-                const float lm = lmPyr[k].at<float>(v >> k, u >> k);
+            for (size_t k = 0; k < nLev; ++k) {
+                const float lm = lmRow[k][u >> k];
                 if (lm > 1e8f) continue;         // nothing valid in this window
                 // Two ways a level may speak, and it needs BOTH.
                 //

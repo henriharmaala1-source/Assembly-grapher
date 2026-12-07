@@ -202,11 +202,21 @@ private:
     void rebuildTable(const DepthCamera& cam, float pitchDeg, float rollDeg,
                       int rows, int cols);
 
-    // Per-pixel BODY-frame bin index, built once. A yaw rotation is an exact
-    // index shift on a uniform azimuth grid, so the whole per-frame cost
+    // Per-pixel BODY-frame bin, built once per attitude. A yaw rotation is an
+    // exact index shift on a uniform azimuth grid, so the whole per-frame cost
     // collapses to a table lookup and a comparison -- no trigonometry at all.
     // That is the difference between 15.8 ms and something worth shipping.
-    std::vector<int32_t> bin_;
+    // Held as the elevation row's first index (ie * nAz, -1 for no bin) and
+    // the azimuth separately, so the lookup needs no division.
+    //
+    // BUT "ONCE" IS PER ROLL AND PITCH, and in the air those differ on every
+    // frame -- the camera IMU reports a hover's few tenths of a degree of
+    // wobble in full. So the rebuild runs on nearly every still frame on the
+    // aircraft (an atan2 and an asin per pixel, 407k pixels at 848x480), and
+    // it is split across cores: each pixel's bin is its own, so the table is
+    // the same as the serial loop's.
+    std::vector<int32_t> binRow_;
+    std::vector<int16_t> binAz_;
     float sigCoef_ = 0.f;         // subpixelPx / (f*B), from the camera
     int   tblRows_ = 0, tblCols_ = 0;
     float tblPitch_ = 1e9f, tblRoll_ = 1e9f;

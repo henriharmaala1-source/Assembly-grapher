@@ -1543,7 +1543,10 @@ bool paramsKey(Key k, char ch, Ui& ui) {
     }
 }
 
-#ifdef SIM_HAVE_HIGHGUI
+// THE MOUSE, in station pixels, with OpenCV's event codes (stable values,
+// written out so this compiles without highgui: the tab in the kestrel window
+// feeds it as well as the station's own window).
+enum { EV_MOVE = 0, EV_LDOWN = 1, EV_RDOWN = 2, EV_LUP = 4, EV_RUP = 5, EV_WHEEL = 10, FLAG_RBUTTON = 2 };
 struct MouseState {
     cv::Point pos{-1, -1};
     std::vector<cv::Point> clicks, releases;
@@ -1551,17 +1554,16 @@ struct MouseState {
     bool left = false, right = false;
     cv::Point rightLast, pan{0, 0};   // right-drag: the map pans (DETECT)
 };
-void onMouse(int ev, int x, int y, int flags, void* u) {
-    auto* m = static_cast<MouseState*>(u);
-    if (ev == cv::EVENT_MOUSEWHEEL) { m->wheel += cv::getMouseWheelDelta(flags) > 0 ? -3 : 3; return; }
-    m->pos = {x, y};
-    if (ev == cv::EVENT_LBUTTONDOWN) { m->clicks.push_back({x, y}); m->left = true; }
-    if (ev == cv::EVENT_LBUTTONUP) { m->releases.push_back({x, y}); m->left = false; }
-    if (ev == cv::EVENT_RBUTTONDOWN) { m->right = true; m->rightLast = {x, y}; }
-    if (ev == cv::EVENT_RBUTTONUP) m->right = false;
-    if (ev == cv::EVENT_MOUSEMOVE && m->right && (flags & cv::EVENT_FLAG_RBUTTON)) {
-        m->pan += cv::Point(x, y) - m->rightLast;
-        m->rightLast = {x, y};
+void mouseEvent(MouseState& m, int ev, int x, int y, int flags) {
+    if (ev == EV_WHEEL) { m.wheel += (int(flags) >> 16) > 0 ? -3 : 3; return; }   // getMouseWheelDelta
+    m.pos = {x, y};
+    if (ev == EV_LDOWN) { m.clicks.push_back({x, y}); m.left = true; }
+    if (ev == EV_LUP) { m.releases.push_back({x, y}); m.left = false; }
+    if (ev == EV_RDOWN) { m.right = true; m.rightLast = {x, y}; }
+    if (ev == EV_RUP) m.right = false;
+    if (ev == EV_MOVE && m.right && (flags & FLAG_RBUTTON)) {
+        m.pan += cv::Point(x, y) - m.rightLast;
+        m.rightLast = {x, y};
     }
 }
 
@@ -1598,7 +1600,6 @@ void detectMouse(MouseState& ms, Ui& ui) {
         }
     }
 }
-#endif
 
 }  // namespace
 
@@ -1863,104 +1864,103 @@ int runSynthMap(const std::vector<std::string>& args) {
 
 }  // namespace
 
-int run(const std::vector<std::string>& args, const Host& host) {
-    for (const std::string& a : args)
-        if (a == "--fetch-map") return runFetch(args, host);
-    for (const std::string& a : args)
-        if (a == "--detect-map") return runDetectMap(args);
-    for (const std::string& a : args)
-        if (a == "--synth-map") return runSynthMap(args);
+// ------------------------------------------------------------- the station
+struct Station::Impl {
     GcsLink::Options o;
+    std::string script, tiles, shot;
     double headless = -1;
-    std::string shot, tiles, script;
-    bool connectGiven = false;
     ParamJobs jobs;
-    Ui ui;
-    int mapMode = -1;
-    for (size_t i = 0; i < args.size(); ++i) {
-        const std::string& a = args[i];
-        double x = 0;
-        if (a == "--help" || a == "-h") { std::printf("%s", usageText()); return 0; }
-        else if (a == "--connect" && i + 1 < args.size()) { o.connect = args[++i]; connectGiven = true; }
-        else if (a == "--baud" && numArg(args, i, x)) o.baud = int(x);
-        else if (a == "--sysid" && numArg(args, i, x) && x >= 1 && x <= 255) o.sysid = uint8_t(x);
-        else if (a == "--tlog" && i + 1 < args.size()) o.tlog = args[++i];
-        else if (a == "--replay" && i + 1 < args.size()) o.replay = args[++i];
-        else if (a == "--speed" && numArg(args, i, x) && x >= 0) o.speed = x;
-        else if (a == "--headless" && numArg(args, i, x) && x >= 0) headless = x;
-        else if (a == "--shot" && i + 1 < args.size()) shot = args[++i];
-        else if (a == "--tiles" && i + 1 < args.size()) tiles = args[++i];
-        else if (a == "--drift-pct" && numArg(args, i, x) && x >= 0) ui.driftPct = x;
-        else if (a == "--allow-commands") o.allowCommands = true;
-        else if (a == "--do" && i + 1 < args.size()) script = args[++i];
-        else if (a == "--params-save" && i + 1 < args.size()) jobs.save = args[++i];
-        else if (a == "--params-load" && i + 1 < args.size()) jobs.load = args[++i];
-        else if (a == "--check-gnss-denied") jobs.check = true;
-        else if (a == "--objects") ui.objectsOn = true;
-        else if (a == "--detector" && i + 1 < args.size()) ui.detector = args[++i];
-        else if (a == "--labels" && i + 1 < args.size()) ui.labels = args[++i];
-        else if (a == "--map" && i + 1 < args.size()) {
-            const std::string m = args[++i];
-            for (int k = 0; k < N_MAP_MODES; ++k) if (m == MAP_MODE[k]) mapMode = k;
-            if (mapMode < 0) { std::fprintf(stderr, "kestrel gcs: --map is local, gps, 3d or params\n"); return 2; }
-        }
-        else { std::fprintf(stderr, "kestrel gcs: bad argument '%s'\n%s", a.c_str(), usageText()); return 2; }
-    }
-    if (!o.replay.empty() && (connectGiven || !o.tlog.empty() || !script.empty() || o.allowCommands || jobs.any())) {
-        std::fprintf(stderr, "kestrel gcs: --replay reads a log instead of a link; it takes no --connect, "
-                             "writes no --tlog, sends no commands, and holds no parameter list\n");
-        return 2;
-    }
-    {
-        std::string err;
-        if (!jobs.prepare(err)) { std::fprintf(stderr, "kestrel gcs --params-load: %s\n", err.c_str()); return 2; }
-        if (!jobs.load.empty()) o.allowCommands = true;      // naming the file is the decision
-    }
     DoRunner runner;
-    if (!script.empty()) {
-        std::string err;
-        if (!runner.parse(script, err)) { std::fprintf(stderr, "kestrel gcs --do: %s\n", err.c_str()); return 2; }
-        o.allowCommands = true;               // the script is the explicit decision
-    }
-    if (!tiles.empty()) {
-        std::string why;
-        if (!ui.store.open(tiles, why)) { std::fprintf(stderr, "kestrel gcs: %s\n", why.c_str()); return 3; }
-        std::printf("[gcs] map %s: %zu layers, %zu change outlines\n", tiles.c_str(), ui.store.layers().size(),
-                    ui.store.changes().size());
-        for (const kmap::Layer& L : ui.store.layers())
-            std::printf("[gcs]   %-10s %-9s %s  %s\n", L.name.c_str(), L.kind.c_str(), L.date.c_str(),
-                        L.source.c_str());
-        for (const std::string& n : ui.store.notes()) std::printf("[gcs]   note: %s\n", n.c_str());
-        ui.objects.load(tiles);
-        if (!ui.objects.objects().empty())
-            std::printf("[gcs]   %zu detected objects saved here (OBJECTS draws them)\n", ui.objects.objects().size());
-    }
-    ui.labels = labelsFor(ui.detector, ui.labels);
-    ui.mapMode = mapMode >= 0 ? mapMode : jobs.check ? 3 : (tiles.empty() ? 0 : 1);
-    ui.checkView = jobs.check;
-    const bool replay = !o.replay.empty();
-#ifndef SIM_HAVE_HIGHGUI
-    if (headless < 0) {
-        std::printf("[gcs] this build has no window: running headless (--headless 0)\n");
-        headless = 0;
-    }
-#endif
-
+    Ui ui;
     GcsLink g;
-    std::string why;
-    if (!g.start(o, why)) { std::fprintf(stderr, "kestrel gcs: %s\n", why.c_str()); return 3; }
-    std::printf("[gcs] %s %s as sysid %u/%u%s%s\n", replay ? "replaying" : "listening on",
-                replay ? o.replay.c_str() : o.connect.c_str(), unsigned(o.sysid), unsigned(o.compid),
-                o.tlog.empty() ? "" : (", logging " + o.tlog).c_str(),
-                g.commandsAllowed() ? ", COMMANDS ON" : ", read-only");
-    ui.commands = g.commandsAllowed();
-    ui.replay = replay;
-    ui.ourSysid = o.sysid;
-    ui.source = replay ? o.replay : o.connect;
-
-    bool everLocked = false;
+    MouseState ms;
     cv::Mat last;
-    auto refresh = [&](double now) {
+    double now = 0;
+    bool everLocked = false, replay = false, started = false;
+
+    // The arguments. 0, or 2 (a bad line) / 3 (a map folder that will not
+    // open) with `why` -- the same words and codes `kestrel gcs` gives.
+    int configure(const std::vector<std::string>& args, std::string& why) {
+        bool connectGiven = false;
+        int mapMode = -1;
+        for (size_t i = 0; i < args.size(); ++i) {
+            const std::string& a = args[i];
+            double x = 0;
+            if (a == "--connect" && i + 1 < args.size()) { o.connect = args[++i]; connectGiven = true; }
+            else if (a == "--baud" && numArg(args, i, x)) o.baud = int(x);
+            else if (a == "--sysid" && numArg(args, i, x) && x >= 1 && x <= 255) o.sysid = uint8_t(x);
+            else if (a == "--tlog" && i + 1 < args.size()) o.tlog = args[++i];
+            else if (a == "--replay" && i + 1 < args.size()) o.replay = args[++i];
+            else if (a == "--speed" && numArg(args, i, x) && x >= 0) o.speed = x;
+            else if (a == "--headless" && numArg(args, i, x) && x >= 0) headless = x;
+            else if (a == "--shot" && i + 1 < args.size()) shot = args[++i];
+            else if (a == "--tiles" && i + 1 < args.size()) tiles = args[++i];
+            else if (a == "--drift-pct" && numArg(args, i, x) && x >= 0) ui.driftPct = x;
+            else if (a == "--allow-commands") o.allowCommands = true;
+            else if (a == "--do" && i + 1 < args.size()) script = args[++i];
+            else if (a == "--params-save" && i + 1 < args.size()) jobs.save = args[++i];
+            else if (a == "--params-load" && i + 1 < args.size()) jobs.load = args[++i];
+            else if (a == "--check-gnss-denied") jobs.check = true;
+            else if (a == "--objects") ui.objectsOn = true;
+            else if (a == "--detector" && i + 1 < args.size()) ui.detector = args[++i];
+            else if (a == "--labels" && i + 1 < args.size()) ui.labels = args[++i];
+            else if (a == "--map" && i + 1 < args.size()) {
+                const std::string m = args[++i];
+                for (int k = 0; k < N_MAP_MODES; ++k) if (m == MAP_MODE[k]) mapMode = k;
+                if (mapMode < 0) { why = "--map is local, gps, 3d or params"; return 2; }
+            }
+            else { why = "bad argument '" + a + "'"; return 2; }
+        }
+        if (!o.replay.empty() && (connectGiven || !o.tlog.empty() || !script.empty() || o.allowCommands || jobs.any())) {
+            why = "--replay reads a log instead of a link; it takes no --connect, writes no --tlog, sends no "
+                  "commands, and holds no parameter list";
+            return 2;
+        }
+        {
+            std::string err;
+            if (!jobs.prepare(err)) { why = "--params-load: " + err; return 2; }
+            if (!jobs.load.empty()) o.allowCommands = true;      // naming the file is the decision
+        }
+        if (!script.empty()) {
+            std::string err;
+            if (!runner.parse(script, err)) { why = "--do: " + err; return 2; }
+            o.allowCommands = true;               // the script is the explicit decision
+        }
+        if (!tiles.empty()) {
+            if (!ui.store.open(tiles, why)) return 3;
+            std::printf("[gcs] map %s: %zu layers, %zu change outlines\n", tiles.c_str(), ui.store.layers().size(),
+                        ui.store.changes().size());
+            for (const kmap::Layer& L : ui.store.layers())
+                std::printf("[gcs]   %-10s %-9s %s  %s\n", L.name.c_str(), L.kind.c_str(), L.date.c_str(),
+                            L.source.c_str());
+            for (const std::string& n : ui.store.notes()) std::printf("[gcs]   note: %s\n", n.c_str());
+            ui.objects.load(tiles);
+            if (!ui.objects.objects().empty())
+                std::printf("[gcs]   %zu detected objects saved here (OBJECTS draws them)\n",
+                            ui.objects.objects().size());
+        }
+        ui.labels = labelsFor(ui.detector, ui.labels);
+        ui.mapMode = mapMode >= 0 ? mapMode : jobs.check ? 3 : (tiles.empty() ? 0 : 1);
+        ui.checkView = jobs.check;
+        replay = !o.replay.empty();
+        return 0;
+    }
+
+    bool begin(std::string& why) {
+        if (!g.start(o, why)) return false;
+        std::printf("[gcs] %s %s as sysid %u/%u%s%s\n", replay ? "replaying" : "listening on",
+                    replay ? o.replay.c_str() : o.connect.c_str(), unsigned(o.sysid), unsigned(o.compid),
+                    o.tlog.empty() ? "" : (", logging " + o.tlog).c_str(),
+                    g.commandsAllowed() ? ", COMMANDS ON" : ", read-only");
+        ui.commands = g.commandsAllowed();
+        ui.replay = replay;
+        ui.ourSysid = o.sysid;
+        ui.source = replay ? o.replay : o.connect;
+        started = true;
+        return true;
+    }
+
+    void refresh() {
         ui.results = g.commandResults();
         ui.haveOwn = g.lastOwnMode(ui.ownMode, ui.ownT);
         ui.replayDone = g.replayDone();
@@ -1972,17 +1972,23 @@ int run(const std::vector<std::string>& args, const Host& host) {
                             std::to_string(runner.stepCount()) + "  " + runner.stepText(runner.stepIndex());
             else ui.script = runner.ok() ? "SCRIPT DONE" : "SCRIPT FAILED: " + runner.failure();
         }
-        (void)now;
-    };
-    auto frame = [&](double& now) {
+    }
+
+    Vehicle draw() {
+        if (!started) {
+            last = render(Vehicle(), LinkStats(), 0, ui);
+            return Vehicle();
+        }
         const Vehicle v = g.snapshot(now);
         everLocked = everLocked || v.locked();
-        refresh(now);
+        refresh();
         last = render(v, g.stats(), now, ui);
         return v;
-    };
+    }
+
     // The parameter jobs first, then the script.
-    auto stepScript = [&](double now) {
+    void stepScript() {
+        if (!started) return;
         if (jobs.any() && !jobs.finished()) {
             double t = now;
             const Vehicle v = g.snapshot(t);
@@ -1995,29 +2001,148 @@ int run(const std::vector<std::string>& args, const Host& host) {
         runner.tick(g, now);
         for (const std::string& l : runner.drainLog()) std::printf("%s\n", l.c_str());
         std::fflush(stdout);
-    };
+    }
 
-    if (headless >= 0) {
+    // One interactive frame: draw, then what the mouse did on THAT picture.
+    void tick() {
+        ui.mouse = ms.pos;
+        draw();
+        stepScript();
+        for (const cv::Point& p : ms.clicks)
+            for (const Hot& h : ui.hots)
+                if (h.r.contains(p)) { click(h.id, ui, g, now); break; }
+        detectMouse(ms, ui);
+        ms.clicks.clear();
+        ms.releases.clear();
+        if (ms.wheel && ui.mapMode == 3) ui.scroll += ms.wheel;
+        if (ms.wheel && ui.mapMode == 1 && ui.mapArea.contains(ms.pos)) ui.zoomBias -= 0.5 * (ms.wheel / 3);
+        ms.wheel = 0;
+    }
+
+    // Keys only for the view: no command is ever one keypress away.
+    bool key(int k) {
+        if (k < 0) return true;
+        char ch = 0;
+        const Key key = keyOf(k, ch);
+        if (key == K_TAB) { ui.mapMode = (ui.mapMode + 1) % N_MAP_MODES; return true; }
+        if (ui.mapMode == 3) { paramsKey(key, ch, ui); return true; }   // the PARAMS tab types: 'q' is a letter there
+        if (key == K_ESC || (key == K_CHAR && ch == 'q')) return false;
+        if (key == K_CHAR && ch == 'm') ui.mapMode = (ui.mapMode + 1) % N_MAP_MODES;
+        if (key == K_CHAR && (ch == '+' || ch == '=')) ui.zoomBias += 0.5;
+        if (key == K_CHAR && (ch == '-' || ch == '_')) ui.zoomBias -= 0.5;
+        if (key == K_CHAR && ch == ',') ui.azimuth -= 15;
+        if (key == K_CHAR && ch == '.') ui.azimuth += 15;
+        return true;
+    }
+
+    void finish() {
+        if (!started) return;
+        if (ui.job) { ui.job->cancel(); ui.job->wait(); ui.job.reset(); }
+        g.stop();
+        started = false;
+        if (!shot.empty() && !last.empty()) {
+            if (cv::imwrite(shot, last)) std::printf("[gcs] wrote %s\n", shot.c_str());
+            else std::fprintf(stderr, "kestrel gcs: could not write %s\n", shot.c_str());
+        }
+    }
+};
+
+Station::Station() : d_(new Impl) {}
+Station::~Station() { stop(); }
+
+bool Station::start(const std::vector<std::string>& args, std::string& why) {
+    stop();
+    d_.reset(new Impl);
+    for (const std::string& a : args)
+        if (a == "--fetch-map" || a == "--detect-map" || a == "--synth-map" || a == "--headless") {
+            why = a + " is a run of its own, not the station";
+            return false;
+        }
+    if (d_->configure(args, why) != 0) return false;
+    return d_->begin(why);
+}
+
+void Station::stop() { if (d_) d_->finish(); }
+bool Station::started() const { return d_ && d_->started; }
+
+const cv::Mat& Station::frame() {
+    d_->tick();
+    return d_->last;
+}
+
+void Station::mouse(int event, int x, int y, int flags) { mouseEvent(d_->ms, event, x, y, flags); }
+bool Station::key(int code) { return d_->key(code); }
+cv::Size Station::size() { return {W, H}; }
+
+std::string Station::status() const {
+    if (!d_->started) return "not connected";
+    double t = 0;
+    const Vehicle v = d_->g.snapshot(t);
+    return (d_->replay ? "replaying " + d_->o.replay : "on " + d_->o.connect) +
+           (v.locked() ? std::string(", autopilot heard") : std::string(", no autopilot heard yet"));
+}
+
+#ifdef SIM_HAVE_HIGHGUI
+namespace {
+void onStationMouse(int ev, int x, int y, int flags, void* u) {
+    mouseEvent(static_cast<Station::Impl*>(u)->ms, ev, x, y, flags);
+}
+}  // namespace
+#endif
+
+int run(const std::vector<std::string>& args, const Host& host) {
+    for (const std::string& a : args)
+        if (a == "--fetch-map") return runFetch(args, host);
+    for (const std::string& a : args)
+        if (a == "--detect-map") return runDetectMap(args);
+    for (const std::string& a : args)
+        if (a == "--synth-map") return runSynthMap(args);
+    for (const std::string& a : args)
+        if (a == "--help" || a == "-h") { std::printf("%s", usageText()); return 0; }
+    Station station;
+    Station::Impl& st = *station.d_;
+    {
+        std::string why;
+        const int rc = st.configure(args, why);
+        if (rc == 2) { std::fprintf(stderr, "kestrel gcs: %s\n%s", why.c_str(), usageText()); return 2; }
+        if (rc != 0) { std::fprintf(stderr, "kestrel gcs: %s\n", why.c_str()); return rc; }
+    }
+#ifndef SIM_HAVE_HIGHGUI
+    if (st.headless < 0) {
+        std::printf("[gcs] this build has no window: running headless (--headless 0)\n");
+        st.headless = 0;
+    }
+#endif
+    {
+        std::string why;
+        if (!st.begin(why)) { std::fprintf(stderr, "kestrel gcs: %s\n", why.c_str()); return 3; }
+    }
+    GcsLink& g = st.g;
+    Ui& ui = st.ui;
+    double& now = st.now;
+
+    if (st.headless >= 0) {
         g_stop = false;
         std::signal(SIGINT, onStopSignal);
         std::signal(SIGTERM, onStopSignal);
         const auto t0 = std::chrono::steady_clock::now();
-        double lastPrint = -10, now = 0;
+        double lastPrint = -10;
         for (;;) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
             const double el = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             const Vehicle v = g.snapshot(now);
-            everLocked = everLocked || v.locked();
-            stepScript(now);
+            st.everLocked = st.everLocked || v.locked();
+            st.stepScript();
             if (el - lastPrint >= 5.0) { std::printf("%s\n", summary(v, g.stats(), now).c_str()); lastPrint = el; }
             if (g_stop) break;
-            if (headless == 0 && (jobs.any() || !script.empty()) && (!jobs.any() || jobs.finished()) &&
-                (script.empty() || runner.finished()))
+            if (st.headless == 0 && (st.jobs.any() || !st.script.empty()) && (!st.jobs.any() || st.jobs.finished()) &&
+                (st.script.empty() || st.runner.finished()))
                 break;
-            if (replay ? g.replayDone() || (headless > 0 && now >= headless) : (headless > 0 && el >= headless))
+            if (st.replay ? g.replayDone() || (st.headless > 0 && now >= st.headless)
+                          : (st.headless > 0 && el >= st.headless))
                 break;
         }
-        const Vehicle v = frame(now);
+        const Vehicle v = st.draw();
         std::printf("%s\n", summary(v, g.stats(), now).c_str());
         const kmap::Overlay ov = overlayOf(v, now, ui.driftPct);
         if (ov.haveVehicle)
@@ -2032,53 +2157,23 @@ int run(const std::vector<std::string>& args, const Host& host) {
 #ifdef SIM_HAVE_HIGHGUI
         const char* WIN = "kestrel gcs";
         cv::namedWindow(WIN, cv::WINDOW_AUTOSIZE);
-        MouseState ms;
-        cv::setMouseCallback(WIN, onMouse, &ms);
-        double now = 0;
+        cv::setMouseCallback(WIN, onStationMouse, &st);
         for (;;) {
-            ui.mouse = ms.pos;
-            frame(now);
-            stepScript(now);
-            for (const cv::Point& p : ms.clicks)
-                for (const Hot& h : ui.hots)
-                    if (h.r.contains(p)) { click(h.id, ui, g, now); break; }
-            detectMouse(ms, ui);
-            ms.clicks.clear();
-            ms.releases.clear();
-            cv::imshow(WIN, last);
-            if (ms.wheel && ui.mapMode == 3) ui.scroll += ms.wheel;
-            if (ms.wheel && ui.mapMode == 1 && ui.mapArea.contains(ms.pos)) ui.zoomBias -= 0.5 * (ms.wheel / 3);
-            ms.wheel = 0;
-            const int k = cv::waitKeyEx(40);
-            // Keys only for the view: no command is ever one keypress away.
-            char ch = 0;
-            const Key key = keyOf(k, ch);
-            if (key == K_TAB) { ui.mapMode = (ui.mapMode + 1) % N_MAP_MODES; continue; }
-            if (ui.mapMode == 3) {                 // the PARAMS tab types: 'q' is a letter there
-                paramsKey(key, ch, ui);
-                if (cv::getWindowProperty(WIN, cv::WND_PROP_VISIBLE) < 1) break;
-                continue;
-            }
-            if (key == K_ESC || (key == K_CHAR && ch == 'q')) break;
-            if (key == K_CHAR && ch == 'm') ui.mapMode = (ui.mapMode + 1) % N_MAP_MODES;
-            if (key == K_CHAR && (ch == '+' || ch == '=')) ui.zoomBias += 0.5;
-            if (key == K_CHAR && (ch == '-' || ch == '_')) ui.zoomBias -= 0.5;
-            if (key == K_CHAR && ch == ',') ui.azimuth -= 15;
-            if (key == K_CHAR && ch == '.') ui.azimuth += 15;
+            st.tick();
+            cv::imshow(WIN, st.last);
+            if (!st.key(cv::waitKeyEx(40))) break;
             if (cv::getWindowProperty(WIN, cv::WND_PROP_VISIBLE) < 1) break;
         }
         cv::destroyWindow(WIN);
 #endif
     }
-    g.stop();
-    if (!shot.empty() && !last.empty()) {
-        if (cv::imwrite(shot, last)) std::printf("[gcs] wrote %s\n", shot.c_str());
-        else std::fprintf(stderr, "kestrel gcs: could not write %s\n", shot.c_str());
-    }
+    const bool everLocked = st.everLocked;
+    st.finish();
     if (!everLocked) {
-        std::fprintf(stderr, "kestrel gcs: no autopilot heard on %s\n", replay ? o.replay.c_str() : o.connect.c_str());
+        std::fprintf(stderr, "kestrel gcs: no autopilot heard on %s\n", st.replay ? st.o.replay.c_str() : st.o.connect.c_str());
         return 3;
     }
+    ParamJobs& jobs = st.jobs;
     if (jobs.any() && !jobs.finished()) {
         std::fprintf(stderr, "kestrel gcs: the parameter jobs did not finish (%s)\n", jobs.status().c_str());
         return 4;
@@ -2087,9 +2182,9 @@ int run(const std::vector<std::string>& args, const Host& host) {
         std::fprintf(stderr, "kestrel gcs: %s\n", jobs.failure().c_str());
         return 4;
     }
-    if (!script.empty() && !runner.ok()) {
+    if (!st.script.empty() && !st.runner.ok()) {
         std::fprintf(stderr, "kestrel gcs --do: %s\n",
-                     runner.finished() ? runner.failure().c_str() : "the script did not finish");
+                     st.runner.finished() ? st.runner.failure().c_str() : "the script did not finish");
         return 4;
     }
     if (jobs.exitCode() == 5) {

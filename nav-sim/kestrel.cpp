@@ -783,10 +783,20 @@ kgcs::Host gcsHost(const std::string& dir) {
     return h;
 }
 
+// The GCS TAB: kgcs::Station -- the object `kestrel gcs` runs in its own
+// window -- behind the window's Tab interface.
+struct GcsTab : kgui::Tab {
+    kgcs::Station st;
+    const cv::Mat& frame() override { return st.frame(); }
+    void mouse(int e, int x, int y, int f) override { st.mouse(e, x, y, f); }
+    bool key(int code) override { return st.key(code); }
+    std::string status() const override { return st.status(); }
+};
+
 // The window drives the SAME four functions the command line does -- it builds
 // argument vectors and hands them over, so it cannot grow behaviour the CLI
 // does not have. Returns -1 when this build has no highgui.
-int gui(const std::string& dir) {
+kgui::Actions guiActions(const std::string& dir) {
     kgui::Actions a;
     a.track = [](std::vector<std::string> v) { return cmdTrack(std::move(v)); };
     a.bench = [](std::vector<std::string> v) { return cmdBench(std::move(v)); };
@@ -800,8 +810,15 @@ int gui(const std::string& dir) {
     a.gcs   = [dir](std::vector<std::string> v) { return kgcs::run(v, gcsHost(dir)); };
     a.eval  = [dir](std::vector<std::string> v) { return cmdEval(dir, v); };
     a.pythons = [dir]() { kpy::report(kpy::discover(dir), dir); return 0; };
-    return kgui::run(a, dir);
+    a.gcsTab = [](const std::vector<std::string>& args, std::string& why) -> std::unique_ptr<kgui::Tab> {
+        std::unique_ptr<GcsTab> t(new GcsTab);
+        if (!args.empty() && !t->st.start(args, why)) return nullptr;
+        return std::unique_ptr<kgui::Tab>(t.release());
+    };
+    return a;
 }
+
+int gui(const std::string& dir) { return kgui::run(guiActions(dir), dir); }
 
 }  // namespace
 
@@ -834,7 +851,8 @@ int main(int argc, char** argv) {
         if (rest.size() >= 1 && rest[0] == "--check") return kgui::check() ? 1 : 0;
         if (rest.size() >= 1 && rest[0] == "--shot") {
             const std::string pre = rest.size() > 1 ? rest[1] : std::string("kestrel_gui");
-            return kgui::shot(dir, pre) ? 0 : 1;
+            const kgui::Actions acts = guiActions(dir);
+            return kgui::shot(dir, pre, &acts) ? 0 : 1;
         }
         const int rc = gui(dir);
         return rc < 0 ? menu(dir) : rc;

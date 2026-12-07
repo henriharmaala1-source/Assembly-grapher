@@ -272,7 +272,10 @@ kestrel gcs [--connect SPEC] [--baud N] [--sysid N] [--tlog FILE]
 ```
 
 - **With no `--headless`, it opens the live station window**, as `sim` and
-  `watch` open theirs.
+  `watch` open theirs. **In the kestrel window the station is the GCS TAB**
+  (2026-12-07): the same `kgcs::Station` object, drawn in place with the line
+  it runs across the top; SETUP / CONNECT change its settings, and it keeps
+  its link while another tab is open.
 - **`--do`** runs a short command script, either before the window opens or
   in place of it:
 

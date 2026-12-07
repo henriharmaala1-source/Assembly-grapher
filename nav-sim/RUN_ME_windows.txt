@@ -27,6 +27,14 @@ Double-click  kestrel.exe        THE WINDOW. Pick track / bench / sim / train /
                                 RL stack into the right interpreter and to list
                                 every python on the machine.
 
+THE GCS IS A TAB, not a run: open Gcs on the left and the ground station is
+right there in the window (it connects with the panel's settings -- by
+default listening on tcp:127.0.0.1:5762, read-only), with the exact
+`kestrel gcs ...` line it is running across the top. SETUP shows the
+settings; CONNECT applies them (a replay, a map folder, commands...). It
+keeps running while you look at another tab. Fetching a map, the map-object
+tools and "no window" are still runs.
+
 Every panel prints the exact command it is about to run along the bottom, so
 the window is a way to find the CLI rather than a substitute for it -- anything
 you can click you can also type, and a screenshot of the window is a

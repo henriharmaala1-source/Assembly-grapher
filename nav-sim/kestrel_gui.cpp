@@ -15,7 +15,7 @@
 // Headless build. Not an error: `track` and `bench` are the two commands a
 // reviewer runs in CI, and neither needs a window.
 namespace kgui {
-int shot(const std::string&, const std::string&) { return 0; }
+int shot(const std::string&, const std::string&, const Actions*) { return 0; }
 int check() { return 0; }
 int run(const Actions&, const std::string&) {
     std::fprintf(stderr,
@@ -73,10 +73,14 @@ const int NAV_Y0 = 100, NAV_PITCH = 46;
 struct Btn { cv::Rect r; std::string label; int id; bool on = false; bool go = false;
              int kind = 0; };
 
-struct { int x = 0, y = 0; bool clicked = false; } g_mouse;
-void onMouse(int ev, int x, int y, int, void*) {
+// Every event is kept as well as the click: the GCS tab needs the drags,
+// releases, right button and wheel, in order, in its own pixels.
+struct MouseEv { int ev, x, y, flags; };
+struct { int x = 0, y = 0; bool clicked = false; std::vector<MouseEv> events; } g_mouse;
+void onMouse(int ev, int x, int y, int flags, void*) {
     g_mouse.x = x; g_mouse.y = y;
     if (ev == cv::EVENT_LBUTTONDOWN) g_mouse.clicked = true;
+    if (g_mouse.events.size() < 512) g_mouse.events.push_back({ev, x, y, flags});
 }
 
 // WHAT THE LAYOUT CHECK CAN SEE. It compared buttons against buttons and
@@ -744,6 +748,10 @@ struct Cfg {
     // the "map objects" source -- a headless scan of a folder, or a
     // synthetic map folder to try it on.
     bool  gObjects = false, gDetShot = true;
+    // THE GCS IS A TAB: with a live link or a replay (and a window), the
+    // panel IS the running station; SETUP shows these settings, CONNECT
+    // applies them.
+    bool  gSetup = false;
     int   gDetector = 0;                            // 0 classic, else g_aerial[gDetector - 1]
     int   gObjAct = 0, gSynthWorld = 0, gSynthSeed = 0;
 };
@@ -2208,6 +2216,60 @@ void panelGcs(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
         x, my + 18, 0.42, DIM);
 }
 
+// ------------------------------------------------------------------- GCS tab
+// THE GROUND STATION LIVES HERE, not in a window of its own. With a live link
+// or a replay (and "open the window"), opening the GCS tab starts it -- the
+// same kgcs::Station `kestrel gcs` runs, with the arguments the panel builds,
+// shown in the header as the line you could type -- and the tab IS the
+// station. SETUP shows the settings; CONNECT applies them. It keeps running
+// while another tab is open, so the link is never dropped by looking away.
+std::unique_ptr<Tab> g_tab;
+std::string g_tabLine, g_tabErr;
+
+bool gcsTabbed(const Cfg& c) { return c.mode == GCS && (c.gSrc == 0 || c.gSrc == 1) && c.gHeadless == 0; }
+bool stationView(const Cfg& c) { return gcsTabbed(c) && !c.gSetup && g_tab != nullptr; }
+
+// The header, the sidebar's mode buttons and the action button, around a
+// station frame of any size: the canvas grows to hold it.
+cv::Mat composeStation(const Cfg& c, const cv::Mat& station, const std::string& line, const std::string& status,
+                       std::vector<Btn>& bs) {
+    const int CW = SIDEBAR_W + station.cols, CH = std::max(H, HEADER_H + station.rows);
+    cv::Mat im(CH, CW, CV_8UC3, BG);
+    cv::rectangle(im, {0, 0, CW, HEADER_H}, HEADER, cv::FILLED);
+    cv::line(im, {0, HEADER_H}, {CW, HEADER_H}, EDGE, 1);
+    roundRect(im, {26, 22, 34, 34}, 8, ACCENT);
+    {
+        const std::vector<cv::Point> k{{35, 30}, {35, 48}, {40, 43}, {50, 48}, {44, 39}, {50, 30}};
+        cv::polylines(im, k, false, INK, 2, cv::LINE_AA);
+    }
+    txt(im, "kestrel", 72, 46, 0.95, INK, 2);
+    txt(im, "the ground station, in this window", 74, 70, 0.44, DIM);
+    // The line this tab is running -- you can type it instead.
+    {
+        const int x0 = 420, maxW = CW - x0 - 24;
+        txt(im, "$", x0, 44, 0.5, GO, 2);
+        txt(im, fit(line, maxW - 20, 0.44), x0 + 18, 44, 0.44, INK);
+        txt(im, status, x0 + 18, 68, 0.42, DIM);
+    }
+    cv::rectangle(im, {0, HEADER_H + 1, SIDEBAR_W, CH - HEADER_H - 1}, SIDEBAR, cv::FILLED);
+    cv::line(im, {SIDEBAR_W, HEADER_H + 1}, {SIDEBAR_W, CH}, EDGE, 1);
+    bs.clear();
+    for (int i = 0; i < NMODES; ++i) {
+        Btn nb{cv::Rect(14, NAV_Y0 + i * NAV_PITCH, SIDEBAR_W - 28, 40), MODE_NAME[i], ID_MODE + i, c.mode == i};
+        nb.kind = 1;
+        bs.push_back(nb);
+    }
+    const int runY = NAV_Y0 + NMODES * NAV_PITCH + 14;
+    Btn setup{cv::Rect(14, runY, SIDEBAR_W - 28, 54), "SETUP", ID_RUN};
+    bs.push_back(setup);
+    txt(im, "the station's settings;", 20, runY + 76, 0.4, DIM);
+    txt(im, "CONNECT there applies them", 20, runY + 94, 0.4, DIM);
+    txt(im, "q / esc  quit", 20, CH - 22, 0.42, DIM);
+    station.copyTo(im(cv::Rect(SIDEBAR_W, HEADER_H, station.cols, station.rows)));
+    for (const Btn& b : bs) drawBtn(im, b);
+    return im;
+}
+
 // ------------------------------------------------------------------- compose
 // ONE FUNCTION DRAWS THE WHOLE WINDOW and hands back the buttons it drew, so
 // hit-testing cannot disagree with what is on screen. It also means the layout
@@ -2272,10 +2334,19 @@ cv::Mat compose(const Cfg& c, const std::vector<TrackInput>& inputs,
     // fifth mode put a button straight through RUN, and `gui --check` caught it
     // on the first run. Derive it and it cannot happen again.
     const int runY = NAV_Y0 + NMODES * NAV_PITCH + 14;
-    Btn runBtn{cv::Rect(14, runY, SIDEBAR_W - 28, 54), "RUN", ID_RUN};
+    // On the GCS tab with a link or a replay the action is CONNECT: the
+    // station opens HERE, as the tab, not in a window of its own.
+    Btn runBtn{cv::Rect(14, runY, SIDEBAR_W - 28, 54), gcsTabbed(c) ? "CONNECT" : "RUN", ID_RUN};
     runBtn.go = why.empty();
     bs.push_back(runBtn);
     if (!why.empty()) txt(im, why, 14, runY + 74, 0.4, cv::Scalar(90, 150, 230));
+    else if (gcsTabbed(c) && !g_tabErr.empty()) {
+        txt(im, "could not connect:", 14, runY + 74, 0.4, cv::Scalar(90, 150, 230));
+        txt(im, fit(g_tabErr, SIDEBAR_W - 28, 0.4), 14, runY + 92, 0.4, cv::Scalar(90, 150, 230));
+    } else if (gcsTabbed(c) && g_tab) {
+        txt(im, "the station is running:", 14, runY + 74, 0.4, DIM);
+        txt(im, "CONNECT applies these", 14, runY + 92, 0.4, DIM);
+    }
     txt(im, "q / esc  quit", 20, H - 22, 0.42, DIM);
 
     // The command strip, a console line. Not decoration: it is what RUN
@@ -2584,16 +2655,57 @@ int run(const Actions& act, const std::string& exeDir) {
     cv::namedWindow(WIN, cv::WINDOW_AUTOSIZE);
     cv::setMouseCallback(WIN, onMouse);
 
+    // THE GCS TAB: started with the panel's own arguments -- the line it
+    // shows -- by opening the tab or by CONNECT.
+    auto connectTab = [&]() {
+        const std::vector<std::string> args = buildArgs(c, inputs, recs);
+        std::string why, line = "kestrel gcs";
+        for (const std::string& a : args) line += " " + a;
+        if (!act.gcsTab) { g_tabErr = "this build has no ground station tab"; return; }
+        g_tab.reset();                                   // the old link closes first
+        std::unique_ptr<Tab> t = act.gcsTab(args, why);
+        if (!t) { g_tabErr = why.empty() ? std::string("it would not start") : why; c.gSetup = true; return; }
+        std::printf("[kestrel] GCS tab: %s\n", line.c_str());
+        g_tab = std::move(t);
+        g_tabLine = line;
+        g_tabErr.clear();
+        c.gSetup = false;
+    };
+
     for (;;) {
         std::vector<Btn> bs;
         const std::string why = blocker(c, inputs, recs);
-        cv::Mat im = compose(c, inputs, recs, bs);
+        const bool sv = stationView(c);
+        cv::Mat im;
+        if (sv) {
+            im = composeStation(c, g_tab->frame(), g_tabLine, g_tab->status(), bs);
+        } else {
+            // Off its tab the station keeps running: its link, a --do
+            // script, a DETECT scan finishing and saving.
+            if (g_tab) g_tab->frame();
+            im = compose(c, inputs, recs, bs);
+        }
         cv::imshow(WIN, im);
 
-        const int k = cv::waitKey(20);
-        if (k == 'q' || k == 27) break;
+        const int k = cv::waitKeyEx(20);
+        // The station's own events, in its own pixels; a click elsewhere (the
+        // sidebar) is the window's.
+        bool windowClick = false;
+        const cv::Rect stRect(SIDEBAR_W, HEADER_H, sv ? im.cols - SIDEBAR_W : 0, sv ? im.rows - HEADER_H : 0);
+        for (const MouseEv& e : g_mouse.events) {
+            if (sv && (stRect.contains({e.x, e.y}) || e.ev != cv::EVENT_LBUTTONDOWN))
+                g_tab->mouse(e.ev, e.x - SIDEBAR_W, e.y - HEADER_H, e.flags);
+            else if (e.ev == cv::EVENT_LBUTTONDOWN) { windowClick = true; g_mouse.x = e.x; g_mouse.y = e.y; }
+        }
+        g_mouse.events.clear();
+        if (sv) {
+            if (!g_tab->key(k)) break;                   // q / Esc, outside the station's PARAMS tab
+        } else if ((k & 0xFF) == 'q' || (k & 0xFF) == 27) {
+            break;
+        }
         if (!g_mouse.clicked) continue;
         g_mouse.clicked = false;
+        if (!windowClick) continue;
 
         int hit = -1;
         for (const Btn& b : bs)
@@ -2607,10 +2719,20 @@ int run(const Actions& act, const std::string& exeDir) {
         const bool isShot    = (hit == ID_D_SHOT);
         const bool isExport  = (hit == ID_D_EXPORT);
         if (hit != ID_RUN && !isInstall && !isPythons && !isShot && !isExport) {
+            const int before = c.mode;
             apply(hit, c, inputs, recs);
+            // OPENING THE GCS TAB OPENS THE STATION, with what the panel says.
+            if (c.mode == GCS && before != GCS && gcsTabbed(c) && !g_tab && g_tabErr.empty() &&
+                blocker(c, inputs, recs).empty())
+                connectTab();
             continue;
         }
         if (hit == ID_RUN && !why.empty()) continue;
+        if (hit == ID_RUN && gcsTabbed(c)) {
+            if (sv) c.gSetup = true;                     // SETUP
+            else connectTab();                           // CONNECT
+            continue;
+        }
 
         // Install is dispatched through train, so there is exactly one place
         // that decides which interpreter is meant.
@@ -2710,6 +2832,7 @@ int run(const Actions& act, const std::string& exeDir) {
         cv::namedWindow(WIN, cv::WINDOW_AUTOSIZE);
         cv::setMouseCallback(WIN, onMouse);
     }
+    g_tab.reset();                                       // the station's link and .tlog close
     cv::destroyWindow(WIN);
     return 0;
 }
@@ -3048,11 +3171,39 @@ int check() {
                 }
             }
         }
+    // THE GCS TAB: the header and sidebar around a station frame -- on the
+    // canvas, nothing overlapping, no text under a button.
+    {
+        Cfg c;
+        c.mode = GCS;
+        std::vector<Btn> bs;
+        std::vector<cv::Rect> texts;
+        g_textBoxes = &texts;
+        const cv::Mat im = composeStation(c, cv::Mat(760, 1280, CV_8UC3, cv::Scalar(0, 0, 0)),
+                                          "kestrel gcs --connect tcp:127.0.0.1:5762 --tlog gcs.tlog --map gps "
+                                          "--tiles map_a_rather_long_flight_log_name --objects",
+                                          "on tcp:127.0.0.1:5762, no autopilot heard yet", bs);
+        g_textBoxes = nullptr;
+        const cv::Rect canvas(0, 0, im.cols, im.rows);
+        for (size_t i = 0; i < bs.size(); ++i) {
+            if ((bs[i].r & canvas) != bs[i].r) { std::printf("gcs tab: '%s' is off the canvas\n", bs[i].label.c_str()); ++bad; }
+            for (size_t j = i + 1; j < bs.size(); ++j)
+                if ((bs[i].r & bs[j].r).area() > 0) {
+                    std::printf("gcs tab: '%s' overlaps '%s'\n", bs[i].label.c_str(), bs[j].label.c_str());
+                    ++bad;
+                }
+            for (const cv::Rect& t : texts)
+                if ((t & bs[i].r).area() > 0) {
+                    std::printf("gcs tab: text overlaps button '%s'\n", bs[i].label.c_str());
+                    ++bad;
+                }
+        }
+    }
     std::printf("[gui check] %d layout violation(s)\n", bad);
     return bad;
 }
 
-int shot(const std::string& exeDir, const std::string& prefix) {
+int shot(const std::string& exeDir, const std::string& prefix, const Actions* act) {
     const std::vector<TrackInput> inputs = findTrackInputs(exeDir);
     const std::vector<std::string> recs = findRecordings(exeDir);
     refreshPy(exeDir);
@@ -3077,6 +3228,21 @@ int shot(const std::string& exeDir, const std::string& prefix) {
         const cv::Mat im = compose(c, inputs, recs, bs);
         const std::string f = prefix + "_" + MODE_NAME[m] + ".png";
         if (cv::imwrite(f, im)) { std::printf("%s\n", f.c_str()); ++n; }
+    }
+    // THE GCS TAB as the window shows it: an idle station (nothing connected)
+    // in its place. The settings panel above is what SETUP shows.
+    if (act && act->gcsTab) {
+        std::string why;
+        std::unique_ptr<Tab> t = act->gcsTab({}, why);
+        if (t) {
+            Cfg c;
+            c.mode = GCS;
+            std::vector<Btn> bs;
+            const cv::Mat im = composeStation(c, t->frame(), "kestrel gcs --connect tcp:127.0.0.1:5762 --tlog gcs.tlog",
+                                              t->status(), bs);
+            const std::string f = prefix + "_gcs_tab.png";
+            if (cv::imwrite(f, im)) { std::printf("%s\n", f.c_str()); ++n; }
+        }
     }
     return n;
 }

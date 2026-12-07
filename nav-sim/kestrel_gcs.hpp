@@ -2,8 +2,11 @@
 // `kestrel gcs` -- a MAVLink ground station for ArduPilot on onboard's own
 // codec and links. Design: onboard/docs/GCS_PLAN.md. See kestrel_gcs.cpp.
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
+
+#include <opencv2/core.hpp>
 
 namespace kgcs {
 // What the station needs from the program around it: a way to run one of
@@ -16,4 +19,41 @@ struct Host {
 int run(const std::vector<std::string>& args, const Host& host = Host{});
 // The usage text, for `kestrel --help` and the window's panel.
 const char* usageText();
+
+// THE STATION AS AN OBJECT: what `kestrel gcs`'s own window runs, and what
+// the kestrel window shows as its GCS TAB -- one implementation, so the tab
+// cannot drift from the command. A host draws frame() wherever it likes and
+// hands it the mouse and keys in the station's own pixels.
+class Station {
+public:
+    Station();
+    ~Station();
+    Station(const Station&) = delete;
+    Station& operator=(const Station&) = delete;
+    // The station's arguments -- link or replay, --tiles, --map, commands,
+    // --do, the parameter jobs, the map's objects -- as `kestrel gcs` takes
+    // them. Not the one-shot tools (--fetch-map, --detect-map, --synth-map)
+    // and not --headless. False, and why, on a bad line or a link that
+    // cannot open.
+    bool start(const std::vector<std::string>& args, std::string& why);
+    // Closes the link (and the .tlog); writes --shot if one was asked for.
+    void stop();
+    bool started() const;
+    // One frame: the clicks and drags since the last one, the script and the
+    // parameter jobs stepped, the whole station drawn. Not started, it draws
+    // the station with nothing heard.
+    const cv::Mat& frame();
+    // Mouse in station pixels: OpenCV's event codes and flags.
+    void mouse(int event, int x, int y, int flags);
+    // A waitKeyEx code. False when it asks to close (q or Esc, outside the
+    // PARAMS tab, where they are letters).
+    bool key(int code);
+    // One line for a caption: the link and what was heard.
+    std::string status() const;
+    static cv::Size size();          // what frame() draws: 1280 x 760
+    struct Impl;
+private:
+    std::unique_ptr<Impl> d_;
+    friend int run(const std::vector<std::string>&, const Host&);
+};
 }  // namespace kgcs

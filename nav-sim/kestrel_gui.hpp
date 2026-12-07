@@ -7,10 +7,25 @@
 // because it drives exactly the same entry points with exactly the arguments
 // it puts on screen. Anything you can click, you can also type.
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
+#include <opencv2/core.hpp>
+
 namespace kgui {
+
+// A COMMAND THAT LIVES IN THE WINDOW AS A TAB rather than being launched: the
+// ground station. It is the same object `kestrel gcs` runs in its own window
+// (kgcs::Station), so the tab cannot drift from the command; the window draws
+// its frame and hands it the mouse and keys in its own pixels.
+struct Tab {
+    virtual ~Tab() = default;
+    virtual const cv::Mat& frame() = 0;              // one frame, input applied
+    virtual void mouse(int event, int x, int y, int flags) = 0;
+    virtual bool key(int code) = 0;                  // false: q / Esc, close
+    virtual std::string status() const = 0;
+};
 
 // Bound by kestrel.cpp to its own cmdTrack / cmdBench / voxelLiveMain / cmdDemo /
 // cmdTrain.
@@ -31,8 +46,12 @@ struct Actions {
     std::function<int(std::vector<std::string>)> mission;
     // ArduPilot SITL as the airframe (kestrel_sitl.cpp).
     std::function<int(std::vector<std::string>)> sitl;
-    // A MAVLink ground station (kestrel_gcs.cpp).
+    // A MAVLink ground station (kestrel_gcs.cpp): the one-shot runs (fetch a
+    // map, detect, a synthetic map, a headless watch) ...
     std::function<int(std::vector<std::string>)> gcs;
+    // ... and the station itself, as the GCS TAB: `kestrel gcs ARGS`, running
+    // inside this window. No args: one that is drawn and connects to nothing.
+    std::function<std::unique_ptr<Tab>(const std::vector<std::string>&, std::string& why)> gcsTab;
     // The interpreter listing. No arguments -- it reports, it does not act.
     std::function<int()> pythons;
 };
@@ -46,7 +65,8 @@ int run(const Actions& act, const std::string& exeDir);
 // returns how many were written (0 if this build has no highgui). The window
 // is the one artefact here that cannot be inspected over ssh or in CI; this is
 // how it gets looked at anyway. `kestrel gui --shot out` calls it.
-int shot(const std::string& exeDir, const std::string& prefix);
+// With `act`, the GCS tab is drawn too (an idle station: nothing connected).
+int shot(const std::string& exeDir, const std::string& prefix, const Actions* act = nullptr);
 
 // Lays out every panel and asserts the things that go wrong in a hand-placed
 // layout: buttons that overlap each other, buttons off the canvas, two buttons

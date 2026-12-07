@@ -15,6 +15,12 @@ to run along the bottom, and calls the same function the CLI calls. So wiring a
 command in means adding a panel that builds an argument vector — never a second
 implementation that can disagree with the first.
 
+One command is a TAB rather than a run: the ground station. Its panel builds
+the same `kestrel gcs` arguments, but CONNECT starts a `kgcs::Station` (the
+object `kestrel gcs`'s own window runs) inside the window, with the line shown
+across the top — so a new `gcs` option is still wired by adding it to
+`buildArgs`, and it reaches the tab and the command alike.
+
 Checklist for a new subcommand:
 
 - `kestrel_gui.hpp` — add it to `kgui::Actions`

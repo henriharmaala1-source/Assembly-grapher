@@ -42,6 +42,8 @@ constexpr const char* kParamNames[] = {
     "VISO_TYPE", "VISO_QUAL_MIN", "VISO_DELAY_MS", "EK3_SRC1_YAW", "EK3_SRC1_VELZ",
     "EK3_SRC1_VELXY", "EK3_SRC1_POSXY",
     "FS_EKF_ACTION",
+    // What the FC does when this companion goes quiet (aprules::companionLines).
+    "GUID_TIMEOUT",
     // ArduPilot 4.7 renamed the ones above that carried centi-units and moved
     // them to SI. Asked for too; an answer is converted into the old name's
     // units (kRenamed), so nothing downstream knows which firmware answered.
@@ -362,6 +364,7 @@ std::string MavlinkBackend::paramReport() const {
     ctx.originKnown = ekfOriginKnown_;
     ctx.originConfigured = cfgOriginValid_;
     aprules::sysidLines(look, ctx, r);
+    aprules::companionLines(look, ctx, r);
     if (param("RC_OVERRIDE_TIME", v))
         line("  RC_OVERRIDE_TIME %.1f s%s\n", double(v),
              v < 0 ? "  !! never times out: a stalled Pi leaves its sticks in" : "");

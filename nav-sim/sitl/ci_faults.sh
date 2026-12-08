@@ -38,7 +38,7 @@ for F in "${FAULTS[@]}"; do
   V=$(grep -E '^\[sitl\] FAULT .*SAFE' "$OUT/fault_$F.log" | tail -1)
   [ -z "$V" ] && V="[sitl] FAULT $F: no verdict (exit $RC) -- $(tail -1 "$OUT/fault_$F.log")"
   echo "$V" | tee -a "$OUT/faults.txt"
-  grep -E 'MOVING AGAIN|flew on' "$OUT/fault_$F.log" | tee -a "$OUT/faults.txt"
+  grep -E 'injected at|MOVING AGAIN|flew on' "$OUT/fault_$F.log" | tee -a "$OUT/faults.txt"
   if [ $RC -eq 6 ] || [ $RC -eq 3 ]; then worst=6; fi
 done
 exit $worst

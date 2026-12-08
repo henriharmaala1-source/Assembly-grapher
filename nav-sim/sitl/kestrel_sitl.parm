@@ -13,3 +13,10 @@
 # second, independent avoidance path, tested.
 
 PRX1_TYPE        2     # MAVLink: OBSTACLE_DISTANCE from the companion
+
+# A STALLED COMPANION LINK STOPS THE AIRCRAFT IN 1 s, not the default 3 s.
+# Measured (kestrel sitl --fault link-stall, nav-sim/docs/fault_suite.md): at 3
+# s a stall mid-leg flew the last velocity 3.5 m with no one steering, its
+# clearance falling from 1.46 m to 0.90 m. The companion commands velocity at
+# its fly-loop rate, so 1 s is still dozens of missed messages.
+GUID_TIMEOUT     1

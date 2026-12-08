@@ -203,12 +203,13 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         cannot skip it alone: it is filed under PARAMETERS). The aircraft's
         own switch is kestrel --prx-ground-hold (nav.prx_ground_hold).
         BREAK SOMETHING ON PURPOSE: --fault KIND@T (the window: "fault: ...").
-        T s into the flight (default 20): camera-stop, depth-freeze (the
+        mid-leg -- the first moment from T s (default 20) that the aircraft
+        is moving faster than 0.5 m/s: camera-stop, depth-freeze (the
         camera handing back the same frame), vio-lost (with --vio),
         gps-lost, companion-crash (nothing it sends reaches the FC),
         link-stall and gust (for D s, default 5). The verdict: how long until
         the aircraft was SAFE -- disarmed, LAND / RTL / BRAKE, or holding
-        still and STAYING still -- within --fault-limit s (default 8), and
+        still and STAYING still -- within --fault-limit s (default 10), and
         whether it touched anything; exit 6 if not. nav-sim\sitl\ci_faults.sh
         runs all seven (results: nav-sim\docs\fault_suite.md).
         Every run reports how well the aircraft HOLDS STILL while the mission

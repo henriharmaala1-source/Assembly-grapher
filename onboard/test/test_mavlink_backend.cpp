@@ -149,7 +149,7 @@ std::vector<PV> identityParams() {
         {"LOIT_SPEED", 400}, {"PILOT_SPEED_UP", 150}, {"PILOT_SPEED_DN", 0}, {"THR_DZ", 0},
         {"PILOT_Y_RATE", 90}, {"PILOT_Y_EXPO", 0}, {"ACRO_YAW_P", 2}, {"ANGLE_MAX", 3000},
         {"WPNAV_SPEED", 1000}, {"WPNAV_SPEED_UP", 150}, {"WPNAV_SPEED_DN", 150},
-        {"GUID_OPTIONS", 0},
+        {"GUID_OPTIONS", 0}, {"GUID_TIMEOUT", 1},
         {"VISO_TYPE", 3}, {"VISO_QUAL_MIN", 0}, {"VISO_DELAY_MS", 50}, {"EK3_SRC1_YAW", 1},
         {"EK3_SRC1_VELZ", 0}, {"EK3_SRC1_VELXY", 0}, {"FS_EKF_ACTION", 1}, {"EK3_SRC1_POSXY", 3}};
     static const char* rc[4][5] = {
@@ -526,7 +526,7 @@ int main() {
         CHECK(fc.paramsResolved());
         CHECK(asked >= 46);                       // every one asked for, by name
         const std::string rep = fc.paramReport();
-        CHECK(rep.find("47 of 47") != std::string::npos);
+        CHECK(rep.find("48 of 48") != std::string::npos);
         CHECK(rep.find("matches ours") != std::string::npos);
         CHECK(rep.find("!!") == std::string::npos);
         std::printf("  parameters: %d requests, 46 answers, control held until then\n", asked);

@@ -122,6 +122,22 @@ inline void visionLines(const Lookup& p, const Context& c, std::string& out) {
                                        : "  EKF origin: none yet (needed for GUIDED / LOITER without GPS)\n");
 }
 
+// THE COMPANION'S OWN LINK: what the FC does when the companion goes quiet.
+inline void companionLines(const Lookup& p, const Context&, std::string& out) {
+    using detail::line;
+    float v;
+    if (!p("GUID_TIMEOUT", v)) return;
+    // Measured in ArduCopter SITL (kestrel sitl --fault link-stall,
+    // nav-sim/docs/fault_suite.md): a 5 s stall mid-leg at the 3 s default
+    // left the aircraft flying its last velocity, 3.5 m at 1 m/s with no one
+    // steering, its clearance falling from 1.46 m to 0.90 m.
+    if (v > 1.5f)
+        line(out, "!! GUID_TIMEOUT %.1f s: if the companion's link stalls, ArduPilot keeps flying its last "
+                  "velocity command this long (SITL: 3.5 m blind at 1 m/s). Set 1.\n", double(v));
+    else
+        line(out, "  GUID_TIMEOUT %.1f s: a stalled companion link stops the aircraft within it\n", double(v));
+}
+
 // The ground station's own: what happens when it is lost.
 inline void gcsLines(const Lookup& p, const Context&, std::string& out) {
     using detail::line;

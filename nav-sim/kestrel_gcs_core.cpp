@@ -1275,6 +1275,7 @@ std::string gnssDeniedCheck(const std::map<std::string, Param>& params, uint8_t 
     c.originKnown = originKnown;
     std::string r;
     aprules::sysidLines(look, c, r);
+    aprules::companionLines(look, c, r);
     aprules::visionLines(look, c, r);
     aprules::gcsLines(look, c, r);
     return r;

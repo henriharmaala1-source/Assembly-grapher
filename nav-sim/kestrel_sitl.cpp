@@ -167,7 +167,7 @@ bool parse(const std::vector<std::string>& a, Options& o) {
             return false;
         }
         // Long enough to see it through: the fault, the limit, and some more.
-        o.seconds = std::max(o.seconds, o.faultAt + std::max(o.faultFor, o.faultLimit) + 15.f);
+        o.seconds = std::max(o.seconds, o.faultAt + 30.f + std::max(o.faultFor, o.faultLimit) + 15.f);
     }
     o.sitl.takeoffM = o.fp.altM;
     // Released below the take-off height, so the real ring is back before
@@ -214,7 +214,8 @@ const char* usageText() {
         "              and 1 m up (0.7 x --alt if lower): ArduPilot's proximity pre-arm\n"
         "              check refuses to arm on rough ground (the woodland) otherwise.\n"
         "              It costs that check; the aircraft's own is --prx-ground-hold\n"
-        "  --fault     BREAK SOMETHING T s into the flight (default 20) and judge what\n"
+        "  --fault     BREAK SOMETHING mid-leg, at the first moment from T s (default 20)\n"
+        "              that the aircraft is moving, and judge what\n"
         "              the aircraft does: camera-stop, depth-freeze (the same frame\n"
         "              again), vio-lost (with --vio), gps-lost, companion-crash\n"
         "              (nothing it sends reaches the FC), link-stall (that, for D s,\n"
@@ -273,7 +274,7 @@ int run(const std::vector<std::string>& args) {
         else plant->fault(o.fault, on);
     };
     if (!o.fault.empty())
-        std::printf("[sitl] FAULT %s at %.0f s%s; safe means disarmed, LAND/RTL/BRAKE or holding still within %.0f s\n",
+        std::printf("[sitl] FAULT %s from %.0f s, once moving%s; safe means disarmed, LAND/RTL/BRAKE or holding still within %.0f s\n",
                     o.fault.c_str(), double(o.faultAt),
                     (o.fault == "link-stall" || o.fault == "gust") ? (" for " + std::to_string(int(o.faultFor)) + " s").c_str() : "",
                     double(o.faultLimit));
@@ -352,11 +353,18 @@ int run(const std::vector<std::string>& args) {
             }
             // THE FAULT: on, off, and what the aircraft does about it.
             if (!o.fault.empty()) {
-                if (!faultOn && st.timeS >= o.faultAt) {
+                // MID-LEG, NOT BETWEEN LEGS: a fault that lands while the
+                // aircraft hovers in THINK tests nothing (the first link-stall
+                // pass "passed" that way). So it waits, from faultAt, for the
+                // aircraft to be moving -- up to 30 s, then it goes in anyway.
+                const MavlinkBackend::SimTruth& tr0 = plant->fc().simTruth();
+                const float v0 = std::hypot(tr0.vN, tr0.vE);
+                if (!faultOn && st.timeS >= o.faultAt && (v0 > 0.5f || st.timeS >= o.faultAt + 30.f)) {
                     setFault(true);
                     faultOn = true;
                     faultT0 = st.timeS;
-                    std::printf("[sitl] t=%.1f s  FAULT %s injected\n", double(st.timeS), o.fault.c_str());
+                    std::printf("[sitl] t=%.1f s  FAULT %s injected at %.2f m/s\n", double(st.timeS),
+                                o.fault.c_str(), double(v0));
                 }
                 if (faultOn && !faultCleared && (o.fault == "link-stall" || o.fault == "gust") &&
                     st.timeS >= faultT0 + o.faultFor) {

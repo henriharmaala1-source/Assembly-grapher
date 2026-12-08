@@ -83,6 +83,15 @@ jobs:
       - name: Fly -- GNSS-denied, kestrel's VIO the only position
         run: bash nav-sim/sitl/ci_fly.sh vio
 
+      # BREAK THINGS ON PURPOSE: seven faults, each against a fresh SITL, each
+      # judged -- SAFE (disarmed, LAND/RTL/BRAKE, or holding still and staying
+      # still; a gust: never blown over 1.5 m/s) within 10 s and no contact, or
+      # the job fails
+      # (nav-sim/sitl/ci_faults.sh; results in nav-sim/docs/fault_suite.md).
+      - name: Faults -- camera, frozen frames, VIO, GPS, companion, link, gust
+        timeout-minutes: 30
+        run: bash nav-sim/sitl/ci_faults.sh
+
       # The ground station COMMANDS ArduCopter (GCS_PLAN M2): an arm that is
       # too early must be refused WITH ArduPilot's reason, and a hop -- GUIDED,
       # arm, 5 m, LAND, disarmed -- must fly start to finish.
@@ -123,6 +132,12 @@ jobs:
         if: always()
         run: |
           echo '### kestrel sitl' >> "$GITHUB_STEP_SUMMARY"
+          if [ -f sitl_ci/faults.txt ]; then
+            echo '**faults**' >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            cat sitl_ci/faults.txt >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
           for f in sitl_ci/*.log; do
             echo "**$(basename $f .log)**" >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"

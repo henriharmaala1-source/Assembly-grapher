@@ -91,6 +91,7 @@ UART the Pi is wired to.
 | `FLTMODE_CH` | 5 | ArduPilot's mode switch stays yours |
 | `FLTMODE1..6` | e.g. ALT_HOLD, LOITER, GUIDED_NOGPS, GUIDED | the modes kestrel can command in; anything else gets `OFF` |
 | `RC8_OPTION`, `RC9_OPTION` | 0 | CH8/CH9 belong to kestrel; ArduPilot must not act on them |
+| `GUID_TIMEOUT` | 1 | how long ArduPilot keeps flying the Pi's LAST velocity command when no new one arrives. The default 3 s means a stalled link or a dead companion flies on blind: in SITL (`kestrel sitl --fault link-stall`) 2.0 m past the end of a leg at 1 m/s, clearance 1.46 -> 0.93 m. At 1 s: 0.3 m, clearance kept. The param report flags anything over 1.5 s |
 | `SCR_ENABLE` | 1 | Lua scripting (reboot after) |
 | `OSD_TYPE` | 1 | MAX7456 analog OSD |
 | `OSD1_ENABLE` | 1 | |

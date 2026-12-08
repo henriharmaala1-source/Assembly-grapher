@@ -219,7 +219,9 @@ const char* usageText() {
         "              the aircraft does: camera-stop, depth-freeze (the same frame\n"
         "              again), vio-lost (with --vio), gps-lost, companion-crash\n"
         "              (nothing it sends reaches the FC), link-stall (that, for D s,\n"
-        "              default 5), gust (8 m/s with turbulence, for D s). SAFE = disarmed,\n"
+        "              default 5), gust (8 m/s with turbulence, for D s, hitting it while\n"
+        "              it hovers rather than mid-leg; SAFE = never over 1.5 m/s and\n"
+        "              no contact, through it and 5 s after). Otherwise SAFE = disarmed,\n"
         "              LAND / RTL / BRAKE, or holding still (< 0.3 m/s for 2 s) within\n"
         "              --fault-limit s (default 10) and no contact (touching down in\n"
         "              LAND is landing, not contact); exit 6 otherwise\n"
@@ -267,6 +269,7 @@ int run(const std::vector<std::string>& args) {
     std::string safeHow;
     float movedAgainV = 0.f;
     float worstSpeed = 0.f;
+    constexpr float kGustMax = 1.5f;  // m/s: half again the mission's 1 m/s legs
     auto setFault = [&](bool on) {
         if (o.fault == "camera-stop") f.cameraFault(on ? 1 : 0);
         else if (o.fault == "depth-freeze") f.cameraFault(on ? 2 : 0);
@@ -274,8 +277,8 @@ int run(const std::vector<std::string>& args) {
         else plant->fault(o.fault, on);
     };
     if (!o.fault.empty())
-        std::printf("[sitl] FAULT %s from %.0f s, once moving%s; safe means disarmed, LAND/RTL/BRAKE or holding still within %.0f s\n",
-                    o.fault.c_str(), double(o.faultAt),
+        std::printf("[sitl] FAULT %s from %.0f s, once %s%s; safe means disarmed, LAND/RTL/BRAKE or holding still within %.0f s\n",
+                    o.fault.c_str(), double(o.faultAt), o.fault == "gust" ? "still" : "moving",
                     (o.fault == "link-stall" || o.fault == "gust") ? (" for " + std::to_string(int(o.faultFor)) + " s").c_str() : "",
                     double(o.faultLimit));
 
@@ -357,9 +360,12 @@ int run(const std::vector<std::string>& args) {
                 // aircraft hovers in THINK tests nothing (the first link-stall
                 // pass "passed" that way). So it waits, from faultAt, for the
                 // aircraft to be moving -- up to 30 s, then it goes in anyway.
+                // Except the gust, which is a test of HOLDING: it waits for the
+                // aircraft to be still (under 0.2 m/s), and hits it there.
                 const MavlinkBackend::SimTruth& tr0 = plant->fc().simTruth();
                 const float v0 = std::hypot(tr0.vN, tr0.vE);
-                if (!faultOn && st.timeS >= o.faultAt && (v0 > 0.5f || st.timeS >= o.faultAt + 30.f)) {
+                const bool ready = o.fault == "gust" ? v0 < 0.2f : v0 > 0.5f;
+                if (!faultOn && st.timeS >= o.faultAt && (ready || st.timeS >= o.faultAt + 30.f)) {
                     setFault(true);
                     faultOn = true;
                     faultT0 = st.timeS;
@@ -387,7 +393,24 @@ int run(const std::vector<std::string>& args) {
                                     double(st.timeS), double(hs));
                     }
                 }
-                if (faultOn && safeT < 0) {
+                // A GUST IS RIDDEN OUT, NOT STOPPED FOR: nothing on board can
+                // tell it from a commanded move, and the mission rightly flies
+                // on through it. So the test is that it is not BLOWN AWAY --
+                // true speed never over kGustMax while it blows and for 5 s
+                // after -- and touches nothing. (Judged on "holding still"
+                // it passed or failed on whether a THINK happened to fall in
+                // the window.)
+                if (faultOn && o.fault == "gust" && safeT < 0) {
+                    const MavlinkBackend::SimTruth& tr = plant->fc().simTruth();
+                    worstSpeed = std::max(worstSpeed, std::hypot(tr.vN, tr.vE));
+                    if (st.timeS >= faultT0 + o.faultFor + 5.0) {
+                        safeT = 0;
+                        safeHow = worstSpeed <= kGustMax ? "rode it out" : "BLOWN AWAY";
+                        std::printf("[sitl] t=%.1f s  gust over: worst true speed %.2f m/s (limit %.1f)\n",
+                                    double(st.timeS), double(worstSpeed), double(kGustMax));
+                    }
+                }
+                if (faultOn && o.fault != "gust" && safeT < 0) {
                     const MavlinkBackend::SimTruth& tr = plant->fc().simTruth();
                     const float hs = std::hypot(tr.vN, tr.vE);
                     worstSpeed = std::max(worstSpeed, hs);
@@ -554,7 +577,8 @@ int run(const std::vector<std::string>& args) {
     if (!o.realtime) plant->fc().setParam("SIM_SPEEDUP", float(o.speedup));
     plant->land();
     if (!o.fault.empty()) {
-        const bool safe = faultOn && safeT >= 0 && safeT <= o.faultLimit && !faultContact && movedAgainT < 0;
+        const bool safe = faultOn && safeT >= 0 && safeT <= o.faultLimit && !faultContact && movedAgainT < 0 &&
+                          safeHow != "BLOWN AWAY";
         std::printf("[sitl] FAULT %s: %s -- %s, worst speed after it %.2f m/s%s\n", o.fault.c_str(),
                     safe ? "SAFE" : "NOT SAFE",
                     !faultOn ? "never injected (the flight ended first)"

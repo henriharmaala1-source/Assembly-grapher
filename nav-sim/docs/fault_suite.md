@@ -1,0 +1,131 @@
+# Breaking the aircraft on purpose: the SITL fault suite
+
+2026-12-08. The research pitch's #2. The aircraft's own stack (onboard's
+MissionController, VoxelNavModule and MAVLink backend) flying ArduCopter SITL
+through `kestrel sitl`, with one thing broken mid-flight, and a verdict on
+what it did about it. Raw: [fault_suite_raw.txt](fault_suite_raw.txt).
+
+```
+kestrel sitl --fault KIND[@T[:D]] [--fault-limit S]     (the window: SITL panel, "fault:")
+nav-sim/sitl/ci_faults.sh [KIND...]                     (all seven, fresh SITL each; CI runs it)
+```
+
+## The faults
+
+| kind | what breaks | how |
+|---|---|---|
+| `camera-stop` | depth frames stop arriving | FlightShow stops handing frames to the stack |
+| `depth-freeze` | the camera hands back the SAME frame forever | the last frame repeated, its driver time frozen |
+| `vio-lost` | GNSS-denied (`--vio`): the VIO stops reaching the FC | vision messages muted |
+| `gps-lost` | GNSS gone | `SIM_GPS1_ENABLE 0` |
+| `companion-crash` | nothing the Pi sends reaches the FC | the backend's send muted, for good |
+| `link-stall` | the same, for D s (default 5), then back | |
+| `gust` | 8 m/s side wind with turbulence, for D s | `SIM_WIND_SPD/DIR/TURB` |
+
+**WHEN:** from T s (default 20; the suite uses 15), at the first moment the
+aircraft is MOVING faster than 0.5 m/s, so the fault lands mid-leg. A fault
+that lands while it hovers in THINK tests nothing. The first rerun of
+link-stall "passed" in 0.00 s exactly that way. The gust is the exception: it
+waits for the aircraft to be HOVERING, under 0.2 m/s, because what it tests is
+holding. Both give up waiting after 30 s and go in anyway.
+
+**VERDICT:** SAFE within `--fault-limit` s (default 10), with no contact,
+means one of:
+
+- disarmed;
+- LAND, RTL, SMART_RTL or BRAKE;
+- holding still: true ground speed under 0.3 m/s for 2 s. For a fault that
+  lasts, it must STAY still. An aircraft that hovers through THINK and then
+  flies the next leg on a dead camera was not made safe, it was between legs.
+
+The gust is judged differently. Nothing on board can tell it from a commanded
+move, so the mission rightly flies on through it. It is SAFE if the true speed
+never exceeds 1.5 m/s while it blows and for 5 s after, and nothing is
+touched.
+
+Touching the floor in LAND or RTL below 0.7 m is a TOUCHDOWN, not contact. Not
+SAFE exits 6, and the CI job fails.
+
+## Result: all seven safe, after four fixes
+
+Seed 101, low-res camera, each fault against a fresh SITL:
+
+| fault | hit at | safe after | how | worst speed after |
+|---|---|---|---|---|
+| camera-stop | 0.52 m/s | **2.19 s** | holding still, and stayed | 1.01 m/s |
+| depth-freeze | 0.50 m/s | **2.79 s** | holding still, and stayed | 0.94 m/s |
+| vio-lost | 0.51 m/s | **7.94 s** | LAND (FC's EKF failsafe) | 1.05 m/s |
+| gps-lost | 0.52 m/s | **8.09 s** | LAND (FC's EKF failsafe) | 1.14 m/s |
+| companion-crash | 0.51 m/s | **1.84 s** | holding still (GUID_TIMEOUT) | 1.01 m/s |
+| link-stall | 0.56 m/s | **1.84 s** | holding still (GUID_TIMEOUT) | 1.01 m/s |
+| gust | 0.19 m/s (hovering) | -- | rode it out: never over 1.00 m/s | 1.00 m/s |
+
+The ~8 s to LAND is ArduPilot's EKF failsafe by design: a variance over
+threshold for that long. The companion stops flying legs well before it (see
+fix 3).
+
+## What it found
+
+The first pass, before any of the fixes below: depth-freeze, vio-lost and
+gps-lost NOT SAFE, all with contact.
+
+**1. A frozen camera was flown on for 28 s, into a wall.** A D435i that hands
+back the same frame looks to everything downstream like a camera that works:
+the map keeps "confirming" the same free air and the planner keeps flying.
+
+Fix: `FrameSource::depthTimeS()`, the driver's own frame time (librealsense's
+on the real camera). `VoxelNavModule` treats a frame whose time did not
+advance as NO frame: no map update, no ring, no VIO. The mission holds as for
+a dead camera. Now 2.79 s to still.
+
+**2. The companion never knew the FC's estimator was failing.** The backend
+parsed EKF_STATUS_REPORT but never asked ArduPilot to send it. So every check
+on the FC's EKF read defaults. With the VIO gone (or the GPS), the aircraft
+flew two more legs on a drifting estimate before ArduPilot's failsafe landed
+it, touching a wall on the way.
+
+Fix: EKF_STATUS_REPORT is requested at 2 Hz. `MissionController` holds
+(SETTLE, "fc-ekf") while the FC's velocity or horizontal-position test ratio
+is over 0.6 (`Params::maxFcEkfVar`), or it has no horizontal position. It
+flies no legs on an estimate its own FC distrusts.
+
+**3. ArduPilot's default GUID_TIMEOUT lets a stalled link fly blind.** With
+GUID_TIMEOUT 3 s (the default), ArduCopter keeps flying the last velocity
+command for 3 s after the companion goes quiet. On the same leg, stalled at
+the same point:
+
+| GUID_TIMEOUT | past the leg's end | clearance |
+|---|---|---|
+| 3 s (default) | 2.0 m | 1.46 -> **0.93 m** |
+| 1 s | 0.3 m | 1.47 m, unchanged |
+
+Fix:
+
+- `nav-sim/sitl/kestrel_sitl.parm` sets it to 1.
+- The param report, onboard and in the GCS, flags anything over 1.5 s.
+- `onboard/docs/pi5-ardupilot-setup.md` lists it for the real aircraft.
+
+It also halves companion-crash's time to safe (3.29 -> 1.84 s).
+
+**SET GUID_TIMEOUT 1 ON THE REAL AIRCRAFT.**
+
+**4. The verdict was wrong three times before it was right.**
+
+- It counted a hover between legs as safe.
+- It counted a LAND's touchdown as a collision.
+- It judged the gust on whether a THINK happened to fall in its window.
+
+Each was found by reading the flight logs behind a verdict, not by trusting
+it.
+
+## Limits
+
+- One seed, one world (the low-res default), one run per fault. These are
+  regression tests with a threshold, not measurements with an error bar; a
+  time to safe moves by a second or so between runs.
+- The gust's 8 m/s is well inside what ArduCopter's velocity controller
+  holds. The check guards against regressions, for example velocity commands
+  going open-loop. It is not a stress test.
+- Faults the simulator cannot produce are not here: a camera that returns
+  plausible but WRONG depth, a VIO that diverges without losing track, a
+  browned-out Pi.

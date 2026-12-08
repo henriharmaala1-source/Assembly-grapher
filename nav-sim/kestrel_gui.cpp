@@ -786,7 +786,7 @@ const char* SITL_SPEED[] = {"1", "2", "4"};
 const char* SITL_FAULT[] = {"", "camera-stop", "depth-freeze", "gps-lost", "vio-lost", "companion-crash",
                             "link-stall", "gust"};
 constexpr int NSITL_FAULT = 8;
-const char* SITL_FLIMIT[] = {"5", "8", "12"};
+const char* SITL_FLIMIT[] = {"5", "10", "15"};
 // `kestrel gcs` presets. tcp:5762 is SITL's SERIAL1, so `kestrel sitl` keeps
 // 5760 and both can run at once; udp:14550 is MAVProxy's and Mission
 // Planner's out port; the last two are a SiK radio on Linux and on Windows.

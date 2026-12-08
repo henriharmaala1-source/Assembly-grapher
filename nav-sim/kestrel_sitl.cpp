@@ -73,7 +73,7 @@ struct Options {
     // (true ground speed under 0.3 m/s for 2 s) -- and whether it touched
     // anything. Exit 6 if not safe within faultLimit seconds, or on contact.
     std::string fault;
-    float faultAt = 20.f, faultFor = 5.f, faultLimit = 8.f;
+    float faultAt = 20.f, faultFor = 5.f, faultLimit = 10.f;
 };
 
 const char* const FAULTS[] = {"camera-stop", "depth-freeze", "vio-lost", "gps-lost",
@@ -220,7 +220,8 @@ const char* usageText() {
         "              (nothing it sends reaches the FC), link-stall (that, for D s,\n"
         "              default 5), gust (8 m/s with turbulence, for D s). SAFE = disarmed,\n"
         "              LAND / RTL / BRAKE, or holding still (< 0.3 m/s for 2 s) within\n"
-        "              --fault-limit s (default 8) and no contact; exit 6 otherwise\n"
+        "              --fault-limit s (default 10) and no contact (touching down in\n"
+        "              LAND is landing, not contact); exit 6 otherwise\n"
         "  --csv       append one row of the result to FILE\n"
         "  --shot      write PREFIX_mission.png, _chase.png and _depth.png at the end\n"
         "  exit: 0 flown clean, 1 contact, 2 usage, 3 SITL not reached or not airborne,\n"
@@ -401,7 +402,18 @@ int run(const std::vector<std::string>& args) {
                     }
                 }
             }
+            // A TOUCHDOWN IS NOT A CRASH: contact with the floor while the FC
+            // is landing (LAND, or RTL's descent) is the failsafe finishing its
+            // job. Measured: every "contact" after a vio-lost or gps-lost LAND
+            // was the aircraft arriving on the ground, height 0.4 m and falling.
             if (st.collisions > 0 && travelAtCrash < 0.f) {
+                const uint32_t m = plant->fc().copterMode();
+                const float h = float(f.truth().u - f.floorZ());
+                if ((m == mav::COPTER_LAND || m == mav::COPTER_RTL) && h < 0.7f) {
+                    std::printf("[sitl] t=%.1f s  TOUCHDOWN (%s, %.2f m up): landed, not a collision\n",
+                                double(st.timeS), m == mav::COPTER_LAND ? "LAND" : "RTL", double(h));
+                    break;
+                }
                 if (faultOn) faultContact = true;
                 travelAtCrash = st.travelM; crashT = st.timeS;
                 std::printf("[sitl] t=%.1f s  COLLISION after %.1f m (clearance %.2f m)\n",

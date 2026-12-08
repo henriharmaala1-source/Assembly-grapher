@@ -372,13 +372,19 @@ int main() {
     {
         auto msgs = decodeAll(drainMaster(mfd));
         CHECK(findMsg(msgs, mav::MSG_HEARTBEAT) != nullptr);
-        // Six SET_MESSAGE_INTERVAL commands, one per stream it consumes --
-        // LOCAL_POSITION_NED is the sixth, the flow-aided leg odometry.
+        // Seven SET_MESSAGE_INTERVAL commands, one per stream it consumes --
+        // LOCAL_POSITION_NED the flow-aided leg odometry, and EKF_STATUS_REPORT
+        // the FC estimator's health the mission holds on (it was parsed but
+        // never asked for, so nothing built on it ever saw a value).
         int intervals = 0;
+        bool ekf = false;
         for (const mav::Msg& m : msgs)
-            if (m.id == mav::MSG_COMMAND_LONG && m.u16(28) == mav::CMD_SET_MESSAGE_INTERVAL)
+            if (m.id == mav::MSG_COMMAND_LONG && m.u16(28) == mav::CMD_SET_MESSAGE_INTERVAL) {
                 ++intervals;
-        CHECK(intervals == 6);
+                if (std::lround(m.f32(0)) == mav::MSG_EKF_STATUS_REPORT) ekf = true;
+            }
+        CHECK(intervals == 7);
+        CHECK(ekf);
         std::printf("  connect: heartbeat + %d stream requests\n", intervals);
     }
 

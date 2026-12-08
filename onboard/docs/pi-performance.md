@@ -159,6 +159,47 @@ integrators. One missed writer is a collision check that answers "clear"
 when it is not. It earns that risk when SUPER-style backup-trajectory checks
 multiply the queries; build it with them, under the same cell-by-cell test.
 
+## On aarch64: the same answers (2026-12-08)
+
+voxnav_bench cross-compiled for the Pi's CPU (`aarch64-linux-gnu-g++ -O3
+-mcpu=cortex-a76`, against Ubuntu's arm64 OpenCV 4.6) and run under QEMU
+on the same rendered frames, the optimised code against the code before any
+of it (commit 6767f6c):
+
+| flight | before | after |
+|---|---|---|
+| wobbling town | `5a2d750462723f8c` | `5a2d750462723f8c` |
+| level town | `e6e8468f03cf9730` | `e6e8468f03cf9730` |
+
+Bit-identical on the Pi's instruction set too. (Different from x86's own
+hashes -- the compiler fuses multiply-adds on ARM and the libm differs -- which
+is why the comparison has to be made on ARM.) Per-stage instruction counts on
+ARM were not taken: they need QEMU's TCG plugins, which this QEMU was built
+without, and its source could not be fetched here. The x86 counts above
+stand in until the bench runs on a Pi.
+
+## The table tolerance: measured, and left at 0
+
+`BearingFieldParams::tableTolDeg` (`NavPipelineParams::bearingTableTolDeg`;
+voxnav_bench `--table-tol`) rebuilds the pixel table only when roll or pitch
+has moved more than the tolerance from the table's own. Four flights (town
+3, 7; woodland 5, 9), 225 frames each, the bench's +-0.4 deg wobble; what
+the aircraft DECIDED on every frame compared with the exact table
+(`--trace`):
+
+| tolerance | rebuilds / 225 frames | frames with the same bearing | same leg | worst difference |
+|---|---|---|---|---|
+| 0 (exact) | 180 | -- | -- | -- |
+| 0.05 deg | 178 | 100% | 100% | none |
+| 0.2 deg | 121 | 97.8-100% | 98.9-100% | 92 deg of bearing, 0.87 m of leg (woodland 5) |
+
+0.05 deg buys nothing against this wobble; 0.2 deg buys a third of the
+rebuilds and CHANGES decisions -- not necessarily for the worse, but "adopt
+only if decisions don't get worse" cannot be claimed for one that alters
+them. Left at 0. The bench's wobble (about 3 Hz) is harsher than a real
+hover's; on the Pi, measure the rebuild rate on a real hover before
+revisiting.
+
 ## What is left, in order
 
 - **The bearing table**: 31% of all work, ~4-5 ms of latency on four desktop

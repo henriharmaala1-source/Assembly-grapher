@@ -206,6 +206,9 @@ void FlightShow::telemetry() {
         s.estSpeed = std::fabs(v_); s.missionGo = true;
         s.vehAltM = truth_.u - floorZ_;
         if (p_.vio || p_.slam) { s.vehRollDeg = truth_.rollDeg; s.vehPitchDeg = truth_.pitchDeg; }
+        // The FC's own estimator, as main.cpp passes it on (MissionController
+        // holds when it fails).
+        if (p_.plant) s.fcEkfValid = p_.plant->fcEkf(s.fcEkfVelVar, s.fcEkfPosVar, s.fcEkfFlags);
     });
 }
 

@@ -229,6 +229,14 @@ void SitlPlant::takeImu(std::vector<sim::ImuRaw>& out) {
     }
 }
 
+bool SitlPlant::fcEkf(float& velVar, float& posVar, uint16_t& flags) const {
+    FcTelemetry tel;
+    const_cast<MavlinkBackend&>(fc_).poll(tel);
+    if (!tel.ekfValid) return false;
+    velVar = tel.ekfVelVar; posVar = tel.ekfPosHorizVar; flags = tel.ekfFlags;
+    return true;
+}
+
 void SitlPlant::fault(const std::string& kind, bool on) {
     if (kind == "gps-lost") fc_.setParam("SIM_GPS1_ENABLE", on ? 0.f : 1.f);
     else if (kind == "gust") {

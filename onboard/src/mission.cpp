@@ -135,6 +135,16 @@ ControlCmd MissionController::update(WorldState& s, float dt) {
         return c;                   // all-zero = hover
     }
 
+    // THE FC'S ESTIMATOR IS FAILING (Params::maxFcEkfVar): whatever this
+    // aircraft believes, the FC is the one flying the velocity commands, and
+    // it cannot hold a position it does not have.
+    if (s.fcEkfValid &&
+        (s.fcEkfVelVar > p_.maxFcEkfVar || s.fcEkfPosVar > p_.maxFcEkfVar || (s.fcEkfFlags & (8 | 16)) == 0)) {
+        phase_ = Phase::SETTLE; tPhase_ = 0.f;
+        s.missionPhase = "SETTLE(fc-ekf)";
+        return c;                   // hover; ArduPilot's EKF failsafe lands it
+    }
+
     // Valid-but-degraded is not flyable either: the filter keeps estValid while
     // coasting GPS-denied and its uncertainty grows without bound. Legs are
     // flown on this position, so gate on the uncertainty itself.

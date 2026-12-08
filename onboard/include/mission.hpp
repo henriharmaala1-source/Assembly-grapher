@@ -58,6 +58,14 @@ public:
         float maxYawStick    = 1.0f;
         float hFovDeg        = 60.f;   // camera h-FoV: corridor offset -> bearing
         float corridorStaleSec = 0.8f; // corridor older than this = blind (stop)
+        // THE FC CANNOT HOLD POSITION: its EKF's velocity or horizontal
+        // position test ratio over this, or no horizontal position at all
+        // (EKF_STATUS flags POS_HORIZ_REL / ABS both clear) -- no legs, a
+        // hover command, and ArduPilot's own EKF failsafe does the rest.
+        // Measured in SITL (kestrel sitl --fault vio-lost): the VIO stopped
+        // reaching the FC and the aircraft flew two more legs on a drifting
+        // estimate before ArduPilot landed it, touching a wall on the way.
+        float maxFcEkfVar    = 0.6f;
         float maxEphM        = 3.0f;   // est 1σ above this = degraded (hover) —
                                        // estValid stays true while coasting
                                        // GPS-denied, so uncertainty is the gate

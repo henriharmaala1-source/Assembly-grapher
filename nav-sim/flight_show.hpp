@@ -81,6 +81,10 @@ public:
     // z forward -- librealsense's, which the SLAM bridge's extrinsics assume)
     // and on timeS()'s clock, for a stereo-inertial SLAM. None by default.
     virtual void takeImu(std::vector<sim::ImuRaw>& out) { out.clear(); }
+    // The FC's EKF health (EKF_STATUS_REPORT), when there is an FC. False: none.
+    virtual bool fcEkf(float& velVar, float& posVar, uint16_t& flags) const {
+        (void)velVar; (void)posVar; (void)flags; return false;
+    }
 };
 
 struct FlightParams {

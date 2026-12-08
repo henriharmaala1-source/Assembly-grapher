@@ -196,6 +196,12 @@ void MavlinkBackend::requestStreams() {
         { mav::MSG_GPS_RAW_INT,           2 },
         { mav::MSG_SYS_STATUS,            2 },   // battery, and the failsafe reads it
         { mav::MSG_RC_CHANNELS,          10 },   // assist-mode baseline comes from here
+        // THE FC'S OWN ESTIMATOR'S HEALTH. Parsed since the start and never
+        // asked for, so ekfValid stayed false and every check built on it
+        // read defaults: found when kestrel sitl --fault vio-lost / gps-lost
+        // showed the mission flying legs on an EKF ArduPilot was about to
+        // fail over. MissionController holds on it (maxFcEkfVar).
+        { mav::MSG_EKF_STATUS_REPORT,     2 },
     };
     for (const auto& w : want)
         commandLong(mav::CMD_SET_MESSAGE_INTERVAL, float(w.id), 1e6f / float(w.hz));

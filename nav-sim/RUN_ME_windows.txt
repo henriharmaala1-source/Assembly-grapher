@@ -134,7 +134,8 @@ text menu rather than dying. A build without OpenCV highgui does the same.
                [--seed N] [--seconds S] [--alt M] [--script FILE.kms]
                [--lowres] [--keep-going] [--speedup X] [--realtime]
                [--vio | --slam | --slam-inertial] [--slam-socket PATH]
-               [--oa [--oa-leg M]] [--prx-hold] [--csv FILE] [--shot PREFIX]
+               [--oa [--oa-leg M]] [--prx-hold] [--fault KIND[@T[:D]]]
+               [--fault-limit S] [--csv FILE] [--shot PREFIX]
         THE SAME AUTONOMY FLYING ARDUPILOT. Everything `mission sim` flies --
         onboard's voxel module, MissionController, SCRIPT mode -- but the
         airframe is ArduCopter SITL: the commands go through onboard's own
@@ -201,6 +202,15 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         ones until it disarms. It COSTS that pre-arm check (ARMING_SKIPCHK
         cannot skip it alone: it is filed under PARAMETERS). The aircraft's
         own switch is kestrel --prx-ground-hold (nav.prx_ground_hold).
+        BREAK SOMETHING ON PURPOSE: --fault KIND@T (the window: "fault: ...").
+        T s into the flight (default 20): camera-stop, depth-freeze (the
+        camera handing back the same frame), vio-lost (with --vio),
+        gps-lost, companion-crash (nothing it sends reaches the FC),
+        link-stall and gust (for D s, default 5). The verdict: how long until
+        the aircraft was SAFE -- disarmed, LAND / RTL / BRAKE, or holding
+        still and STAYING still -- within --fault-limit s (default 8), and
+        whether it touched anything; exit 6 if not. nav-sim\sitl\ci_faults.sh
+        runs all seven (results: nav-sim\docs\fault_suite.md).
         Every run reports how well the aircraft HOLDS STILL while the mission
         commands zero velocity (THINK/SCAN): the true speed's RMS. --csv
         appends one row per run; --shot writes PREFIX_mission.png, _chase.png,
@@ -659,6 +669,15 @@ columns as the classical ones, on seeds it never trained on.
                                            chosen speed with only 0.4 m seen
                                            ahead. Off by default so earlier
                                            numbers stay comparable.
+                       --backup CORE       a STOP in confirmed-free air from
+                                           the next replan point (SUPER-style;
+                                           the window: "Stop path"), the core
+                                           a disc of CORE x the body radius;
+                                           --backup-ball, --backup-near M and
+                                           --backup-clutter F are its variants.
+                                           Measured: it does not cut crashes
+                                           with this camera and freezes it in
+                                           the open -- docs\backup_bench.md.
 
                        --corefrac F        how much of the body's own volume
                                            the veto insists is CONFIRMED FREE,

@@ -234,6 +234,51 @@ int chooseIn(BaselinePolicy pol, VoxelEnv& env, unsigned& rng) {
 
 int VoxelEnv::nPrims() const { return int(im_->traj.librarySize()); }
 
+// THE STOPPING PATH (EnvConfig::backupCore): from the start through the next
+// replan point (the rollout's first sample -- what step() flies) and on for
+// the braking distance at the primitive's own speed, every sample's body must
+// have no occupied cell and a core of backupCore x robotR confirmed FREE.
+// Past the braking distance the primitive may see unknown, as before.
+bool VoxelEnv::backupClear(size_t i, float speed) const {
+    const Impl& I = *im_;
+    const TrajParams& tp = I.traj.params();
+    const std::vector<std::array<float, 3>>& pts = I.traj.primPoints(i);
+    if (pts.empty()) return false;
+    const float stop = speed * tp.reactS + speed * speed / (2.f * std::max(0.1f, tp.decelMs2));
+    const float ca = std::cos(I.yaw * sim::PI_F / 180.f), sa = std::sin(I.yaw * sim::PI_F / 180.f);
+    auto clearAt = [&](const std::array<float, 3>& b) {
+        const float wx = I.px + b[0] * ca + b[1] * sa, wy = I.py - b[0] * sa + b[1] * ca, wz = I.pz + b[2];
+        if (!I.map.sphereClear(wx, wy, wz, tp.robotR, 0.f)) return false;
+        if (cfg_.backupNearM > 0.f && !I.map.occupiedNear(wx, wy, wz, cfg_.backupNearM)) return true;
+        if (cfg_.backupBall) return I.map.sphereClear(wx, wy, wz, tp.robotR, cfg_.backupCore);
+        return I.map.discFree(wx, wy, wz, tp.robotR * cfg_.backupCore, I.map.params().cell);
+    };
+    float s = 0.f, reach = -1.f;
+    std::array<float, 3> prev{0.f, 0.f, 0.f};
+    for (size_t k = 0; k < pts.size(); ++k) {
+        s += std::sqrt((pts[k][0] - prev[0]) * (pts[k][0] - prev[0]) + (pts[k][1] - prev[1]) * (pts[k][1] - prev[1]) +
+                       (pts[k][2] - prev[2]) * (pts[k][2] - prev[2]));
+        prev = pts[k];
+        if (k == 0) reach = s + stop;              // the replan point, plus the stop
+        if (!clearAt(pts[k])) return false;
+        if (s >= reach) return true;
+    }
+    // A rollout shorter than the stop: carry on straight along its last leg.
+    if (pts.size() >= 2) {
+        const std::array<float, 3>& a = pts[pts.size() - 2];
+        const std::array<float, 3>& b = pts.back();
+        const float L = std::max(1e-3f, std::sqrt((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]) +
+                                                  (b[2] - a[2]) * (b[2] - a[2])));
+        const float step = std::max(0.05f, I.map.params().cell);
+        for (float t = step; s + t <= reach + 1e-4f; t += step) {
+            const std::array<float, 3> q{b[0] + (b[0] - a[0]) / L * t, b[1] + (b[1] - a[1]) / L * t,
+                                         b[2] + (b[2] - a[2]) / L * t};
+            if (!clearAt(q)) return false;
+        }
+    }
+    return true;
+}
+
 // THE EGO-STYLE BASELINE (ego_planner.hpp). It needs the map, not just the
 // observation, so it lives here rather than in chooseBaseline -- but it picks
 // from the same mask, and its choice is flown by the same step(), so it is
@@ -1114,6 +1159,26 @@ void VoxelEnv::buildObservation() {
 
     const auto& ev = I.traj.evals();
     const float reach = std::max(0.1f, 3.f * cfg_.horizonS);
+    // EnvConfig::backupClutter: how much of the view near the horizon is
+    // something within 3 m.
+    bool backupNow = cfg_.backupCore > 0.f;
+    if (backupNow && cfg_.backupClutter > 0.f) {
+        const cv::Mat& d = I.lastDepth;
+        float clutter = 0.f;
+        if (!d.empty()) {
+            const int c = d.rows / 2, band = std::max(1, int(std::tan(10.f * sim::PI_F / 180.f) * I.cam->fpx()));
+            long n = 0, nearN = 0;
+            for (int v = std::max(0, c - band); v < std::min(d.rows, c + band); v += 2) {
+                const float* row = d.ptr<float>(v);
+                for (int u = 0; u < d.cols; u += 2) {
+                    ++n;
+                    nearN += (row[u] > 0.f && row[u] < 3.f);
+                }
+            }
+            clutter = n ? float(nearN) / float(n) : 0.f;
+        }
+        backupNow = clutter >= cfg_.backupClutter;
+    }
     int nAdm = 0;
     float sumFree = 0.f, maxFree = 0.f;
     for (int i = 0; i < n && i < (int)ev.size(); ++i) {
@@ -1170,6 +1235,7 @@ void VoxelEnv::buildObservation() {
             const float v = e.speed;
             ok = v * tp.reactS + v * v / (2.f * tp.decelMs2) <= usable;
         }
+        if (ok && backupNow) ok = backupClear(size_t(i), e.speed);
         if (ok) ++nAdm;
         if (ok || !cfg_.maskUnsafe) mask_[i] = 1;
         sumFree += e.freeM; maxFree = std::max(maxFree, e.freeM);

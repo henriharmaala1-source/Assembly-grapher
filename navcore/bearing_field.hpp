@@ -62,6 +62,13 @@ struct BearingFieldParams {
     // difference between drawing the map and drawing the frame's silhouette of
     // found depth, and it is the second question after "how far".
     float minFillFrac = 0.25f;
+    // THE PIXEL TABLE'S ATTITUDE TOLERANCE. The pixel -> bin table (an atan2
+    // and an asin per pixel) is built for one roll and pitch; at 0 it is
+    // rebuilt on ANY change, which a hovering aircraft's IMU makes every
+    // frame (onboard/docs/pi-performance.md: 31% of all its work). Above 0 it
+    // is rebuilt only when roll or pitch has moved more than this from the
+    // table's own -- bins are 1 deg wide, the IMU's noise ~0.1 deg.
+    float tableTolDeg = 0.f;
     // Above this a bin is a SOLID surface rather than an edge. Only used for
     // reporting and shading -- nothing is rejected by it.
     float solidFillFrac = 0.70f;
@@ -152,6 +159,8 @@ public:
 
     // Bins carrying anything, and how many bins there are. For the log line.
     void occupancy(int& live, int& total) const;
+    // How many times the pixel table has been built (BearingFieldParams::tableTolDeg).
+    long tableRebuilds() const { return rebuilds_; }
 
     // HOW MUCH of that bearing came back, 0..1, or <0 if the bin says nothing.
     //
@@ -220,6 +229,7 @@ private:
     float sigCoef_ = 0.f;         // subpixelPx / (f*B), from the camera
     int   tblRows_ = 0, tblCols_ = 0;
     float tblPitch_ = 1e9f, tblRoll_ = 1e9f;
+    long  rebuilds_ = 0;
 
     BearingFieldParams p_;
     std::vector<float>   r_;      // nearest range last seen, or kNone

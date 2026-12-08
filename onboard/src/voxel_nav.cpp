@@ -96,6 +96,25 @@ void VoxelNavModule::run(const cv::Mat& /*colour -- see header*/, WorldModel& wm
         PerfStats::Scope t(perf(), "vox.frame");
         if (!src_->next(depth, hint) || depth.empty()) return;
     }
+    // THE SAME FRAME AGAIN IS NOT A MEASUREMENT. A stalled pipeline can keep
+    // handing back its last frame -- with its last driver time. Mapped, it
+    // would hold a picture of the world from before the stall while the
+    // aircraft flew on through it; published, it would keep the proximity
+    // ring looking fresh. So it is treated as the camera having stopped: no
+    // map, no ring, no VIO, and the mission holds on stale data as it does
+    // for a dead camera (kestrel sitl --fault depth-freeze measures both).
+    {
+        const double ft = src_->depthTimeS();
+        if (ft >= 0.0 && ft == lastFrameT_) {
+            if (++staleFrames_ == 15)
+                std::fprintf(stderr, "[voxel] the camera keeps handing back the same frame (driver time %.3f s): "
+                                     "not a measurement -- mapping stopped until it moves\n", ft);
+            return;
+        }
+        if (staleFrames_ >= 15) std::fprintf(stderr, "[voxel] new frames again after %ld repeats\n", staleFrames_);
+        staleFrames_ = 0;
+        lastFrameT_ = ft;
+    }
 
     const WorldState s = wm.snapshot();
 

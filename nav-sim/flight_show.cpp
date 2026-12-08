@@ -35,9 +35,16 @@ public:
     const sim::CamParams& params() const override { return sim_.params(); }
     const sim::DepthCamera& camera() const override { return sim_.camera(); }
     bool next(cv::Mat& depth, sim::PoseHint& hint) override {
+        if (fault == 1) return false;                      // the camera has stopped
         sim_.setPose(*truth_);
         sim::PoseHint full;
         if (!sim_.next(depth, full)) return false;
+        if (fault == 2) {                                  // a stalled driver: the same frame again
+            if (frozen.empty()) { frozen = last.empty() ? depth.clone() : last.clone(); frozenT = frameT; }
+            depth = frozen.clone();
+        } else {
+            frameT = double(count + 1) / 30.0;             // the driver's clock: one tick a frame
+        }
         hint.valid = true;
         hint.attitudeOnly = true;          // translation is NOT given
         hint.pose = sim::CamPose{};
@@ -52,6 +59,10 @@ public:
     cv::Mat last;
     sim::CamPose lastPose;
     long count = 0;
+    int fault = 0;                         // FlightShow::cameraFault
+    cv::Mat frozen;
+    double frameT = -1.0, frozenT = -1.0;
+    double depthTimeS() const override { return fault == 2 ? frozenT : frameT; }
 private:
     sim::SimFrameSource sim_;
     const sim::CamPose* truth_;
@@ -200,6 +211,12 @@ void FlightShow::telemetry() {
 
 // Each NEW valid VIO/SLAM pose to the plant, once (fc_odometry.hpp, as
 // main.cpp), and the module's proximity with it (main.cpp's FcLink path).
+void FlightShow::cameraFault(int mode) {
+    if (!src_) return;
+    src_->fault = mode;
+    if (mode != 2) src_->frozen.release();
+}
+
 void FlightShow::feedVision() {
     if (!p_.plant) return;
     {
@@ -210,6 +227,7 @@ void FlightShow::feedVision() {
         }
     }
     if (!p_.vio && !p_.slam) return;
+    if (visionMuted_) return;                              // --fault vio-lost
     const WorldState s = wm_.snapshot();
     VisionOdom v;
     if (s.vioStampS == lastVisionS_ || !visionOdomFromWorld(s, v)) return;

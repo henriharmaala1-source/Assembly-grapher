@@ -159,6 +159,8 @@ public:
     bool ok() const override { return ok_; }
     const CamParams& params() const override { return cam_->params(); }
     const DepthCamera& camera() const override { return *cam_; }
+    double depthTimeS() const override { return depthTimeS_; }
+    double depthTimeS_ = -1.0;
 
     bool next(cv::Mat& depth, PoseHint& hint) override {
         int w = pendingW_, h = pendingH_;
@@ -248,6 +250,7 @@ public:
             // AT THE DEPTH FRAME'S OWN TIME (attitude_history.hpp), not after
             // the newest motion sample delivered with it.
             const double dMs = pipe_.lastDepthTimeMs();
+            depthTimeS_ = dMs > 0.0 ? dMs * 1e-3 : -1.0;
             float r, p, y;
             if (dMs > 0.0 && hist_.at(dMs, r, p, y) != AttitudeHistory::EMPTY) {
                 hint.pose.rollDeg = r; hint.pose.pitchDeg = p; hint.pose.yawDeg = y;

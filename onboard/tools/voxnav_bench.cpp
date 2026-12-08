@@ -101,11 +101,17 @@ int main(int argc, char** argv) {
     std::string world = "town";
     int stops = 4, width = 848;
     bool vio = true, serial = false, level = false;
+    float tableTol = 0.f;
+    unsigned seedArg = 0;
+    std::string traceFile;
     std::string cacheFile;
     for (int a = 1; a < argc; ++a) {
         if (!std::strcmp(argv[a], "--no-vio")) vio = false;
         else if (!std::strcmp(argv[a], "--serial")) serial = true;   // VIO on this thread
         else if (!std::strcmp(argv[a], "--level")) level = true;     // no attitude wobble
+        else if (!std::strcmp(argv[a], "--table-tol") && a + 1 < argc) tableTol = float(std::atof(argv[++a]));
+        else if (!std::strcmp(argv[a], "--seed") && a + 1 < argc) seedArg = unsigned(std::atoi(argv[++a]));
+        else if (!std::strcmp(argv[a], "--trace") && a + 1 < argc) traceFile = argv[++a];
         else if (!std::strcmp(argv[a], "--cache") && a + 1 < argc) cacheFile = argv[++a];
         else if (!std::strcmp(argv[a], "--width") && a + 1 < argc) width = std::atoi(argv[++a]);
         else if (argv[a][0] >= '0' && argv[a][0] <= '9') stops = std::atoi(argv[a]);
@@ -118,8 +124,8 @@ int main(int argc, char** argv) {
     float sx = 0, sy = 0, sz = 0, heading = 0;
     if (world == "town" || world == "woodland") {
         sim::WorldSpawn sp;
-        if (world == "town") { sim::TownParams p; p.seed = 3; sim::genTown(w, p, &sp); }
-        else { sim::WoodlandParams p; p.seed = 5; sim::genWoodland(w, p, &sp); }
+        if (world == "town") { sim::TownParams p; p.seed = seedArg ? seedArg : 3; sim::genTown(w, p, &sp); }
+        else { sim::WoodlandParams p; p.seed = seedArg ? seedArg : 5; sim::genWoodland(w, p, &sp); }
         sx = sp.sx; sy = sp.sy; sz = sp.sGround + 1.6f;
         heading = std::atan2(sp.gx - sp.sx, sp.gy - sp.sy) * 180.f / 3.14159265f;
     } else {
@@ -165,16 +171,19 @@ int main(int argc, char** argv) {
         x += 2.5f * std::sin(heading * 3.14159265f / 180.f);
         y += 2.5f * std::cos(heading * 3.14159265f / 180.f);
     }
+    const int tag = int(level) | (seedArg ? int((seedArg & 0xFFFF) << 8) | ((world == "woodland" ? 2 : 1) << 24) : 0);
     // A FRAME CACHE (--cache FILE): rendering is most of a run, and a
     // profiler should see the module, not the renderer.
     bool loaded = false;
     if (!cacheFile.empty()) {
         // Header: what was rendered. A cache from another script is re-rendered.
+        // (With --seed the world and its seed are in it too; without, the
+        // original layout, so caches made before still load.)
         std::ifstream in(cacheFile, std::ios::binary);
         size_t n = 0;
         int hdr[4] = {0, 0, 0, 0};
         if (in.read(reinterpret_cast<char*>(&n), sizeof n) && in.read(reinterpret_cast<char*>(hdr), sizeof hdr) &&
-            n == frames.size() && hdr[0] == 0x56584231 && hdr[1] == width && hdr[2] == height && hdr[3] == int(level)) {
+            n == frames.size() && hdr[0] == 0x56584231 && hdr[1] == width && hdr[2] == height && hdr[3] == tag) {
             for (Frame& f : frames) {
                 f.depth.create(height, width, CV_32F);
                 f.ir.create(height, width, CV_8U);
@@ -192,7 +201,7 @@ int main(int argc, char** argv) {
         if (!cacheFile.empty()) {
             std::ofstream out(cacheFile, std::ios::binary);
             const size_t n = frames.size();
-            const int hdr[4] = {0x56584231, width, height, int(level)};
+            const int hdr[4] = {0x56584231, width, height, tag};
             out.write(reinterpret_cast<const char*>(&n), sizeof n);
             out.write(reinterpret_cast<const char*>(hdr), sizeof hdr);
             for (const Frame& f : frames) {
@@ -210,6 +219,7 @@ int main(int argc, char** argv) {
     VoxelNavModule::Params vp;
     vp.vio = vio;
     vp.parallelVio = !serial;
+    vp.nav.bearingTableTolDeg = tableTol;
     vp.emitter = sim::EmitterMode::Off;
     auto* src = new ReplaySource(cp, frames);
     VoxelNavModule mod(std::unique_ptr<sim::FrameSource>(src), vp);
@@ -218,6 +228,10 @@ int main(int argc, char** argv) {
     perf().enable(true);
     perf().reset();
     Fnv fp;
+    // --trace: what the aircraft DECIDED on each frame, for comparing two
+    // configurations by their decisions rather than by a hash.
+    std::FILE* tr = traceFile.empty() ? nullptr : std::fopen(traceFile.c_str(), "w");
+    if (tr) std::fprintf(tr, "frame,valid,blocked,bearing,el,speed,free,leg_bearing,leg_free\n");
     std::vector<double> ms;
     ms.reserve(frames.size());
     const double t0 = nowMs();
@@ -239,7 +253,12 @@ int main(int argc, char** argv) {
         fp.f(s.voxLegFreeM); fp.f(s.voxLegBearingDeg); fp.f(s.voxLegFarM); fp.i(s.voxFrames);
         for (int b = 0; b < s.voxProxN; ++b) fp.f(s.voxProx[b]);
         fp.i(s.vioValid); fp.f(s.vioPe); fp.f(s.vioPn); fp.f(s.vioPu); fp.f(s.vioYawDeg); fp.i(s.vioTracked);
+        if (tr)
+            std::fprintf(tr, "%zu,%d,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f\n", i, int(s.voxValid), int(s.voxBlocked),
+                         double(s.voxBearingDeg), double(s.voxElDeg), double(s.voxSpeed), double(s.voxFreeM),
+                         double(s.voxLegBearingDeg), double(s.voxLegFreeM));
     }
+    if (tr) std::fclose(tr);
     const double total = nowMs() - t0;
 
     std::vector<double> sorted = ms;
@@ -251,5 +270,7 @@ int main(int argc, char** argv) {
     std::printf("%-14s %6zu %9.2f %9.2f %9.2f\n", "run() total", ms.size(), sum / double(ms.size()),
                 sorted[size_t(0.95 * double(sorted.size() - 1))], sorted.back());
     std::printf("\nfingerprint %016llx  (every published output, every frame)\n", (unsigned long long)fp.h);
+    std::printf("bearing table built %ld times (tolerance %.2f deg)\n", mod.pipeline().field().tableRebuilds(),
+                double(tableTol));
     return 0;
 }

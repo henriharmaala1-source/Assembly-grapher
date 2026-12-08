@@ -78,9 +78,14 @@ void BearingField::update(const cv::Mat& depth, const DepthCamera& cam,
     if (depth.empty()) return;
     ++frame_;
     const int s = std::max(1, stride);
-    if (tblRows_ != depth.rows || tblCols_ != depth.cols ||
-        tblPitch_ != pose.pitchDeg || tblRoll_ != pose.rollDeg)
+    const bool moved = p_.tableTolDeg > 0.f
+                           ? (std::fabs(tblPitch_ - pose.pitchDeg) > p_.tableTolDeg ||
+                              std::fabs(tblRoll_ - pose.rollDeg) > p_.tableTolDeg)
+                           : (tblPitch_ != pose.pitchDeg || tblRoll_ != pose.rollDeg);
+    if (tblRows_ != depth.rows || tblCols_ != depth.cols || moved) {
         rebuildTable(cam, pose.pitchDeg, pose.rollDeg, depth.rows, depth.cols);
+        ++rebuilds_;
+    }
 
     // PER-FRAME FIRST, THEN MERGE -- and this is not a detail.
     //

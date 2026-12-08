@@ -155,7 +155,7 @@ bool MavlinkBackend::connect(const std::string& port, int baud) {
 }
 
 void MavlinkBackend::send(uint32_t msgid, const mav::Payload& p) {
-    if (!link_.isOpen()) return;
+    if (!link_.isOpen() || muted_) return;
     uint8_t buf[300];
     const int n = codec_.frame(msgid, p, buf);
     if (n > 0) link_.write(buf, n);

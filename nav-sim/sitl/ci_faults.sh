@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# BREAK THINGS ON PURPOSE before anything flies: each fault in turn against a
+# fresh ArduCopter SITL, with the aircraft's own stack flying (`kestrel sitl
+# --fault`), and a verdict per fault -- how long until it was SAFE (disarmed,
+# LAND / RTL / BRAKE, or holding still and STAYING still), and whether it
+# touched anything. From the repo root, or CI (.github/workflows/sitl-linux.yml):
+#
+#   nav-sim/sitl/ci_faults.sh [FAULT...]      (default: all seven)
+#
+# Expects ardupilot/build/sitl/bin/arducopter, ardupilot/Tools and
+# build/kestrel (AP= and K= override). Writes sitl_ci/fault_<kind>.log and
+# sitl_ci/faults.txt. Exit 6 if any fault was not come through safely.
+set -uo pipefail
+ROOT=$(pwd)
+AP=${AP:-$ROOT/ardupilot}
+K=${K:-$ROOT/build/kestrel}
+OUT=${OUT:-$ROOT/sitl_ci}
+AT=${AT:-15}
+mkdir -p "$OUT"
+FAULTS=("$@")
+[ ${#FAULTS[@]} -eq 0 ] && FAULTS=(camera-stop depth-freeze vio-lost gps-lost companion-crash link-stall gust)
+
+: > "$OUT/faults.txt"
+worst=0
+for F in "${FAULTS[@]}"; do
+  PARMS=$AP/Tools/autotest/default_params/copter.parm,$ROOT/nav-sim/sitl/kestrel_sitl.parm
+  FLAG=""
+  # The VIO is the position only GNSS-denied; losing it means something there.
+  if [ "$F" = vio-lost ]; then PARMS=$PARMS,$ROOT/nav-sim/sitl/kestrel_vio.parm; FLAG=--vio; fi
+  pkill -x arducopter 2>/dev/null; sleep 1
+  ( cd "$OUT" && exec "$AP/build/sitl/bin/arducopter" --model + --speedup 1 -I0 -w \
+        --defaults "$PARMS" > "$OUT/arducopter_fault_$F.log" 2>&1 ) &
+  SITL=$!
+  sleep 3
+  "$K" sitl $FLAG --lowres --seed 101 --fault "$F@$AT" > "$OUT/fault_$F.log" 2>&1
+  RC=$?
+  kill $SITL 2>/dev/null; wait $SITL 2>/dev/null
+  V=$(grep -E '^\[sitl\] FAULT .*SAFE' "$OUT/fault_$F.log" | tail -1)
+  [ -z "$V" ] && V="[sitl] FAULT $F: no verdict (exit $RC) -- $(tail -1 "$OUT/fault_$F.log")"
+  echo "$V" | tee -a "$OUT/faults.txt"
+  grep -E 'MOVING AGAIN|flew on' "$OUT/fault_$F.log" | tee -a "$OUT/faults.txt"
+  if [ $RC -eq 6 ] || [ $RC -eq 3 ]; then worst=6; fi
+done
+exit $worst

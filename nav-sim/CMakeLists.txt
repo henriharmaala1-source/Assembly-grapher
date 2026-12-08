@@ -295,6 +295,12 @@ add_test(NAME world_hd_check COMMAND world_hd_check)
 add_executable(integrate_bands_check test/integrate_bands_check.cpp)
 target_link_libraries(integrate_bands_check PRIVATE navcore)
 add_test(NAME integrate_bands_check COMMAND integrate_bands_check)
+
+# The inflated layer: block counts against a recount, and sphereClear against
+# the cell scan, through a randomised life of a map; then the planner's time.
+add_executable(inflated_layer_check test/inflated_layer_check.cpp)
+target_link_libraries(inflated_layer_check PRIVATE navcore)
+add_test(NAME inflated_layer_check COMMAND inflated_layer_check)
 target_include_directories(flow_velocity_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(flow_velocity_check PRIVATE ${OpenCV_LIBS})
 add_test(NAME flow_velocity_check COMMAND flow_velocity_check)

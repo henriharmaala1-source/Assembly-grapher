@@ -60,6 +60,8 @@ struct NavPipelineParams {
     // cost of a frame, and it grows with range over cell size.
     float maxCarveM = 25.f;
     float fillFrac  = 0.25f;
+    // BearingFieldParams::tableTolDeg: 0, the table follows the attitude exactly.
+    float bearingTableTolDeg = 0.f;
     // THE VETO'S ATTITUDE TO UNKNOWN SPACE. 0 lets a primitive sweep through
     // air nothing has measured. Measured on nav-sim's maze: 0.45 took pooled
     // collisions from 12 in 4357 m to 1 in 5125 m at no travel cost. Left at 0

@@ -185,6 +185,8 @@ private:
     // WHERE THE CAMERA IS, when vio or slam is on -- navcore's VisualPose,
     // the same object voxel_live and the demo run.
     sim::VisualPose   visual_;
+    double            lastFrameT_ = -2.0;    // the driver's time of the last frame used
+    long              staleFrames_ = 0;      // the same frame handed back, in a row
 
     // One persistent worker for Params::parallelVio: started on the first
     // frame, by the thread that runs the module, so it inherits that thread's

@@ -67,6 +67,10 @@ public:
     bool connect(const std::string& port, int baud) override;
     void disconnect() override { link_.close(); linkUp_ = false; }
     bool linkUp() const override { return linkUp_; }
+    // NOTHING GOES OUT while muted -- a crashed companion, a stalled link
+    // (kestrel sitl --fault). Everything coming in is still read.
+    void mute(bool on) { muted_ = on; }
+    bool muted() const { return muted_; }
 
     void tick() override;
     bool poll(FcTelemetry& out) override;
@@ -281,6 +285,7 @@ public:
     void setTargets(uint8_t sysid, uint8_t compid) { tgtSys_ = sysid; tgtComp_ = compid; }
 
 private:
+    bool muted_ = false;
     void send(uint32_t msgid, const mav::Payload& p);
     void drainRx();
     void onMessage(const mav::Msg& m);

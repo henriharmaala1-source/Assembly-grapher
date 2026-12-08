@@ -171,6 +171,13 @@ public:
     float spawnE() const { return spawnE_; }
     float spawnN() const { return spawnN_; }
 
+    // FAULTS, for `kestrel sitl --fault` (the suite in nav-sim/sitl/ci_faults.sh):
+    // the camera stops delivering frames (1), or keeps delivering the SAME
+    // depth frame (2) -- a stalled driver; 0 is healthy. And the VIO's poses
+    // stop reaching the flight controller.
+    void cameraFault(int mode);
+    void visionMuted(bool on) { visionMuted_ = on; }
+
     // The module and what it is working from. The map is in the VANTAGE
     // frame (origin where the aircraft stood when the stop began, altitude
     // 0 at the camera); vantage() says where that was in the world.
@@ -201,6 +208,7 @@ private:
     float floorZ_ = 0.f, spawnE_ = 0.f, spawnN_ = 0.f;
     sim::CamPose truth_;
     Source* src_ = nullptr;                // owned by mod_
+    bool visionMuted_ = false;
     std::unique_ptr<VoxelNavModule> mod_;
     std::unique_ptr<MissionController> mission_;
     std::unique_ptr<ScriptMode> script_;

@@ -105,6 +105,12 @@ public:
     // Next depth frame, CV_32F metres, <=0 invalid. `hint` receives whatever
     // the source knows about pose. Returns false at end of stream or on error.
     virtual bool next(cv::Mat& depth, PoseHint& hint) = 0;
+    // THE DRIVER'S TIME of the frame next() last returned, seconds (any zero);
+    // -1 when the source cannot say. A stalled pipeline that hands back the
+    // SAME frame again hands back the same time with it -- which is how a
+    // consumer tells a frozen camera from a still scene (pixels cannot: a
+    // hovering aircraft in a quiet room sees nearly the same picture).
+    virtual double depthTimeS() const { return -1.0; }
 
     // THE IMAGE THE DEPTH WAS COMPUTED IN, when the source has one. On a
     // RealSense that is the LEFT infrared imager -- the same sensor the

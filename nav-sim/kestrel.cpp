@@ -267,7 +267,8 @@ int cmdBench(std::vector<std::string> args) {
     std::vector<std::string> worlds = {"forest", "maze", "corridor", "city", "road", "culdesac"};
     int s0 = 101, s1 = 104, maxSteps = 3000;   // the forest goal needs ~2500
     bool stereo = false, oracle = false, egoKnownOnly = false, brakeMask = false;
-    float coreFrac = 0.f;
+    float coreFrac = 0.f, backupCore = 0.f, backupNear = 0.f, backupClutter = 0.f;
+    bool backupBall = false;
     // WHICH PLANNERS, because a sweep does not want all ten. The veto is
     // shared by every one of them, so a question about the veto is answered by
     // whichever two or three actually reach it -- and paying for the other six
@@ -301,6 +302,12 @@ int cmdBench(std::vector<std::string> args) {
         // Admit a primitive only if it can STOP inside its confirmed-free
         // length at its own speed (EnvConfig::brakeMask).
         else if (args[i] == "--brake-mask") brakeMask = true;
+        // A stopping path in confirmed-free air from the next replan point,
+        // its body's core this fraction of the radius (EnvConfig::backupCore).
+        else if (args[i] == "--backup") backupCore = float(std::atof(next("0.5").c_str()));
+        else if (args[i] == "--backup-ball") backupBall = true;
+        else if (args[i] == "--backup-near") backupNear = float(std::atof(next("1.5").c_str()));
+        else if (args[i] == "--backup-clutter") backupClutter = float(std::atof(next("0.15").c_str()));
         else if (args[i] == "--policies") {
             while (i + 1 < args.size() && args[i + 1][0] != '-') only.push_back(args[++i]);
         }
@@ -324,6 +331,10 @@ int cmdBench(std::vector<std::string> args) {
                 oracle ? "   ORACLE MAP (truth within 8 m) -- a ceiling, not a planner" : "",
                 egoKnownOnly ? "   ego: UNKNOWN IS AN OBSTACLE" : "");
     if (brakeMask) std::printf("brake mask: a primitive must be able to stop inside what it has seen\n");
+    if (backupCore > 0.f)
+        std::printf("backup %.2f: from the next replan point, a stop in air whose core (%.2f of the body, as a %s) "
+                    "is confirmed FREE%s\n", backupCore, backupCore, backupBall ? "ball" : "disc at its height",
+                    backupNear > 0.f ? (", where anything occupied is within " + std::to_string(backupNear).substr(0, 4) + " m").c_str() : "");
     // THE COLUMNS ARE THE OBJECTIVE. travel/end-dist/closest/@step were what
     // this printed when reaching a goal was the score; three of them measure
     // the goal and none of them measures ground covered. What is wanted here
@@ -372,6 +383,10 @@ int cmdBench(std::vector<std::string> args) {
                 c.oracleMap = oracle;
                 c.egoKnownOnly = egoKnownOnly;
                 c.brakeMask = brakeMask;
+                c.backupCore = backupCore;
+                c.backupBall = backupBall;
+                c.backupNearM = backupNear;
+                c.backupClutter = backupClutter;
                 c.horizonS = (jobs[j].w == "maze") ? 0.6f : 2.0f;
                 VoxelEnv env(c);
                 unsigned rng = unsigned(jobs[j].s) * 7919u + unsigned(pol) * 104729u;

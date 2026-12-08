@@ -284,7 +284,31 @@ public:
     // against, and its path for balls wider than 16 cells.
     bool sphereClearSlow(float x, float y, float z, float r, float coreFrac = 0.f) const;
 
+    // THE INFLATED LAYER (ROG-Map's idea, kept EXACT). Per 8-cell block,
+    // aligned to the WORLD, two counts: cells OCCUPIED, and cells not
+    // confirmed FREE. sphereClear answers "clear" from at most 27 of them when
+    // no block under the ball holds an occupied cell and, with a core, no
+    // block under the core holds a non-free one; any other case is the cell
+    // scan, so its answer cannot differ. Counts change only when a cell
+    // crosses a threshold, and a recentre touches only the slabs that scroll
+    // out and in -- the blocks belong to the world, not to the window.
+    // Exposed for the test that checks them against a recount.
+    void blockCounts(std::vector<int32_t>& occ, std::vector<int32_t>& notFree) const { occ = bOcc_; notFree = bNotFree_; }
+    void recountBlocks(std::vector<int32_t>& occ, std::vector<int32_t>& notFree) const;
+    void useBlocks(bool on) { useBlocks_ = on; }
+
     void seedFree(float cx, float cy, float cz, float radiusM);
+
+    // A DISC CONFIRMED FREE: every cell within `r` horizontally and `halfH`
+    // vertically of the point is FREE (none unknown, none occupied; out of
+    // the map counts as unknown). What a forward camera CAN confirm close to
+    // itself: a ball's top and bottom near the aircraft are outside its
+    // vertical field of view, and open sky returns nothing to carve with.
+    bool discFree(float x, float y, float z, float r, float halfH) const;
+    // Any OCCUPIED cell within `R` of the point (box distance) -- is there
+    // something seen near here at all. Exact; the inflated layer skips the
+    // empty blocks.
+    bool occupiedNear(float x, float y, float z, float R) const;
 
     // THE ORACLE: overwrite every cell within `radiusM` horizontally and
     // `halfHeightM` vertically of (cx,cy,cz) with the TRUTH -- OCCUPIED if any
@@ -541,6 +565,20 @@ private:
     std::vector<std::vector<uint32_t>> bandEvents_;   // cell | 1<<31 for a hit
     std::vector<uint64_t>              hitBits_;      // cells some ray ends in, this frame
     float ox_ = 0, oy_ = 0, oz_ = 0;   // world coord of cell (0,0,0) min corner
+
+    // The inflated layer (see blockCounts).
+    static constexpr int kBlock = 8;
+    int bnx_ = 0, bny_ = 0, bnz_ = 0;          // ring dimensions, in blocks
+    int gox_ = 0, goy_ = 0, goz_ = 0;          // world cell index of local (0,0,0)
+    std::vector<int32_t> bOcc_, bNotFree_;
+    bool useBlocks_ = true;
+    size_t slotOf(int x, int y, int z) const;  // local cell -> its block's ring slot
+    void slotOfIndex(size_t at, size_t& slot) const;
+    // A cell changed from `was` to `now`: keep its block's counts.
+    void noteChange(size_t at, float was, float now);
+    void noteChangeAtomic(size_t at, float was, float now);
+    bool blocksHold(const std::vector<int32_t>& cnt, int x0, int y0, int z0, int x1, int y1, int z1) const;
+    void rebuildBlocks();
 };
 
 }  // namespace sim

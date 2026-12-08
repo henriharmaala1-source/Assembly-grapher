@@ -631,6 +631,7 @@ struct Cfg {
     bool  benchOracle = false;    // --oracle: truth map within 8 m (a ceiling)
     bool  benchEgoKnown = false;  // --ego-known-only: ego treats unknown as an obstacle
     bool  benchBrake = false;     // --brake-mask: must be able to stop inside what was seen
+    int   benchBackup = 0;        // the stopping path: BACKUP_LABEL
     // Which planners bench runs, and how much of the body's volume the veto
     // insists is CONFIRMED free. Both default to what bench has always done.
     bool  bp[14] = {true, true, true, true, true, true, true, true, true, true, true, true, true, true};
@@ -729,6 +730,7 @@ struct Cfg {
     bool  sRealtime = false;      // --realtime: no soft lockstep
     bool  sOa = false;            // --oa: ArduPilot's path planner flies the legs
     bool  sPrxHold = false;       // --prx-hold: the ring is "no reading" on the ground
+    int   sFault = 0, sFaultLimit = 1;   // --fault (SITL_FAULT), --fault-limit (SITL_FLIMIT)
     // gcs: a MAVLink ground station (kestrel_gcs.cpp). Indices into the GCS_*
     // presets. gSrc: 0 the live link, 1 replay g_tlogs[gFile], 2 fetch a map.
     int   gSrc = 0, gFile = 0;
@@ -779,6 +781,12 @@ const int NSITL_CONN = 3;
 const char* SITL_SECS[] = {"60", "120", "300", "600"};
 const char* SITL_ALT[] = {"1.5", "2", "3"};
 const char* SITL_SPEED[] = {"1", "2", "4"};
+// --fault: what to break mid-flight (kestrel_sitl.cpp FAULTS), and how long
+// the aircraft has to be safe.
+const char* SITL_FAULT[] = {"", "camera-stop", "depth-freeze", "gps-lost", "vio-lost", "companion-crash",
+                            "link-stall", "gust"};
+constexpr int NSITL_FAULT = 8;
+const char* SITL_FLIMIT[] = {"5", "8", "12"};
 // `kestrel gcs` presets. tcp:5762 is SITL's SERIAL1, so `kestrel sitl` keeps
 // 5760 and both can run at once; udp:14550 is MAVProxy's and Mission
 // Planner's out port; the last two are a SiK radio on Linux and on Windows.
@@ -845,6 +853,13 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.benchOracle) a.push_back("--oracle");
             if (c.benchEgoKnown) a.push_back("--ego-known-only");
             if (c.benchBrake) a.push_back("--brake-mask");
+            // THE STOPPING PATH (EnvConfig::backupCore), as measured in
+            // nav-sim/docs/backup_bench.md: a disc everywhere, in clutter only,
+            // a ball, or near occupied cells only.
+            if (c.benchBackup) { a.push_back("--backup"); a.push_back("0.5"); }
+            if (c.benchBackup == 2) { a.push_back("--backup-clutter"); a.push_back("0.15"); }
+            if (c.benchBackup == 3) a.push_back("--backup-ball");
+            if (c.benchBackup == 4) { a.push_back("--backup-near"); a.push_back("1.5"); }
             // Only when it is a SUBSET. Emitting all ten would be the same run
             // with a longer command line, and the strip is meant to be typed.
             {
@@ -968,6 +983,8 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.sRealtime) a.push_back("--realtime");
             if (c.sOa) a.push_back("--oa");
             if (c.sPrxHold) a.push_back("--prx-hold");
+            if (c.sFault) { a.push_back("--fault"); a.push_back(SITL_FAULT[c.sFault]); }
+            if (c.sFault && c.sFaultLimit != 1) { a.push_back("--fault-limit"); a.push_back(SITL_FLIMIT[c.sFaultLimit]); }
             if (c.sKeep) a.push_back("--keep-going");
             if (c.sCsv) { a.push_back("--csv"); a.push_back("sitl.csv"); }
             if (c.sShot) { a.push_back("--shot"); a.push_back("sitl"); }
@@ -1125,6 +1142,8 @@ std::string blocker(const Cfg& c, const std::vector<TrackInput>& inputs,
         return "ArduPilot flies AUTONOMY's legs: pick no script";
     if (c.mode == GCS && c.gSrc == 0 && c.gPLoad >= int(g_parms.size()))
         return "that .parm is gone - pick another, or none";
+    if (c.mode == SITL && c.sFault == 4 && c.sEst == 0)
+        return "vio-lost needs no GPS: pick the VIO (or SLAM) estimator";
     if (c.mode == GCS && c.gSrc == 3 && c.gObjAct == 0 && !(c.gMapDir >= 0 && c.gMapDir < int(g_mapDirs.size())))
         return "detect needs a map folder: fetch one, or make a synthetic one here first";
     if (c.mode == GCS && c.gSrc == 2 && c.gAt > int(g_tlogs.size()))
@@ -1158,7 +1177,7 @@ enum {
     // +0..13, the order of POLICY_NAME. It was 260, with room for ten: the
     // eleventh would have been ID_BENCH_CFM (270).
     ID_BENCH_POL = 1200,
-    ID_BENCH_CFM = 270, ID_BENCH_CFP, ID_BENCH_ORACLE, ID_BENCH_EGOK, ID_BENCH_BRAKE,
+    ID_BENCH_CFM = 270, ID_BENCH_CFP, ID_BENCH_ORACLE, ID_BENCH_EGOK, ID_BENCH_BRAKE, ID_BENCH_BACKUP,
     ID_WW = 560,          // +0..5
     ID_EW = 660,          // +0..5
     ID_RW = 760,          // +0..5
@@ -1204,7 +1223,7 @@ enum {
     ID_M_RUNS_M = 940, ID_M_RUNS_P, ID_M_SEED_M, ID_M_SEED_P, ID_M_TARGET, ID_M_VIDEO, ID_M_SHOW,
     ID_M_ALT = 950, ID_M_DIST, ID_M_WIND, ID_M_DROP, ID_M_LAT,
     ID_S_CONN = 1000, ID_S_WORLD, ID_S_SEED_M, ID_S_SEED_P, ID_S_SECS, ID_S_ALT,
-    ID_S_SPEED, ID_S_SCRIPT, ID_S_LOWRES, ID_S_KEEP, ID_S_CSV, ID_S_SHOT, ID_S_VIO, ID_S_RT, ID_S_OA, ID_S_PRX,
+    ID_S_SPEED, ID_S_SCRIPT, ID_S_LOWRES, ID_S_KEEP, ID_S_CSV, ID_S_SHOT, ID_S_VIO, ID_S_RT, ID_S_OA, ID_S_PRX, ID_S_FAULT, ID_S_FLIMIT,
     ID_G_SRC = 1100,      // +0..2: live link, replay, fetch a map
     ID_G_CONN = 1110, ID_G_BAUD, ID_G_SYSID, ID_G_TLOG, ID_G_FILE, ID_G_SPEED, ID_G_HEADLESS,
     ID_G_SHOT, ID_G_MAPMODE, ID_G_MAPDIR, ID_G_DRIFT, ID_G_COMMANDS, ID_G_SCRIPT,
@@ -1310,6 +1329,11 @@ void panelBench(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
     bs.push_back({cv::Rect(x, 530, 360, 34),
                   c.benchBrake ? "Brake mask: ON (stop inside seen)" : "Brake mask: off",
                   ID_BENCH_BRAKE, c.benchBrake});
+    // A STOP IN CONFIRMED-FREE AIR from the next replan point (SUPER-style).
+    static const char* BACKUP_LABEL[5] = {"Stop path: off", "Stop path: disc", "Stop path: disc, in clutter",
+                                          "Stop path: ball", "Stop path: disc, near occupied"};
+    bs.push_back({cv::Rect(x + 370, 530, 400, 34), BACKUP_LABEL[c.benchBackup], ID_BENCH_BACKUP,
+                  c.benchBackup != 0});
     txt(im, "Run both: a failure on perfect depth is the planner, a failure only on "
             "stereo is the sensor.", x, 584, 0.42, DIM);
 }
@@ -1766,6 +1790,7 @@ const FlagBtn FLAG_BTNS[] = {
     {BENCH, ID_BENCH_ORACLE,  "--oracle"},
     {BENCH, ID_BENCH_EGOK,    "--ego-known-only"},
     {BENCH, ID_BENCH_BRAKE,   "--brake-mask"},
+    {BENCH, ID_BENCH_BACKUP,  "--backup"},
     {TRAIN, ID_TRAIN_STEREO,  "--stereo"},
     {TRAIN, ID_TRAIN_RESUME,  "--resume"},
     {TRAIN, ID_TRAIN_NOVETO,  "--no-veto"},
@@ -1794,6 +1819,8 @@ const FlagBtn FLAG_BTNS[] = {
     {SITL,  ID_S_RT,        "--realtime"},
     {SITL,  ID_S_OA,        "--oa"},
     {SITL,  ID_S_PRX,       "--prx-hold"},
+    {SITL,  ID_S_FAULT,     "--fault"},
+    {SITL,  ID_S_FLIMIT,    "--fault-limit"},
     // Multi-state choices (connection, baud, sysid, file, speed, headless):
     // lit for any non-default, no one flag name.
     {GCS,   ID_G_TLOG,      "--tlog"},
@@ -2029,12 +2056,16 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
                   ID_S_SHOT, c.sShot});
     bs.push_back({cv::Rect(x + 610, 350, 150, 36), c.sRealtime ? "real time" : "soft lockstep",
                   ID_S_RT, c.sRealtime});
-    bs.push_back({cv::Rect(x, 400, 300, 36),
+    bs.push_back({cv::Rect(x, 400, 260, 36),
                   c.sPrxHold ? "ring held on the ground" : "ring live on the ground",
                   ID_S_PRX, c.sPrxHold});
-    txt(im, c.sPrxHold ? "no proximity pre-arm check: it arms on rough ground"
-                       : "ArduPilot may refuse to arm on rough ground",
-        x + 312, 423, 0.42, c.sPrxHold ? cv::Scalar(60, 170, 235) : DIM);
+    // BREAK SOMETHING mid-flight and judge it (--fault; nav-sim/sitl/ci_faults.sh).
+    bs.push_back({cv::Rect(x + 270, 400, 300, 36),
+                  c.sFault ? std::string("fault: ") + SITL_FAULT[c.sFault] + " at 20 s" : std::string("no fault"),
+                  ID_S_FAULT, c.sFault != 0});
+    if (c.sFault)
+        bs.push_back({cv::Rect(x + 580, 400, 180, 36), std::string("safe within ") + SITL_FLIMIT[c.sFaultLimit] + " s",
+                      ID_S_FLIMIT, c.sFaultLimit != 1});
 
     txt(im, "Scored as everything here is: metres flown before a collision, the "
             "collision, net", x, 452, 0.42, DIM);
@@ -2420,6 +2451,8 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_S_RT)     { c.sRealtime = !c.sRealtime; return; }
     if (id == ID_S_OA)     { c.sOa = !c.sOa; return; }
     if (id == ID_S_PRX)    { c.sPrxHold = !c.sPrxHold; return; }
+    if (id == ID_S_FAULT)  { c.sFault = (c.sFault + 1) % NSITL_FAULT; return; }
+    if (id == ID_S_FLIMIT) { c.sFaultLimit = (c.sFaultLimit + 1) % 3; return; }
     if (id >= ID_G_SRC && id < ID_G_SRC + 4) { c.gSrc = id - ID_G_SRC; return; }
     if (id == ID_G_OBJECTS) { c.gObjects = !c.gObjects; return; }
     if (id == ID_G_DETECTOR) { c.gDetector = (c.gDetector + 1) % (int(g_aerial.size()) + 1); return; }
@@ -2496,6 +2529,7 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
         case ID_BENCH_ORACLE: c.benchOracle = !c.benchOracle; break;
         case ID_BENCH_EGOK: c.benchEgoKnown = !c.benchEgoKnown; break;
         case ID_BENCH_BRAKE: c.benchBrake = !c.benchBrake; break;
+        case ID_BENCH_BACKUP: c.benchBackup = (c.benchBackup + 1) % 5; break;
 
         case ID_TRAIN_WM:     c.workers = std::max(1, c.workers - 1); break;
         case ID_TRAIN_WP:     c.workers = std::min(32, c.workers + 1); break;
@@ -2885,6 +2919,7 @@ int check() {
             c.benchOracle = (variant == 2);
             c.benchEgoKnown = (variant == 3);
             c.benchBrake = (variant == 2);
+            c.benchBackup = variant == 2 ? 4 : variant == 1 ? 2 : 0;   // the longest labels and lines
             c.frameLimit = variant * 50;
             c.stepsIdx = variant;
 
@@ -2944,6 +2979,8 @@ int check() {
             // the default state is what `gui --shot` renders).
             c.sOa = variant == 1;                       // its long label and note
             c.sPrxHold = variant == 1;
+            c.sFault = variant == 1 ? 5 : variant == 2 ? 2 : 0;   // companion-crash: the longest label
+            c.sFaultLimit = variant == 2 ? 2 : 1;
             c.gCommands = variant == 0;
             // The live panel with the LONG .parm name, the save and the check
             // on: the longest strip and the loading notes.

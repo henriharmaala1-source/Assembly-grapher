@@ -67,7 +67,17 @@ struct Options {
     std::string script, shot, csv;
     bool keepGoing = false, realtime = false;
     double speedup = 1.0;
+    // ONE FAULT, injected at faultAt seconds of flight, cleared after faultFor
+    // (link-stall and gust; the rest stay broken), then judged: how long until
+    // the aircraft is SAFE -- disarmed, in LAND / RTL / BRAKE, or holding still
+    // (true ground speed under 0.3 m/s for 2 s) -- and whether it touched
+    // anything. Exit 6 if not safe within faultLimit seconds, or on contact.
+    std::string fault;
+    float faultAt = 20.f, faultFor = 5.f, faultLimit = 8.f;
 };
+
+const char* const FAULTS[] = {"camera-stop", "depth-freeze", "vio-lost", "gps-lost",
+                              "companion-crash", "link-stall", "gust"};
 
 int usage() {
     std::fputs(usageText(), stderr);
@@ -99,6 +109,19 @@ bool parse(const std::vector<std::string>& a, Options& o) {
         else if (a[i] == "--oa") o.sitl.oa = true;
         else if (a[i] == "--oa-leg" && more) o.sitl.oaLegM = float(std::atof(a[++i].c_str()));
         else if (a[i] == "--prx-hold") o.sitl.prxHold = true;
+        else if (a[i] == "--fault" && more) {
+            // KIND[@T[:DURATION]]
+            const std::string f = a[++i];
+            const size_t at = f.find('@');
+            o.fault = f.substr(0, at);
+            if (at != std::string::npos) {
+                const std::string t = f.substr(at + 1);
+                const size_t c = t.find(':');
+                o.faultAt = float(std::atof(t.substr(0, c).c_str()));
+                if (c != std::string::npos) o.faultFor = float(std::atof(t.substr(c + 1).c_str()));
+            }
+        }
+        else if (a[i] == "--fault-limit" && more) o.faultLimit = float(std::atof(a[++i].c_str()));
         else { std::fprintf(stderr, "[sitl] unknown argument: %s\n", a[i].c_str()); return false; }
     }
     if (o.fp.world != "gallery" && o.fp.world != "hall" && o.fp.world != "town" && o.fp.world != "woodland") {
@@ -127,6 +150,25 @@ bool parse(const std::vector<std::string>& a, Options& o) {
                              "initialise (needs > 500; measured ~10-50). Fly SLAM at 848x480, with "
                              "the bridge on --fast 12 5 (onboard/orbslam/README.md).\n",
                      o.fp.camW, o.fp.camH);
+    if (!o.fault.empty()) {
+        bool known = false;
+        for (const char* k : FAULTS) known = known || o.fault == k;
+        if (!known) {
+            std::fprintf(stderr, "[sitl] --fault is camera-stop, depth-freeze, vio-lost, gps-lost, companion-crash, "
+                                 "link-stall or gust (got '%s')\n", o.fault.c_str());
+            return false;
+        }
+        if (o.fault == "vio-lost" && !o.fp.vio && !o.fp.slam) {
+            std::fprintf(stderr, "[sitl] --fault vio-lost needs --vio or --slam\n");
+            return false;
+        }
+        if (o.faultAt < 1.f || o.faultFor <= 0.f || o.faultLimit <= 0.f) {
+            std::fprintf(stderr, "[sitl] --fault KIND@T:D needs T >= 1 s and D > 0\n");
+            return false;
+        }
+        // Long enough to see it through: the fault, the limit, and some more.
+        o.seconds = std::max(o.seconds, o.faultAt + std::max(o.faultFor, o.faultLimit) + 15.f);
+    }
     o.sitl.takeoffM = o.fp.altM;
     // Released below the take-off height, so the real ring is back before
     // the aircraft reaches the height it flies at.
@@ -142,6 +184,7 @@ const char* usageText() {
         "             [--alt M] [--script FILE.kms|.kmb] [--lowres] [--keep-going]\n"
         "             [--speedup X] [--realtime] [--vio | --slam | --slam-inertial]\n"
         "             [--slam-socket P] [--oa [--oa-leg M]] [--prx-hold]\n"
+        "             [--fault KIND[@T[:D]]] [--fault-limit S]\n"
         "             [--csv FILE] [--shot PREFIX]\n"
         "  The aircraft's own autonomy flying ArduPilot SITL: commands through\n"
         "  onboard's MAVLink backend, the simulated D435i rendered from SITL's TRUE\n"
@@ -171,9 +214,17 @@ const char* usageText() {
         "              and 1 m up (0.7 x --alt if lower): ArduPilot's proximity pre-arm\n"
         "              check refuses to arm on rough ground (the woodland) otherwise.\n"
         "              It costs that check; the aircraft's own is --prx-ground-hold\n"
+        "  --fault     BREAK SOMETHING T s into the flight (default 20) and judge what\n"
+        "              the aircraft does: camera-stop, depth-freeze (the same frame\n"
+        "              again), vio-lost (with --vio), gps-lost, companion-crash\n"
+        "              (nothing it sends reaches the FC), link-stall (that, for D s,\n"
+        "              default 5), gust (8 m/s with turbulence, for D s). SAFE = disarmed,\n"
+        "              LAND / RTL / BRAKE, or holding still (< 0.3 m/s for 2 s) within\n"
+        "              --fault-limit s (default 8) and no contact; exit 6 otherwise\n"
         "  --csv       append one row of the result to FILE\n"
         "  --shot      write PREFIX_mission.png, _chase.png and _depth.png at the end\n"
-        "  exit: 0 flown clean, 1 contact, 2 usage, 3 SITL not reached or not airborne\n";
+        "  exit: 0 flown clean, 1 contact, 2 usage, 3 SITL not reached or not airborne,\n"
+        "        6 a --fault the aircraft did not come through safely\n";
 }
 
 int run(const std::vector<std::string>& args) {
@@ -208,6 +259,23 @@ int run(const std::vector<std::string>& args) {
         std::printf("[sitl] proximity GROUND HOLD: the ring is 'no reading' until armed and %.1f m up\n",
                     double(o.sitl.prxHoldAltM));
     size_t oaLegsSeen = 0;
+    // The fault, its window, and the verdict.
+    bool faultOn = false, faultCleared = false, faultContact = false;
+    double faultT0 = -1, safeT = -1, stillSince = -1, movedAgainT = -1;
+    std::string safeHow;
+    float movedAgainV = 0.f;
+    float worstSpeed = 0.f;
+    auto setFault = [&](bool on) {
+        if (o.fault == "camera-stop") f.cameraFault(on ? 1 : 0);
+        else if (o.fault == "depth-freeze") f.cameraFault(on ? 2 : 0);
+        else if (o.fault == "vio-lost") f.visionMuted(on);
+        else plant->fault(o.fault, on);
+    };
+    if (!o.fault.empty())
+        std::printf("[sitl] FAULT %s at %.0f s%s; safe means disarmed, LAND/RTL/BRAKE or holding still within %.0f s\n",
+                    o.fault.c_str(), double(o.faultAt),
+                    (o.fault == "link-stall" || o.fault == "gust") ? (" for " + std::to_string(int(o.faultFor)) + " s").c_str() : "",
+                    double(o.faultLimit));
 
     // THE LOOP: one FlightShow tick per kDt of SITL's time.
     const double period = kshow::FlightShow::kDt;
@@ -281,7 +349,60 @@ int run(const std::vector<std::string>& args) {
                 holdSq += double(tr.vN) * tr.vN + double(tr.vE) * tr.vE;
                 ++holdN;
             }
+            // THE FAULT: on, off, and what the aircraft does about it.
+            if (!o.fault.empty()) {
+                if (!faultOn && st.timeS >= o.faultAt) {
+                    setFault(true);
+                    faultOn = true;
+                    faultT0 = st.timeS;
+                    std::printf("[sitl] t=%.1f s  FAULT %s injected\n", double(st.timeS), o.fault.c_str());
+                }
+                if (faultOn && !faultCleared && (o.fault == "link-stall" || o.fault == "gust") &&
+                    st.timeS >= faultT0 + o.faultFor) {
+                    setFault(false);
+                    faultCleared = true;
+                    std::printf("[sitl] t=%.1f s  FAULT %s cleared\n", double(st.timeS), o.fault.c_str());
+                }
+                // A STILL AIRCRAFT MUST STAY STILL while the fault lasts: one
+                // that hovers through THINK and then flies the next leg on a dead
+                // camera was not made safe, it was between legs. (LAND and RTL
+                // move under the FC's own failsafe; that is the point of them.)
+                const bool lasting = o.fault != "link-stall" && o.fault != "gust";
+                if (faultOn && safeT >= 0 && safeHow == "holding still" && lasting && movedAgainT < 0) {
+                    const MavlinkBackend::SimTruth& tr = plant->fc().simTruth();
+                    const float hs = std::hypot(tr.vN, tr.vE);
+                    if (plant->fc().copterMode() == mav::COPTER_GUIDED && hs > 0.5f) {
+                        movedAgainT = st.timeS;
+                        movedAgainV = hs;
+                        std::printf("[sitl] t=%.1f s  MOVING AGAIN at %.2f m/s with the fault still there\n",
+                                    double(st.timeS), double(hs));
+                    }
+                }
+                if (faultOn && safeT < 0) {
+                    const MavlinkBackend::SimTruth& tr = plant->fc().simTruth();
+                    const float hs = std::hypot(tr.vN, tr.vE);
+                    worstSpeed = std::max(worstSpeed, hs);
+                    FcTelemetry tel;
+                    plant->fc().poll(tel);
+                    const uint32_t m = plant->fc().copterMode();
+                    std::string how;
+                    if (!tel.armed) how = "disarmed";
+                    else if (m == mav::COPTER_LAND) how = "LAND";
+                    else if (m == mav::COPTER_RTL || m == mav::COPTER_SMART_RTL) how = "RTL";
+                    else if (m == mav::COPTER_BRAKE) how = "BRAKE";
+                    if (hs < 0.3f) { if (stillSince < 0) stillSince = st.timeS; }
+                    else stillSince = -1;
+                    if (how.empty() && stillSince >= 0 && st.timeS - stillSince >= 2.0) how = "holding still";
+                    if (!how.empty()) {
+                        safeT = (how == "holding still" ? stillSince : st.timeS) - faultT0;
+                        safeHow = how;
+                        std::printf("[sitl] t=%.1f s  SAFE %.1f s after the fault: %s\n", double(st.timeS),
+                                    safeT, how.c_str());
+                    }
+                }
+            }
             if (st.collisions > 0 && travelAtCrash < 0.f) {
+                if (faultOn) faultContact = true;
                 travelAtCrash = st.travelM; crashT = st.timeS;
                 std::printf("[sitl] t=%.1f s  COLLISION after %.1f m (clearance %.2f m)\n",
                             double(st.timeS), double(st.travelM), double(st.minClearM));
@@ -412,6 +533,19 @@ int run(const std::vector<std::string>& args) {
     // landing (or the fall), whose wait is on the wall clock.
     if (!o.realtime) plant->fc().setParam("SIM_SPEEDUP", float(o.speedup));
     plant->land();
+    if (!o.fault.empty()) {
+        const bool safe = faultOn && safeT >= 0 && safeT <= o.faultLimit && !faultContact && movedAgainT < 0;
+        std::printf("[sitl] FAULT %s: %s -- %s, worst speed after it %.2f m/s%s\n", o.fault.c_str(),
+                    safe ? "SAFE" : "NOT SAFE",
+                    !faultOn ? "never injected (the flight ended first)"
+                    : safeT < 0 ? "never reached a safe state"
+                    : ("safe after " + std::to_string(safeT).substr(0, 4) + " s (" + safeHow + ")").c_str(),
+                    double(worstSpeed), faultContact ? ", and it TOUCHED something" : "");
+        if (movedAgainT >= 0)
+            std::printf("[sitl] ... but it flew on at %.2f m/s at %.1f s with the fault still there\n",
+                        double(movedAgainV), movedAgainT);
+        if (!safe) return 6;
+    }
     return crashed ? 1 : 0;
 }
 

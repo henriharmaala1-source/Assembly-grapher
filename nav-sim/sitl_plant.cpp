@@ -229,6 +229,17 @@ void SitlPlant::takeImu(std::vector<sim::ImuRaw>& out) {
     }
 }
 
+void SitlPlant::fault(const std::string& kind, bool on) {
+    if (kind == "gps-lost") fc_.setParam("SIM_GPS1_ENABLE", on ? 0.f : 1.f);
+    else if (kind == "gust") {
+        fc_.setParam("SIM_WIND_DIR", 90.f);
+        fc_.setParam("SIM_WIND_TURB", on ? 2.f : 0.f);
+        fc_.setParam("SIM_WIND_SPD", on ? 8.f : 0.f);
+    } else if (kind == "companion-crash" || kind == "link-stall") {
+        fc_.mute(on);
+    }
+}
+
 void SitlPlant::proximity(const float* distM, int n) {
     // SITL's clock once it is known, the wall's before. The two are different
     // clocks: a time that went BACKWARDS is the switch, not "too soon" -- held

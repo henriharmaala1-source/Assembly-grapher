@@ -276,6 +276,33 @@ struct EnvConfig {
     // always available in known-free space). Off by default, so every
     // number measured before it stays comparable.
     bool  brakeMask = false;
+
+    // A WAY TO STOP IN WHAT IS KNOWN (bench --backup CORE; SUPER, Ren et al.,
+    // Science Robotics 2025). A primitive may run on into unknown space, but
+    // only if the aircraft, from where it will be at the next replan, can
+    // brake to a halt at the primitive's speed (v*reactS + v^2/(2*decel))
+    // through air whose CORE -- this fraction of the body radius -- is
+    // confirmed FREE all the way. corefrac asks that of the whole rollout,
+    // and froze the town; the brake mask asks only for a free centreline,
+    // and did not help in the woodland, whose crashes are the body's edge in
+    // unknown beside one. This asks it of the stopping path alone. 0 = off.
+    float backupCore = 0.f;
+    // The core as a BALL (bench --backup-ball) instead of a disc at the
+    // body's height: measured, it freezes the aircraft wherever there is sky.
+    bool  backupBall = false;
+    // ONLY WHERE SOMETHING HAS BEEN SEEN (bench --backup-near M): the stop
+    // must be confirmed only at samples with an OCCUPIED cell within this of
+    // them. In open air a forward camera confirms nothing at body height --
+    // with no surface in range a ray carves nothing -- so an unconditional
+    // rule freezes the aircraft wherever there is sky (measured: the town).
+    // 0 = everywhere.
+    float backupNearM = 0.f;
+    // ONLY IN CLUTTER, judged by the CAMERA (bench --backup-clutter F): the
+    // stop is demanded when at least this fraction of the pixels within 10
+    // degrees of the horizon return something nearer than 3 m. The map is no
+    // judge of clutter here -- it holds foliage as unknown, almost never as
+    // occupied -- but the depth image is. 0 = always.
+    float backupClutter = 0.f;
 };
 
 struct EnvStep {
@@ -432,6 +459,8 @@ public:
     const std::vector<uint8_t>& actionMask() const { return mask_; }
 
     int nPrims() const;
+    // EnvConfig::backupCore's test for primitive i at its commanded speed.
+    bool backupClear(size_t i, float speed) const;
     // The EGO-style baseline's choice for THIS step (BaselinePolicy::Ego). It
     // keeps a trajectory across calls, so call it once per step, before step().
     int egoAction();

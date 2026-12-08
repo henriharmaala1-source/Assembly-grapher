@@ -46,6 +46,15 @@ inline void orBits(uint64_t* p, uint64_t m) {
     __atomic_fetch_or(p, m, __ATOMIC_RELAXED);
 #endif
 }
+inline void addI32(int32_t* p, int32_t v) {
+#if defined(_MSC_VER)
+    _InterlockedExchangeAdd(reinterpret_cast<volatile long*>(p), long(v));
+#else
+    __atomic_fetch_add(p, v, __ATOMIC_RELAXED);
+#endif
+}
+inline int floorDiv(int a, int b) { const int q = a / b; return (a % b != 0 && ((a < 0) != (b < 0))) ? q - 1 : q; }
+inline int posMod(int a, int m) { const int r = a % m; return r < 0 ? r + m : r; }
 inline uint32_t bitsOf(float f) { uint32_t b; std::memcpy(&b, &f, 4); return b; }
 inline float floatOf(uint32_t b) { float f; std::memcpy(&f, &b, 4); return f; }
 }  // namespace
@@ -67,6 +76,80 @@ void VoxelMap::init(const VoxelMapParams& p, float cx, float cy, float cz) {
     ox_ = cx - p_.nx * p_.cell * 0.5f;
     oy_ = cy - p_.ny * p_.cell * 0.5f;
     oz_ = cz - p_.nz * p_.cell * 0.25f;   // more headroom above than below
+    gox_ = goy_ = goz_ = 0;
+    rebuildBlocks();
+}
+
+// ------------------------------------------------------------- inflated layer
+size_t VoxelMap::slotOf(int x, int y, int z) const {
+    const int bx = posMod(floorDiv(x + gox_, kBlock), bnx_);
+    const int by = posMod(floorDiv(y + goy_, kBlock), bny_);
+    const int bz = posMod(floorDiv(z + goz_, kBlock), bnz_);
+    return (size_t(bz) * size_t(bny_) + size_t(by)) * size_t(bnx_) + size_t(bx);
+}
+
+void VoxelMap::slotOfIndex(size_t at, size_t& slot) const {
+    const size_t nxy = size_t(p_.nx) * size_t(p_.ny);
+    const int z = int(at / nxy);
+    const size_t r = at % nxy;
+    slot = slotOf(int(r % size_t(p_.nx)), int(r / size_t(p_.nx)), z);
+}
+
+void VoxelMap::noteChange(size_t at, float was, float now) {
+    const int dOcc = int(now > p_.occThresh) - int(was > p_.occThresh);
+    const int dNf = int(!(now < p_.freeThresh)) - int(!(was < p_.freeThresh));
+    if (!dOcc && !dNf) return;
+    size_t s;
+    slotOfIndex(at, s);
+    bOcc_[s] += dOcc;
+    bNotFree_[s] += dNf;
+}
+
+void VoxelMap::noteChangeAtomic(size_t at, float was, float now) {
+    const int dOcc = int(now > p_.occThresh) - int(was > p_.occThresh);
+    const int dNf = int(!(now < p_.freeThresh)) - int(!(was < p_.freeThresh));
+    if (!dOcc && !dNf) return;
+    size_t s;
+    slotOfIndex(at, s);
+    if (dOcc) addI32(&bOcc_[s], dOcc);
+    if (dNf) addI32(&bNotFree_[s], dNf);
+}
+
+void VoxelMap::recountBlocks(std::vector<int32_t>& occ, std::vector<int32_t>& notFree) const {
+    occ.assign(size_t(bnx_) * bny_ * bnz_, 0);
+    notFree.assign(occ.size(), 0);
+    for (int z = 0; z < p_.nz; ++z)
+        for (int y = 0; y < p_.ny; ++y)
+            for (int x = 0; x < p_.nx; ++x) {
+                const float l = log_[idx(x, y, z)];
+                const size_t sl = slotOf(x, y, z);
+                occ[sl] += int(l > p_.occThresh);
+                notFree[sl] += int(!(l < p_.freeThresh));
+            }
+}
+
+void VoxelMap::rebuildBlocks() {
+    // Two blocks of slack per axis: a window n cells wide spans at most
+    // n/8 + 1 world blocks, so no two of them ever share a ring slot.
+    bnx_ = p_.nx / kBlock + 2;
+    bny_ = p_.ny / kBlock + 2;
+    bnz_ = p_.nz / kBlock + 2;
+    recountBlocks(bOcc_, bNotFree_);
+}
+
+bool VoxelMap::blocksHold(const std::vector<int32_t>& cnt, int x0, int y0, int z0, int x1, int y1,
+                          int z1) const {
+    const int bx0 = floorDiv(x0 + gox_, kBlock), bx1 = floorDiv(x1 + gox_, kBlock);
+    const int by0 = floorDiv(y0 + goy_, kBlock), by1 = floorDiv(y1 + goy_, kBlock);
+    const int bz0 = floorDiv(z0 + goz_, kBlock), bz1 = floorDiv(z1 + goz_, kBlock);
+    for (int bz = bz0; bz <= bz1; ++bz)
+        for (int by = by0; by <= by1; ++by)
+            for (int bx = bx0; bx <= bx1; ++bx) {
+                const size_t sl = (size_t(posMod(bz, bnz_)) * size_t(bny_) + size_t(posMod(by, bny_))) * size_t(bnx_) +
+                                  size_t(posMod(bx, bnx_));
+                if (cnt[sl] != 0) return true;
+            }
+    return false;
 }
 
 void VoxelMap::worldToCell(float wx, float wy, float wz, int& x, int& y, int& z) const {
@@ -99,8 +182,52 @@ void VoxelMap::imprint(const VoxelWorld& truth, float cx, float cy, float cz,
                                       wz + ((k & 4) ? q : -q), tx, ty, tz);
                     solid = truth.solid(tx, ty, tz);
                 }
-                log_[idx(x, y, z)] = solid ? p_.lClamp : -p_.lClamp;
+                const size_t i = idx(x, y, z);
+                const float was = log_[i];
+                log_[i] = solid ? p_.lClamp : -p_.lClamp;
+                noteChange(i, was, log_[i]);
             }
+}
+
+bool VoxelMap::discFree(float x, float y, float z, float r, float halfH) const {
+    int x0, y0, z0, x1, y1, z1;
+    worldToCell(x - r, y - r, z - halfH, x0, y0, z0);
+    worldToCell(x + r, y + r, z + halfH, x1, y1, z1);
+    if (x0 < 0 || y0 < 0 || z0 < 0 || x1 >= p_.nx || y1 >= p_.ny || z1 >= p_.nz) return false;
+    if (useBlocks_ && !bNotFree_.empty() && !blocksHold(bNotFree_, x0, y0, z0, x1, y1, z1)) return true;
+    const float h = p_.cell * 0.5f, r2 = r * r;
+    for (int cz = z0; cz <= z1; ++cz)
+        for (int cy = y0; cy <= y1; ++cy)
+            for (int cx = x0; cx <= x1; ++cx) {
+                float bx, by, bz;
+                cellCentre(cx, cy, cz, bx, by, bz);
+                const float nx = std::max(0.f, std::fabs(x - bx) - h), ny = std::max(0.f, std::fabs(y - by) - h);
+                if (nx * nx + ny * ny > r2) continue;
+                if (!(log_[idx(cx, cy, cz)] < p_.freeThresh)) return false;
+            }
+    return true;
+}
+
+bool VoxelMap::occupiedNear(float x, float y, float z, float R) const {
+    int x0, y0, z0, x1, y1, z1;
+    worldToCell(x - R, y - R, z - R, x0, y0, z0);
+    worldToCell(x + R, y + R, z + R, x1, y1, z1);
+    x0 = std::max(0, x0); y0 = std::max(0, y0); z0 = std::max(0, z0);
+    x1 = std::min(p_.nx - 1, x1); y1 = std::min(p_.ny - 1, y1); z1 = std::min(p_.nz - 1, z1);
+    if (x0 > x1 || y0 > y1 || z0 > z1) return false;
+    if (useBlocks_ && !bOcc_.empty() && !blocksHold(bOcc_, x0, y0, z0, x1, y1, z1)) return false;
+    const float h = p_.cell * 0.5f, R2 = R * R;
+    for (int cz = z0; cz <= z1; ++cz)
+        for (int cy = y0; cy <= y1; ++cy)
+            for (int cx = x0; cx <= x1; ++cx) {
+                if (!(log_[idx(cx, cy, cz)] > p_.occThresh)) continue;
+                float bx, by, bz;
+                cellCentre(cx, cy, cz, bx, by, bz);
+                const float nx = std::max(0.f, std::fabs(x - bx) - h), ny = std::max(0.f, std::fabs(y - by) - h),
+                            nz = std::max(0.f, std::fabs(z - bz) - h);
+                if (nx * nx + ny * ny + nz * nz <= R2) return true;
+            }
+    return false;
 }
 
 void VoxelMap::seedFree(float cx, float cy, float cz, float radiusM) {
@@ -115,7 +242,10 @@ void VoxelMap::seedFree(float cx, float cy, float cz, float radiusM) {
                 float wx, wy, wz; cellCentre(x, y, z, wx, wy, wz);
                 float dx = wx-cx, dy = wy-cy, dz = wz-cz;
                 if (dx*dx + dy*dy + dz*dz > r2) continue;
-                log_[idx(x, y, z)] = -p_.lClamp;
+                const size_t i = idx(x, y, z);
+                const float was = log_[i];
+                log_[i] = -p_.lClamp;
+                noteChange(i, was, log_[i]);
             }
 }
 
@@ -417,6 +547,19 @@ bool VoxelMap::sphereClear(float x, float y, float z, float r,
     // each, so they are computed once per axis instead of once per cell, and
     // a slice or row already out of reach is skipped whole. Same arithmetic in
     // the same order as computing them per cell, so the answer is identical.
+    // THE INFLATED LAYER: nothing occupied in any block under the ball (and,
+    // with a core, nothing un-free under the core) -- clear, from the counts.
+    // Anything else is the scan below, so the answer is the scan's.
+    if (useBlocks_ && !bOcc_.empty() && x0 >= 0 && y0 >= 0 && z0 >= 0 && x1 < p_.nx && y1 < p_.ny &&
+        z1 < p_.nz && !blocksHold(bOcc_, x0, y0, z0, x1, y1, z1)) {
+        if (!(coreFrac > 0.f)) return true;
+        int a0, b0, c0, a1, b1, c1;
+        worldToCell(x - core, y - core, z - core, a0, b0, c0);
+        worldToCell(x + core, y + core, z + core, a1, b1, c1);
+        if (a0 >= 0 && b0 >= 0 && c0 >= 0 && a1 < p_.nx && b1 < p_.ny && c1 < p_.nz &&
+            !blocksHold(bNotFree_, a0, b0, c0, a1, b1, c1))
+            return true;
+    }
     float nx2[32], ny2[32], nz2[32];
     const int nX = x1 - x0 + 1, nY = y1 - y0 + 1, nZ = z1 - z0 + 1;
     if (nX > 32 || nY > 32 || nZ > 32) return sphereClearSlow(x, y, z, r, coreFrac);
@@ -546,7 +689,9 @@ void VoxelMap::rayInsert(float px, float py, float pz,
     float* const cells = log_.data();
     walkRay(px, py, pz, dx, dy, dz, carveTo, [&](ptrdiff_t at) {
         float& l = cells[at];
+        const float was = l;
         l = std::max(l - lMiss, lFloor);
+        if (l != was) noteChange(size_t(at), was, l);
     });
     // Endpoint: occupied. Note this happens AFTER the free carve so a cell that
     // is both traversed and terminated-in ends up occupied, which is correct --
@@ -555,7 +700,9 @@ void VoxelMap::rayInsert(float px, float py, float pz,
     ptrdiff_t at;
     if (endpointCell(px, py, pz, dx, dy, dz, hitAt, at)) {
         float& l = log_[size_t(at)];
+        const float was = l;
         l = std::min(l + p_.lHit, p_.lClamp);
+        if (l != was) noteChange(size_t(at), was, l);
     }
 }
 
@@ -809,8 +956,10 @@ void VoxelMap::integrateBanded(const cv::Mat& depth, const DepthCamera& cam, con
                     float* c = cells + at;
                     uint32_t cur = loadBits(c);
                     for (;;) {
-                        const uint32_t nb = bitsOf(std::max(floatOf(cur) - lMiss, lFloor));
-                        if (nb == cur || casBits(c, cur, nb)) break;
+                        const float was = floatOf(cur);
+                        const uint32_t nb = bitsOf(std::max(was - lMiss, lFloor));
+                        if (nb == cur) break;
+                        if (casBits(c, cur, nb)) { noteChangeAtomic(size_t(at), was, floatOf(nb)); break; }
                     }
                 });
                 if (j.hitAt >= 0) E.push_back(uint32_t(j.hitAt) | HIT);
@@ -822,7 +971,9 @@ void VoxelMap::integrateBanded(const cv::Mat& depth, const DepthCamera& cam, con
     for (int b = 0; b < B; ++b)
         for (const uint32_t e : bandEvents_[size_t(b)]) {
             float& l = cells[e & ~HIT];
+            const float was = l;
             l = (e & HIT) ? std::min(l + lHit, lCeil) : std::max(l - lMiss, lFloor);
+            if (l != was) noteChange(size_t(e & ~HIT), was, l);
         }
 }
 
@@ -859,7 +1010,12 @@ bool VoxelMap::importXyz(const std::string& path, bool markRestFree) {
         if (std::sscanf(line, "%f %f %f %f", &x, &y, &z, &t) < 3) continue;
         int cx, cy, cz; worldToCell(x, y, z, cx, cy, cz);
         if (!inBounds(cx, cy, cz)) continue;
-        log_[idx(cx, cy, cz)] = p_.lClamp;      // seen, and certain
+        {
+            const size_t i = idx(cx, cy, cz);
+            const float was = log_[i];
+            log_[i] = p_.lClamp;                // seen, and certain
+            noteChange(i, was, log_[i]);
+        }
         if (!tex_.empty()) tex_[idx(cx, cy, cz)] = uint8_t(t * 255.f + 0.5f);
         ++n;
     }
@@ -868,7 +1024,11 @@ bool VoxelMap::importXyz(const std::string& path, bool markRestFree) {
         // Occupied cells are already at +lClamp, so only the untouched ones
         // move. See the header for why this is admissible only as truth.
         for (size_t i = 0; i < log_.size(); ++i)
-            if (log_[i] <= p_.occThresh) log_[i] = -p_.lClamp;
+            if (log_[i] <= p_.occThresh) {
+                const float was = log_[i];
+                log_[i] = -p_.lClamp;
+                noteChange(i, was, log_[i]);
+            }
     }
     std::printf("[map] loaded %ld occupied cells from %s%s\n", n, path.c_str(),
                 markRestFree ? ", everything else marked FREE (truth mode)" : "");
@@ -894,6 +1054,27 @@ void VoxelMap::recentre(float cx, float cy, float cz) {
     // bounds-checked all 5.5 M cells per shift, three map levels a step; the
     // second kept a scratch copy, which was fast and cost 22 MB per map for
     // good. The result is identical to both.
+    // THE INFLATED LAYER: what scrolls OUT takes its counts with it, what
+    // scrolls IN arrives unknown. Rows wholly out are taken whole; otherwise
+    // only the x run that leaves -- the slabs, not the volume.
+    const int NX = p_.nx, NY = p_.ny, NZ = p_.nz;
+    auto outside = [](int v, int n) { return v < 0 || v >= n; };
+    auto xRun = [&](int lo, int hi, int y, int z, int sign) {
+        for (int x = std::max(0, lo); x < std::min(NX, hi); ++x) {
+            const float l = log_[idx(x, y, z)];
+            const int o = int(l > p_.occThresh), f = int(!(l < p_.freeThresh));
+            if (!o && !f) continue;
+            const size_t sl = slotOf(x, y, z);
+            bOcc_[sl] += sign * o;
+            bNotFree_[sl] += sign * f;
+        }
+    };
+    for (int z = 0; z < NZ; ++z)
+        for (int y = 0; y < NY; ++y) {
+            if (outside(z - sz, NZ) || outside(y - sy, NY)) xRun(0, NX, y, z, -1);
+            else if (sx > 0) xRun(0, sx, y, z, -1);
+            else if (sx < 0) xRun(NX + sx, NX, y, z, -1);
+        }
     const int xa = std::max(0, -sx), xb = std::min(p_.nx, p_.nx - sx);   // x range whose source is inside
     const bool ascending = sz > 0 || (sz == 0 && sy >= 0);
     const int rows = p_.ny * p_.nz;
@@ -911,6 +1092,13 @@ void VoxelMap::recentre(float cx, float cy, float cz) {
         std::fill(dst + xb, dst + p_.nx, 0.f);
     }
     ox_ += sx * p_.cell; oy_ += sy * p_.cell; oz_ += sz * p_.cell;
+    gox_ += sx; goy_ += sy; goz_ += sz;
+    for (int z = 0; z < NZ; ++z)
+        for (int y = 0; y < NY; ++y) {
+            if (outside(z + sz, NZ) || outside(y + sy, NY)) xRun(0, NX, y, z, +1);
+            else if (sx > 0) xRun(NX - sx, NX, y, z, +1);
+            else if (sx < 0) xRun(0, -sx, y, z, +1);
+        }
 }
 
 VoxelMap::Score VoxelMap::score(const VoxelWorld& truth, float cx, float cy, float cz,

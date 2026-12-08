@@ -93,6 +93,7 @@ void NavPipeline::reset(const CamPose& origin) {
     BearingFieldParams bp;
     bp.maxRangeM = 30.f;
     bp.minFillFrac = p_.fillFrac;
+    bp.tableTolDeg = p_.bearingTableTolDeg;
     bfield_.init(bp);
     // The planner too: it holds its last choice for hysteresis, and a choice
     // made from another vantage is not a reason to prefer anything here.

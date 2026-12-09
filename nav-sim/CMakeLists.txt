@@ -301,6 +301,12 @@ add_test(NAME integrate_bands_check COMMAND integrate_bands_check)
 add_executable(inflated_layer_check test/inflated_layer_check.cpp)
 target_link_libraries(inflated_layer_check PRIVATE navcore)
 add_test(NAME inflated_layer_check COMMAND inflated_layer_check)
+
+# The ground-appearance localiser: satellite and learned places, ambiguity,
+# save/load and the fusion gate (navcore/geo_memory.hpp).
+add_executable(geo_memory_check test/geo_memory_check.cpp)
+target_link_libraries(geo_memory_check PRIVATE navcore)
+add_test(NAME geo_memory_check COMMAND geo_memory_check)
 target_include_directories(flow_velocity_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(flow_velocity_check PRIVATE ${OpenCV_LIBS})
 add_test(NAME flow_velocity_check COMMAND flow_velocity_check)

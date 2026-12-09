@@ -108,10 +108,15 @@ struct GroundPatch {
     cv::Mat img;                  // CV_32F, 0..1
     cv::Mat valid;                // CV_8U, 255 where the frame covered it
     double nadirE = 0, nadirN = 0;  // the camera's ground point, per the pose
+    float agl = 0;                  // the projection distance (0: a raster, not a frame)
     bool ok() const { return !img.empty(); }
 };
 
-// The frame (CV_8U or CV_32F grey) projected onto the flat ground at `level`.
+// The frame (CV_8U or CV_32F grey) projected onto a flat plane `pose.agl`
+// below the camera, at `level`. Give it what a downward RANGEFINDER reads --
+// over a forest, the canopy -- rather than the height above the ground: the
+// texture being matched is on the surface the rangefinder sees, and projecting
+// a canopy 40 m below as if it were ground 60 m below scales it by half again.
 // maxPx caps the raster's side (the far edges of an oblique frame).
 GroundPatch orthorectify(const cv::Mat& frame, const Pinhole& cam, const CamPose& pose, int level,
                          int maxPx = 640);

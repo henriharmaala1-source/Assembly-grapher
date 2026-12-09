@@ -439,6 +439,10 @@ add_executable(kestrel
   # onboard's own MAVLink backend (serial or tcp:/udp:, byte_link.hpp).
   kestrel_sitl.cpp
   sitl_plant.cpp
+  # `kestrel geoloc`: GNSS-denied flight home on the ground's appearance
+  # (navcore/geo_memory.hpp), over a procedural landscape with seasons.
+  kestrel_geoloc.cpp
+  geo_world.cpp
   # `kestrel gcs`: a ground station on the same codec and links
   # (onboard/docs/GCS_PLAN.md). The core has no OpenCV; the views do.
   kestrel_gcs_core.cpp

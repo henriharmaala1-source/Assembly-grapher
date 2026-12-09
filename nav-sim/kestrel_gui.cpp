@@ -43,7 +43,7 @@ namespace kgui {
 namespace {
 
 const char* WIN = "kestrel";
-const int W = 1060, H = 752;   // 752: eleven mode buttons and RUN under them
+const int W = 1060, H = 798;   // 798: twelve mode buttons and RUN under them
 
 // THE LOOK. BGR. A dark app palette: one accent (blue) for "selected", one
 // (green) for the action, and everything else in greys, so colour always
@@ -404,9 +404,9 @@ void refreshPy(const std::string& dir) {
 }
 
 // ----------------------------------------------------------------- settings
-enum Mode { TRACK = 0, BENCH, SIM, DEMO, TRAIN, WATCH, EVAL, REPORT, MISSION, SITL, GCS, NMODES };
+enum Mode { TRACK = 0, BENCH, SIM, DEMO, TRAIN, WATCH, EVAL, REPORT, MISSION, SITL, GEOLOC, GCS, NMODES };
 const char* MODE_NAME[NMODES] = {"track", "bench", "sim", "demo", "train",
-                                 "watch", "evaluate", "report", "mission", "sitl", "gcs"};
+                                 "watch", "evaluate", "report", "mission", "sitl", "geoloc", "gcs"};
 
 // 0 means FOREVER -- run until stopped by hand, saving on the way out. The
 // rest are close enough together that a run can be sized without dropping to
@@ -731,6 +731,15 @@ struct Cfg {
     bool  sOa = false;            // --oa: ArduPilot's path planner flies the legs
     bool  sPrxHold = false;       // --prx-hold: the ring is "no reading" on the ground
     int   sFault = 0, sFaultLimit = 1;   // --fault (SITL_FAULT), --fault-limit (SITL_FLIMIT)
+    // geoloc: GNSS-denied flight home on the ground's appearance. Indices into
+    // the GEO_* presets; index 0 is kestrel's own default and emits nothing.
+    int   loSeed = 1, loSeeds = 0, loMemory = 0, loTeach = 1, loSeason = 0, loSatSeason = 0;
+    int   loYears = 1, loSun = 0, loAlt = 1;
+    bool  loCsv = true, loShot = true, loQuiet = false;
+    int   loTeachSeason = 0;            // 0: as the test flight; else GEO_SEASON[k - 1]
+    int   loSize = 0, loOut = 0, loEvery = 0;
+    int   loMap = -1;                   // -1 the procedural landscape, else g_mapDirs
+    int   loMapLayer = 0, loCamLayer = 0;   // GEO_MAPLAYER, GEO_CAMLAYER
     // gcs: a MAVLink ground station (kestrel_gcs.cpp). Indices into the GCS_*
     // presets. gSrc: 0 the live link, 1 replay g_tlogs[gFile], 2 fetch a map.
     int   gSrc = 0, gFile = 0;
@@ -787,6 +796,22 @@ const char* SITL_FAULT[] = {"", "camera-stop", "depth-freeze", "gps-lost", "vio-
                             "link-stall", "gust"};
 constexpr int NSITL_FAULT = 8;
 const char* SITL_FLIMIT[] = {"5", "10", "15"};
+// `kestrel geoloc` presets (kestrel_geoloc.cpp). The first of each is its default.
+const char* GEO_SEEDS[] = {"1", "4"};
+const char* GEO_MEMORY[] = {"both", "sat", "flight"};
+const char* GEO_MEMORY_LABEL[] = {"satellite + learned", "satellite only", "learned only"};   // drawn bare: "memory:" did not fit
+const char* GEO_TEACH[] = {"0", "1", "3"};
+const char* GEO_SEASON[] = {"summer", "autumn", "winter", "snow", "spring"};
+constexpr int NGEO_SEASON = 5;
+const char* GEO_YEARS[] = {"0", "1", "3"};
+const char* GEO_SUN[] = {"35,230", "60,180", "15,250"};
+const char* GEO_SUN_LABEL[] = {"afternoon sun", "noon sun", "low evening sun"};
+const char* GEO_ALT[] = {"40", "60", "90", "120"};
+const char* GEO_SIZE[] = {"1500", "1000", "2500"};
+const char* GEO_OUT[] = {"700", "400", "1000"};
+const char* GEO_EVERY[] = {"2", "1", "4"};
+const char* GEO_MAPLAYER[] = {"", "2"};               // sharpest (default) / second sharpest
+const char* GEO_CAMLAYER[] = {"", "same"};            // another layer (default) / the memory's own
 // `kestrel gcs` presets. tcp:5762 is SITL's SERIAL1, so `kestrel sitl` keeps
 // 5760 and both can run at once; udp:14550 is MAVProxy's and Mission
 // Planner's out port; the last two are a SiK radio on Linux and on Windows.
@@ -989,6 +1014,29 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.sCsv) { a.push_back("--csv"); a.push_back("sitl.csv"); }
             if (c.sShot) { a.push_back("--shot"); a.push_back("sitl"); }
             break;
+        case GEOLOC:
+            a.push_back("--seed"); a.push_back(std::to_string(c.loSeed));
+            if (c.loSeeds) { a.push_back("--seeds"); a.push_back(GEO_SEEDS[c.loSeeds]); }
+            if (c.loMemory) { a.push_back("--memory"); a.push_back(GEO_MEMORY[c.loMemory]); }
+            if (c.loTeach != 1) { a.push_back("--teach"); a.push_back(GEO_TEACH[c.loTeach]); }
+            if (c.loSeason) { a.push_back("--season"); a.push_back(GEO_SEASON[c.loSeason]); }
+            if (c.loSatSeason) { a.push_back("--sat-season"); a.push_back(GEO_SEASON[c.loSatSeason]); }
+            if (c.loYears != 1) { a.push_back("--years"); a.push_back(GEO_YEARS[c.loYears]); }
+            if (c.loSun) { a.push_back("--sun"); a.push_back(GEO_SUN[c.loSun]); }
+            if (c.loAlt != 1) { a.push_back("--alt"); a.push_back(GEO_ALT[c.loAlt]); }
+            if (c.loTeachSeason) { a.push_back("--teach-season"); a.push_back(GEO_SEASON[c.loTeachSeason - 1]); }
+            if (c.loSize) { a.push_back("--size"); a.push_back(GEO_SIZE[c.loSize]); }
+            if (c.loOut) { a.push_back("--out"); a.push_back(GEO_OUT[c.loOut]); }
+            if (c.loEvery) { a.push_back("--every"); a.push_back(GEO_EVERY[c.loEvery]); }
+            if (c.loMap >= 0 && c.loMap < int(g_mapDirs.size())) {
+                a.push_back("--map"); a.push_back(g_mapDirs[size_t(c.loMap)]);
+                if (c.loMapLayer) { a.push_back("--map-layer"); a.push_back(GEO_MAPLAYER[c.loMapLayer]); }
+                if (c.loCamLayer) { a.push_back("--camera-layer"); a.push_back(GEO_CAMLAYER[c.loCamLayer]); }
+            }
+            if (c.loCsv) { a.push_back("--csv"); a.push_back("geoloc.csv"); }
+            if (c.loShot) { a.push_back("--shot"); a.push_back("geoloc"); }
+            if (c.loQuiet) a.push_back("--quiet");
+            break;
         case GCS:
             if (c.gSrc == 3) {
                 if (c.gObjAct == 1) {
@@ -1142,6 +1190,8 @@ std::string blocker(const Cfg& c, const std::vector<TrackInput>& inputs,
         return "ArduPilot flies AUTONOMY's legs: pick no script";
     if (c.mode == GCS && c.gSrc == 0 && c.gPLoad >= int(g_parms.size()))
         return "that .parm is gone - pick another, or none";
+    if (c.mode == GEOLOC && c.loMemory == 2 && c.loTeach == 0)
+        return "learned only needs a teach flight to learn from";
     if (c.mode == SITL && c.sFault == 4 && c.sEst == 0)
         return "vio-lost needs no GPS: pick the VIO (or SLAM) estimator";
     if (c.mode == GCS && c.gSrc == 3 && c.gObjAct == 0 && !(c.gMapDir >= 0 && c.gMapDir < int(g_mapDirs.size())))
@@ -1224,6 +1274,9 @@ enum {
     ID_M_ALT = 950, ID_M_DIST, ID_M_WIND, ID_M_DROP, ID_M_LAT,
     ID_S_CONN = 1000, ID_S_WORLD, ID_S_SEED_M, ID_S_SEED_P, ID_S_SECS, ID_S_ALT,
     ID_S_SPEED, ID_S_SCRIPT, ID_S_LOWRES, ID_S_KEEP, ID_S_CSV, ID_S_SHOT, ID_S_VIO, ID_S_RT, ID_S_OA, ID_S_PRX, ID_S_FAULT, ID_S_FLIMIT,
+    ID_L_SEED_M = 1300, ID_L_SEED_P, ID_L_SEEDS, ID_L_MEMORY, ID_L_TEACH, ID_L_SEASON, ID_L_SATSEASON,
+    ID_L_YEARS, ID_L_SUN, ID_L_ALT, ID_L_CSV, ID_L_SHOT,
+    ID_L_TSEASON, ID_L_SIZE, ID_L_OUT, ID_L_EVERY, ID_L_QUIET, ID_L_MAP, ID_L_MAPLAYER, ID_L_CAMLAYER,
     ID_G_SRC = 1100,      // +0..2: live link, replay, fetch a map
     ID_G_CONN = 1110, ID_G_BAUD, ID_G_SYSID, ID_G_TLOG, ID_G_FILE, ID_G_SPEED, ID_G_HEADLESS,
     ID_G_SHOT, ID_G_MAPMODE, ID_G_MAPDIR, ID_G_DRIFT, ID_G_COMMANDS, ID_G_SCRIPT,
@@ -1821,6 +1874,24 @@ const FlagBtn FLAG_BTNS[] = {
     {SITL,  ID_S_PRX,       "--prx-hold"},
     {SITL,  ID_S_FAULT,     "--fault"},
     {SITL,  ID_S_FLIMIT,    "--fault-limit"},
+    {GEOLOC, ID_L_SEEDS,    "--seeds"},
+    {GEOLOC, ID_L_MEMORY,   "--memory"},
+    {GEOLOC, ID_L_TEACH,    "--teach"},
+    {GEOLOC, ID_L_SEASON,   "--season"},
+    {GEOLOC, ID_L_SATSEASON, "--sat-season"},
+    {GEOLOC, ID_L_YEARS,    "--years"},
+    {GEOLOC, ID_L_SUN,      "--sun"},
+    {GEOLOC, ID_L_ALT,      "--alt"},
+    {GEOLOC, ID_L_CSV,      "--csv"},
+    {GEOLOC, ID_L_SHOT,     "--shot"},
+    {GEOLOC, ID_L_TSEASON,  "--teach-season"},
+    {GEOLOC, ID_L_SIZE,     "--size"},
+    {GEOLOC, ID_L_OUT,      "--out"},
+    {GEOLOC, ID_L_EVERY,    "--every"},
+    {GEOLOC, ID_L_QUIET,    "--quiet"},
+    {GEOLOC, ID_L_MAP,      "--map"},
+    {GEOLOC, ID_L_MAPLAYER, "--map-layer"},
+    {GEOLOC, ID_L_CAMLAYER, "--camera-layer"},
     // Multi-state choices (connection, baud, sysid, file, speed, headless):
     // lit for any non-default, no one flag name.
     {GCS,   ID_G_TLOG,      "--tlog"},
@@ -2084,6 +2155,75 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
     txt(im, c.sOa ? "ArduPilot flies legs: start SITL with nav-sim/sitl/kestrel_oa.parm too (BendyRuler)."
                   : "'ArduPilot flies legs': its own planner, on kestrel's depth, instead of the Pi.",
         x, 602, 0.42, c.sOa ? cv::Scalar(60, 170, 235) : DIM);
+}
+
+void panelGeoloc(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
+    const int x = 266;
+    txt(im, "Fly home without GNSS, on what the ground looks like", x, 106, 0.66, INK, 2);
+    txt(im, "A belly camera matched against SATELLITE imagery and against places LEARNED on",
+        x, 128, 0.44, DIM);
+    txt(im, "earlier flights -- home at every height of the climb out. A teach flight with GNSS,",
+        x, 146, 0.44, DIM);
+    txt(im, "then a test flight that loses it far out and steers home on VIO + map fixes.",
+        x, 164, 0.44, DIM);
+
+    stepper(im, bs, x, 200, "seed", std::to_string(c.loSeed), ID_L_SEED_M, ID_L_SEED_P, nullptr, 90);
+    bs.push_back({cv::Rect(x + 230, 200, 150, 36), std::string(GEO_SEEDS[c.loSeeds]) + (c.loSeeds ? " seeds" : " seed"),
+                  ID_L_SEEDS, c.loSeeds != 0});
+    bs.push_back({cv::Rect(x + 390, 200, 230, 36), GEO_MEMORY_LABEL[c.loMemory],
+                  ID_L_MEMORY, c.loMemory != 0});
+    bs.push_back({cv::Rect(x + 630, 200, 130, 36), std::string("teach x") + GEO_TEACH[c.loTeach],
+                  ID_L_TEACH, c.loTeach != 1});
+    bs.push_back({cv::Rect(x, 250, 200, 36), std::string("flight: ") + GEO_SEASON[c.loSeason],
+                  ID_L_SEASON, c.loSeason != 0});
+    bs.push_back({cv::Rect(x + 210, 250, 220, 36), std::string("satellite: ") + GEO_SEASON[c.loSatSeason],
+                  ID_L_SATSEASON, c.loSatSeason != 0});
+    bs.push_back({cv::Rect(x + 440, 250, 320, 36),
+                  std::string("satellite ") + GEO_YEARS[c.loYears] + (c.loYears == 1 ? " year older" : " years older"),
+                  ID_L_YEARS, c.loYears != 1});
+    bs.push_back({cv::Rect(x, 300, 220, 36), GEO_SUN_LABEL[c.loSun], ID_L_SUN, c.loSun != 0});
+    bs.push_back({cv::Rect(x + 230, 300, 170, 36), std::string("cruise ") + GEO_ALT[c.loAlt] + " m",
+                  ID_L_ALT, c.loAlt != 1});
+    bs.push_back({cv::Rect(x + 410, 300, 160, 36), c.loCsv ? "geoloc.csv row" : "no csv", ID_L_CSV, c.loCsv});
+    bs.push_back({cv::Rect(x + 580, 300, 180, 36), c.loShot ? "write the pictures" : "no pictures",
+                  ID_L_SHOT, c.loShot});
+
+    bs.push_back({cv::Rect(x, 350, 200, 36),
+                  c.loTeachSeason ? std::string("teach: ") + GEO_SEASON[c.loTeachSeason - 1] : std::string("teach: as flight"),
+                  ID_L_TSEASON, c.loTeachSeason != 0});
+    bs.push_back({cv::Rect(x + 210, 350, 150, 36), std::string("area ") + GEO_SIZE[c.loSize] + " m",
+                  ID_L_SIZE, c.loSize != 0});
+    bs.push_back({cv::Rect(x + 370, 350, 200, 36), std::string("GNSS lost ") + GEO_OUT[c.loOut] + " m out",
+                  ID_L_OUT, c.loOut != 0});
+    bs.push_back({cv::Rect(x + 580, 350, 180, 36), std::string("a frame every ") + GEO_EVERY[c.loEvery] + " s",
+                  ID_L_EVERY, c.loEvery != 0});
+    // REAL IMAGERY: a map folder found here (kestrel gcs --fetch-map DIR).
+    const bool haveMap = c.loMap >= 0 && c.loMap < int(g_mapDirs.size());
+    bs.push_back({cv::Rect(x, 400, 300, 36),
+                  haveMap ? "ground: " + fs::path(g_mapDirs[size_t(c.loMap)]).filename().string()
+                          : std::string("ground: procedural landscape"),
+                  ID_L_MAP, haveMap});
+    if (haveMap) {
+        bs.push_back({cv::Rect(x + 310, 400, 220, 36),
+                      c.loMapLayer ? "memory: 2nd sharpest" : "memory: sharpest layer", ID_L_MAPLAYER, c.loMapLayer != 0});
+        bs.push_back({cv::Rect(x + 540, 400, 220, 36),
+                      c.loCamLayer ? "camera: same pixels" : "camera: another layer", ID_L_CAMLAYER, c.loCamLayer != 0});
+    }
+    bs.push_back({cv::Rect(x, 450, 200, 36), c.loQuiet ? "summary only" : "log every event", ID_L_QUIET, c.loQuiet});
+
+    txt(im, "Scored on where it LANDS against home, on VIO alone and with the map, and on WRONG",
+        x, 512, 0.42, DIM);
+    txt(im, "fixes the estimate took in (exit 7 if any): a wrong fix is worse than none -- it flies",
+        x, 530, 0.42, DIM);
+    txt(im, "the aircraft confidently to the wrong place. Seasons, sun and years are what break it.",
+        x, 548, 0.42, DIM);
+    txt(im, haveMap ? "Real imagery: memory from one layer, the camera seeing another. Flat; home is the centre."
+                    : "Ground: a map folder found here (kestrel gcs --fetch-map) flies over REAL imagery instead.",
+        x, 574, 0.42, haveMap ? cv::Scalar(60, 170, 235) : DIM);
+    txt(im, "Pictures: geoloc_map.png (truth, estimates, every fix), geoloc_frame.png. Results:",
+        x, 600, 0.42, DIM);
+    txt(im, "nav-sim/docs/geoloc.md. The localiser is navcore's: the one the Pi would run.",
+        x, 618, 0.42, DIM);
 }
 
 void panelGcs(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
@@ -2356,6 +2496,7 @@ cv::Mat compose(const Cfg& c, const std::vector<TrackInput>& inputs,
         case REPORT: panelReport(im, bs, c); break;
         case MISSION: panelMission(im, bs, c); break;
         case SITL:  panelSitl(im, bs, c); break;
+        case GEOLOC: panelGeoloc(im, bs, c); break;
         case GCS:   panelGcs(im, bs, c); break;
         default:    panelTrain(im, bs, c); break;
     }
@@ -2453,6 +2594,26 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_S_PRX)    { c.sPrxHold = !c.sPrxHold; return; }
     if (id == ID_S_FAULT)  { c.sFault = (c.sFault + 1) % NSITL_FAULT; return; }
     if (id == ID_S_FLIMIT) { c.sFaultLimit = (c.sFaultLimit + 1) % 3; return; }
+    if (id == ID_L_SEED_M) { c.loSeed = std::max(1, c.loSeed - 1); return; }
+    if (id == ID_L_SEED_P) { c.loSeed += 1; return; }
+    if (id == ID_L_SEEDS)  { c.loSeeds = (c.loSeeds + 1) % 2; return; }
+    if (id == ID_L_MEMORY) { c.loMemory = (c.loMemory + 1) % 3; return; }
+    if (id == ID_L_TEACH)  { c.loTeach = (c.loTeach + 1) % 3; return; }
+    if (id == ID_L_SEASON) { c.loSeason = (c.loSeason + 1) % NGEO_SEASON; return; }
+    if (id == ID_L_SATSEASON) { c.loSatSeason = (c.loSatSeason + 1) % NGEO_SEASON; return; }
+    if (id == ID_L_YEARS)  { c.loYears = (c.loYears + 1) % 3; return; }
+    if (id == ID_L_SUN)    { c.loSun = (c.loSun + 1) % 3; return; }
+    if (id == ID_L_ALT)    { c.loAlt = (c.loAlt + 1) % 4; return; }
+    if (id == ID_L_CSV)    { c.loCsv = !c.loCsv; return; }
+    if (id == ID_L_SHOT)   { c.loShot = !c.loShot; return; }
+    if (id == ID_L_TSEASON) { c.loTeachSeason = (c.loTeachSeason + 1) % (NGEO_SEASON + 1); return; }
+    if (id == ID_L_SIZE)   { c.loSize = (c.loSize + 1) % 3; return; }
+    if (id == ID_L_OUT)    { c.loOut = (c.loOut + 1) % 3; return; }
+    if (id == ID_L_EVERY)  { c.loEvery = (c.loEvery + 1) % 3; return; }
+    if (id == ID_L_QUIET)  { c.loQuiet = !c.loQuiet; return; }
+    if (id == ID_L_MAP)    { c.loMap = c.loMap + 1 >= int(g_mapDirs.size()) ? -1 : c.loMap + 1; return; }
+    if (id == ID_L_MAPLAYER) { c.loMapLayer = (c.loMapLayer + 1) % 2; return; }
+    if (id == ID_L_CAMLAYER) { c.loCamLayer = (c.loCamLayer + 1) % 2; return; }
     if (id >= ID_G_SRC && id < ID_G_SRC + 4) { c.gSrc = id - ID_G_SRC; return; }
     if (id == ID_G_OBJECTS) { c.gObjects = !c.gObjects; return; }
     if (id == ID_G_DETECTOR) { c.gDetector = (c.gDetector + 1) % (int(g_aerial.size()) + 1); return; }
@@ -2827,6 +2988,7 @@ int run(const Actions& act, const std::string& exeDir) {
             case REPORT: rc = act.report(args); break;
             case MISSION: rc = act.mission ? act.mission(args) : 2; break;
             case SITL:  rc = act.sitl ? act.sitl(args) : 2; break;
+            case GEOLOC: rc = act.geoloc ? act.geoloc(args) : 2; break;
             case GCS:   rc = act.gcs ? act.gcs(args) : 2; break;
             default:    rc = act.train(args); break;
         }

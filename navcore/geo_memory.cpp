@@ -153,6 +153,7 @@ GroundPatch orthorectify(const cv::Mat& frame, const Pinhole& cam0, const CamPos
     out.n0 = n0;
     out.nadirE = pose.e;
     out.nadirN = pose.n;
+    out.agl = pose.agl;
     return out;
 }
 
@@ -681,7 +682,9 @@ Fix localisePatch(const GroundPatch& p, double radiusM, const Memory& mem, const
     const double rms = std::sqrt(ss / (2.0 * bestIn.size()));
     // Cells sit on a grid one stride apart: the fit cannot beat a fraction of
     // a pixel however many there are, nor the model (flat ground, the tilt).
-    fx.sigmaM = float(std::sqrt(rms * rms / double(bestIn.size()) + sq(0.5 * p.gsd)));
+    // Plus what no number of inliers averages away: a degree of attitude or a
+    // percent of height error moves the whole patch by ~2 % of the height.
+    fx.sigmaM = float(std::sqrt(rms * rms / double(bestIn.size()) + sq(0.5 * p.gsd) + sq(0.02 * p.agl)));
     if (std::fabs(yaw) > maxYaw) { fx.why = "yaw correction too large"; return fx; }
     if (fx.peakRatio < lp.minPeakRatio) {
         fx.why = "ambiguous: another place nearly as good (ratio " + std::to_string(fx.peakRatio).substr(0, 4) + ")";

@@ -221,6 +221,32 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         reached or not airborne.
         Needs a SITL running -- see ARDUPILOT SITL just below.
 
+  kestrel geoloc [--seed N] [--seeds N] [--memory both|sat|flight] [--teach N]
+                 [--season S] [--teach-season S] [--sat-season S] [--years N]
+                 [--sun ELEV,AZ] [--alt M] [--out M] [--size M] [--csv FILE]
+                 [--shot PREFIX]
+        FLY HOME WITHOUT GNSS on what the ground looks like (the window:
+        "geoloc"). A belly camera, turned north-up and scaled by the IMU's
+        heading and the rangefinder, is matched against ONE memory that holds
+        both satellite imagery of the area and places LEARNED on earlier
+        flights -- home at every height of the climb out, and every frame of
+        every flight that had GNSS. The localiser is navcore's
+        (navcore/geo_memory.hpp), the one the Pi would run.
+        Each seed is a sortie over a procedural landscape -- fields, woods,
+        villages, roads, a river -- in 2.5D (trees lean in the frame, roofs
+        have a lit side, shadows follow the sun): a TEACH flight with GNSS,
+        then a TEST flight that loses GNSS far out and steers home on its own
+        estimate (VIO + every map fix the gate lets in), then lands on home.
+        The same test flight on VIO alone is the baseline.
+        What breaks it is what changes: --season summer autumn winter snow
+        spring (the test flight's; --teach-season and --sat-season for the
+        others), --years (crops rotate), --sun (shadows move and flip).
+        Scored on where it LANDS against home, and on WRONG fixes the estimate
+        took in -- a wrong fix is worse than none. Exit 7 if any was taken.
+        --csv appends a row per seed; --shot writes PREFIX_map.png (truth,
+        both estimates, every fix) and PREFIX_frame.png. Results:
+        nav-sim\docs\geoloc.md.
+
   kestrel gcs [--connect tcp:127.0.0.1:5762] [--tlog FILE] [--replay FILE]
               [--objects] [--detector classic|FILE.onnx] [--labels FILE]
         A MAVLink ground station for ArduPilot, on onboard's own codec

@@ -171,11 +171,23 @@ a weak matcher. At the SAME year and sun, 7 of 44 fixes were wrong.
 Net effect on the same 4 seeds: **wrong found 20 → 2, accepted 7 → 1**. The
 landing is unchanged.
 
-## A rule found, and checked on seeds it had not seen
+## A rule found, checked on seeds it had not seen, and NOT adopted
 
 All the accepted wrong fixes above had a peak ratio between 1.62 and 1.78,
 just over the 1.6 floor. That pattern came from these same runs, so a 2.0
-floor is being checked on **held-out seeds 5–8** (results to follow).
+floor was tested on **held-out seeds 5–8**, default arm, against 1.6:
+
+| ratio floor | landed off | worst in flight | satellite fixes | wrong found / accepted |
+|---|---|---|---|---|
+| **1.6 (kept)** | 0.3 ± 0.1 m | **4.2 ± 0.9 m** | 11 | 0 / 0 |
+| 2.0 | 0.3 ± 0.1 m | 6.6 ± 1.6 m | 2 | 0 / 0 |
+
+(VIO alone on these seeds: landed 8.5 ± 2.2 m off, worst 8.6 ± 2.2 m.)
+
+On seeds it had not seen, 2.0 prevented nothing and cost most of the
+satellite fixes, which is most of the in-flight improvement. The floor stays
+at 1.6. The tail it was aimed at (3 in 2,745) is left to the gate, and to the
+recovery on the next good fix.
 
 ## Real imagery
 

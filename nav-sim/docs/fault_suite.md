@@ -118,6 +118,28 @@ It also halves companion-crash's time to safe (3.29 -> 1.84 s).
 Each was found by reading the flight logs behind a verdict, not by trusting
 it.
 
+**5. A camera that dies BETWEEN legs got one more leg.** CI found this one,
+not a local run. On the runner the aircraft never reached 0.5 m/s in the
+30 s window, so camera-stop went in while it hovered in THINK. 2.3 s later
+it was flying a new leg at 0.53 m/s with no camera.
+
+THINK commits a leg on the voxel module's last result for as long as that
+result is inside the stale window (0.8 s), so a decision was being made
+after the frames had stopped.
+
+Fix: `MissionController::Params::voxCommitSec` (0.35 s). A leg is
+committed only on a result that fresh. The 0.8 s window still decides when
+the camera is dead. `test_voxel_nav` covers it: a mature map with an open
+leg, stamped 0.5 s ago, hovers and does not commit.
+
+`kestrel sitl --fault-when moving|still` now chooses deliberately when a
+fault strikes, and the suite runs camera-stop both ways:
+
+| fault | hit at | result |
+|---|---|---|
+| camera-stop (mid-leg) | 0.56 m/s | safe after 2.24 s, holding still |
+| camera-stop (still) | 0.08 m/s | holding still, never moved again |
+
 ## Limits
 
 - One seed, one world (the low-res default), one run per fault. These are

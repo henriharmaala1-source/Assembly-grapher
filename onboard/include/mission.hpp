@@ -108,6 +108,12 @@ public:
         // began, and the next SETTLE starts a new map from the new vantage.
         bool  useVoxel        = false;
         float voxStaleSec     = 0.8f;  // older than this = blind
+        // A LEG is committed only on a result this fresh. The stale window
+        // above decides when the camera is dead; this one decides what a
+        // decision may be made on. Found by `kestrel sitl --fault camera-stop`
+        // landing while the aircraft hovered: THINK committed a new leg on a
+        // map 0.8 s old -- after the camera had died -- and flew it.
+        float voxCommitSec    = 0.35f;
         int   voxMinFrames    = 6;     // the map needs several hits per cell
                                        // before a surface is OCCUPIED; acting
                                        // on one frame acts on a map that has

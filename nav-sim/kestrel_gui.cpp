@@ -731,6 +731,7 @@ struct Cfg {
     bool  sOa = false;            // --oa: ArduPilot's path planner flies the legs
     bool  sPrxHold = false;       // --prx-hold: the ring is "no reading" on the ground
     int   sFault = 0, sFaultLimit = 1;   // --fault (SITL_FAULT), --fault-limit (SITL_FLIMIT)
+    int   sFaultWhen = 0;                // --fault-when: 0 the fault's own, 1 moving, 2 still
     // geoloc: GNSS-denied flight home on the ground's appearance. Indices into
     // the GEO_* presets; index 0 is kestrel's own default and emits nothing.
     int   loSeed = 1, loSeeds = 0, loMemory = 0, loTeach = 1, loSeason = 0, loSatSeason = 0;
@@ -796,6 +797,7 @@ const char* SITL_FAULT[] = {"", "camera-stop", "depth-freeze", "gps-lost", "vio-
                             "link-stall", "gust"};
 constexpr int NSITL_FAULT = 8;
 const char* SITL_FLIMIT[] = {"5", "10", "15"};
+const char* SITL_FWHEN[] = {"", "moving", "still"};
 // `kestrel geoloc` presets (kestrel_geoloc.cpp). The first of each is its default.
 const char* GEO_SEEDS[] = {"1", "4"};
 const char* GEO_MEMORY[] = {"both", "sat", "flight"};
@@ -1010,6 +1012,7 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.sPrxHold) a.push_back("--prx-hold");
             if (c.sFault) { a.push_back("--fault"); a.push_back(SITL_FAULT[c.sFault]); }
             if (c.sFault && c.sFaultLimit != 1) { a.push_back("--fault-limit"); a.push_back(SITL_FLIMIT[c.sFaultLimit]); }
+            if (c.sFault && c.sFaultWhen) { a.push_back("--fault-when"); a.push_back(SITL_FWHEN[c.sFaultWhen]); }
             if (c.sKeep) a.push_back("--keep-going");
             if (c.sCsv) { a.push_back("--csv"); a.push_back("sitl.csv"); }
             if (c.sShot) { a.push_back("--shot"); a.push_back("sitl"); }
@@ -1273,7 +1276,7 @@ enum {
     ID_M_RUNS_M = 940, ID_M_RUNS_P, ID_M_SEED_M, ID_M_SEED_P, ID_M_TARGET, ID_M_VIDEO, ID_M_SHOW,
     ID_M_ALT = 950, ID_M_DIST, ID_M_WIND, ID_M_DROP, ID_M_LAT,
     ID_S_CONN = 1000, ID_S_WORLD, ID_S_SEED_M, ID_S_SEED_P, ID_S_SECS, ID_S_ALT,
-    ID_S_SPEED, ID_S_SCRIPT, ID_S_LOWRES, ID_S_KEEP, ID_S_CSV, ID_S_SHOT, ID_S_VIO, ID_S_RT, ID_S_OA, ID_S_PRX, ID_S_FAULT, ID_S_FLIMIT,
+    ID_S_SPEED, ID_S_SCRIPT, ID_S_LOWRES, ID_S_KEEP, ID_S_CSV, ID_S_SHOT, ID_S_VIO, ID_S_RT, ID_S_OA, ID_S_PRX, ID_S_FAULT, ID_S_FLIMIT, ID_S_FWHEN,
     ID_L_SEED_M = 1300, ID_L_SEED_P, ID_L_SEEDS, ID_L_MEMORY, ID_L_TEACH, ID_L_SEASON, ID_L_SATSEASON,
     ID_L_YEARS, ID_L_SUN, ID_L_ALT, ID_L_CSV, ID_L_SHOT,
     ID_L_TSEASON, ID_L_SIZE, ID_L_OUT, ID_L_EVERY, ID_L_QUIET, ID_L_MAP, ID_L_MAPLAYER, ID_L_CAMLAYER,
@@ -1874,6 +1877,7 @@ const FlagBtn FLAG_BTNS[] = {
     {SITL,  ID_S_PRX,       "--prx-hold"},
     {SITL,  ID_S_FAULT,     "--fault"},
     {SITL,  ID_S_FLIMIT,    "--fault-limit"},
+    {SITL,  ID_S_FWHEN,     "--fault-when"},
     {GEOLOC, ID_L_SEEDS,    "--seeds"},
     {GEOLOC, ID_L_MEMORY,   "--memory"},
     {GEOLOC, ID_L_TEACH,    "--teach"},
@@ -2134,27 +2138,32 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
     bs.push_back({cv::Rect(x + 270, 400, 300, 36),
                   c.sFault ? std::string("fault: ") + SITL_FAULT[c.sFault] + " at 20 s" : std::string("no fault"),
                   ID_S_FAULT, c.sFault != 0});
-    if (c.sFault)
+    if (c.sFault) {
         bs.push_back({cv::Rect(x + 580, 400, 180, 36), std::string("safe within ") + SITL_FLIMIT[c.sFaultLimit] + " s",
                       ID_S_FLIMIT, c.sFaultLimit != 1});
+        bs.push_back({cv::Rect(x + 270, 446, 300, 36),
+                      c.sFaultWhen == 2 ? "strikes while it hovers" : c.sFaultWhen == 1 ? "strikes mid-leg"
+                                                                        : "strikes when the fault says",
+                      ID_S_FWHEN, c.sFaultWhen != 0});
+    }
 
     txt(im, "Scored as everything here is: metres flown before a collision, the "
-            "collision, net", x, 452, 0.42, DIM);
+            "collision, net", x, 496, 0.42, DIM);
     txt(im, "displacement and cells. SITL knows nothing of the walls, so contact is "
-            "judged against the", x, 470, 0.42, DIM);
+            "judged against the", x, 514, 0.42, DIM);
     txt(im, "true voxels and proximity goes to ArduPilot's own avoidance. Contact cuts "
-            "the motors.", x, 488, 0.42, DIM);
+            "the motors.", x, 532, 0.42, DIM);
     txt(im, "Pictures: sitl_mission.png, _chase.png, _depth.png. The script button "
-            "cycles ./missions.", x, 514, 0.42, DIM);
+            "cycles ./missions.", x, 558, 0.42, DIM);
     txt(im, "No GPS: start SITL with nav-sim/sitl/kestrel_vio.parm too; the VIO (or "
-            "ORB-SLAM3, via a", x, 540, 0.42, DIM);
+            "ORB-SLAM3, via a", x, 584, 0.42, DIM);
     txt(im, "running kestrel-orbslam --fast 12 5) is then all ArduPilot navigates on. "
-            "Lockstep slows SITL", x, 558, 0.42, DIM);
+            "Lockstep slows SITL", x, 602, 0.42, DIM);
     txt(im, "(SIM_SPEEDUP) to what this machine renders, so no frame is late.",
-        x, 576, 0.42, DIM);
+        x, 620, 0.42, DIM);
     txt(im, c.sOa ? "ArduPilot flies legs: start SITL with nav-sim/sitl/kestrel_oa.parm too (BendyRuler)."
                   : "'ArduPilot flies legs': its own planner, on kestrel's depth, instead of the Pi.",
-        x, 602, 0.42, c.sOa ? cv::Scalar(60, 170, 235) : DIM);
+        x, 646, 0.42, c.sOa ? cv::Scalar(60, 170, 235) : DIM);
 }
 
 void panelGeoloc(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
@@ -2594,6 +2603,7 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_S_PRX)    { c.sPrxHold = !c.sPrxHold; return; }
     if (id == ID_S_FAULT)  { c.sFault = (c.sFault + 1) % NSITL_FAULT; return; }
     if (id == ID_S_FLIMIT) { c.sFaultLimit = (c.sFaultLimit + 1) % 3; return; }
+    if (id == ID_S_FWHEN)  { c.sFaultWhen = (c.sFaultWhen + 1) % 3; return; }
     if (id == ID_L_SEED_M) { c.loSeed = std::max(1, c.loSeed - 1); return; }
     if (id == ID_L_SEED_P) { c.loSeed += 1; return; }
     if (id == ID_L_SEEDS)  { c.loSeeds = (c.loSeeds + 1) % 2; return; }

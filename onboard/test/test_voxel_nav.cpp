@@ -753,6 +753,23 @@ int main() {
         CHECK(m2.phase() == MissionController::Phase::THINK);   // not yet
         for (int i = 0; i < 20; ++i) m2.update(s2, 0.05f);
         CHECK(m2.phase() != MissionController::Phase::MOVE);
+
+        // THE CAMERA DIES IN THINK: a mature map with an open leg, last
+        // stamped 0.5 s ago -- inside the stale window, outside the commit
+        // one. Hover; never commit a leg after the frames have stopped.
+        MissionController m3(mp); m3.enable(true);
+        WorldState s3; s3.estValid = true; s3.missionGo = true; s3.tickMonoS = 50.0;
+        for (int i = 0; i < 5; ++i) m3.update(s3, 0.05f);
+        CHECK(m3.phase() == MissionController::Phase::THINK);
+        s3.voxValid = true; s3.voxFrames = 9; s3.voxBlocked = false;
+        s3.voxLegFreeM = 3.f; s3.voxLegBearingDeg = 0.f;
+        s3.voxStampS = s3.tickMonoS - 0.5;
+        const ControlCmd c3 = m3.update(s3, 0.05f);
+        CHECK(m3.phase() == MissionController::Phase::THINK);
+        CHECK(c3.pitch == 0.f && c3.yaw == 0.f);
+        s3.voxStampS = s3.tickMonoS;               // frames again: now it may
+        m3.update(s3, 0.05f);
+        CHECK(m3.phase() == MissionController::Phase::MOVE);
         std::printf("  ok\n");
     }
 

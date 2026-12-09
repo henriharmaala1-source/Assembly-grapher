@@ -83,7 +83,8 @@ jobs:
       - name: Fly -- GNSS-denied, kestrel's VIO the only position
         run: bash nav-sim/sitl/ci_fly.sh vio
 
-      # BREAK THINGS ON PURPOSE: seven faults, each against a fresh SITL, each
+      # BREAK THINGS ON PURPOSE: seven faults (camera-stop twice: mid-leg and
+      # while hovering), each against a fresh SITL, each
       # judged -- SAFE (disarmed, LAND/RTL/BRAKE, or holding still and staying
       # still; a gust: never blown over 1.5 m/s) within 10 s and no contact, or
       # the job fails

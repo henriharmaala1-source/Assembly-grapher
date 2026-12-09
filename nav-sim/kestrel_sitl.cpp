@@ -74,6 +74,9 @@ struct Options {
     // anything. Exit 6 if not safe within faultLimit seconds, or on contact.
     std::string fault;
     float faultAt = 20.f, faultFor = 5.f, faultLimit = 10.f;
+    // When it strikes: "moving" (mid-leg) or "still" (hovering between legs);
+    // empty is each fault's own default -- the gust while still, the rest moving.
+    std::string faultWhen;
 };
 
 const char* const FAULTS[] = {"camera-stop", "depth-freeze", "vio-lost", "gps-lost",
@@ -122,6 +125,13 @@ bool parse(const std::vector<std::string>& a, Options& o) {
             }
         }
         else if (a[i] == "--fault-limit" && more) o.faultLimit = float(std::atof(a[++i].c_str()));
+        else if (a[i] == "--fault-when" && more) {
+            o.faultWhen = a[++i];
+            if (o.faultWhen != "moving" && o.faultWhen != "still") {
+                std::fprintf(stderr, "[sitl] --fault-when takes moving or still\n");
+                return false;
+            }
+        }
         else { std::fprintf(stderr, "[sitl] unknown argument: %s\n", a[i].c_str()); return false; }
     }
     if (o.fp.world != "gallery" && o.fp.world != "hall" && o.fp.world != "town" && o.fp.world != "woodland") {
@@ -184,7 +194,7 @@ const char* usageText() {
         "             [--alt M] [--script FILE.kms|.kmb] [--lowres] [--keep-going]\n"
         "             [--speedup X] [--realtime] [--vio | --slam | --slam-inertial]\n"
         "             [--slam-socket P] [--oa [--oa-leg M]] [--prx-hold]\n"
-        "             [--fault KIND[@T[:D]]] [--fault-limit S]\n"
+        "             [--fault KIND[@T[:D]]] [--fault-limit S] [--fault-when moving|still]\n"
         "             [--csv FILE] [--shot PREFIX]\n"
         "  The aircraft's own autonomy flying ArduPilot SITL: commands through\n"
         "  onboard's MAVLink backend, the simulated D435i rendered from SITL's TRUE\n"
@@ -225,6 +235,8 @@ const char* usageText() {
         "              LAND / RTL / BRAKE, or holding still (< 0.3 m/s for 2 s) within\n"
         "              --fault-limit s (default 10) and no contact (touching down in\n"
         "              LAND is landing, not contact); exit 6 otherwise\n"
+        "  --fault-when  moving (mid-leg) or still (hovering between legs): when the\n"
+        "              fault strikes, overriding each fault's own default\n"
         "  --csv       append one row of the result to FILE\n"
         "  --shot      write PREFIX_mission.png, _chase.png and _depth.png at the end\n"
         "  exit: 0 flown clean, 1 contact, 2 usage, 3 SITL not reached or not airborne,\n"
@@ -278,7 +290,8 @@ int run(const std::vector<std::string>& args) {
     };
     if (!o.fault.empty())
         std::printf("[sitl] FAULT %s from %.0f s, once %s%s; safe means disarmed, LAND/RTL/BRAKE or holding still within %.0f s\n",
-                    o.fault.c_str(), double(o.faultAt), o.fault == "gust" ? "still" : "moving",
+                    o.fault.c_str(), double(o.faultAt),
+                    (o.faultWhen.empty() ? o.fault == "gust" : o.faultWhen == "still") ? "still" : "moving",
                     (o.fault == "link-stall" || o.fault == "gust") ? (" for " + std::to_string(int(o.faultFor)) + " s").c_str() : "",
                     double(o.faultLimit));
 
@@ -364,7 +377,8 @@ int run(const std::vector<std::string>& args) {
                 // aircraft to be still (under 0.2 m/s), and hits it there.
                 const MavlinkBackend::SimTruth& tr0 = plant->fc().simTruth();
                 const float v0 = std::hypot(tr0.vN, tr0.vE);
-                const bool ready = o.fault == "gust" ? v0 < 0.2f : v0 > 0.5f;
+                const bool still = o.faultWhen.empty() ? o.fault == "gust" : o.faultWhen == "still";
+                const bool ready = still ? v0 < 0.2f : v0 > 0.5f;
                 if (!faultOn && st.timeS >= o.faultAt && (ready || st.timeS >= o.faultAt + 30.f)) {
                     setFault(true);
                     faultOn = true;

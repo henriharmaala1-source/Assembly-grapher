@@ -311,6 +311,7 @@ void MissionController::thinkVoxel_(const WorldState& s) {
         return;
     }
     if (s.voxFrames < p_.voxMinFrames) return;     // still filling: hover, wait
+    if (!s.voxFresh(p_.voxCommitSec)) return;      // no decision on an old result: hover
     // On a glide the certificate is ALONG the slope; legs, caps and the
     // waypoint are horizontal, so convert at the boundary.
     const float ce = std::cos(s.missionGlideDeg * kPi / 180.f);
@@ -347,7 +348,8 @@ void MissionController::scanVoxel_(const WorldState& s, ControlCmd& c) {
     const float len = std::min(stepFor_(s), (s.voxLegFreeM - p_.voxStopMarginM) *
                                             std::cos(s.missionGlideDeg * kPi / 180.f));
     if (s.missionGoalValid && tPhase_ >= 0.5f * p_.scanTimeoutSec) awayOk_ = true;
-    if (s.voxFrames >= p_.voxMinFrames && legWorthIt_(s, len) && legTowardGoal_(s)) {
+    if (s.voxFrames >= p_.voxMinFrames && s.voxFresh(p_.voxCommitSec) && legWorthIt_(s, len) &&
+        legTowardGoal_(s)) {
         phase_ = Phase::THINK; tPhase_ = 0.f; scanDir_ = 0.f;   // commit next tick
         return;
     }

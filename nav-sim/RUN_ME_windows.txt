@@ -212,7 +212,8 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         1.5 m/s and touches nothing). The verdict otherwise: how long until
         the aircraft was SAFE -- disarmed, LAND / RTL / BRAKE, or holding
         still and STAYING still -- within --fault-limit s (default 10), and
-        whether it touched anything; exit 6 if not. nav-sim\sitl\ci_faults.sh
+        whether it touched anything; exit 6 if not. --fault-when moving|still
+        picks when it strikes (the window: "strikes ..."). nav-sim\sitl\ci_faults.sh
         runs all seven (results: nav-sim\docs\fault_suite.md).
         Every run reports how well the aircraft HOLDS STILL while the mission
         commands zero velocity (THINK/SCAN): the true speed's RMS. --csv

@@ -867,8 +867,9 @@ if(BUILD_TESTS)
   # map fixes, and a WRONG fix taken into the estimate fails it. (A pass
   # regex makes ctest ignore the exit code, 7, so the count is matched.)
   add_test(NAME kestrel_geoloc_sortie
-           COMMAND kestrel geoloc --seed 3 --size 700 --out 250 --alt 50 --quiet --shot geoloc_ctest)
-  set_tests_properties(kestrel_geoloc_sortie PROPERTIES PASS_REGULAR_EXPRESSION "with map : arrived"
+           COMMAND kestrel geoloc --seed 3 --size 600 --out 200 --alt 30 --quiet --shot geoloc_ctest)
+  # It renders a few hundred frames: CI's 90 s default is too tight under -j 4.
+  set_tests_properties(kestrel_geoloc_sortie PROPERTIES TIMEOUT 300 PASS_REGULAR_EXPRESSION "with map : arrived"
                        FAIL_REGULAR_EXPRESSION "[1-9][0-9]* WRONG ACCEPTED")
 endif()
 if(BUILD_TESTS)

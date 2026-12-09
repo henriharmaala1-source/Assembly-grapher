@@ -337,7 +337,12 @@ Stats fly(const Flight& F, const Opt& o, Track* track, cv::Mat* sampleFrame, geo
             const float roll = float(2.0 * std::sin(0.7 * t) + 0.5 * N(rng));
             const float pitch = float(-2.0 * std::sin(0.5 * t + 1) + 0.5 * N(rng));
             const geo::CamPose truth = geo::CamPose::fromAttitude(te, tn, float(agl), roll, pitch, float(yaw));
-            const cv::Mat frame = F.L->renderCamera(cam, truth, F.cond, F.seed * 1000003u + unsigned(st.frames));
+            // Rendered only when something looks at it: the VIO-only twin never
+            // does (its random draws are taken all the same, so both flights
+            // see identical noise).
+            const bool look = (gps && F.learn) || (!gps && F.useMap);
+            const cv::Mat frame = look ? F.L->renderCamera(cam, truth, F.cond, F.seed * 1000003u + unsigned(st.frames))
+                                       : cv::Mat();
             // A downward RANGEFINDER: the distance to whatever is under the
             // aircraft -- canopy, roof or ground -- with a scale error and noise.
             const float under = F.L->height(te, tn);

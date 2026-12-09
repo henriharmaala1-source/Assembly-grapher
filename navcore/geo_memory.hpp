@@ -215,12 +215,20 @@ private:
 
 // ---- localising ----------------------------------------------------------------
 struct LocaliseParams {
-    float minSim = 0.80f;         // a cell's candidates must be at least this similar
-    int   topK = 4;               // candidates per cell
+    // Measured on the bench's satellite-vs-camera probe (a year and a sun
+    // apart): 0.80/4 found 4 of 80 frames, 0.75/6 found 12, none wrong;
+    // looser added a wrong fix and no recall.
+    float minSim = 0.75f;         // a cell's candidates must be at least this similar
+    int   topK = 6;               // candidates per cell
     int   minInliers = 12;
-    float minPeakRatio = 1.6f;    // best vote peak over the best one elsewhere
+    // The best answer over the best OTHER one: a separate vote peak, or the
+    // fitted pose slid 6-20 m (a ridge of stripes has no second peak).
+    float minPeakRatio = 1.6f;
     float maxYawDeg = 8.f;        // largest yaw correction believed
-    float inlierStrides = 1.0f;   // RANSAC inlier radius, in cell strides
+    // RANSAC inlier radius, in cell strides. Half a stride: at a whole one,
+    // trees leaning in the frame (2.5D parallax) joined the inliers and pulled
+    // fixes 5-12 m off; at half, wrong fixes went 5 -> 1 of 60 frames.
+    float inlierStrides = 0.5f;
     double maxPairs = 6e7;        // cells x window entries a level may cost
     int   ransacIters = 300;
     unsigned seed = 1;

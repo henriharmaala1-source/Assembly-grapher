@@ -863,6 +863,15 @@ if(BUILD_TESTS)
                        PASS_REGULAR_EXPRESSION "detected objects saved here")
 endif()
 if(BUILD_TESTS)
+  # A small GNSS-denied sortie (nav-sim/docs/geoloc.md): it must come home on
+  # map fixes, and a WRONG fix taken into the estimate fails it. (A pass
+  # regex makes ctest ignore the exit code, 7, so the count is matched.)
+  add_test(NAME kestrel_geoloc_sortie
+           COMMAND kestrel geoloc --seed 3 --size 700 --out 250 --alt 50 --quiet --shot geoloc_ctest)
+  set_tests_properties(kestrel_geoloc_sortie PROPERTIES PASS_REGULAR_EXPRESSION "with map : arrived"
+                       FAIL_REGULAR_EXPRESSION "[1-9][0-9]* WRONG ACCEPTED")
+endif()
+if(BUILD_TESTS)
   set_tests_properties(gcs_map_check PROPERTIES FIXTURES_SETUP gcs_map)
   add_test(NAME kestrel_gcs_map_gps
            COMMAND kestrel gcs --replay gcs_replay_fixture.tlog --speed 0 --headless 0

@@ -178,7 +178,9 @@ int main() {
         }
     }
     std::printf("[satellite] %d/%d fixed, mean error %.2f m, %d wrong\n", ok, tried, errSum / std::max(1, ok), wrong);
-    CHECK(ok >= 34);
+    // 38/40 before the slide test and the half-stride inliers; those cost a
+    // few fixes here and removed the wrong ones on real-looking ground.
+    CHECK(ok >= 30);
     CHECK(wrong == 0);
     CHECK(ok == 0 || errSum / ok < 2.0);
 

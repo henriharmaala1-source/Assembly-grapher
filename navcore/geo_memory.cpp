@@ -604,10 +604,28 @@ Fix localisePatch(const GroundPatch& p, double radiusM, const Memory& mem, const
     for (int y = 0; y < nb; ++y)
         for (int x = 0; x < nb; ++x)
             if (sm[size_t(y) * nb + x] > peak) { peak = sm[size_t(y) * nb + x]; px = x; py = y; }
+    // The best OTHER place: any separate local peak two or more bins away.
+    // Not "more than 3 bins": mowing stripes, tramlines and crop rows repeat
+    // every 10-24 m, and a road across them pins only one axis -- the twin
+    // peak 10 m along the road was inside a 3-bin exclusion and never seen,
+    // so the fix slid onto the next stripe with a confident ratio.
     float second = 0;
     for (int y = 0; y < nb; ++y)
-        for (int x = 0; x < nb; ++x)
-            if (std::max(std::abs(x - px), std::abs(y - py)) > 3) second = std::max(second, sm[size_t(y) * nb + x]);
+        for (int x = 0; x < nb; ++x) {
+            if (std::max(std::abs(x - px), std::abs(y - py)) < 2) continue;
+            const float v = sm[size_t(y) * nb + x];
+            if (v <= second) continue;
+            bool localMax = true;
+            for (int dy = -1; dy <= 1 && localMax; ++dy)
+                for (int dx = -1; dx <= 1; ++dx) {
+                    const int yy = y + dy, xx = x + dx;
+                    if ((dx || dy) && yy >= 0 && xx >= 0 && yy < nb && xx < nb && sm[size_t(yy) * nb + xx] > v) {
+                        localMax = false;
+                        break;
+                    }
+                }
+            if (localMax) second = v;
+        }
     fx.peakRatio = second > 0 ? peak / second : 99.f;
 
     // The peak's correspondences: per cell, the candidate voting nearest it.
@@ -683,9 +701,45 @@ Fix localisePatch(const GroundPatch& p, double radiusM, const Memory& mem, const
     // Cells sit on a grid one stride apart: the fit cannot beat a fraction of
     // a pixel however many there are, nor the model (flat ground, the tilt).
     // Plus what no number of inliers averages away: a degree of attitude or a
-    // percent of height error moves the whole patch by ~2 % of the height.
-    fx.sigmaM = float(std::sqrt(rms * rms / double(bestIn.size()) + sq(0.5 * p.gsd) + sq(0.02 * p.agl)));
+    // percent of height error moves the whole patch by ~2 % of the height;
+    // and the cells sit on a grid one stride apart, ALL of a frame's cells at
+    // the same sub-stride offset from the satellite's grid, so that offset is
+    // a uniform error of stride/sqrt(12) per axis however many agree (a 1 m
+    // level fix 6.2 m off claimed 1.4 m before this term).
+    fx.sigmaM = float(std::sqrt(rms * rms / double(bestIn.size()) + sq(bs / std::sqrt(12.0)) + sq(0.02 * p.agl)));
     if (std::fabs(yaw) > maxYaw) { fx.why = "yaw correction too large"; return fx; }
+
+    // SLIDE THE ANSWER. A frame of mowing stripes crossed by a road is pinned
+    // across the road and free along it in steps of the stripes: the votes
+    // form a RIDGE, not twin peaks, and no peak test sees it. So score the
+    // fitted pose against every candidate, then the same pose shifted 6-20 m
+    // in every direction: if some shift explains nearly as many cells, the
+    // place is not known, only a family of places.
+    {
+        const double sthr = 0.5 * bs;
+        auto score = [&](double de, double dn) {
+            std::vector<uint8_t> hit(cells.size(), 0);
+            int n = 0;
+            for (size_t i = 0; i < corr.size(); ++i) {
+                const Corr& k = corr[i];
+                const double re = te + de + ca * k.oe - sa * k.on - k.me;
+                const double rn = tn + dn + sa * k.oe + ca * k.on - k.mn;
+                if (re * re + rn * rn <= sthr * sthr && !hit[size_t(cellOf[i])]) { hit[size_t(cellOf[i])] = 1; ++n; }
+            }
+            return n;
+        };
+        const int best0 = score(0, 0);
+        const double minShift = std::max(6.0, 1.5 * bs), maxShift = std::max(20.0, 5.0 * bs);
+        const double step = std::max(1.0, 0.5 * bs);
+        int rival = 0;
+        for (double dn = -maxShift; dn <= maxShift + 1e-9; dn += step)
+            for (double de = -maxShift; de <= maxShift + 1e-9; de += step) {
+                if (std::hypot(de, dn) < minShift) continue;
+                rival = std::max(rival, score(de, dn));
+            }
+        const float shiftRatio = rival > 0 ? float(best0) / float(rival) : 99.f;
+        fx.peakRatio = std::min(fx.peakRatio, shiftRatio);
+    }
     if (fx.peakRatio < lp.minPeakRatio) {
         fx.why = "ambiguous: another place nearly as good (ratio " + std::to_string(fx.peakRatio).substr(0, 4) + ")";
         return fx;

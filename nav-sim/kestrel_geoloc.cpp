@@ -212,6 +212,9 @@ struct Stats {
     double arriveErr = -1, landErr = -1;
     double sumFixErr = 0;
     int nFixErr = 0;
+    // Every fix's true error, wrong or not, by source: 0 satellite, 1 learned.
+    double srcSum[2] = {}, srcMax[2] = {};
+    int srcN[2] = {};
     int okBand[4] = {}, triedBand[4] = {};   // AGL: <10, 10-30, 30-70, >70
 };
 
@@ -364,8 +367,12 @@ Stats fly(const Flight& F, const Opt& o, Track* track, cv::Mat* sampleFrame, geo
                 if (f.ok) {
                     ++st.ok;
                     ++st.okBand[band(float(agl))];
-                    if (f.flightInliers > f.satInliers) ++st.flightFix; else ++st.satFix;
+                    const int src = f.flightInliers > f.satInliers ? 1 : 0;
+                    if (src) ++st.flightFix; else ++st.satFix;
                     const double err = std::hypot(f.e - te, f.n - tn);
+                    st.srcSum[src] += err;
+                    st.srcMax[src] = std::max(st.srcMax[src], err);
+                    ++st.srcN[src];
                     const bool wrong = err > std::max(5.0, 3.0 * f.sigmaM);
                     if (wrong) ++st.wrongOk;
                     else { st.sumFixErr += err; ++st.nFixErr; }
@@ -603,6 +610,9 @@ int run(const std::vector<std::string>& args) {
                     "%d wrong found, %d WRONG ACCEPTED; mean fix error %.2f m\n",
                     sf.tried, sf.ok, sf.satFix, sf.flightFix, sf.accepted, sf.wrongOk, sf.wrongAccepted,
                     sf.nFixErr ? sf.sumFixErr / sf.nFixErr : 0.0);
+        std::printf("[geoloc]   fix error: satellite %.2f m mean, %.1f m worst (%d); learned %.2f m mean, %.1f m worst (%d)\n",
+                    sf.srcN[0] ? sf.srcSum[0] / sf.srcN[0] : 0.0, sf.srcMax[0], sf.srcN[0],
+                    sf.srcN[1] ? sf.srcSum[1] / sf.srcN[1] : 0.0, sf.srcMax[1], sf.srcN[1]);
         std::printf("[geoloc]   found by height: <10 m %d/%d, 10-30 m %d/%d, 30-70 m %d/%d, >70 m %d/%d\n",
                     sf.okBand[0], sf.triedBand[0], sf.okBand[1], sf.triedBand[1], sf.okBand[2], sf.triedBand[2],
                     sf.okBand[3], sf.triedBand[3]);
@@ -619,6 +629,11 @@ int run(const std::vector<std::string>& args) {
         tot.tried += sf.tried; tot.ok += sf.ok; tot.accepted += sf.accepted;
         tot.wrongOk += sf.wrongOk; tot.wrongAccepted += sf.wrongAccepted;
         tot.satFix += sf.satFix; tot.flightFix += sf.flightFix;
+        for (int q = 0; q < 2; ++q) {
+            tot.srcSum[q] += sf.srcSum[q];
+            tot.srcN[q] += sf.srcN[q];
+            tot.srcMax[q] = std::max(tot.srcMax[q], sf.srcMax[q]);
+        }
 
         if (!o.csv.empty()) {
             const bool fresh = !std::ifstream(o.csv).good();
@@ -626,15 +641,17 @@ int run(const std::vector<std::string>& args) {
             if (fresh)
                 f << "seed,memory,teach,season,teach_season,sat_season,years,sun_el,sun_az,alt,denied_m,tried,found,"
                      "sat_fix,learned_fix,accepted,wrong_found,wrong_accepted,fix_err_m,vio_arrive_m,map_arrive_m,"
-                     "vio_land_m,map_land_m,vio_worst_m,map_worst_m\n";
+                     "vio_land_m,map_land_m,vio_worst_m,map_worst_m,sat_err_mean,sat_err_max,learned_err_mean,learned_err_max\n";
             char row[512];
             std::snprintf(row, sizeof row,
-                          "%u,%s,%d,%s,%s,%s,%d,%.0f,%.0f,%.0f,%.0f,%d,%d,%d,%d,%d,%d,%d,%.2f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f\n",
+                          "%u,%s,%d,%s,%s,%s,%d,%.0f,%.0f,%.0f,%.0f,%d,%d,%d,%d,%d,%d,%d,%.2f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,"
+                          "%.2f,%.1f,%.2f,%.1f\n",
                           seed, o.memory.c_str(), o.teach, kgeo::seasonName(o.season), kgeo::seasonName(o.teachSeason),
                           kgeo::seasonName(o.satSeason), o.years, o.sunEl, o.sunAz, o.alt, sf.deniedM, sf.tried, sf.ok,
                           sf.satFix, sf.flightFix, sf.accepted, sf.wrongOk, sf.wrongAccepted,
                           sf.nFixErr ? sf.sumFixErr / sf.nFixErr : -1.0, sv.arriveErr, sf.arriveErr, sv.landErr,
-                          sf.landErr, sv.maxErr, sf.maxErr);
+                          sf.landErr, sv.maxErr, sf.maxErr, sf.srcN[0] ? sf.srcSum[0] / sf.srcN[0] : -1.0,
+                          sf.srcMax[0], sf.srcN[1] ? sf.srcSum[1] / sf.srcN[1] : -1.0, sf.srcMax[1]);
             f << row;
         }
         if (!o.shot.empty() && si == 0) {
@@ -699,6 +716,9 @@ int run(const std::vector<std::string>& args) {
         std::printf("[geoloc]   fixes: %d tried, %d found (%d satellite, %d learned), %d accepted, %d wrong found, "
                     "%d WRONG ACCEPTED\n",
                     tot.tried, tot.ok, tot.satFix, tot.flightFix, tot.accepted, tot.wrongOk, tot.wrongAccepted);
+        std::printf("[geoloc]   fix error: satellite %.2f m mean, %.1f m worst (%d); learned %.2f m mean, %.1f m worst (%d)\n",
+                    tot.srcN[0] ? tot.srcSum[0] / tot.srcN[0] : 0.0, tot.srcMax[0], tot.srcN[0],
+                    tot.srcN[1] ? tot.srcSum[1] / tot.srcN[1] : 0.0, tot.srcMax[1], tot.srcN[1]);
     }
     return anyWrongAccepted ? 7 : 0;
 }

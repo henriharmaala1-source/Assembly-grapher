@@ -277,7 +277,7 @@ int run(const std::vector<std::string>& args) {
     size_t oaLegsSeen = 0;
     // The fault, its window, and the verdict.
     bool faultOn = false, faultCleared = false, faultContact = false;
-    double faultT0 = -1, safeT = -1, stillSince = -1, movedAgainT = -1;
+    double faultT0 = -1, safeT = -1, stillSince = -1, movedAgainT = -1, lastEkfLogT = -1e9;
     std::string safeHow;
     float movedAgainV = 0.f;
     float worstSpeed = 0.f;
@@ -385,6 +385,18 @@ int run(const std::vector<std::string>& args) {
                     faultT0 = st.timeS;
                     std::printf("[sitl] t=%.1f s  FAULT %s injected at %.2f m/s\n", double(st.timeS),
                                 o.fault.c_str(), double(v0));
+                }
+                // WHAT THE FC'S ESTIMATOR SAYS while the fault is on, once a second:
+                // the mission's only window on a fault it cannot see itself
+                // (vision that stops reaching the FC).
+                if (faultOn && st.timeS - lastEkfLogT >= 1.0 && st.timeS - faultT0 <= o.faultLimit + 2.0) {
+                    lastEkfLogT = st.timeS;
+                    float vv = 0, pv = 0;
+                    uint16_t fl = 0;
+                    if (plant->fcEkf(vv, pv, fl))
+                        std::printf("[sitl] t=%.1f s  FC EKF: vel var %.2f, pos var %.2f, flags 0x%03x, phase %s\n",
+                                    double(st.timeS), double(vv), double(pv), unsigned(fl),
+                                    f.state().missionPhase.c_str());
                 }
                 if (faultOn && !faultCleared && (o.fault == "link-stall" || o.fault == "gust") &&
                     st.timeS >= faultT0 + o.faultFor) {

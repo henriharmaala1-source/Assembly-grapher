@@ -774,7 +774,7 @@ cv::Mat plotPanel(int w, int h, const std::string& title, const std::vector<Seri
         std::vector<cv::Point> pts;
         for (size_t i = 0; i < s.t.size(); ++i)
             if (s.t[i] >= t0) pts.push_back({X(s.t[i]), Y(s.v[i])});
-        if (pts.size() >= 2) cv::polylines(im, pts, false, s.col, 2, cv::LINE_AA);
+        if (pts.size() >= 2) cv::polylines(im, pts, false, s.col, s.thick, cv::LINE_AA);
         cv::line(im, {lx, 16}, {lx + 16, 16}, s.col, 3, cv::LINE_AA);
         cv::putText(im, s.name, {lx + 20, 20}, cv::FONT_HERSHEY_SIMPLEX, 0.42, s.col, 1, cv::LINE_AA);
         lx += 26 + 8 * int(s.name.size());

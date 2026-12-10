@@ -194,6 +194,7 @@ struct Series {
     std::vector<float> t, v;
     cv::Scalar col;
     std::string name;
+    int thick = 2;   // the reference series drawn wide, first, so the others on top leave it showing
 };
 cv::Mat plotPanel(int w, int h, const std::string& title, const std::vector<Series>& s, double t0, double t1,
                   double y0, double y1, const std::string& unit);

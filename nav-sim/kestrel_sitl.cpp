@@ -451,7 +451,9 @@ int run(const std::vector<std::string>& args) {
     vview.setDock(f.spawnE(), f.spawnN());
     kvid::TourMap tmap;
     tmap.build(f.world(), {f.spawnE(), f.spawnN()}, patrolWps, {440, 360});
-    kvid::Series spTrue{{}, {}, cv::Scalar(255, 255, 255), "truth"}, spVio{{}, {}, cv::Scalar(255, 220, 60), "VIO"},
+    // The truth drawn wide underneath: where the estimates agree with it they
+    // cover it, and it shows as a white edge -- or alone, where they do not.
+    kvid::Series spTrue{{}, {}, cv::Scalar(255, 255, 255), "truth", 6}, spVio{{}, {}, cv::Scalar(255, 220, 60), "VIO"},
         spEkf{{}, {}, cv::Scalar(60, 160, 255), "FC EKF"};
     kvid::Series erVio{{}, {}, cv::Scalar(255, 220, 60), "VIO"}, erEkf{{}, {}, cv::Scalar(60, 160, 255), "FC EKF (GNSS)"};
     std::vector<cv::Point2f> trTrue, trVio, trEkf;

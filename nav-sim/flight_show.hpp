@@ -133,6 +133,13 @@ struct FlightParams {
     std::string slamSocket = "/tmp/kestrel-slam.sock";
     // ...stereo-INERTIAL, on the plant's IMU (SITL: ArduPilot's HIGHRES_IMU).
     bool slamInertial = false;
+    // A DOCK at the spawn (`kestrel sitl --dock`): a box whose walls stand
+    // dockWallM high round an opening 2 * dockHalfM across, its floor -- the
+    // landing pad -- flush with the ground. The aircraft takes off from it and
+    // comes back to it; the walls are real voxels, so the forward camera, the
+    // map and the collision check all see them.
+    bool  dock = false;
+    float dockHalfM = 0.8f, dockWallM = 0.5f;
 };
 
 struct FlightStats {

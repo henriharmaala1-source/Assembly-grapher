@@ -45,9 +45,11 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
+#include "dock_video.hpp"
 #include "flight_show.hpp"
 #include "flight_view.hpp"
 #include "kestrel_mission.hpp"
+#include "mission_compile.hpp"
 #include "mission_program.hpp"
 #include "sitl_plant.hpp"
 
@@ -77,6 +79,14 @@ struct Options {
     // When it strikes: "moving" (mid-leg) or "still" (hovering between legs);
     // empty is each fault's own default -- the gust while still, the rest moving.
     std::string faultWhen;
+    // DRONE IN A BOX: a dock at the spawn, a patrol planned round it (unless a
+    // --script is given), then ArduPilot's precision landing on the downward
+    // camera's fix (start SITL with kestrel_dock.parm too). GNSS drifts by
+    // gpsError m over the first minute (-1: 1 m with --dock, else none).
+    bool dock = false;
+    float gpsError = -1.f;
+    // The whole sortie as a video: every sensor at once (dock_video.hpp).
+    std::string video;
 };
 
 const char* const FAULTS[] = {"camera-stop", "depth-freeze", "vio-lost", "gps-lost",
@@ -125,6 +135,9 @@ bool parse(const std::vector<std::string>& a, Options& o) {
             }
         }
         else if (a[i] == "--fault-limit" && more) o.faultLimit = float(std::atof(a[++i].c_str()));
+        else if (a[i] == "--dock") o.dock = true;
+        else if (a[i] == "--gps-error" && more) o.gpsError = float(std::atof(a[++i].c_str()));
+        else if (a[i] == "--video" && more) o.video = a[++i];
         else if (a[i] == "--fault-when" && more) {
             o.faultWhen = a[++i];
             if (o.faultWhen != "moving" && o.faultWhen != "still") {
@@ -237,6 +250,15 @@ const char* usageText() {
         "              LAND is landing, not contact); exit 6 otherwise\n"
         "  --fault-when  moving (mid-leg) or still (hovering between legs): when the\n"
         "              fault strikes, overriding each fault's own default\n"
+        "  --dock      DRONE IN A BOX: a dock at the spawn; the aircraft takes off from\n"
+        "              it, flies a patrol planned round it (or --script), comes back and\n"
+        "              lands IN it with ArduPilot's precision landing on the downward\n"
+        "              camera's fix of the pad's marker. Start SITL with kestrel_dock.parm\n"
+        "              too. The rim and the pushers are judged on SITL's truth.\n"
+        "  --gps-error M  GNSS drifts this far over the first minute (default 1 with --dock)\n"
+        "  --video FILE   the sortie as a video, every sensor at once: the chase view, the\n"
+        "              stereo pair and its depth, the voxel map, the downward camera with\n"
+        "              its VIO tracks, the dock's positioning. .mp4 needs ffmpeg, else .avi\n"
         "  --csv       append one row of the result to FILE\n"
         "  --shot      write PREFIX_mission.png, _chase.png and _depth.png at the end\n"
         "  exit: 0 flown clean, 1 contact, 2 usage, 3 SITL not reached or not airborne,\n"
@@ -256,6 +278,37 @@ int run(const std::vector<std::string>& args) {
         if (!kmission::loadAny(o.script, *prog, true)) return 1;
         o.fp.script = prog;
     }
+    std::vector<cv::Point2f> patrolWps;
+    const float patrolAlt = std::max(3.f, o.fp.altM);
+    if (o.dock) {
+        o.fp.dock = true;
+        if (o.gpsError < 0.f) o.gpsError = 1.f;
+        o.seconds = std::max(o.seconds, 480.f);
+        if (o.script.empty()) {
+            // THE PATROL, from the world's own free space round the dock: a
+            // throwaway flight of the same world (no plant) to read it.
+            kshow::FlightParams fp0 = o.fp;
+            fp0.plant = nullptr;
+            fp0.script = nullptr;
+            kshow::FlightShow probe(fp0);
+            kvid::Patrol pat;
+            std::string why;
+            if (!kvid::planPatrol(probe, patrolAlt, pat, why)) {
+                std::fprintf(stderr, "[sitl] --dock: %s\n", why.c_str());
+                return 2;
+            }
+            const kms::CompileResult cr = kms::compile(pat.kms, "dock patrol");
+            if (!cr.ok) {
+                std::fprintf(stderr, "%s", cr.report("dock patrol").c_str());
+                return 2;
+            }
+            o.fp.script = std::make_shared<kms::Program>(cr.program);
+            patrolWps = pat.wps;
+            std::printf("[sitl] DOCK at the spawn; the patrol, planned from the world's free space:\n%s",
+                        pat.kms.c_str());
+        }
+    }
+    if (o.gpsError < 0.f) o.gpsError = 0.f;
     auto plant = std::make_shared<SitlPlant>(o.sitl);
     std::printf("[sitl] connecting to %s ...\n", o.sitl.connect.c_str());
     if (!plant->connect()) {
@@ -319,6 +372,106 @@ int run(const std::vector<std::string>& args) {
     // hold -- the cleanest single number for how well its estimate closes
     // the loop. SITL's truth, not anything the aircraft believes.
     double holdSq = 0; long holdN = 0;
+    // THE DOCK AND THE VIDEO (--dock, --video).
+    kvid::DownCam down;
+    kvid::Video vid;
+    kshow::FlightView vview;
+    vview.setChaseScale(0.6f);
+    kshow::ShowSnap vsnap;
+    bool haveSnap = false;
+    if (!o.video.empty() && !vid.open(o.video, 10.0, {1920, 1080})) {
+        std::fprintf(stderr, "[sitl] cannot write %s\n", o.video.c_str());
+        return 2;
+    }
+    double nextVideoT = -1e9, nextDownT = -1e9, lastGlitchT = -1e9, flyT0 = -1, lat0 = 0, simStart = -1;
+    bool lat0Set = false, liftedOff = false, landStarted = false, touchedDown = false, rimContact = false;
+    size_t wpIdx = 0;
+    double tdE = 0, tdN = 0, tdYaw = 0, minRimClear = 1e9, gnssNow = 0;
+    long targetsSent = 0;
+    std::string plndText;
+    long fcTextSeen = 0;
+    const float rotorR = 0.33f;
+    std::string dockPhase = "ON THE PAD";
+    bool dockLanding = false;
+    auto composeFrame = [&](double simT) {
+        vsnap = kshow::ShowSnap::of(f, haveSnap ? &vsnap : nullptr);
+        haveSnap = true;
+        vview.update(vsnap);
+        cv::Mat fr(1080, 1920, CV_8UC3, cv::Scalar(18, 20, 22));
+        auto put = [&](const cv::Mat& m, int x, int y) {
+            if (!m.empty()) m.copyTo(fr(cv::Rect(x, y, m.cols, m.rows)));
+        };
+        auto cap = [&](const std::string& t, int x, int y) {
+            cv::putText(fr, t, {x + 8, y + 20}, cv::FONT_HERSHEY_SIMPLEX, 0.5, cv::Scalar(0, 0, 0), 3, cv::LINE_AA);
+            cv::putText(fr, t, {x + 8, y + 20}, cv::FONT_HERSHEY_SIMPLEX, 0.5, cv::Scalar(240, 240, 240), 1, cv::LINE_AA);
+        };
+        put(vview.chase(vsnap, 1280, 720), 0, 0);
+        cap("THE SIMULATED WORLD (truth) -- chase view", 0, 0);
+        // THE STEREO PAIR: left as the module sees it, right one baseline over.
+        put(vview.camera(vsnap, 320, 180), 1280, 0);
+        {
+            sim::CamParams cp = vsnap.cam;
+            cp.width = 424; cp.height = 240;
+            const sim::DepthCamera cam(cp);
+            sim::CamPose pr = vsnap.truth;
+            const float y = pr.yawDeg * 3.14159265f / 180.f;
+            pr.e += cp.baselineM * std::cos(y);
+            pr.n -= cp.baselineM * std::sin(y);
+            cv::Mat right = kshow::showIR(cam.renderIR(*vsnap.world, pr), 320, 180);
+            put(right, 1600, 0);
+            cap("D435i right IR", 1600, 0);
+        }
+        put(vview.depth(vsnap, 640, 360), 1280, 180);
+        cap("STEREO DEPTH (what the map is built from)", 1280, 180);
+        // THE STATUS.
+        {
+            cv::Mat hud(180, 640, CV_8UC3, cv::Scalar(26, 30, 34));
+            const sim::CamPose& tp = f.truth();
+            const float h = tp.u - f.floorZ() - 0.15f;
+            auto line = [&](const std::string& t, int y, double k, cv::Scalar c, int th = 1) {
+                cv::putText(hud, t, {14, y}, cv::FONT_HERSHEY_SIMPLEX, k, c, th, cv::LINE_AA);
+            };
+            line(dockPhase, 40, 1.0, cv::Scalar(120, 255, 140), 2);
+            char b[200];
+            const uint32_t m = plant->fc().copterMode();
+            const char* mode = m == mav::COPTER_GUIDED ? "GUIDED" : m == mav::COPTER_LAND ? "LAND" : m == mav::COPTER_RTL ? "RTL" : "--";
+            std::snprintf(b, sizeof b, "t %5.1f s   height %4.1f m   speed %3.1f m/s   FC %s", simT - simStart,
+                          double(h), double(f.speed()), mode);
+            line(b, 76, 0.55, cv::Scalar(230, 230, 230));
+            std::snprintf(b, sizeof b, "GNSS drift %.1f m   VIO tracks %d   map frames %d", gnssNow, down.tracked(),
+                          vsnap.mapFrames);
+            line(b, 104, 0.55, cv::Scalar(230, 230, 230));
+            std::snprintf(b, sizeof b, "LANDING_TARGET sent %ld   %s", targetsSent, plndText.c_str());
+            line(b, 132, 0.55, cv::Scalar(255, 120, 255));
+            line("ArduPilot SITL  |  kestrel onboard stack  |  " + o.fp.world + " seed " + std::to_string(o.fp.seed), 164,
+                 0.45, cv::Scalar(150, 150, 150));
+            put(hud, 1280, 540);
+        }
+        // THE BOTTOM ROW: downward camera, dock, voxel map, mission.
+        put(down.annotated(), 0, 720);
+        cap("DOWNWARD CAMERA  yellow: VIO tracks  magenta: the pad", 0, 720);
+        {
+            kvid::DockMarks dm;
+            const sim::CamPose& tp = f.truth();
+            dm.trueE = tp.e - f.spawnE();
+            dm.trueN = tp.n - f.spawnN();
+            dm.height = tp.u - f.floorZ() - 0.15f;
+            dm.rotorR = rotorR;
+            dm.halfM = o.fp.dockHalfM;
+            double ce, cn;
+            if (down.aircraftFromPad(tp, std::max(0.1f, dm.height + 0.07f), ce, cn)) { dm.camOk = true; dm.camE = ce; dm.camN = cn; }
+            FcTelemetry tel;
+            plant->fc().poll(tel);
+            if (tel.localValid) { dm.gnssOk = true; dm.gnssE = tel.localE; dm.gnssN = tel.localN; }
+            dm.status = dockLanding ? "precision landing: camera -> PLND" : "";
+            put(kvid::dockPanel(360, dm), 480, 720);
+        }
+        put(vview.fpv(vsnap, 640, 360), 840, 720);
+        cap("VOXEL MAP from the aircraft's eye (pale = unknown)", 840, 720);
+        put(vview.mission(vsnap, 440, 360, true), 1480, 720);
+        cap("MISSION from above", 1480, 720);
+        return fr;
+    };
     while (true) {
         const double t0 = nowS();
         f.tick();
@@ -334,6 +487,90 @@ int run(const std::vector<std::string>& args) {
         if (plant->stage() == SitlPlant::Stage::FAILED) {
             std::fprintf(stderr, "[sitl] %s\n", plant->failure().c_str());
             return 3;
+        }
+        if ((o.dock || vid.isOpen()) && plant->timeS() >= 0.0 && plant->stage() != SitlPlant::Stage::LINK) {
+            const double simT = plant->timeS();
+            if (simStart < 0) simStart = simT;
+            const sim::CamPose& tp = f.truth();
+            const float h = tp.u - f.floorZ() - 0.15f;
+            const MavlinkBackend::SimTruth& tru = plant->fc().simTruth();
+            if (!lat0Set && tru.valid) { lat0 = tru.latDeg; lat0Set = true; }
+            const uint32_t mode = plant->fc().copterMode();
+            FcTelemetry tel;
+            plant->fc().poll(tel);
+            if (plant->fc().fcTextCount() != fcTextSeen) {
+                fcTextSeen = plant->fc().fcTextCount();
+                if (plant->fc().fcText().find("PrecLand") != std::string::npos) plndText = plant->fc().fcText();
+            }
+            if (plant->stage() == SitlPlant::Stage::FLYING && flyT0 < 0) flyT0 = simT;
+            if (h > 1.0f) liftedOff = true;
+            dockLanding = o.dock && mode == mav::COPTER_LAND && tel.armed;
+            if (dockLanding && !landStarted) {
+                landStarted = true;
+                std::printf("[sitl] t=%.1f s  LAND over the dock, %.2f m from the pad's centre: precision landing\n",
+                            simT - simStart, std::hypot(tp.e - f.spawnE(), tp.n - f.spawnN()));
+            }
+            // GNSS DRIFT: ramped in over the first minute of flight, then held.
+            if (o.gpsError > 0.f && flyT0 >= 0 && lat0Set && simT - lastGlitchT >= 1.0) {
+                lastGlitchT = simT;
+                const double k = std::min(1.0, (simT - flyT0) / 60.0);
+                gnssNow = k * o.gpsError;
+                const double brg = 2.4 + 0.7 * double(o.fp.seed % 7);
+                plant->fc().setParam("SIM_GPS1_GLTCH_X", float(gnssNow * std::cos(brg) / 111319.49));
+                plant->fc().setParam("SIM_GPS1_GLTCH_Y",
+                                     float(gnssNow * std::sin(brg) / (111319.49 * std::cos(lat0 * 3.14159265 / 180))));
+            }
+            // WHERE IN THE SORTIE.
+            if (wpIdx < patrolWps.size() &&
+                std::hypot(tp.e - patrolWps[wpIdx].x, tp.n - patrolWps[wpIdx].y) < 2.0)
+                ++wpIdx;
+            if (touchedDown) dockPhase = rimContact ? "HIT THE RIM" : "DOCKED";
+            else if (landStarted) dockPhase = "PRECISION LANDING";
+            else if (!liftedOff || (wpIdx == 0 && std::hypot(tp.e - f.spawnE(), tp.n - f.spawnN()) < 1.5))
+                dockPhase = liftedOff ? "LIFTOFF: out of the box" : "ON THE PAD: lid open";
+            else if (wpIdx < patrolWps.size())
+                dockPhase = "PATROL  waypoint " + std::to_string(wpIdx + 1) + " of " + std::to_string(patrolWps.size());
+            else
+                dockPhase = "RETURN TO THE DOCK";
+            // THE DOWNWARD CAMERA, 10 Hz: the VIO front end always, the pad's
+            // marker -> LANDING_TARGET while landing.
+            if ((dockLanding || vid.isOpen()) && simT >= nextDownT) {
+                nextDownT = simT + 0.1;
+                down.render(f.world(), tp, f.floorZ(), f.spawnE(), f.spawnN(), unsigned(simT * 10.0));
+                down.track();
+                down.findPad();
+                if (dockLanding && down.haveFix() &&
+                    plant->fc().sendLandingTarget(down.angleX(), down.angleY(), down.fix().distM))
+                    ++targetsSent;
+            }
+            // THE BOX, judged on the truth: the rotors' disc against the walls
+            // below their top.
+            if (o.dock && !touchedDown) {
+                const double dx = tp.e - f.spawnE(), dy = tp.n - f.spawnN();
+                const double a = o.fp.dockHalfM, w = std::max(0.125, double(f.world().cell()));
+                auto rect = [](double x, double y, double x0, double x1, double y0, double y1) {
+                    return std::hypot(std::max({x0 - x, 0.0, x - x1}), std::max({y0 - y, 0.0, y - y1}));
+                };
+                const double dmin = std::min({rect(dx, dy, -(a + w), a + w, a, a + w), rect(dx, dy, -(a + w), a + w, -(a + w), -a),
+                                              rect(dx, dy, a, a + w, -a, a), rect(dx, dy, -(a + w), -a, -a, a)});
+                if (h + 0.08f < o.fp.dockWallM) {
+                    if (landStarted) minRimClear = std::min(minRimClear, dmin - rotorR);
+                    if (dmin < rotorR && liftedOff && !rimContact) {
+                        rimContact = true;
+                        std::printf("[sitl] t=%.1f s  CONTACT WITH THE DOCK'S RIM at %.2f m up\n", simT - simStart, double(h));
+                    }
+                }
+                if (landStarted && !tel.armed && !touchedDown) {
+                    touchedDown = true;
+                    tdE = dx; tdN = dy; tdYaw = tp.yawDeg;
+                    std::printf("[sitl] t=%.1f s  TOUCHDOWN in the dock: %.2f m from the pad's centre\n", simT - simStart,
+                                std::hypot(dx, dy));
+                }
+            }
+            if (vid.isOpen() && simT >= nextVideoT) {
+                nextVideoT = simT + 0.1;
+                vid.add(composeFrame(simT));
+            }
         }
         const kshow::FlightStats& st = f.stats();
         if ((o.fp.vio || o.fp.slam) && !vioAnchored && f.state().vioValid) {
@@ -469,6 +706,12 @@ int run(const std::vector<std::string>& args) {
                 if ((m == mav::COPTER_LAND || m == mav::COPTER_RTL) && h < 0.7f) {
                     std::printf("[sitl] t=%.1f s  TOUCHDOWN (%s, %.2f m up): landed, not a collision\n",
                                 double(st.timeS), m == mav::COPTER_LAND ? "LAND" : "RTL", double(h));
+                    if (o.dock && !touchedDown) {
+                        touchedDown = true;
+                        tdE = f.truth().e - f.spawnE();
+                        tdN = f.truth().n - f.spawnN();
+                        tdYaw = f.truth().yawDeg;
+                    }
                     break;
                 }
                 if (faultOn) faultContact = true;
@@ -478,7 +721,10 @@ int run(const std::vector<std::string>& args) {
                 if (!o.keepGoing) break;
             }
             if (st.timeS >= o.seconds) break;
-            if (f.scriptEnded() || st.stuck) break;
+            // A DOCK SORTIE does not end at the script's `land`: the landing
+            // into the box is the point. It ends when the aircraft is down.
+            if (o.dock && touchedDown) break;
+            if ((f.scriptEnded() && !(o.dock && (dockLanding || landStarted))) || st.stuck) break;
             const WorldState w = f.state();
             if (st.timeS - lastPrint >= 5.0 || w.missionPhase != lastPhase) {
                 const sim::CamPose& p = f.truth();
@@ -534,6 +780,33 @@ int run(const std::vector<std::string>& args) {
         }
     }
 
+    // THE DOCK'S VERDICT, on the truth.
+    int dockRc = 0;
+    if (o.dock) {
+        const double a = o.fp.dockHalfM, off = std::hypot(tdE, tdN);
+        const double sq = std::fabs(std::remainder(tdYaw, 90.0));
+        std::string v;
+        if (rimContact) v = "HIT THE RIM";
+        else if (!touchedDown) v = "NEVER TOUCHED DOWN in the dock";
+        else if (std::fabs(tdE) > a || std::fabs(tdN) > a) v = "MISSED THE BOX";
+        else if (sq > 30.0) v = "ON THE PAD, NOT SQUARED (pushers jam)";
+        else v = "DOCKED: pushers centred it, contacts made, lid closes";
+        dockRc = v.rfind("DOCKED", 0) == 0 ? 0 : 8;
+        std::printf("[sitl] DOCK: %ld LANDING_TARGET sent; touchdown %.2f m from the pad's centre, %.0f deg off square; "
+                    "rotors' closest to a wall while landing %.2f m\n",
+                    targetsSent, off, sq, minRimClear < 1e8 ? minRimClear : -1.0);
+        std::printf("[sitl] DOCK RESULT %s\n", v.c_str());
+        dockPhase = v.substr(0, v.find(':'));
+    }
+    if (vid.isOpen()) {
+        // Two seconds on the verdict.
+        const double t = plant->timeS();
+        const cv::Mat last = composeFrame(t);
+        for (int i = 0; i < 20; ++i) vid.add(last);
+        const long n = vid.frames();
+        const std::string path = vid.finish();
+        std::printf("[sitl] video: %s (%ld frames, %.0f s)\n", path.c_str(), n, n / 10.0);
+    }
     const bool crashed = travelAtCrash >= 0.f;
     if (crashed && !o.keepGoing) plant->crash();
     const kshow::FlightStats& st = f.stats();
@@ -616,6 +889,7 @@ int run(const std::vector<std::string>& args) {
                         double(movedAgainV), movedAgainT);
         if (!safe) return 6;
     }
+    if (dockRc) return dockRc;
     return crashed ? 1 : 0;
 }
 

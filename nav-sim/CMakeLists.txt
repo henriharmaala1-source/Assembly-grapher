@@ -453,6 +453,7 @@ add_executable(kestrel
   # `kestrel dock`: drone in a box on SITL, precision landing on the pad.
   kestrel_dock.cpp
   dock_world.cpp
+  dock_video.cpp
   # `kestrel gcs`: a ground station on the same codec and links
   # (onboard/docs/GCS_PLAN.md). The core has no OpenCV; the views do.
   kestrel_gcs_core.cpp

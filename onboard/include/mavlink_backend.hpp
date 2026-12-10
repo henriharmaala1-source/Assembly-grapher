@@ -1,5 +1,6 @@
 #pragma once
 
+#include <limits>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -249,7 +250,9 @@ public:
     // origin), yaw left to ArduPilot (it faces along the path). GUIDED. What
     // lets ArduPilot's own path planner (OA_TYPE, BendyRuler) fly the leg:
     // it plans to a position target, not around a velocity.
-    bool sendPositionLocal(float n, float e, float d);
+    // yawRad: a heading to hold there too (NED: 0 north, clockwise); NaN = let
+    // ArduPilot choose (it faces along the path).
+    bool sendPositionLocal(float n, float e, float d, float yawRad = std::numeric_limits<float>::quiet_NaN());
 
     // SITL TRUTH. ArduPilot's simulator reports its own true state as SIM_STATE
     // (108); a real aircraft never sends it. nav-sim's SITL bridge asks for it

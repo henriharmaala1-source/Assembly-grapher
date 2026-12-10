@@ -732,6 +732,8 @@ struct Cfg {
     bool  sPrxHold = false;       // --prx-hold: the ring is "no reading" on the ground
     int   sFault = 0, sFaultLimit = 1;   // --fault (SITL_FAULT), --fault-limit (SITL_FLIMIT)
     int   sFaultWhen = 0;                // --fault-when: 0 the fault's own, 1 moving, 2 still
+    bool  sDock = false, sVideo = false; // --dock, --video sitl.mp4
+    int   sGps = 0;                      // --gps-error: SITL_GPS (0: the command's own)
     // geoloc: GNSS-denied flight home on the ground's appearance. Indices into
     // the GEO_* presets; index 0 is kestrel's own default and emits nothing.
     int   loSeed = 1, loSeeds = 0, loMemory = 0, loTeach = 1, loSeason = 0, loSatSeason = 0;
@@ -803,6 +805,7 @@ const char* SITL_FAULT[] = {"", "camera-stop", "depth-freeze", "gps-lost", "vio-
 constexpr int NSITL_FAULT = 8;
 const char* SITL_FLIMIT[] = {"5", "10", "15"};
 const char* SITL_FWHEN[] = {"", "moving", "still"};
+const char* SITL_GPS[] = {"", "0", "1", "2.5"};
 // `kestrel geoloc` presets (kestrel_geoloc.cpp). The first of each is its default.
 const char* GEO_SEEDS[] = {"1", "4"};
 const char* GEO_MEMORY[] = {"both", "sat", "flight"};
@@ -1031,6 +1034,9 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.sFault) { a.push_back("--fault"); a.push_back(SITL_FAULT[c.sFault]); }
             if (c.sFault && c.sFaultLimit != 1) { a.push_back("--fault-limit"); a.push_back(SITL_FLIMIT[c.sFaultLimit]); }
             if (c.sFault && c.sFaultWhen) { a.push_back("--fault-when"); a.push_back(SITL_FWHEN[c.sFaultWhen]); }
+            if (c.sDock) a.push_back("--dock");
+            if (c.sGps) { a.push_back("--gps-error"); a.push_back(SITL_GPS[c.sGps]); }
+            if (c.sVideo) { a.push_back("--video"); a.push_back("sitl.mp4"); }
             if (c.sKeep) a.push_back("--keep-going");
             if (c.sCsv) { a.push_back("--csv"); a.push_back("sitl.csv"); }
             if (c.sShot) { a.push_back("--shot"); a.push_back("sitl"); }
@@ -1311,7 +1317,7 @@ enum {
     ID_M_RUNS_M = 940, ID_M_RUNS_P, ID_M_SEED_M, ID_M_SEED_P, ID_M_TARGET, ID_M_VIDEO, ID_M_SHOW,
     ID_M_ALT = 950, ID_M_DIST, ID_M_WIND, ID_M_DROP, ID_M_LAT,
     ID_S_CONN = 1000, ID_S_WORLD, ID_S_SEED_M, ID_S_SEED_P, ID_S_SECS, ID_S_ALT,
-    ID_S_SPEED, ID_S_SCRIPT, ID_S_LOWRES, ID_S_KEEP, ID_S_CSV, ID_S_SHOT, ID_S_VIO, ID_S_RT, ID_S_OA, ID_S_PRX, ID_S_FAULT, ID_S_FLIMIT, ID_S_FWHEN,
+    ID_S_SPEED, ID_S_SCRIPT, ID_S_LOWRES, ID_S_KEEP, ID_S_CSV, ID_S_SHOT, ID_S_VIO, ID_S_RT, ID_S_OA, ID_S_PRX, ID_S_FAULT, ID_S_FLIMIT, ID_S_FWHEN, ID_S_DOCK, ID_S_VIDEO, ID_S_GPS,
     ID_L_SEED_M = 1300, ID_L_SEED_P, ID_L_SEEDS, ID_L_MEMORY, ID_L_TEACH, ID_L_SEASON, ID_L_SATSEASON,
     ID_L_YEARS, ID_L_SUN, ID_L_ALT, ID_L_CSV, ID_L_SHOT,
     ID_L_TSEASON, ID_L_SIZE, ID_L_OUT, ID_L_EVERY, ID_L_QUIET, ID_L_MAP, ID_L_MAPLAYER, ID_L_CAMLAYER,
@@ -1915,6 +1921,9 @@ const FlagBtn FLAG_BTNS[] = {
     {SITL,  ID_S_FAULT,     "--fault"},
     {SITL,  ID_S_FLIMIT,    "--fault-limit"},
     {SITL,  ID_S_FWHEN,     "--fault-when"},
+    {SITL,  ID_S_DOCK,      "--dock"},
+    {SITL,  ID_S_VIDEO,     "--video"},
+    {SITL,  ID_S_GPS,       "--gps-error"},
     {DOCK,  ID_K_OUT,       "--out"},
     {DOCK,  ID_K_ALT,       "--alt"},
     {DOCK,  ID_K_APPROACH,  "--approach"},
@@ -2196,24 +2205,32 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
                                                                         : "strikes when the fault says",
                       ID_S_FWHEN, c.sFaultWhen != 0});
     }
+    // DRONE IN A BOX (--dock; start SITL with kestrel_dock.parm too) and the
+    // whole sortie filmed (--video).
+    bs.push_back({cv::Rect(x, 492, 250, 36), c.sDock ? "dock: patrol, land in the box" : "no dock", ID_S_DOCK, c.sDock});
+    bs.push_back({cv::Rect(x + 260, 492, 220, 36),
+                  c.sGps ? std::string("GNSS drift ") + SITL_GPS[c.sGps] + " m" : std::string("GNSS drift: default"),
+                  ID_S_GPS, c.sGps != 0});
+    bs.push_back({cv::Rect(x + 490, 492, 270, 36), c.sVideo ? "record sitl.mp4 (every sensor)" : "no video", ID_S_VIDEO,
+                  c.sVideo});
 
     txt(im, "Scored as everything here is: metres flown before a collision, the "
-            "collision, net", x, 496, 0.42, DIM);
+            "collision, net", x, 542, 0.42, DIM);
     txt(im, "displacement and cells. SITL knows nothing of the walls, so contact is "
-            "judged against the", x, 514, 0.42, DIM);
+            "judged against the", x, 560, 0.42, DIM);
     txt(im, "true voxels and proximity goes to ArduPilot's own avoidance. Contact cuts "
-            "the motors.", x, 532, 0.42, DIM);
+            "the motors.", x, 578, 0.42, DIM);
     txt(im, "Pictures: sitl_mission.png, _chase.png, _depth.png. The script button "
-            "cycles ./missions.", x, 558, 0.42, DIM);
+            "cycles ./missions.", x, 604, 0.42, DIM);
     txt(im, "No GPS: start SITL with nav-sim/sitl/kestrel_vio.parm too; the VIO (or "
-            "ORB-SLAM3, via a", x, 584, 0.42, DIM);
+            "ORB-SLAM3, via a", x, 630, 0.42, DIM);
     txt(im, "running kestrel-orbslam --fast 12 5) is then all ArduPilot navigates on. "
-            "Lockstep slows SITL", x, 602, 0.42, DIM);
+            "Lockstep slows SITL", x, 648, 0.42, DIM);
     txt(im, "(SIM_SPEEDUP) to what this machine renders, so no frame is late.",
-        x, 620, 0.42, DIM);
+        x, 666, 0.42, DIM);
     txt(im, c.sOa ? "ArduPilot flies legs: start SITL with nav-sim/sitl/kestrel_oa.parm too (BendyRuler)."
                   : "'ArduPilot flies legs': its own planner, on kestrel's depth, instead of the Pi.",
-        x, 646, 0.42, c.sOa ? cv::Scalar(60, 170, 235) : DIM);
+        x, 692, 0.42, c.sOa ? cv::Scalar(60, 170, 235) : DIM);
 }
 
 void panelDock(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
@@ -2698,6 +2715,9 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_S_FAULT)  { c.sFault = (c.sFault + 1) % NSITL_FAULT; return; }
     if (id == ID_S_FLIMIT) { c.sFaultLimit = (c.sFaultLimit + 1) % 3; return; }
     if (id == ID_S_FWHEN)  { c.sFaultWhen = (c.sFaultWhen + 1) % 3; return; }
+    if (id == ID_S_DOCK)   { c.sDock = !c.sDock; return; }
+    if (id == ID_S_VIDEO)  { c.sVideo = !c.sVideo; return; }
+    if (id == ID_S_GPS)    { c.sGps = (c.sGps + 1) % 4; return; }
     if (id == ID_K_CONN)   { c.dConn = (c.dConn + 1) % NSITL_CONN; return; }
     if (id == ID_K_SEED_M) { c.dSeed = std::max(1, c.dSeed - 1); return; }
     if (id == ID_K_SEED_P) { c.dSeed += 1; return; }

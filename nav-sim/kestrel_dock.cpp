@@ -38,6 +38,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <limits>
 #include <random>
 #include <string>
 #include <thread>
@@ -197,6 +198,8 @@ int run(const std::vector<std::string>& args) {
     double homeN = 0, homeE = 0, homeD = 0;
     bool homeSet = false;
     double tPhase = 0, lastCam = -1e9, lastGlitch = -1e9, lastTarget = -1e9, holdSince = -1, lastPos = -1e9;
+    float lastNorth = 0.f, squareErr = 0.f;
+    double lastNorthT = -1e9;
     int frames = 0, fixes = 0, sent = 0, bigFix = 0, smallFix = 0;
     float firstFixH = -1, lowestFixH = 1e9f;
     bool contact = false, touchdown = false;
@@ -266,6 +269,8 @@ int run(const std::vector<std::string>& args) {
                                 fx.id == 0 ? "big" : "small");
                 }
                 lowestFixH = std::min(lowestFixH, float(h));
+                lastNorth = fx.padNorthDeg;
+                lastNorthT = t;
                 if (o.camera && phase >= HOLD && phase != DONE) {
                     const float ax = float(std::atan((fx.centre.x - cam.cx) / cam.fx));
                     const float ay = float(std::atan((fx.centre.y - cam.cy) / cam.fy));
@@ -320,15 +325,38 @@ int run(const std::vector<std::string>& args) {
                 holdSince = -1;
             }
             break;
-        case HOLD:
-            if (sendPos) fc.sendPositionLocal(float(homeN), float(homeE), float(homeD - o.approach));
-            if (t - tPhase > 6.0) {     // the lid takes this long
+        case HOLD: {
+            // SQUARE TO THE BOX while the lid opens: the pushers can square an
+            // X quad only within 30 deg, and nothing else turns it (found in
+            // 8 m/s wind: on the pad, 30+ deg off, pushers jammed). The camera
+            // says how the pad's north lies in the image; the nose is its
+            // negative; turn it onto the nearest quarter.
+            double yawErr = 1e9;
+            float yawCmd = std::numeric_limits<float>::quiet_NaN();
+            if (o.camera && t - lastNorthT < 0.5) {
+                yawErr = std::remainder(-double(lastNorth), 90.0);
+            } else if (!o.camera) {
+                // The baseline squares too, as any dock would: on the box's
+                // configured heading and the compass. The comparison is about
+                // POSITION; both arms get the same chance at the yaw.
+                yawErr = std::remainder(double(tel.yawDeg) - double(G.yawDeg), 90.0);
+            }
+            if (yawErr < 1e8) {
+                yawCmd = float((tel.yawDeg - yawErr) * kPi / 180.0);
+                squareErr = float(yawErr);
+            }
+            if (sendPos) fc.sendPositionLocal(float(homeN), float(homeE), float(homeD - o.approach), yawCmd);
+            const bool squared = std::fabs(yawErr) < 3.0;
+            if (t - tPhase > 6.0 && (squared || t - tPhase > 20.0)) {     // the lid takes 6 s
                 fc.setMode(FcMode::LAND);
                 phase = LAND;
                 tPhase = t;
-                std::printf("[dock] t=%.0f s  LAND%s\n", t, o.camera ? " (precision: the camera's fix -> PLND)" : "");
+                std::printf("[dock] t=%.0f s  LAND%s%s\n", t, o.camera ? " (precision: the camera's fix -> PLND)" : "",
+                            squared ? "; squared to the box" : "; NOT squared (no marker to square on)");
+                std::printf("[dock]           heading %.1f deg off the box's square\n", double(squareErr));
             }
             break;
+        }
         case LAND:
             if (fc.copterMode() != mav::COPTER_LAND && t - tPhase > 3.0 && !contact) {
                 fc.setMode(FcMode::LAND);

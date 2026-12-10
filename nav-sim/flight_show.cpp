@@ -115,6 +115,30 @@ FlightShow::FlightShow(const FlightParams& p)
         floorZ_ = g.latticeM;                  // the floor slab's top (genGallery)
     }
     spawnE_ = sx; spawnN_ = sy;
+    if (p.dock) {
+        // THE DOCK. Whatever stood within 2.5 m of the spawn is cleared (a
+        // dock is not put in a hedge); then one wall cell thick round the
+        // opening, dockWallM high; the ground's top cells under the opening
+        // become the pad (white paint). The box is axis-aligned at the spawn.
+        const float c = world_->cell(), a = p.dockHalfM, t = std::max(c, 0.12f);
+        int x0, y0, z0, x1, y1, z1;
+        world_->worldToCell(sx - 2.5f, sy - 2.5f, floorZ_ - c, x0, y0, z0);
+        world_->worldToCell(sx + 2.5f, sy + 2.5f, floorZ_ + 5.f, x1, y1, z1);
+        for (int z = z0; z <= z1; ++z)
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x) {
+                    float wx, wy, wz;
+                    world_->cellCentre(x, y, z, wx, wy, wz);
+                    const float m = std::max(std::fabs(wx - sx), std::fabs(wy - sy));
+                    if (wz > floorZ_) {
+                        const bool wall = m >= a && m < a + t && wz < floorZ_ + p.dockWallM;
+                        world_->set(x, y, z, wall);
+                        if (wall) { world_->setMat(x, y, z, sim::M_METAL); world_->setTex(x, y, z, 0.5f); }
+                    } else if (m < a && world_->solid(x, y, z)) {
+                        world_->setMat(x, y, z, sim::M_PAINT);
+                    }
+                }
+    }
 
     truth_ = sim::CamPose{};
     truth_.e = sx; truth_.n = sy; truth_.u = floorZ_ + p.altM;

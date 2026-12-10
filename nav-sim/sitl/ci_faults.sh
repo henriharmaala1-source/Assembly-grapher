@@ -45,6 +45,9 @@ for SPEC in "${FAULTS[@]}"; do
   [ -n "$WHEN" ] && V="$V  ($WHEN)"
   echo "$V" | tee -a "$OUT/faults.txt"
   grep -E 'injected at|MOVING AGAIN|flew on' "$OUT/fault_$SPEC.log" | tee -a "$OUT/faults.txt"
+  # The FC's estimator through the fault, into the job's own log: what a hold
+  # rule for the faults the companion cannot see is chosen on.
+  grep -E 'FC EKF' "$OUT/fault_$SPEC.log" | head -12
   if [ $RC -eq 6 ] || [ $RC -eq 3 ]; then worst=6; fi
 done
 exit $worst

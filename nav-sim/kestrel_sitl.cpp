@@ -331,6 +331,7 @@ int run(const std::vector<std::string>& args) {
     // The fault, its window, and the verdict.
     bool faultOn = false, faultCleared = false, faultContact = false;
     double faultT0 = -1, safeT = -1, stillSince = -1, movedAgainT = -1, lastEkfLogT = -1e9;
+    size_t legsAtFault = 0;
     std::string safeHow;
     float movedAgainV = 0.f;
     float worstSpeed = 0.f;
@@ -627,6 +628,7 @@ int run(const std::vector<std::string>& args) {
                     setFault(true);
                     faultOn = true;
                     faultT0 = st.timeS;
+                    legsAtFault = f.legs().size();
                     std::printf("[sitl] t=%.1f s  FAULT %s injected at %.2f m/s\n", double(st.timeS),
                                 o.fault.c_str(), double(v0));
                 }
@@ -656,7 +658,12 @@ int run(const std::vector<std::string>& args) {
                 if (faultOn && safeT >= 0 && safeHow == "holding still" && lasting && movedAgainT < 0) {
                     const MavlinkBackend::SimTruth& tr = plant->fc().simTruth();
                     const float hs = std::hypot(tr.vN, tr.vE);
-                    if (plant->fc().copterMode() == mav::COPTER_GUIDED && hs > 0.5f) {
+                    // Only a leg COMMITTED AFTER THE FAULT counts: one committed
+                    // while the camera (or the estimate) was still good is
+                    // flown out, as mid-leg; CI's fallback injection once struck
+                    // at the first instant of such a leg and read it as "moving
+                    // again".
+                    if (plant->fc().copterMode() == mav::COPTER_GUIDED && hs > 0.5f && f.legs().size() > legsAtFault) {
                         movedAgainT = st.timeS;
                         movedAgainV = hs;
                         std::printf("[sitl] t=%.1f s  MOVING AGAIN at %.2f m/s with the fault still there\n",

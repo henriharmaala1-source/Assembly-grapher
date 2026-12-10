@@ -135,6 +135,19 @@ ControlCmd MissionController::update(WorldState& s, float dt) {
         return c;                   // all-zero = hover
     }
 
+    // GNSS LOST, while flying on it: no new legs. ArduPilot's EKF_STATUS
+    // says nothing for 7-8 s after a position source goes (measured in SITL,
+    // kestrel sitl --fault gps-lost: variances ~0 and flags unchanged until
+    // its own timeout), and in that window the mission committed fresh legs on
+    // dead reckoning. GPS_RAW_INT's fix type drops within a second. Only once
+    // there HAS been a 3D fix: a GNSS-denied aircraft never has one.
+    hadGnss_ = hadGnss_ || s.vehFix >= 3;
+    if (hadGnss_ && s.vehFix < 3) {
+        phase_ = Phase::SETTLE; tPhase_ = 0.f;
+        s.missionPhase = "SETTLE(gnss)";
+        return c;                   // hover; the FC's failsafe takes it from here
+    }
+
     // THE FC'S ESTIMATOR IS FAILING (Params::maxFcEkfVar): whatever this
     // aircraft believes, the FC is the one flying the velocity commands, and
     // it cannot hold a position it does not have.

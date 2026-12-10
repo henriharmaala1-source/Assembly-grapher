@@ -182,6 +182,7 @@ public:
     ControlCmd update(WorldState& s, float dt);
 
 private:
+    bool hadGnss_ = false;      // a 3D fix has been seen: its loss is a fault
     // Absolute heading (deg, 0=N) to steer this tick: the operator's goal bearing
     // blended with the vetted-open corridor. Used both to commit a leg target and
     // to RE-STEER live while moving (reactive avoidance, not a blind waypoint run).

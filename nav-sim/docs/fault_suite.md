@@ -140,6 +140,36 @@ fault strikes, and the suite runs camera-stop both ways:
 | camera-stop (mid-leg) | 0.56 m/s | safe after 2.24 s, holding still |
 | camera-stop (still) | 0.08 m/s | holding still, never moved again |
 
+**6. Losing a position source: the FC says nothing for 7-8 s.** CI's runs
+failed gps-lost (and once vio-lost) at random: the aircraft held still, then
+committed a NEW leg 4-5 s after the fault. The FC's estimator, logged once a
+second through the fault, explains why:
+
+| fault | flags until | then | variances |
+|---|---|---|---|
+| gps-lost | 0x33f (all healthy) for 8 s | 0x025 (position flags clear) | ~0.01 throughout |
+| vio-lost | 0x33f for 7.3 s | 0x025 | ~0.01 throughout |
+
+ArduPilot dead-reckons quietly until its own timeout. A variance gate cannot
+see it, and the mission's `SETTLE(fc-ekf)` hold trips only when the flags
+change, 7-8 s late.
+
+- **gps-lost: fixed at the source.** GPS_RAW_INT's fix type drops within a
+  second. `MissionController` holds (`SETTLE(gnss)`) the moment a 3D fix it
+  has had is lost. A GNSS-denied aircraft, which never had one, is
+  unaffected. In the simulator, `Plant::gnssFix()` carries the fix to
+  `WorldState::vehFix`, as `main.cpp` does on the aircraft. Covered by
+  `test_voxel_nav`.
+- **vio-lost (vision that silently stops reaching the FC): judged on the
+  FC's failsafe.** The companion cannot see this fault: its own VIO is fine,
+  and nothing comes back. The safe state is ArduPilot's EKF failsafe (LAND),
+  which the suite now requires. A pause in between is no longer counted as
+  safe; it was timing luck.
+- **The harness:** "moving again" counts only legs committed AFTER the
+  fault. A leg committed before it is flown out, as mid-leg. "While
+  hovering" means at a vantage (THINK / SCAN / SETTLE), not merely under
+  0.2 m/s. Both had produced false failures.
+
 ## Limits
 
 - One seed, one world (the low-res default), one run per fault. These are

@@ -701,7 +701,14 @@ int run(const std::vector<std::string>& args) {
                     else if (m == mav::COPTER_BRAKE) how = "BRAKE";
                     if (hs < 0.3f) { if (stillSince < 0) stillSince = st.timeS; }
                     else stillSince = -1;
-                    if (how.empty() && stillSince >= 0 && st.timeS - stillSince >= 2.0) how = "holding still";
+                    // VISION THAT SILENTLY STOPS REACHING THE FC is a fault the
+                    // companion cannot see: its own VIO is fine, and ArduPilot's
+                    // EKF_STATUS stays healthy for ~7 s (measured). Only the FC's
+                    // failsafe knows; hovering first is timing luck, so for this
+                    // fault the safe state is that failsafe (LAND / RTL /
+                    // disarmed), not holding still.
+                    if (how.empty() && stillSince >= 0 && st.timeS - stillSince >= 2.0 && o.fault != "vio-lost")
+                        how = "holding still";
                     if (!how.empty()) {
                         safeT = (how == "holding still" ? stillSince : st.timeS) - faultT0;
                         safeHow = how;

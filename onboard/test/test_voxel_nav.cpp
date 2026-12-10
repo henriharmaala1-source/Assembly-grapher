@@ -770,6 +770,20 @@ int main() {
         s3.voxStampS = s3.tickMonoS;               // frames again: now it may
         m3.update(s3, 0.05f);
         CHECK(m3.phase() == MissionController::Phase::MOVE);
+
+        // GNSS LOST while flying on it: hold at once -- ArduPilot's EKF_STATUS
+        // says nothing for 7-8 s. A fix never had (GNSS-denied) is no fault.
+        MissionController m4(mp); m4.enable(true);
+        WorldState s4; s4.estValid = true; s4.missionGo = true; s4.tickMonoS = 50.0; s4.vehFix = 0;
+        for (int i = 0; i < 5; ++i) m4.update(s4, 0.05f);
+        CHECK(m4.phase() == MissionController::Phase::THINK);    // never had a fix: flies on
+        s4.vehFix = 3;
+        m4.update(s4, 0.05f);
+        s4.vehFix = 1;                                           // lost
+        s4.voxValid = true; s4.voxFrames = 9; s4.voxLegFreeM = 3.f; s4.voxStampS = s4.tickMonoS;
+        m4.update(s4, 0.05f);
+        CHECK(s4.missionPhase == "SETTLE(gnss)");
+        CHECK(m4.phase() == MissionController::Phase::SETTLE);
         std::printf("  ok\n");
     }
 

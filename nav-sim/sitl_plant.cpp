@@ -237,6 +237,12 @@ bool SitlPlant::fcEkf(float& velVar, float& posVar, uint16_t& flags) const {
     return true;
 }
 
+int SitlPlant::gnssFix() const {
+    FcTelemetry tel;
+    const_cast<MavlinkBackend&>(fc_).poll(tel);
+    return tel.linkUp ? tel.fixType : -1;
+}
+
 void SitlPlant::fault(const std::string& kind, bool on) {
     if (kind == "gps-lost") fc_.setParam("SIM_GPS1_ENABLE", on ? 0.f : 1.f);
     else if (kind == "gust") {

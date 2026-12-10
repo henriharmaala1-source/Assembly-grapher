@@ -233,6 +233,7 @@ void FlightShow::telemetry() {
         // The FC's own estimator, as main.cpp passes it on (MissionController
         // holds when it fails).
         if (p_.plant) s.fcEkfValid = p_.plant->fcEkf(s.fcEkfVelVar, s.fcEkfPosVar, s.fcEkfFlags);
+        if (p_.plant && p_.plant->gnssFix() >= 0) s.vehFix = p_.plant->gnssFix();
     });
 }
 

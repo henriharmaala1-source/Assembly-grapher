@@ -90,6 +90,7 @@ public:
     // link-stall (nothing this companion sends reaches the FC).
     void fault(const std::string& kind, bool on);
     bool fcEkf(float& velVar, float& posVar, uint16_t& flags) const override;
+    int gnssFix() const override;
     long proximitySent() const { return proxSent_; }
     long proximityHeld() const { return proxHeld_; }
     // SITL's simulated clock (ATTITUDE time_boot_ms), -1 before it is known.

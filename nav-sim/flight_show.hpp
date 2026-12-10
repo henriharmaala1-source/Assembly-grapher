@@ -85,6 +85,9 @@ public:
     virtual bool fcEkf(float& velVar, float& posVar, uint16_t& flags) const {
         (void)velVar; (void)posVar; (void)flags; return false;
     }
+    // The FC's GNSS fix type (0 none, 3 3D), as GPS_RAW_INT reports it; < 0
+    // where there is no FC to ask (the kinematic plant).
+    virtual int gnssFix() const { return -1; }
 };
 
 struct FlightParams {

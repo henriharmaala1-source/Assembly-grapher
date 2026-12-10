@@ -322,6 +322,60 @@ def rule_dfm006_wall_uniformity(part: Part) -> list[Warning]:
 # Top-level DFM check
 # ══════════════════════════════════════════════════════════════════════════════
 
+def rule_dfm007_deep_holes(part: Part) -> list[Warning]:
+    """
+    DFM-007: Deep holes.
+    Standard twist drills reach ~4×D without pecking; beyond ~10×D a hole
+    needs gun drilling, with long cycle times and poor straightness.
+    """
+    ratio = part.geometry.max_hole_depth_ratio
+    if ratio <= 4.0:
+        return []
+    severity = Severity.WARNING if ratio > 10.0 else Severity.INFO
+    return [Warning(
+        rule_id="DFM-007",
+        severity=severity,
+        part_id=part.id,
+        message=(
+            f"'{part.name}' has a hole {ratio:.1f}× its diameter deep "
+            f"({'needs gun drilling' if ratio > 10 else 'needs peck drilling'})."
+        ),
+        suggestion=(
+            "Keep hole depth ≤ 4× diameter where possible: drill from both "
+            "sides, enlarge the diameter, or counterbore the entry."
+        ),
+        metric_value=ratio,
+        threshold=4.0,
+    )]
+
+
+def rule_dfm008_sharp_internal_corners(part: Part) -> list[Warning]:
+    """
+    DFM-008: Sharp internal corners on machined parts.
+    Where three concave faces meet at a sharp corner, every milling setup
+    leaves at least the cutter radius — the corner needs EDM or a radius.
+    """
+    n = part.geometry.sharp_internal_corners
+    if n == 0 or part.process != ManufacturingProcess.CNC_MACHINING:
+        return []
+    return [Warning(
+        rule_id="DFM-008",
+        severity=Severity.WARNING,
+        part_id=part.id,
+        message=(
+            f"'{part.name}' has {n} sharp internal corner(s) that a milling "
+            "cutter cannot produce."
+        ),
+        suggestion=(
+            "Add a corner radius slightly larger than the intended cutter "
+            "radius (e.g. R ≥ 1/3 of pocket depth), or use dog-bone relief "
+            "if a mating square part must fit."
+        ),
+        metric_value=float(n),
+        threshold=0.0,
+    )]
+
+
 def check_part_dfm(part: Part) -> list[Warning]:
     """Run all DFM rules against a single part."""
     warnings: list[Warning] = []
@@ -331,6 +385,8 @@ def check_part_dfm(part: Part) -> list[Warning]:
     warnings.extend(rule_dfm004_tolerance(part))
     warnings.extend(rule_dfm005_undercuts(part))
     warnings.extend(rule_dfm006_wall_uniformity(part))
+    warnings.extend(rule_dfm007_deep_holes(part))
+    warnings.extend(rule_dfm008_sharp_internal_corners(part))
     return warnings
 
 

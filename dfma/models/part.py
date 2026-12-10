@@ -76,6 +76,11 @@ class Geometry:
     is_fastener: bool = False
     fastener_clearance_mm: float = 0.0   # tool clearance around fastener head
 
+    # ── measured from B-rep geometry (STEP import) ─────────────────────────
+    hole_count:             int   = 0
+    max_hole_depth_ratio:   float = 0.0  # deepest hole: depth / diameter
+    sharp_internal_corners: int   = 0    # corners where 3 concave flat faces meet
+
 
 @dataclass
 class Part:

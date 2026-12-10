@@ -204,6 +204,7 @@ def import_step(
         bbox_mm = _compute_bbox_mm(solid, counter)
         geom    = _bbox_to_geometry(solid, bbox_mm, density_map or {}, counter)
         geom.is_fastener = _looks_like_fastener(name)
+        _apply_brep_features(geom, solid)
 
         dbg(f"  [{counter}]   name={name!r}  L={geom.length} W={geom.width} H={geom.height}  mass={geom.mass_grams}g")
 
@@ -267,7 +268,7 @@ def import_step(
 
 # Names STEP writers emit when the CAD model carried none.
 _PLACEHOLDER_NAME = re.compile(
-    r"^(\d+|=>\[.*\]|open cascade step translator.*|nauo\d*|solid\d*|body\d*)$",
+    r"^(\d+|=>\[.*\]|open cascade step translator.*|nauo\d*|(solid|body|compound|shell|face|brep|manifold_solid_brep|shape)[ _-]?\d*)$",
     re.IGNORECASE,
 )
 _FASTENER_NAME = re.compile(
@@ -294,7 +295,9 @@ def _subassembly_for(
     if sub_path in by_path:
         return by_path[sub_path]
     parent = _subassembly_for(sub_path[:-1], by_path)
-    sub = Assembly(id=f"SA{len(by_path):03d}", name=sub_path[-1] or f"Subassembly_{len(by_path)}")
+    leaf = sub_path[-1]
+    name = leaf[0] if isinstance(leaf, tuple) else leaf
+    sub = Assembly(id=f"SA{len(by_path):03d}", name=name or f"Subassembly_{len(by_path)}")
     parent.subassemblies.append(sub)
     by_path[sub_path] = sub
     return sub
@@ -355,35 +358,68 @@ def _read_bodies_xcaf(
             return attr.Get().ToExtString()
         return ""
 
-    bodies: list[tuple[str, Any, tuple[str, ...]]] = []
+    bodies: list[tuple[str, Any, tuple]] = []
     n_surface = 0
+    n_instances = 0
 
-    def walk(label: Any, loc: Any, sub_path: tuple[str, ...], inst_name: str) -> None:
+    def components(label: Any) -> list[tuple[Any, Any, str]]:
+        """(component label, referred label, component name) per component."""
+        comps = TDF_LabelSequence()
+        XCAFDoc_ShapeTool.GetComponents_s(label, comps, False)
+        out = []
+        for i in range(1, comps.Length() + 1):
+            comp = comps.Value(i)
+            ref  = TDF_Label()
+            XCAFDoc_ShapeTool.GetReferredShape_s(comp, ref)
+            out.append((comp, ref, _clean_name(label_name(comp)) or _clean_name(label_name(ref))))
+        return out
+
+    def is_part(label: Any) -> bool:
+        """
+        A product whose components are only unnamed bodies is one part, not a
+        sub-assembly: NX and Pro/E write every part this way ("SOLID",
+        "=>[0:1:1:2]" components under a named product).
+        """
+        if not XCAFDoc_ShapeTool.IsAssembly_s(label):
+            return True
+        return all(not XCAFDoc_ShapeTool.IsAssembly_s(ref) and not name
+                   for _c, ref, name in components(label))
+
+    def emit(name: str, found: list, sub_path: tuple) -> None:
+        for k, body in enumerate(found, start=1):
+            label_ = name if len(found) == 1 or not name else f"{name} (body {k})"
+            bodies.append((label_, body, sub_path))
+
+    def leaf_bodies(label: Any, loc: Any) -> list:
         nonlocal n_surface
-        if XCAFDoc_ShapeTool.IsAssembly_s(label):
-            comps = TDF_LabelSequence()
-            XCAFDoc_ShapeTool.GetComponents_s(label, comps, False)
-            for i in range(1, comps.Length() + 1):
-                comp = comps.Value(i)
-                ref  = TDF_Label()
-                XCAFDoc_ShapeTool.GetReferredShape_s(comp, ref)
-                child_loc = loc.Multiplied(XCAFDoc_ShapeTool.GetLocation_s(comp))
-                child_name = _clean_name(label_name(comp)) or _clean_name(label_name(ref))
-                child_path = sub_path
-                if XCAFDoc_ShapeTool.IsAssembly_s(ref):
-                    child_path = sub_path + (child_name or f"Subassembly_{len(bodies) + 1}",)
-                walk(ref, child_loc, child_path, child_name)
-            return
-
         shape = XCAFDoc_ShapeTool.GetShape_s(label)
         if shape.IsNull():
-            return
+            return []
         found, is_surface = _bodies_in(shape.Moved(loc))
         n_surface += len(found) if is_surface else 0
-        base = inst_name or _clean_name(label_name(label))
-        for k, body in enumerate(found, start=1):
-            name = base if len(found) == 1 or not base else f"{base} (body {k})"
-            bodies.append((name, body, sub_path))
+        return found
+
+    def walk(label: Any, loc: Any, sub_path: tuple, inst_name: str) -> None:
+        nonlocal n_instances
+        name = inst_name or _clean_name(label_name(label))
+        if not XCAFDoc_ShapeTool.IsAssembly_s(label):
+            emit(name, leaf_bodies(label, loc), sub_path)
+            return
+        if is_part(label):
+            found = []
+            for comp, ref, _n in components(label):
+                found += leaf_bodies(ref, loc.Multiplied(XCAFDoc_ShapeTool.GetLocation_s(comp)))
+            emit(name, found, sub_path)
+            return
+        for comp, ref, child_name in components(label):
+            child_loc  = loc.Multiplied(XCAFDoc_ShapeTool.GetLocation_s(comp))
+            child_path = sub_path
+            if not is_part(ref):
+                # one sub-assembly per placed instance (a sub-assembly used
+                # 3× in the file gives 3 sub-assemblies, not one merged one)
+                n_instances += 1
+                child_path = sub_path + ((child_name or f"Subassembly_{n_instances}", n_instances),)
+            walk(ref, child_loc, child_path, child_name)
 
     roots = TDF_LabelSequence()
     shape_tool.GetFreeShapes(roots)
@@ -430,6 +466,23 @@ def _read_bodies_plain(
 
 
 # ── geometry helpers ──────────────────────────────────────────────────────────
+
+def _apply_brep_features(geom: Geometry, solid: Any) -> None:
+    """Replace bounding-box guesses with values measured on the B-rep."""
+    if _OCC_BACKEND != "ocp":
+        return
+    from .brep_features import measure
+    feats = measure(solid)
+    if feats is None:
+        return
+    if feats.wall_mm > 0:
+        geom.min_wall_thickness = round(min(geom.min_wall_thickness or feats.wall_mm,
+                                            feats.wall_mm), 3)
+    geom.fillet_radius          = round(feats.min_internal_radius, 3)
+    geom.hole_count             = len(feats.holes)
+    geom.max_hole_depth_ratio   = round(feats.max_hole_depth_ratio, 2)
+    geom.sharp_internal_corners = feats.sharp_internal_corners
+
 
 def _is_shape_valid(shape: Any) -> bool:
     """True if BRepCheck_Analyzer passes. Errors treated as invalid."""

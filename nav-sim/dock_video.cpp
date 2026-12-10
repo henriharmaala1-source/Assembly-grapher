@@ -79,7 +79,9 @@ bool planPatrol(const kshow::FlightShow& f, float altM, Patrol& out, std::string
         return true;
     };
     const cv::Point2f home(sx, sy);
-    for (float R : {16.f, 13.f, 10.f, 7.f}) {
+    // A COMPACT loop: the aircraft's own stack flies stop-and-look legs at
+    // 1 m/s, so 9 m out keeps a sortie to a few minutes (16 m out was ten).
+    for (float R : {9.f, 7.f, 11.f, 13.f}) {
         std::vector<cv::Point2f> c;
         std::vector<int> brg;
         for (int b = 0; b < 360; b += 10) {
@@ -87,21 +89,17 @@ bool planPatrol(const kshow::FlightShow& f, float altM, Patrol& out, std::string
             const cv::Point2f p(sx + R * std::sin(a), sy + R * std::cos(a));
             if (clearAt(p.x, p.y) >= 2.f && segClear(home, p)) { c.push_back(p); brg.push_back(b); }
         }
-        // Three waypoints, 70-170 deg apart in bearing, every leg clear: the
-        // biggest loop wins.
+        // Two waypoints, 70-170 deg apart in bearing, every leg clear (home ->
+        // A -> B -> home): the biggest triangle wins.
         double best = -1;
         std::vector<cv::Point2f> pick;
         auto sep = [](int a, int b) { int d = std::abs(a - b) % 360; return std::min(d, 360 - d); };
         for (size_t i = 0; i < c.size(); ++i)
             for (size_t j = 0; j < c.size(); ++j) {
                 if (sep(brg[i], brg[j]) < 70 || sep(brg[i], brg[j]) > 170) continue;
-                if (!segClear(c[i], c[j])) continue;
-                for (size_t k = 0; k < c.size(); ++k) {
-                    if (sep(brg[j], brg[k]) < 70 || sep(brg[j], brg[k]) > 170 || sep(brg[i], brg[k]) < 70) continue;
-                    if (!segClear(c[j], c[k]) || !segClear(c[k], home)) continue;
-                    const double per = cv::norm(c[i] - c[j]) + cv::norm(c[j] - c[k]);
-                    if (per > best) { best = per; pick = {c[i], c[j], c[k]}; }
-                }
+                if (!segClear(c[i], c[j]) || !segClear(c[j], home)) continue;
+                const double per = cv::norm(c[i] - c[j]);
+                if (per > best) { best = per; pick = {c[i], c[j]}; }
             }
         if (pick.empty() && !c.empty()) pick = {c[c.size() / 2]};   // out and back
         if (pick.empty()) continue;

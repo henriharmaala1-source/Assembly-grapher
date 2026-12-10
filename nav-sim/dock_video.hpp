@@ -33,7 +33,7 @@ namespace kshow { class FlightShow; }
 
 namespace kvid {
 
-// A patrol round (sx, sy): up to three waypoints, every leg (and the way back)
+// A patrol round (sx, sy): two waypoints ~9 m out, every leg (and the way back)
 // a straight line with room either side, as a mission script ending in
 // `goto home` and `land`.
 struct Patrol {

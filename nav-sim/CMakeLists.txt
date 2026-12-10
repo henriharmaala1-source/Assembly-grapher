@@ -450,6 +450,9 @@ add_executable(kestrel
   # (navcore/geo_memory.hpp), over a procedural landscape with seasons.
   kestrel_geoloc.cpp
   geo_world.cpp
+  # `kestrel dock`: drone in a box on SITL, precision landing on the pad.
+  kestrel_dock.cpp
+  dock_world.cpp
   # `kestrel gcs`: a ground station on the same codec and links
   # (onboard/docs/GCS_PLAN.md). The core has no OpenCV; the views do.
   kestrel_gcs_core.cpp

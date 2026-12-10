@@ -58,6 +58,7 @@
 #include "kestrel_mission.hpp"
 #include "kestrel_sitl.hpp"
 #include "kestrel_geoloc.hpp"
+#include "kestrel_dock.hpp"
 #include "kestrel_gcs.hpp"
 #include "kestrel_report.hpp"
 #include "kestrel_python.hpp"
@@ -824,6 +825,7 @@ kgui::Actions guiActions(const std::string& dir) {
     a.mission = [dir](std::vector<std::string> v) { return kmission::run(v, dir); };
     a.sitl  = [](std::vector<std::string> v) { return ksitl::run(v); };
     a.geoloc = [](std::vector<std::string> v) { return kgeoloc::run(v); };
+    a.dock  = [](std::vector<std::string> v) { return kdock::run(v); };
     a.gcs   = [dir](std::vector<std::string> v) { return kgcs::run(v, gcsHost(dir)); };
     a.eval  = [dir](std::vector<std::string> v) { return cmdEval(dir, v); };
     a.pythons = [dir]() { kpy::report(kpy::discover(dir), dir); return 0; };
@@ -861,6 +863,7 @@ int main(int argc, char** argv) {
     if (cmd == "mission") return kmission::run(rest, dir);
     if (cmd == "sitl") return ksitl::run(rest);
     if (cmd == "geoloc") return kgeoloc::run(rest);
+    if (cmd == "dock") return kdock::run(rest);
     if (cmd == "gcs") return kgcs::run(rest, gcsHost(dir));
     if (cmd == "gui") {
         // --shot renders the panels to PNG with no display attached. The
@@ -879,7 +882,7 @@ int main(int argc, char** argv) {
     if (cmd == "python") { kpy::report(kpy::discover(dir), dir); return 0; }
     if (cmd == "--help" || cmd == "-h" || cmd == "help") {
         std::printf(
-            "kestrel [track|bench|sim|demo|mission|sitl|geoloc|gcs|train|watch|evaluate|report|gui|menu|python]\n"
+            "kestrel [track|bench|sim|demo|mission|sitl|dock|geoloc|gcs|train|watch|evaluate|report|gui|menu|python]\n"
             "  no arguments opens the window; `menu` is the text one, for a\n"
             "  headless box or over ssh. Every button in the window prints the\n"
             "  command it runs, so anything you can click you can also type.\n"
@@ -913,6 +916,11 @@ int main(int argc, char** argv) {
             "  sitl              the same autonomy flying ArduPilot SITL: commands over\n"
             "                    onboard's MAVLink backend, the simulated D435i rendered\n"
             "                    from ArduPilot's true pose. `kestrel sitl --help`.\n"
+            "  dock              DRONE IN A BOX on ArduPilot SITL, one downward camera: take\n"
+            "                    off from the dock, fly out, come home on drifted GNSS, land\n"
+            "                    back in the box with ArduPilot's precision landing steered by\n"
+            "                    the camera's fix on the pad's marker; the box, its rim and\n"
+            "                    its pushers judged on SITL's truth. `kestrel dock --help`.\n"
             "  geoloc            GNSS-DENIED FLIGHT HOME on what the ground looks like:\n"
             "                    a belly camera matched against satellite imagery and\n"
             "                    against places LEARNED on earlier flights (home, at every\n"

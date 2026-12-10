@@ -93,6 +93,15 @@ jobs:
         timeout-minutes: 30
         run: bash nav-sim/sitl/ci_faults.sh
 
+      # DRONE IN A BOX: take off from the dock, fly out, come home on drifted
+      # GNSS and land back in the box with ArduPilot's precision landing on
+      # the downward camera's fix (kestrel dock; nav-sim/docs/dock.md). Two
+      # seeds, with the camera and without; the job fails if a CAMERA
+      # sortie does not dock.
+      - name: Dock -- precision landing into the box, one downward camera
+        timeout-minutes: 30
+        run: bash nav-sim/sitl/ci_dock.sh 1 2
+
       # The ground station COMMANDS ArduCopter (GCS_PLAN M2): an arm that is
       # too early must be refused WITH ArduPilot's reason, and a hop -- GUIDED,
       # arm, 5 m, LAND, disarmed -- must fly start to finish.
@@ -133,6 +142,12 @@ jobs:
         if: always()
         run: |
           echo '### kestrel sitl' >> "$GITHUB_STEP_SUMMARY"
+          if [ -f sitl_ci/dock.txt ]; then
+            echo '**dock**' >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            cat sitl_ci/dock.txt >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
           if [ -f sitl_ci/faults.txt ]; then
             echo '**faults**' >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"

@@ -43,7 +43,7 @@ namespace kgui {
 namespace {
 
 const char* WIN = "kestrel";
-const int W = 1060, H = 798;   // 798: twelve mode buttons and RUN under them
+const int W = 1060, H = 844;   // 844: thirteen mode buttons and RUN under them
 
 // THE LOOK. BGR. A dark app palette: one accent (blue) for "selected", one
 // (green) for the action, and everything else in greys, so colour always
@@ -404,9 +404,9 @@ void refreshPy(const std::string& dir) {
 }
 
 // ----------------------------------------------------------------- settings
-enum Mode { TRACK = 0, BENCH, SIM, DEMO, TRAIN, WATCH, EVAL, REPORT, MISSION, SITL, GEOLOC, GCS, NMODES };
+enum Mode { TRACK = 0, BENCH, SIM, DEMO, TRAIN, WATCH, EVAL, REPORT, MISSION, SITL, DOCK, GEOLOC, GCS, NMODES };
 const char* MODE_NAME[NMODES] = {"track", "bench", "sim", "demo", "train",
-                                 "watch", "evaluate", "report", "mission", "sitl", "geoloc", "gcs"};
+                                 "watch", "evaluate", "report", "mission", "sitl", "dock", "geoloc", "gcs"};
 
 // 0 means FOREVER -- run until stopped by hand, saving on the way out. The
 // rest are close enough together that a run can be sized without dropping to
@@ -741,6 +741,11 @@ struct Cfg {
     int   loSize = 0, loOut = 0, loEvery = 0;
     int   loMap = -1;                   // -1 the procedural landscape, else g_mapDirs
     int   loMapLayer = 0, loCamLayer = 0;   // GEO_MAPLAYER, GEO_CAMLAYER
+    // dock: drone in a box on SITL. Indices into the DOCK_* presets (0 = the
+    // command's own default, which emits nothing).
+    int   dConn = 0, dSeed = 1, dOut = 0, dAlt = 0, dApproach = 0, dGps = 0, dWind = 0;
+    int   dSun = 0, dBoxYaw = 0, dRadius = 0, dFps = 0, dTimeout = 0;
+    bool  dCamera = true, dCsv = true, dShot = true;
     // gcs: a MAVLink ground station (kestrel_gcs.cpp). Indices into the GCS_*
     // presets. gSrc: 0 the live link, 1 replay g_tlogs[gFile], 2 fetch a map.
     int   gSrc = 0, gFile = 0;
@@ -814,6 +819,19 @@ const char* GEO_OUT[] = {"700", "400", "1000"};
 const char* GEO_EVERY[] = {"2", "1", "4"};
 const char* GEO_MAPLAYER[] = {"", "2"};               // sharpest (default) / second sharpest
 const char* GEO_CAMLAYER[] = {"", "same"};            // another layer (default) / the memory's own
+// `kestrel dock` presets (kestrel_dock.cpp); the first of each is its default.
+const char* DOCK_OUT[] = {"120", "60", "300"};
+const char* DOCK_ALT[] = {"20", "10", "40"};
+const char* DOCK_APPROACH[] = {"8", "5", "12"};
+const char* DOCK_GPS[] = {"2.5", "0", "5"};
+const char* DOCK_WIND[] = {"3", "0", "8"};
+const char* DOCK_SUN[] = {"", "70,180", "15,260"};
+const char* DOCK_SUN_LABEL[] = {"sun from the seed", "sun high (noon)", "sun low (evening)"};
+const char* DOCK_BOXYAW[] = {"", "0", "45"};
+const char* DOCK_RADIUS[] = {"0.33", "0.25", "0.45"};
+const char* DOCK_RADIUS_LABEL[] = {"7-inch quad", "5-inch quad", "10-inch quad"};
+const char* DOCK_FPS[] = {"20", "10", "30"};
+const char* DOCK_TIMEOUT[] = {"300", "600"};
 // `kestrel gcs` presets. tcp:5762 is SITL's SERIAL1, so `kestrel sitl` keeps
 // 5760 and both can run at once; udp:14550 is MAVProxy's and Mission
 // Planner's out port; the last two are a SiK radio on Linux and on Windows.
@@ -1016,6 +1034,23 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.sKeep) a.push_back("--keep-going");
             if (c.sCsv) { a.push_back("--csv"); a.push_back("sitl.csv"); }
             if (c.sShot) { a.push_back("--shot"); a.push_back("sitl"); }
+            break;
+        case DOCK:
+            a.push_back("--connect"); a.push_back(SITL_CONN[c.dConn]);
+            a.push_back("--seed"); a.push_back(std::to_string(c.dSeed));
+            if (c.dOut) { a.push_back("--out"); a.push_back(DOCK_OUT[c.dOut]); }
+            if (c.dAlt) { a.push_back("--alt"); a.push_back(DOCK_ALT[c.dAlt]); }
+            if (c.dApproach) { a.push_back("--approach"); a.push_back(DOCK_APPROACH[c.dApproach]); }
+            if (c.dGps) { a.push_back("--gps-error"); a.push_back(DOCK_GPS[c.dGps]); }
+            if (c.dWind) { a.push_back("--wind"); a.push_back(DOCK_WIND[c.dWind]); }
+            if (!c.dCamera) a.push_back("--no-camera");
+            if (c.dSun) { a.push_back("--sun"); a.push_back(DOCK_SUN[c.dSun]); }
+            if (c.dBoxYaw) { a.push_back("--box-yaw"); a.push_back(DOCK_BOXYAW[c.dBoxYaw]); }
+            if (c.dRadius) { a.push_back("--radius"); a.push_back(DOCK_RADIUS[c.dRadius]); }
+            if (c.dFps) { a.push_back("--fps"); a.push_back(DOCK_FPS[c.dFps]); }
+            if (c.dTimeout) { a.push_back("--timeout"); a.push_back(DOCK_TIMEOUT[c.dTimeout]); }
+            if (c.dCsv) { a.push_back("--csv"); a.push_back("dock.csv"); }
+            if (c.dShot) { a.push_back("--shot"); a.push_back("dock"); }
             break;
         case GEOLOC:
             a.push_back("--seed"); a.push_back(std::to_string(c.loSeed));
@@ -1280,6 +1315,8 @@ enum {
     ID_L_SEED_M = 1300, ID_L_SEED_P, ID_L_SEEDS, ID_L_MEMORY, ID_L_TEACH, ID_L_SEASON, ID_L_SATSEASON,
     ID_L_YEARS, ID_L_SUN, ID_L_ALT, ID_L_CSV, ID_L_SHOT,
     ID_L_TSEASON, ID_L_SIZE, ID_L_OUT, ID_L_EVERY, ID_L_QUIET, ID_L_MAP, ID_L_MAPLAYER, ID_L_CAMLAYER,
+    ID_K_CONN = 1400, ID_K_SEED_M, ID_K_SEED_P, ID_K_OUT, ID_K_ALT, ID_K_APPROACH, ID_K_GPS, ID_K_WIND,
+    ID_K_CAMERA, ID_K_SUN, ID_K_BOXYAW, ID_K_RADIUS, ID_K_FPS, ID_K_TIMEOUT, ID_K_CSV, ID_K_SHOT,
     ID_G_SRC = 1100,      // +0..2: live link, replay, fetch a map
     ID_G_CONN = 1110, ID_G_BAUD, ID_G_SYSID, ID_G_TLOG, ID_G_FILE, ID_G_SPEED, ID_G_HEADLESS,
     ID_G_SHOT, ID_G_MAPMODE, ID_G_MAPDIR, ID_G_DRIFT, ID_G_COMMANDS, ID_G_SCRIPT,
@@ -1878,6 +1915,19 @@ const FlagBtn FLAG_BTNS[] = {
     {SITL,  ID_S_FAULT,     "--fault"},
     {SITL,  ID_S_FLIMIT,    "--fault-limit"},
     {SITL,  ID_S_FWHEN,     "--fault-when"},
+    {DOCK,  ID_K_OUT,       "--out"},
+    {DOCK,  ID_K_ALT,       "--alt"},
+    {DOCK,  ID_K_APPROACH,  "--approach"},
+    {DOCK,  ID_K_GPS,       "--gps-error"},
+    {DOCK,  ID_K_WIND,      "--wind"},
+    {DOCK,  ID_K_CAMERA,    "--no-camera"},   // lit = the baseline, which is the change
+    {DOCK,  ID_K_SUN,       "--sun"},
+    {DOCK,  ID_K_BOXYAW,    "--box-yaw"},
+    {DOCK,  ID_K_RADIUS,    "--radius"},
+    {DOCK,  ID_K_FPS,       "--fps"},
+    {DOCK,  ID_K_TIMEOUT,   "--timeout"},
+    {DOCK,  ID_K_CSV,       "--csv"},
+    {DOCK,  ID_K_SHOT,      "--shot"},
     {GEOLOC, ID_L_SEEDS,    "--seeds"},
     {GEOLOC, ID_L_MEMORY,   "--memory"},
     {GEOLOC, ID_L_TEACH,    "--teach"},
@@ -2164,6 +2214,49 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
     txt(im, c.sOa ? "ArduPilot flies legs: start SITL with nav-sim/sitl/kestrel_oa.parm too (BendyRuler)."
                   : "'ArduPilot flies legs': its own planner, on kestrel's depth, instead of the Pi.",
         x, 646, 0.42, c.sOa ? cv::Scalar(60, 170, 235) : DIM);
+}
+
+void panelDock(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
+    const int x = 266;
+    txt(im, "Drone in a box, on ArduPilot SITL", x, 106, 0.66, INK, 2);
+    txt(im, "Take off from the dock, fly out, come home on DRIFTED GNSS, and land back in the box",
+        x, 128, 0.44, DIM);
+    txt(im, "with ArduPilot's precision landing steered by ONE downward camera's fix on the pad's",
+        x, 146, 0.44, DIM);
+    txt(im, "marker. The rim and the pushers are judged on SITL's true position.", x, 164, 0.44, DIM);
+
+    bs.push_back({cv::Rect(x, 200, 250, 36), std::string("FC at ") + SITL_CONN[c.dConn], ID_K_CONN, c.dConn != 0});
+    stepper(im, bs, x + 262, 200, "seed", std::to_string(c.dSeed), ID_K_SEED_M, ID_K_SEED_P, nullptr, 90);
+    bs.push_back({cv::Rect(x + 500, 200, 260, 36),
+                  c.dCamera ? "camera -> precision landing" : "no camera: GNSS alone", ID_K_CAMERA, !c.dCamera});
+    bs.push_back({cv::Rect(x, 250, 180, 36), std::string("out ") + DOCK_OUT[c.dOut] + " m", ID_K_OUT, c.dOut != 0});
+    bs.push_back({cv::Rect(x + 190, 250, 180, 36), std::string("cruise ") + DOCK_ALT[c.dAlt] + " m", ID_K_ALT, c.dAlt != 0});
+    bs.push_back({cv::Rect(x + 380, 250, 180, 36), std::string("hold at ") + DOCK_APPROACH[c.dApproach] + " m",
+                  ID_K_APPROACH, c.dApproach != 0});
+    bs.push_back({cv::Rect(x + 570, 250, 190, 36), std::string("GNSS drift ") + DOCK_GPS[c.dGps] + " m", ID_K_GPS,
+                  c.dGps != 0});
+    bs.push_back({cv::Rect(x, 300, 180, 36), std::string("wind ") + DOCK_WIND[c.dWind] + " m/s", ID_K_WIND, c.dWind != 0});
+    bs.push_back({cv::Rect(x + 190, 300, 210, 36), DOCK_SUN_LABEL[c.dSun], ID_K_SUN, c.dSun != 0});
+    bs.push_back({cv::Rect(x + 410, 300, 170, 36),
+                  c.dBoxYaw ? std::string("box at ") + DOCK_BOXYAW[c.dBoxYaw] + " deg" : std::string("box from seed"),
+                  ID_K_BOXYAW, c.dBoxYaw != 0});
+    bs.push_back({cv::Rect(x + 590, 300, 170, 36), DOCK_RADIUS_LABEL[c.dRadius], ID_K_RADIUS, c.dRadius != 0});
+    bs.push_back({cv::Rect(x, 350, 180, 36), std::string("camera ") + DOCK_FPS[c.dFps] + " fps", ID_K_FPS, c.dFps != 0});
+    bs.push_back({cv::Rect(x + 190, 350, 180, 36), std::string("give up at ") + DOCK_TIMEOUT[c.dTimeout] + " s",
+                  ID_K_TIMEOUT, c.dTimeout != 0});
+    bs.push_back({cv::Rect(x + 380, 350, 180, 36), c.dCsv ? "dock.csv row" : "no csv", ID_K_CSV, c.dCsv});
+    bs.push_back({cv::Rect(x + 570, 350, 190, 36), c.dShot ? "write the pictures" : "no pictures", ID_K_SHOT, c.dShot});
+
+    txt(im, "Start SITL with nav-sim/sitl/kestrel_dock.parm too (precision landing on, PLND_TYPE 1;", x, 410, 0.42, DIM);
+    txt(im, "RUN_ME_windows.txt, DOCK). nav-sim/sitl/ci_dock.sh runs seeds with and without the camera.",
+        x, 428, 0.42, DIM);
+    txt(im, "DOCKED = inside the box, the rotors never touched the rim, and the pushers could square", x, 454, 0.42,
+        DIM);
+    txt(im, "it onto the contacts. Pictures: dock_top.png, and what the camera saw at 8, 3 and 1 m.", x, 472, 0.42,
+        DIM);
+    txt(im, "The marker: navcore/fiducial.hpp -- a big code readable from ~15 m, a small one nested in", x, 498,
+        0.42, DIM);
+    txt(im, "its centre for the last metre. Results: nav-sim/docs/dock.md.", x, 516, 0.42, DIM);
 }
 
 void panelGeoloc(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
@@ -2505,6 +2598,7 @@ cv::Mat compose(const Cfg& c, const std::vector<TrackInput>& inputs,
         case REPORT: panelReport(im, bs, c); break;
         case MISSION: panelMission(im, bs, c); break;
         case SITL:  panelSitl(im, bs, c); break;
+        case DOCK:  panelDock(im, bs, c); break;
         case GEOLOC: panelGeoloc(im, bs, c); break;
         case GCS:   panelGcs(im, bs, c); break;
         default:    panelTrain(im, bs, c); break;
@@ -2604,6 +2698,22 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_S_FAULT)  { c.sFault = (c.sFault + 1) % NSITL_FAULT; return; }
     if (id == ID_S_FLIMIT) { c.sFaultLimit = (c.sFaultLimit + 1) % 3; return; }
     if (id == ID_S_FWHEN)  { c.sFaultWhen = (c.sFaultWhen + 1) % 3; return; }
+    if (id == ID_K_CONN)   { c.dConn = (c.dConn + 1) % NSITL_CONN; return; }
+    if (id == ID_K_SEED_M) { c.dSeed = std::max(1, c.dSeed - 1); return; }
+    if (id == ID_K_SEED_P) { c.dSeed += 1; return; }
+    if (id == ID_K_OUT)    { c.dOut = (c.dOut + 1) % 3; return; }
+    if (id == ID_K_ALT)    { c.dAlt = (c.dAlt + 1) % 3; return; }
+    if (id == ID_K_APPROACH) { c.dApproach = (c.dApproach + 1) % 3; return; }
+    if (id == ID_K_GPS)    { c.dGps = (c.dGps + 1) % 3; return; }
+    if (id == ID_K_WIND)   { c.dWind = (c.dWind + 1) % 3; return; }
+    if (id == ID_K_CAMERA) { c.dCamera = !c.dCamera; return; }
+    if (id == ID_K_SUN)    { c.dSun = (c.dSun + 1) % 3; return; }
+    if (id == ID_K_BOXYAW) { c.dBoxYaw = (c.dBoxYaw + 1) % 3; return; }
+    if (id == ID_K_RADIUS) { c.dRadius = (c.dRadius + 1) % 3; return; }
+    if (id == ID_K_FPS)    { c.dFps = (c.dFps + 1) % 3; return; }
+    if (id == ID_K_TIMEOUT) { c.dTimeout = (c.dTimeout + 1) % 2; return; }
+    if (id == ID_K_CSV)    { c.dCsv = !c.dCsv; return; }
+    if (id == ID_K_SHOT)   { c.dShot = !c.dShot; return; }
     if (id == ID_L_SEED_M) { c.loSeed = std::max(1, c.loSeed - 1); return; }
     if (id == ID_L_SEED_P) { c.loSeed += 1; return; }
     if (id == ID_L_SEEDS)  { c.loSeeds = (c.loSeeds + 1) % 2; return; }
@@ -2998,6 +3108,7 @@ int run(const Actions& act, const std::string& exeDir) {
             case REPORT: rc = act.report(args); break;
             case MISSION: rc = act.mission ? act.mission(args) : 2; break;
             case SITL:  rc = act.sitl ? act.sitl(args) : 2; break;
+            case DOCK:  rc = act.dock ? act.dock(args) : 2; break;
             case GEOLOC: rc = act.geoloc ? act.geoloc(args) : 2; break;
             case GCS:   rc = act.gcs ? act.gcs(args) : 2; break;
             default:    rc = act.train(args); break;

@@ -222,6 +222,32 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         reached or not airborne.
         Needs a SITL running -- see ARDUPILOT SITL just below.
 
+  kestrel dock [--connect tcp:127.0.0.1:5760] [--seed N] [--out M] [--alt M]
+               [--approach M] [--gps-error M] [--wind M/S] [--no-camera]
+               [--sun ELEV,AZ] [--box-yaw DEG] [--radius M] [--fps HZ]
+               [--timeout S] [--csv FILE] [--shot PREFIX]
+        DRONE IN A BOX on ArduPilot SITL, with ONE downward camera (the
+        window: "dock"). The lid opens, the aircraft takes off from the pad,
+        flies --out m and comes home on GNSS that has DRIFTED --gps-error m
+        since takeoff (SITL's GPS glitch, ramped in), in --wind. Over home at
+        --approach m the lid opens and it LANDS with ArduPilot's own
+        precision landing (PLND_TYPE 1) steered by LANDING_TARGET messages:
+        the angles to the pad's centre that the camera finds on the pad's
+        marker (navcore/fiducial.hpp: a big code readable from ~15 m with a
+        small one nested in its centre for the last metre). The camera is
+        rendered from SITL's true pose: the walls' shadows across the marker,
+        the aircraft's own shadow on the pad, auto-exposure, noise.
+        SITL knows nothing of the box, so it is judged here on SITL's true
+        position: rotors inside the walls' footprint below their top is
+        CONTACT (motors cut); outside the box is a MISS; inside, the pushers
+        square an X quad to the contacts if it is within 30 deg. DOCKED =
+        inside, no contact, squared. --no-camera: the same sortie on GNSS
+        alone, the baseline. Start SITL with kestrel_dock.parm as well (see
+        DOCK under ARDUPILOT SITL). --shot writes PREFIX_top.png and what the
+        camera saw at 8, 3 and 1 m; --csv a row. Exit 0 docked, 8 not.
+        nav-sim\sitl\ci_dock.sh runs seeds with and without the camera.
+        Results: nav-sim\docs\dock.md.
+
   kestrel geoloc [--seed N] [--seeds N] [--memory both|sat|flight] [--teach N]
                  [--season S] [--teach-season S] [--sat-season S] [--years N]
                  [--sun ELEV,AZ] [--alt M] [--out M] [--size M] [--csv FILE]
@@ -422,6 +448,16 @@ nav-sim\sitl\kestrel_sitl.parm (kestrel's depth as the proximity sensor).
 
 Start SITL at --speedup 1; soft lockstep then slows it as needed (the
 run's last lines say to what). --realtime only: --speedup must match SITL's.
+
+DOCK (`kestrel dock`): add the precision-landing parameters, last:
+
+       build/sitl/bin/arducopter --model + --speedup 1 -I0 -w --defaults \
+           Tools/autotest/default_params/copter.parm,<nav-sim>/sitl/kestrel_sitl.parm,<nav-sim>/sitl/kestrel_dock.parm
+
+PLND_TYPE 1 takes the pad's position over MAVLink from kestrel; the file also
+turns off the proximity sensor (the dock's aircraft has only the downward
+camera). In Mission Planner's simulator: load kestrel_dock.parm from the
+CONFIG -> Full Parameter List page, then restart the simulation.
 
 GNSS-DENIED (--vio / --slam): add the vision parameters too, e.g. in WSL2
 

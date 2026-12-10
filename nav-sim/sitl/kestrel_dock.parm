@@ -1,0 +1,28 @@
+# DRONE IN A BOX: ArduPilot's own precision landing, fed by kestrel's
+# downward camera (LANDING_TARGET, `kestrel dock`). Load AFTER copter.parm and
+# kestrel_sitl.parm:
+#   --defaults copter.parm,kestrel_sitl.parm,kestrel_dock.parm
+#
+# PLND_TYPE 1: the target comes over MAVLink, from the companion.
+PLND_ENABLED 1
+PLND_TYPE 1
+# The Kalman filter estimator: it carries the target through a dropped frame
+# and blends the camera's fix with the aircraft's own motion.
+PLND_EST_TYPE 1
+# No height limits: they need a RANGEFINDER, and this airframe has none -- the
+# camera sends the distance itself, from the marker's apparent size. With the
+# limits left at 0.75 / 8 m and no rangefinder, ArduPilot counts every fix as
+# "out of sensor range".
+PLND_ALT_MIN 0
+PLND_ALT_MAX 0
+# Descend only once within this of the target (ArduPilot's default).
+PLND_XY_DIST_MAX 2.5
+# Lost the target low down: climb back and retry, up to 4 times.
+PLND_STRICT 1
+PLND_RET_MAX 4
+# The final descent, cm/s: slow enough to correct, fast enough not to drift.
+LAND_SPEED 40
+# This airframe has ONE camera, looking down: no obstacle ring. kestrel_sitl.parm
+# declares one (for `kestrel sitl`'s forward depth camera), and ArduPilot will
+# not arm a declared proximity sensor that sends nothing ("PRX1: No Data").
+PRX1_TYPE 0

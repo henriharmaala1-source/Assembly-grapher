@@ -47,6 +47,7 @@ struct Actions {
     // ArduPilot SITL as the airframe (kestrel_sitl.cpp).
     std::function<int(std::vector<std::string>)> sitl;
     std::function<int(std::vector<std::string>)> geoloc;
+    std::function<int(std::vector<std::string>)> dock;
     // A MAVLink ground station (kestrel_gcs.cpp): the one-shot runs (fetch a
     // map, detect, a synthetic map, a headless watch) ...
     std::function<int(std::vector<std::string>)> gcs;

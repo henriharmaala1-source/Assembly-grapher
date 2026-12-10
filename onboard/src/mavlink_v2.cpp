@@ -33,6 +33,7 @@ constexpr Row kMsgs[] = {
     { MSG_VFR_HUD,                        20,  20 },
     { MSG_RADIO_STATUS,                  185,   9 },
     { MSG_BATTERY_STATUS,                154,  54 },
+    { MSG_LANDING_TARGET,                200,  60 },
     { MSG_AUTOPILOT_VERSION,             178,  78 },
     { MSG_EKF_STATUS_REPORT,              71,  22 },
     { MSG_VIBRATION,                      90,  32 },

@@ -194,6 +194,15 @@ public:
     // gnss-denied-setup.md section 11, measured in SITL), firmware
     // 4.7.1+ (onboard/docs/gnss-denied-setup.md section 11).
     bool sendVisionOdometry(const VisionOdom& v) override;
+    // PRECISION LANDING (ArduPilot PLND_TYPE 1, "MAVLink"): where the landing
+    // pad is, as two angles off the camera's axis -- angleX + to the RIGHT of
+    // the image centre, angleY + BELOW it, radians -- with the camera looking
+    // straight down and the image top towards the nose, so they are BODY_FRD
+    // angles (ArduPilot turns them into a line of sight (-tan y, tan x, 1) and
+    // rotates it by the attitude itself). distM < 0: unknown. sizeX/Y: the
+    // target's angular size, radians (informational).
+    bool sendLandingTarget(float angleXRad, float angleYRad, float distM, float sizeXRad = 0.f,
+                           float sizeYRad = 0.f);
     // The FC will be asked to fuse vision: the parameter report then flags
     // VISO_TYPE / EK3 source settings and a missing EKF origin as problems.
     void setExpectVision(bool on) { expectVision_ = on; }

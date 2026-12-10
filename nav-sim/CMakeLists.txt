@@ -307,6 +307,13 @@ add_test(NAME inflated_layer_check COMMAND inflated_layer_check)
 add_executable(geo_memory_check test/geo_memory_check.cpp)
 target_link_libraries(geo_memory_check PRIVATE navcore)
 add_test(NAME geo_memory_check COMMAND geo_memory_check)
+
+# The dock's pad marker, on frames of the dock scene: descent, hand-over from
+# the big marker to the small, and no detection on ground without a pad.
+add_executable(fiducial_check test/fiducial_check.cpp dock_world.cpp geo_world.cpp)
+target_link_libraries(fiducial_check PRIVATE navcore ${OpenCV_LIBS})
+target_include_directories(fiducial_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
+add_test(NAME fiducial_check COMMAND fiducial_check)
 target_include_directories(flow_velocity_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(flow_velocity_check PRIVATE ${OpenCV_LIBS})
 add_test(NAME flow_velocity_check COMMAND flow_velocity_check)

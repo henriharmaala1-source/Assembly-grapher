@@ -51,6 +51,8 @@ if(NOT TARGET navcore)
     # Where am I, from what the ground looks like: satellite imagery and places
     # learned in flight (docs: nav-sim/docs/geoloc.md).
     geo_memory.cpp
+    # The dock's pad marker and its detector (core + imgproc only).
+    fiducial.cpp
     # External SLAM over a local socket (kestrel-orbslam), and the one pose
     # layer onboard and the desktop tools share.
     slam_link.cpp

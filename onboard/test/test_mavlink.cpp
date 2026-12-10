@@ -153,6 +153,23 @@ int main() {
                     "000357c9e6");
     }
     {
+        // PRECISION LANDING: the pad as two angles off the camera axis, in
+        // BODY_FRD (12) -- ArduPilot's PLND_TYPE 1 drops any other frame.
+        // type 2 = VISION_FIDUCIAL; position_valid 0 (angles, not a vector) is
+        // the last byte and is truncated off the wire, as MAVLink v2 does.
+        Codec c = fresh();
+        Payload p;
+        p.u64(123456789);
+        p.f32(0.05f); p.f32(-0.1f); p.f32(7.5f); p.f32(0.2f); p.f32(0.15f);
+        p.u8(0); p.u8(FRAME_BODY_FRD);
+        p.f32(0.f); p.f32(0.f); p.f32(0.f);
+        p.f32(1.f); p.f32(0.f); p.f32(0.f); p.f32(0.f);
+        p.u8(2); p.u8(0);
+        expectFrame("LANDING_TARGET (pad, angles)", c, MSG_LANDING_TARGET, p,
+                    "fd3b0000072abf95000015cd5b0700000000cdcc4c3dcdccccbd0000f040cdcc4c3e9a99193e000c"
+                    "0000000000000000000000000000803f000000000000000000000000026620");
+    }
+    {
         // The EKF origin, for flight without GPS: lat/lon 1e-7 deg, alt mm.
         Codec c = fresh();
         Payload p;

@@ -954,6 +954,26 @@ void MavlinkBackend::feedVisionPose(float xN, float yE, float zD,
     send(mav::MSG_VISION_POSITION_ESTIMATE, p);
 }
 
+bool MavlinkBackend::sendLandingTarget(float angleXRad, float angleYRad, float distM, float sizeXRad,
+                                       float sizeYRad) {
+    if (!link_.isOpen()) return false;
+    mav::Payload p;
+    p.u64(uint64_t(nowS() * 1e6));       // ArduPilot times it on arrival (PLND_LAG)
+    p.f32(angleXRad);
+    p.f32(angleYRad);
+    p.f32(distM > 0.f ? distM : 0.f);
+    p.f32(sizeXRad);
+    p.f32(sizeYRad);
+    p.u8(0);                              // target_num
+    p.u8(mav::FRAME_BODY_FRD);            // the only frames PLND accepts: BODY_FRD, LOCAL_FRD
+    p.f32(0.f); p.f32(0.f); p.f32(0.f);   // x y z: unused, position_valid = 0
+    p.f32(1.f); p.f32(0.f); p.f32(0.f); p.f32(0.f);
+    p.u8(2);                              // LANDING_TARGET_TYPE_VISION_FIDUCIAL
+    p.u8(0);                              // position_valid: angles, not a vector
+    send(mav::MSG_LANDING_TARGET, p);
+    return true;
+}
+
 bool MavlinkBackend::sendVisionOdometry(const VisionOdom& v) {
     if (!link_.isOpen()) return false;
     constexpr float kD2R = float(kPi / 180.0);

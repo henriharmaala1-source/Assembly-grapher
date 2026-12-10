@@ -72,6 +72,7 @@ enum : uint32_t {
     MSG_VFR_HUD                       = 74,
     MSG_RADIO_STATUS                  = 109,
     MSG_BATTERY_STATUS                = 147,
+    MSG_LANDING_TARGET                = 149,   // precision landing: where the pad is
     MSG_AUTOPILOT_VERSION             = 148,
     MSG_EKF_STATUS_REPORT             = 193,
     MSG_VIBRATION                     = 241,

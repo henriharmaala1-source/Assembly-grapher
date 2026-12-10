@@ -738,11 +738,15 @@ cv::Mat FlightView::fpv(const ShowSnap& s, int w, int h) const {
     // D435i's left IR (simulated here), the imager depth is computed in, so
     // every voxel lands on what it came from. Where nothing is mapped the pane
     // shows what the camera sees -- not a claim that it is empty.
+    // Cast at paneScale_ of the pane and scaled up, as the chase view is; the
+    // ribbons and labels are drawn after, at full size.
+    const int ws = std::max(16, int(std::lround(w * paneScale_))), hs = std::max(12, int(std::lround(h * paneScale_)));
     sim::CamParams cp = s.cam;
-    cp.width = w; cp.height = h;
+    cp.width = ws; cp.height = hs;
     const sim::DepthCamera cam(cp);
-    cv::Mat view = showIR(cam.renderIR(*s.world, s.truth), w, h);
+    cv::Mat view = showIR(cam.renderIR(*s.world, s.truth), ws, hs);
     if (s.mapFrames == 0 || !s.map) {
+        if (ws != w || hs != h) cv::resize(view, view, {w, h}, 0, 0, cv::INTER_LINEAR);
         label(view, "no map yet", {10, 22}, 0.5, kInk, 1);
         return view;
     }
@@ -755,12 +759,16 @@ cv::Mat FlightView::fpv(const ShowSnap& s, int w, int h) const {
     layers[0].range = s.maxIntegM > 0.f ? s.maxIntegM : 4.f;
     cv::Mat hitMask, hitDist;
     const cv::Mat vox = sim::VoxelMap::renderLadder(layers, eye.e, eye.n, eye.u, eye.yawDeg,
-                                                    eye.pitchDeg, w, h, fov, sim::FpvStyle(),
+                                                    eye.pitchDeg, ws, hs, fov, sim::FpvStyle(),
                                                     &hitMask, &hitDist);
     vox.copyTo(view, hitMask);
     // The far tier past the map's honest range, as the live pane draws it.
     if (s.field)
         overlayFar(view, hitMask, hitDist, *s.field, eye, fov, layers[0].range, s.farRangeM, 0.7);
+    if (ws != w || hs != h) {
+        cv::resize(view, view, {w, h}, 0, 0, cv::INTER_LINEAR);
+        cv::resize(hitDist, hitDist, {w, h}, 0, 0, cv::INTER_NEAREST);
+    }
     // THE LEG FAN, laid under the flight line: every bearing the module
     // certified, as far as it certified it, short red to long green; the leg it
     // chose (or is flying) wide and blue with its arrowhead. 0.6 m below the

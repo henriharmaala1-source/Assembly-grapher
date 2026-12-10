@@ -116,6 +116,9 @@ public:
     // the frame rate. 0.75 by default; the demo lowers it when it falls behind.
     void  setChaseScale(float k) { chaseScale_ = std::max(0.3f, std::min(1.f, k)); }
     float chaseScale() const { return chaseScale_; }
+    // The same for the voxel pane (fpv): its IR backdrop and its voxels are
+    // cast at this fraction and scaled up. 1 (full) by default.
+    void  setPaneScale(float k) { paneScale_ = std::max(0.3f, std::min(1.f, k)); }
     // A DOCK at (e, n): within a few metres of it and low, the chase camera
     // climbs and closes in, so it looks down INTO the box -- from the usual
     // 2.1 m up a 0.45 m wall hides the pad and the aircraft landing on it.
@@ -140,6 +143,7 @@ private:
     bool   dockSet_ = false;
     float  dockE_ = 0.f, dockN_ = 0.f;
     float  chaseScale_ = 0.75f;
+    float  paneScale_ = 1.f;
     const sim::VoxelWorld* planOf_ = nullptr;   // which world plan_ was drawn from
     cv::Mat plan_;        // the true world at flight altitude, 1 px per cell
     long cacheKey_ = -1;                        // which map free_/occ_ list

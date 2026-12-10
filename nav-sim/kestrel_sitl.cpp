@@ -423,7 +423,12 @@ int run(const std::vector<std::string>& args) {
     kvid::Video vid;
     std::deque<cv::Mat> padFrames;      // the last 2.5 s on the pad, before arming
     kshow::FlightView vview;
-    vview.setChaseScale(0.6f);
+    // THE FILM'S TWO BIG RENDERS, cast small and scaled up: measured, the
+    // composed frame was 355 ms of every 0.1 s of flight -- 60 % of the work
+    // lockstep slows SITL to -- and the chase view most of it. 0.45 casts 20 %
+    // of the chase's pixels (0.6: 36 %); the voxel pane 0.6.
+    vview.setChaseScale(0.45f);
+    vview.setPaneScale(0.6f);
     kshow::ShowSnap vsnap;
     bool haveSnap = false;
     if (!o.video.empty() && !vid.open(o.video, 10.0, {1920, 1080})) {
@@ -463,7 +468,7 @@ int run(const std::vector<std::string>& args) {
     bool armedSeen = false;
     cv::Point2f lastTrue(0, 0);
     bool haveLastTrue = false;
-    double msTick = 0, msDown = 0, msFrame = 0; long nTick = 0, nDown = 0, nFrame = 0;
+    double msTick = 0, msDown = 0, msFrame = 0, msChase = 0, msFpv = 0; long nTick = 0, nDown = 0, nFrame = 0;
     auto composeFrame = [&](double simT) {
         const double tf0 = nowS();
         vsnap = kshow::ShowSnap::of(f, haveSnap ? &vsnap : nullptr);
@@ -484,7 +489,11 @@ int run(const std::vector<std::string>& args) {
         else if (o.dock && !liftedOff) vsnap.phase = "ON THE PAD  the flight controller arms and lifts";
         else if (vsnap.phase == "BRAKE") vsnap.phase = "BRAKE  something in the way: stop until it is clear";
         else if (vsnap.phase == "DIRECT") vsnap.phase = "DIRECT  the planned route, the depth brake on";
-        put(vview.chase(vsnap, 1280, 720), 0, 0);
+        {
+            const double tc = nowS();
+            put(vview.chase(vsnap, 1280, 720), 0, 0);
+            msChase += 1000.0 * (nowS() - tc);
+        }
         const sim::CamPose& tp = f.truth();
         const float h = tp.u - f.floorZ() - 0.15f;
         const double tNow = simT - simStart;
@@ -540,7 +549,11 @@ int run(const std::vector<std::string>& args) {
         // THE BOTTOM ROW: downward camera, voxel map, the tour, the dock.
         put(down.annotated(), 0, 720);
         cap("DOWNWARD CAMERA  yellow: VIO tracks  magenta: the pad", 0, 720);
-        put(vview.fpv(vsnap, 640, 360), 480, 720);
+        {
+            const double tc = nowS();
+            put(vview.fpv(vsnap, 640, 360), 480, 720);
+            msFpv += 1000.0 * (nowS() - tc);
+        }
         put(tmap.draw(trTrue, trVio, trEkf, {tp.e, tp.n}, tp.yawDeg, intruder.present(),
                       {intruder.pos().x, intruder.pos().y}),
             1120, 720);
@@ -1002,8 +1015,9 @@ int run(const std::vector<std::string>& args) {
         for (int i = 0; i < 20; ++i) vid.add(last);
         const long n = vid.frames();
         std::printf("[sitl] video cost per pass: flight tick %.0f ms (x%ld), downward camera + VIO %.0f ms (x%ld), "
-                    "film frame %.0f ms (x%ld)\n", nTick ? msTick / nTick : 0.0, nTick, nDown ? msDown / nDown : 0.0,
-                    nDown, nFrame ? msFrame / nFrame : 0.0, nFrame);
+                    "film frame %.0f ms (x%ld: chase %.0f, voxel pane %.0f)\n", nTick ? msTick / nTick : 0.0, nTick,
+                    nDown ? msDown / nDown : 0.0, nDown, nFrame ? msFrame / nFrame : 0.0, nFrame,
+                    nFrame ? msChase / nFrame : 0.0, nFrame ? msFpv / nFrame : 0.0);
         if (dvio.started())
             std::printf("[sitl] downward VIO: %.2f m off the truth after %.0f m flown (%.1f %%), %d frames lost; "
                         "the depth brake held it %.1f s\n", vioErrNow, flownM, flownM > 1 ? 100.0 * vioErrNow / flownM : 0.0,

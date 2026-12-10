@@ -287,6 +287,7 @@ int run(const std::vector<std::string>& args) {
         // trapped the planner short of its first waypoint.
         o.fp.altM = patrolAlt;
         o.sitl.takeoffM = patrolAlt;
+        o.fp.persistMap = true;
         if (o.gpsError < 0.f) o.gpsError = 1.f;
         o.seconds = std::max(o.seconds, 480.f);
         if (o.script.empty()) {

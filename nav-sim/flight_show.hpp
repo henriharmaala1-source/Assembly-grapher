@@ -143,6 +143,11 @@ struct FlightParams {
     // map and the collision check all see them.
     bool  dock = false;
     float dockHalfM = 0.8f, dockWallM = 0.5f;
+    // ONE MAP for the whole flight, integrated during legs too
+    // (VoxelNavModule::Params::persistMap / integrateMoving), instead of a new
+    // map at every stop: what a patrol flown in straight legs needs, and what
+    // the dock sortie's video shows.
+    bool  persistMap = false;
 };
 
 struct FlightStats {

@@ -79,8 +79,11 @@ bool planPatrol(const kshow::FlightShow& f, float altM, Patrol& out, std::string
         return true;
     };
     const cv::Point2f home(sx, sy);
-    // A COMPACT loop: the aircraft's own stack flies stop-and-look legs at
-    // 1 m/s, so 9 m out keeps a sortie to a few minutes (16 m out was ten).
+    // A COMPACT loop, flown in DIRECT legs (`nav direct`): the route is
+    // checked here against the true world with 2 m of room, and the aircraft's
+    // own certified move-stop-sense legs dithered in a street (a leg it could
+    // not certify, scan, a leg away, back) without reaching the second
+    // waypoint. The map still builds throughout (FlightParams::persistMap).
     for (float R : {9.f, 7.f, 11.f, 13.f}) {
         std::vector<cv::Point2f> c;
         std::vector<int> brg;
@@ -113,7 +116,7 @@ bool planPatrol(const kshow::FlightShow& f, float altM, Patrol& out, std::string
         };
         char head[160];
         std::snprintf(head, sizeof head,
-                      "mission \"dock patrol\"\nfence %.0f m\ntimeout 8 min\nlet home = here\n", R + 15.f);
+                      "mission \"dock patrol\"\nfence %.0f m\ntimeout 8 min\nlet home = here\nnav direct\n", R + 15.f);
         std::string s = head;
         for (const cv::Point2f& p : pick) {
             char line[200];

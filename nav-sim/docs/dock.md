@@ -99,8 +99,8 @@ bearing. Final code, 2026-12-10; raw: [dock_matrix.txt](dock_matrix.txt).
 | 2.5 m drift, 3 m/s wind | GNSS only | 0/4 | 2.47-2.54 m | | | MISSED THE BOX x4 (*) |
 | 0.8 m drift, 3 m/s wind | camera | **4/4** | 0.01-0.04 m | 0-1 deg | 0.43-0.45 m | |
 | 0.8 m drift, 3 m/s wind | GNSS only | 0/4 | 0.80-0.86 m | 1 deg | -0.09 to -0.33 m | HIT THE RIM x4 |
-| 2.5 m drift, 8 m/s wind | camera | running | | | | |
-| 2.5 m drift, low sun (15 deg) | camera | running | | | | |
+| 2.5 m drift, 8 m/s wind | camera | **4/4** | 0.05-0.07 m | 0-2 deg | 0.40-0.42 m | (before squaring: 3/4, one at 44 deg) |
+| 2.5 m drift, low sun (15 deg) | camera | **4/4** | 0.01-0.03 m | 0-1 deg | 0.43-0.46 m | |
 
 (*) From the run before squaring. Squaring changes the heading, not where
 GNSS puts the aircraft, so a miss at 2.5 m stays a miss.
@@ -114,15 +114,17 @@ by 0.09-0.33 m on every seed. A miss is a bent landing gear; a rim strike is a
 rotor into aluminium. The opening is 1.6 m and the aircraft spans 0.66 m, so
 any error over 0.47 m is a strike or a miss.
 
-**The camera docks every time, at 1-5 cm.** The error does not depend on the
-drift: by the time the aircraft is low the GNSS position is not being used
-for the horizontal.
+**The camera docks every time: 16 of 16, 1-7 cm from the centre.** The
+error does not depend on the drift, because by the time the aircraft is low
+the GNSS position is not steering it. Wind is what moves it: 5-7 cm at 8 m/s
+against 1-5 cm at 3, and still 0.40 m of the 0.47 m clearance left. A 15 deg
+sun, which lays the walls' shadows right across the marker, changed nothing.
 
 **Squaring was missing, and wind found it.** Before the HOLD phase turned the
 aircraft to the box, it landed at whatever heading it flew home on: 9-15 deg
 off square in calm air. In an 8 m/s wind, one seed came down at 44 deg, past
 the pushers' 30. It was on the pad, centred, and could not be docked. Now
-every landing is 0-2 deg off square.
+every landing is 0-2 deg off square, the 8 m/s wind included.
 
 ## The film
 

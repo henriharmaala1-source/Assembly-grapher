@@ -125,6 +125,10 @@ class AssemblyPlan:
         return steps
 
 
+# Above this many parts, skip exhaustive sequence enumeration.
+ENUMERATION_PART_LIMIT = 150
+
+
 # ── planner ───────────────────────────────────────────────────────────────────
 
 class AssemblyPlanner:
@@ -233,18 +237,21 @@ class AssemblyPlanner:
                 if node and not node.subassembly_id:
                     node.subassembly_id = sub.id
 
-        # ── step 4: generate sequences ────────────────────────────────────────
-        generator  = SequenceGenerator(graph, self.liaison, self.base_part_id)
-        all_seqs   = generator.liaison_sequences(max_results=max_sequences)
-
-        if not all_seqs:
-            # Fall back to pure topological if liaison predicate eliminates everything
-            all_seqs = generator.all_sequences(max_results=max_sequences)
-
-        # ── step 5: optimize ──────────────────────────────────────────────────
-        optimizer = SequenceOptimizer(graph, self.weights)
-
+        # ── step 4 + 5: generate sequences, optimize ─────────────────────────
+        optimizer     = SequenceOptimizer(graph, self.weights)
         greedy_result = optimizer.greedy()
+
+        if len(graph.nodes) <= ENUMERATION_PART_LIMIT:
+            generator = SequenceGenerator(graph, self.liaison, self.base_part_id)
+            all_seqs  = generator.liaison_sequences(max_results=max_sequences)
+            if not all_seqs:
+                # Fall back to pure topological if liaison predicate eliminates everything
+                all_seqs = generator.all_sequences(max_results=max_sequences)
+        else:
+            # Enumeration recurses once per part (RecursionError near 1000
+            # parts) and can only ever sample a vanishing fraction of orders;
+            # greedy + simulated annealing carry large assemblies on their own.
+            all_seqs = [greedy_result.sequence]
 
         sa_start = greedy_result.sequence  # warm-start SA from greedy result
         sa_result = optimizer.simulated_annealing(

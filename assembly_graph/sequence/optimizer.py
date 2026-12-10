@@ -175,6 +175,10 @@ class SequenceOptimizer:
         prev_tools:   set[str] = set()
         prev_sub      = ""
         w = self.weights
+        max_time = max(
+            (n.assembly_time for n in self.graph.nodes.values()), default=1.0,
+        )
+        max_time = max(max_time, 1.0)
 
         while len(sequence) < len(self.graph.nodes):
             available = [
@@ -198,9 +202,7 @@ class SequenceOptimizer:
                 if prev_sub and cur_sub and cur_sub != prev_sub:
                     cost += w.subassembly_breaks
                 # Prefer shorter assembly-time parts (bias towards faster steps first)
-                cost += w.assembly_time * (node.assembly_time / max(
-                    max(n.assembly_time for n in self.graph.nodes.values()), 1.0
-                ))
+                cost += w.assembly_time * (node.assembly_time / max_time)
                 return cost
 
             best = min(available, key=marginal_cost)

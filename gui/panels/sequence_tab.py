@@ -94,6 +94,12 @@ class SequenceTab(ttk.Frame):
     def _subscribe(self) -> None:
         self.bus.subscribe("sequence_ready", self._on_sequence_ready)
         self.bus.subscribe("part_selected",  self._on_part_selected)
+        self.bus.subscribe("assembly_loaded", self._on_assembly_loaded)
+
+    def _on_assembly_loaded(self, _assembly) -> None:
+        """A new assembly invalidates the previous sequence."""
+        self.table.delete(*self.table.get_children())
+        self._summary_var.set("No sequence generated.")
 
     # ── event handlers ───────────────────────────────────────────────────────
 
@@ -141,12 +147,14 @@ class SequenceTab(ttk.Frame):
 
     def _on_part_selected(self, part_id: str) -> None:
         try:
+            if self.table.selection() == (part_id,):
+                return
             self.table.selection_set(part_id)
             self.table.see(part_id)
         except tk.TclError:
             pass
 
     def _on_row_select(self, _event) -> None:
-        sel = self.table.focus()
+        sel = self.table.selection()
         if sel:
-            self.bus.publish("part_selected", sel)
+            self.bus.select("part_selected", sel[0])

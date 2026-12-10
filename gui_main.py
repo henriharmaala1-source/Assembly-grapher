@@ -7,9 +7,37 @@ Usage:
 """
 
 import argparse
+import os
+import sys
+import tempfile
+
+
+def _ensure_error_log() -> None:
+    """
+    pythonw.exe (used by the .vbs / .pyw / .bat launchers) has no console:
+    sys.stderr is None, so every traceback would vanish. Send stdout/stderr
+    to a log file next to the app instead (temp dir if that is read-only).
+    """
+    if sys.stderr is not None and sys.stdout is not None:
+        return
+    here = os.path.dirname(os.path.abspath(__file__))
+    for folder in (here, tempfile.gettempdir()):
+        try:
+            log = open(os.path.join(folder, "assembly_grapher_errors.log"),
+                       "a", encoding="utf-8", buffering=1)
+            break
+        except OSError:
+            continue
+    else:
+        return
+    if sys.stderr is None:
+        sys.stderr = log
+    if sys.stdout is None:
+        sys.stdout = log
 
 
 def main() -> None:
+    _ensure_error_log()
     parser = argparse.ArgumentParser(description="Assembly Grapher GUI")
     parser.add_argument("--empty", action="store_true",
                         help="Start with empty workspace")

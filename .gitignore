@@ -4,3 +4,5 @@ __pycache__/
 .env
 step_debug.log
 step_debug.log.fault
+vbs_launcher.log
+assembly_grapher_errors.log

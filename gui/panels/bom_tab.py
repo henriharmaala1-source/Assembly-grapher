@@ -117,6 +117,6 @@ class BOMTab(ttk.Frame):
             self.table.item(pid, values=vals, tags=(tag,))
 
     def _on_select(self, _event) -> None:
-        sel = self.table.focus()
+        sel = self.table.selection()
         if sel:
-            self.bus.publish("part_selected", sel)
+            self.bus.select("part_selected", sel[0])

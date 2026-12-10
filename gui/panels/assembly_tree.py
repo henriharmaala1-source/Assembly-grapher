@@ -162,11 +162,11 @@ class AssemblyTreePanel(ttk.Frame):
                     pass
 
     def _on_part_select(self, _event) -> None:
-        sel = self.tree.focus()
+        sel = self.tree.selection()
         if sel:
-            self.bus.publish("part_selected", sel)
+            self.bus.select("part_selected", sel[0])
 
     def _on_fastener_select(self, _event) -> None:
-        sel = self.fas_tree.focus()
+        sel = self.fas_tree.selection()
         if sel:
-            self.bus.publish("fastener_selected", sel)
+            self.bus.select("fastener_selected", sel[0])

@@ -105,7 +105,8 @@ def _show(import_result, dfma_result, title: str) -> None:
         if mesh is None or mesh.n_points == 0:
             continue
 
-        sev   = severity_map.get(part.id, "NONE")
+        # Once DFMA has run, a part with no warnings passed every rule
+        sev   = severity_map.get(part.id, "OK" if dfma_result is not None else "NONE")
         color = _SEV_COLOR[sev]
         label = part.name or part.id
 

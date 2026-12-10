@@ -126,6 +126,11 @@ class SummaryTab(ttk.Frame):
     def _on_assembly(self, assembly) -> None:
         if not hasattr(assembly, "all_parts"):
             return
+        # Results from the previous assembly no longer apply
+        self._warnings = []
+        self._dfa_card.set_lines(["Run DFMA to see results."])
+        self._seq_card.set_lines(["No sequence generated."])
+        self._repopulate_issues()
         parts  = assembly.all_parts()
         nsub   = len(assembly.subassemblies)
         try:

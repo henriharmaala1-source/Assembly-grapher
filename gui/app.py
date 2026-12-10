@@ -58,7 +58,22 @@ class App(tk.Tk):
         self._build_layout()
         self._build_status_bar()
         self._setup_handlers()
-        self.after(50, self._drain_ui_queue)
+        self._drain_after_id = self.after(50, self._drain_ui_queue)
+
+        # Errors in Tk callbacks and worker threads: log (stderr goes to a
+        # file under pythonw) and tell the user instead of failing silently.
+        self.report_callback_exception = self._on_callback_error
+        threading.excepthook = self._on_thread_error
+
+    def _on_callback_error(self, exc_type, exc, tb) -> None:
+        traceback.print_exception(exc_type, exc, tb)
+        self._set_status(f"Error: {exc}")
+        messagebox.showerror("Unexpected error", f"{exc_type.__name__}: {exc}")
+
+    def _on_thread_error(self, args) -> None:
+        traceback.print_exception(args.exc_type, args.exc_value, args.exc_traceback)
+        msg = f"{args.exc_type.__name__}: {args.exc_value}"
+        self._post(lambda: self._set_status(f"Background error: {msg}"))
 
     # ── menu ──────────────────────────────────────────────────────────────────
 
@@ -135,7 +150,14 @@ class App(tk.Tk):
                     traceback.print_exc()
         except queue.Empty:
             pass
-        self.after(50, self._drain_ui_queue)
+        self._drain_after_id = self.after(50, self._drain_ui_queue)
+
+    def destroy(self) -> None:
+        try:
+            self.after_cancel(self._drain_after_id)
+        except (AttributeError, tk.TclError):
+            pass
+        super().destroy()
 
     # ── event wiring ──────────────────────────────────────────────────────────
 
@@ -145,6 +167,8 @@ class App(tk.Tk):
         self.bus.subscribe("fasteners_loaded", self._handle_fasteners_loaded)
         self.bus.subscribe("run_dfma",         self._handle_run_dfma)
         self.bus.subscribe("run_screw",        self._handle_run_screw)
+        self.bus.subscribe("run_all",          lambda _: self._run_all())
+        self.bus.subscribe("status",           self._set_status)
         self.bus.subscribe("gen_sequence",     self._handle_gen_sequence)
         self.bus.subscribe("run_resources",    self._handle_run_resources)
         self.bus.subscribe("export_report",    lambda _: self._export_report())
@@ -164,6 +188,18 @@ class App(tk.Tk):
                 self._assembly      = payload
                 self._liaison       = None
                 self._import_result = None
+                # A new assembly invalidates everything computed for the old
+                # one (e.g. the demo pre-loaded by gui_main): its fasteners,
+                # DFMA result and plan must not leak into the new analysis.
+                self._fasteners = []
+                self._result    = None
+                self._plan      = None
+                self._chain_sequence_after_dfma = False
+            else:
+                return
+        if not hasattr(payload, "assembly"):
+            self.bus.clear_selection()
+            self.bus.publish("resources_updated", None)
 
     def _handle_fasteners_loaded(self, fasteners) -> None:
         if isinstance(fasteners, list):

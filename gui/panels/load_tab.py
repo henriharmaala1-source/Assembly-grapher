@@ -29,6 +29,8 @@ try:
 except Exception:
     pass
 
+import os
+import threading
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
@@ -42,6 +44,7 @@ class LoadTab(ttk.Frame):
         super().__init__(parent)
         self.bus  = bus
         self._assembly = None
+        self._loading  = False
         self._build()
         self._subscribe()
 
@@ -177,17 +180,53 @@ class LoadTab(ttk.Frame):
                 )
                 return
 
-        try:
-            from assembly_graph.importers import load_assembly
-            _dbg("load_tab: calling load_assembly...")
-            result = load_assembly(path)
-            _dbg(f"load_tab: load_assembly OK — {len(result.assembly.parts)} parts")
-        except Exception as exc:
-            import traceback
-            _dbg(f"load_tab: EXCEPTION in load_assembly:\n{traceback.format_exc()}")
-            messagebox.showerror("Load Error", str(exc))
+        if self._loading:
             return
+        # Large STEP files take a while to read and mesh-check; do it off the
+        # Tk thread so Windows doesn't flag the window as "Not Responding".
+        post = getattr(self.winfo_toplevel(), "_post", None)
+        threaded = post is not None
+        if not threaded:            # standalone use without App: run inline
+            post = lambda fn: fn()  # noqa: E731
+        self._loading = True
+        self.bus.publish("status", f"Loading {os.path.basename(path)}…  (please wait)")
 
+        def _run() -> None:
+            try:
+                from assembly_graph.importers import load_assembly
+                _dbg("load_tab: calling load_assembly...")
+                result = load_assembly(path)
+                _dbg(f"load_tab: load_assembly OK — {len(result.assembly.all_parts())} parts")
+            except Exception as exc:
+                import traceback
+                _dbg(f"load_tab: EXCEPTION in load_assembly:\n{traceback.format_exc()}")
+                msg = str(exc)
+
+                def _failed() -> None:
+                    self._loading = False
+                    self.bus.publish("status", f"Load failed: {msg.splitlines()[0] if msg else 'error'}")
+                    messagebox.showerror("Load Error", msg)
+
+                post(_failed)
+                return
+
+            def _done() -> None:
+                self._loading = False
+                self._finish_load(path, result)
+
+            post(_done)
+
+        if threaded:
+            threading.Thread(target=_run, daemon=True).start()
+        else:
+            _run()
+
+    def _finish_load(self, path: str, result) -> None:
+        try:
+            from assembly_graph.importers._debug import dbg as _dbg
+        except Exception:
+            def _dbg(msg: str) -> None:  # type: ignore[misc]
+                pass
         _dbg("load_tab: calling _populate...")
         self._populate(result.assembly, result.warnings)
         self._assembly = result.assembly
@@ -196,6 +235,9 @@ class LoadTab(ttk.Frame):
         # liaison matrix and shapes from the full ImportResult on import_loaded.
         self.bus.publish("assembly_loaded", result.assembly)
         self.bus.publish("import_loaded",   result)
+        self.bus.publish("status",
+                         f"Loaded {os.path.basename(path)} — "
+                         f"{len(result.assembly.all_parts())} part(s)")
         _dbg("load_tab: _load_path DONE")
 
     def _load_demo(self) -> None:
@@ -222,8 +264,8 @@ class LoadTab(ttk.Frame):
         if self._assembly is None:
             messagebox.showinfo("No assembly", "Load an assembly first.")
             return
-        self.bus.publish("run_dfma",     None)
-        self.bus.publish("gen_sequence", "Optimized (Simulated Annealing)")
+        # App runs DFMA, then sequencing once DFMA has finished
+        self.bus.publish("run_all", None)
 
     # ── event handlers ─────────────────────────────────────────────────────────
 

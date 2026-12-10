@@ -342,6 +342,9 @@ def check_assembly(assembly: Assembly) -> AnalysisResult:
     if n_min == 0 and n_total > 0:
         n_min = n_total
     dfa_index = (n_min * IDEAL_ASSEMBLY_TIME) / total_time if total_time > 0 else 0.0
+    # Simple parts can score below the 2.93 s ideal time; an index above
+    # 100 % is meaningless, so cap it.
+    dfa_index = min(dfa_index, 1.0)
 
     result.warnings              = warnings
     result.total_parts           = n_total

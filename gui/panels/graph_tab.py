@@ -63,6 +63,8 @@ class GraphTab(ttk.Frame):
         self._subassemblies: list[dict] = []
         self._drag_data: dict = {"item": None, "x": 0, "y": 0}
         self._selected: str | None = None
+        self._last_result = None          # last DFMA result, re-applied after plan_ready
+        self._laid_out_unsized = False    # layout ran while the canvas had no size
         self._show_prec  = tk.BooleanVar(value=True)
         self._show_liaison = tk.BooleanVar(value=True)
         self._build()
@@ -91,7 +93,7 @@ class GraphTab(ttk.Frame):
         self._canvas.bind("<ButtonPress-1>",   self._on_press)
         self._canvas.bind("<B1-Motion>",       self._on_drag)
         self._canvas.bind("<ButtonRelease-1>", self._on_release)
-        self._canvas.bind("<Configure>",       lambda _e: self._redraw())
+        self._canvas.bind("<Configure>",       self._on_configure)
 
     def _subscribe(self) -> None:
         self.bus.subscribe("assembly_loaded",  self._on_assembly_loaded)
@@ -105,6 +107,7 @@ class GraphTab(ttk.Frame):
 
     def _on_assembly_loaded(self, assembly) -> None:
         """Build graph topology from Assembly object (liaison edges unknown → chain)."""
+        self._last_result = None
         self._nodes.clear()
         self._liaison_edges.clear()
         self._prec_edges.clear()
@@ -179,9 +182,13 @@ class GraphTab(ttk.Frame):
                     self._nodes[pid]["subasm_color"] = color
 
         self._relayout()
+        # plan_ready rebuilds every node as "OK"; re-apply the DFMA colours
+        if self._last_result is not None:
+            self._on_warnings_updated(self._last_result)
 
     def _on_warnings_updated(self, result) -> None:
         """Recolour nodes based on worst warning severity."""
+        self._last_result = result
         if result is None:
             return
         worst: dict[str, str] = {}
@@ -201,6 +208,12 @@ class GraphTab(ttk.Frame):
 
     # ── layout ───────────────────────────────────────────────────────────────
 
+    def _on_configure(self, _event) -> None:
+        if self._laid_out_unsized and self._nodes:
+            self._relayout()       # first time the canvas has a real size
+        else:
+            self._redraw()
+
     def _relayout(self) -> None:
         """Assign positions using networkx spring layout or circular fallback."""
         n = len(self._nodes)
@@ -208,8 +221,12 @@ class GraphTab(ttk.Frame):
             self._redraw()
             return
 
-        w = self._canvas.winfo_width()  or 600
-        h = self._canvas.winfo_height() or 400
+        # An unmapped canvas (Graph tab not shown yet) reports 1×1, which
+        # would squeeze every node into one pixel.
+        w, h = self._canvas.winfo_width(), self._canvas.winfo_height()
+        self._laid_out_unsized = w <= 1 or h <= 1
+        if self._laid_out_unsized:
+            w, h = 600, 400
         cx, cy = w / 2, h / 2
         r = min(w, h) * 0.38
 
@@ -330,7 +347,7 @@ class GraphTab(ttk.Frame):
         pid = self._find_node_at(cx, cy)
         if pid:
             self._drag_data = {"item": pid, "x": cx, "y": cy}
-            self.bus.publish("part_selected", pid)
+            self.bus.select("part_selected", pid)
         else:
             self._drag_data = {"item": None, "x": cx, "y": cy}
 

@@ -98,6 +98,7 @@ class WarningPanel(ttk.Frame):
     def _subscribe(self) -> None:
         self.bus.subscribe("warnings_updated",  self._on_warnings_updated)
         self.bus.subscribe("part_selected",     self._on_part_selected)
+        self.bus.subscribe("assembly_loaded",   lambda _a: self._on_warnings_updated(None))
         self.bus.subscribe("fastener_selected", self._on_part_selected)
 
     # ── event handlers ───────────────────────────────────────────────────────
@@ -108,8 +109,11 @@ class WarningPanel(ttk.Frame):
 
     def _on_part_selected(self, part_id: str) -> None:
         """Highlight all warnings for the selected part."""
+        # Keep the user's own pick if it already belongs to this part
+        for iid in self.wtree.selection():
+            if self.wtree.item(iid, "values")[2] == part_id:
+                return
         for iid in self.wtree.get_children():
-            tags = self.wtree.item(iid, "tags")
             pid  = self.wtree.item(iid, "values")[2]  # part column
             if pid == part_id:
                 self.wtree.selection_set(iid)
@@ -144,9 +148,10 @@ class WarningPanel(ttk.Frame):
             )
 
     def _on_warning_select(self, _event) -> None:
-        sel = self.wtree.focus()
+        sel = self.wtree.selection()
         if not sel:
             return
+        sel = sel[0]
         try:
             idx = int(sel)
             w   = self._warnings[idx]
@@ -154,7 +159,7 @@ class WarningPanel(ttk.Frame):
             return
 
         # Publish part selected so graph highlights it
-        self.bus.publish("part_selected", w.part_id)
+        self.bus.select("part_selected", w.part_id)
 
         # Show detail
         lines = [

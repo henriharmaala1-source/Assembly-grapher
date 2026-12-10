@@ -18,13 +18,15 @@ Log "=== AssemblyGrapher launcher started ==="
 Log "Script: " & script
 
 ' ── helper: run python -c "..." and return exit code ───────────────────────
-Function HasOCP(pyExe)
+' The app cannot start without networkx and tkinter, and STEP import needs
+' OCP (pip install cadquery) — require all three.
+Function HasDeps(pyExe)
     On Error Resume Next
     Dim ret
-    ret = sh.Run("""" & pyExe & """ -c ""import OCP.STEPControl""", 0, True)
+    ret = sh.Run("""" & pyExe & """ -c ""import OCP.STEPControl, networkx, tkinter""", 0, True)
     If Err.Number <> 0 Then ret = 1
     On Error GoTo 0
-    HasOCP = (ret = 0)
+    HasDeps = (ret = 0)
 End Function
 
 ' ── build ordered list of python.exe / pythonw.exe candidates ──────────────
@@ -32,13 +34,32 @@ End Function
 ' Static list — conda candidates first so existing environments win,
 ' plain Python installs last.
 
-Dim allPy(49)
+Dim allPy(199)
 Dim nPy : nPy = 0
 
 Sub AddPy(p)
-    If fso.FileExists(p) Then
-        allPy(nPy) = p
-        nPy = nPy + 1
+    Dim j
+    If nPy > 199 Then Exit Sub
+    If Not fso.FileExists(p) Then Exit Sub
+    For j = 0 To nPy - 1
+        If LCase(allPy(j)) = LCase(p) Then Exit Sub
+    Next
+    allPy(nPy) = p
+    nPy = nPy + 1
+End Sub
+
+' Add pythonw/python of a conda base AND of every named env under it
+' (cadquery is usually installed into a named env, not base).
+Sub AddCondaRoot(root)
+    Dim envDir, envFolder
+    AddPy root & "\pythonw.exe"
+    AddPy root & "\python.exe"
+    envDir = root & "\envs"
+    If fso.FolderExists(envDir) Then
+        For Each envFolder In fso.GetFolder(envDir).SubFolders
+            AddPy envFolder.Path & "\pythonw.exe"
+            AddPy envFolder.Path & "\python.exe"
+        Next
     End If
 End Sub
 
@@ -71,27 +92,42 @@ For ci = 0 To 11
             Loop
             If base <> "" Then
                 Log "  conda base: " & base
-                AddPy base & "\pythonw.exe"
-                AddPy base & "\python.exe"
+                AddCondaRoot base
             End If
         End If
         On Error GoTo 0
     End If
 Next
 
-' ── 1b. Static fallback paths (plain Python installs) ──────────────────────
-AddPy local & "\Programs\Python\Python313\pythonw.exe"
-AddPy local & "\Programs\Python\Python313\python.exe"
-AddPy local & "\Programs\Python\Python312\pythonw.exe"
-AddPy local & "\Programs\Python\Python312\python.exe"
-AddPy local & "\Programs\Python\Python311\pythonw.exe"
-AddPy local & "\Programs\Python\Python311\python.exe"
-AddPy local & "\Programs\Python\Python310\pythonw.exe"
-AddPy local & "\Programs\Python\Python310\python.exe"
-AddPy "C:\Python313\pythonw.exe"
-AddPy "C:\Python312\pythonw.exe"
-AddPy "C:\Python311\pythonw.exe"
-AddPy "C:\Python310\pythonw.exe"
+' Conda roots that conda.exe was not found for (env folders still usable)
+Dim rootName
+For Each rootName In Array("miniforge3", "mambaforge", "miniconda3", "anaconda3")
+    AddCondaRoot user & "\" & rootName
+    AddCondaRoot local & "\" & rootName
+    AddCondaRoot "C:\" & rootName
+    AddCondaRoot "C:\ProgramData\" & rootName
+Next
+
+' ── 1b. Pythons on PATH (also picks up an activated venv) ──────────────────
+On Error Resume Next
+Dim wExec : Set wExec = sh.Exec("cmd /c where pythonw python 2>nul")
+If Err.Number = 0 Then
+    Do While Not wExec.StdOut.AtEndOfStream
+        Dim wl : wl = Trim(wExec.StdOut.ReadLine())
+        If wl <> "" And InStr(LCase(wl), "windowsapps") = 0 Then AddPy wl
+    Loop
+End If
+On Error GoTo 0
+
+' ── 1c. Static fallback paths (python.org installs) ────────────────────────
+Dim ver
+For Each ver In Array("314", "313", "312", "311", "310")
+    AddPy local & "\Programs\Python\Python" & ver & "\pythonw.exe"
+    AddPy local & "\Programs\Python\Python" & ver & "\python.exe"
+    AddPy "C:\Program Files\Python" & ver & "\pythonw.exe"
+    AddPy "C:\Program Files\Python" & ver & "\python.exe"
+    AddPy "C:\Python" & ver & "\pythonw.exe"
+Next
 
 Log "Total candidates found: " & nPy
 
@@ -103,12 +139,12 @@ Dim k
 For k = 0 To nPy - 1
     Dim py : py = allPy(k)
     Log "Testing: " & py
-    If HasOCP(py) Then
-        Log "  -> OCP OK — using this Python"
+    If HasDeps(py) Then
+        Log "  -> OCP + networkx + tkinter OK — using this Python"
         chosen = py
         Exit For
     Else
-        Log "  -> OCP not found"
+        Log "  -> missing OCP, networkx or tkinter"
         If fallback = "" Then fallback = py   ' keep first available as last resort
     End If
 Next
@@ -117,8 +153,13 @@ Next
 If chosen = "" Then
     If fallback <> "" Then
         chosen = fallback
-        Log "WARNING: no Python with OCP found — falling back to " & fallback
-        Log "  STEP import will not work. Run: pip install cadquery"
+        Log "WARNING: no Python with OCP + networkx found — falling back to " & fallback
+        Log "  STEP import will not work. Run: pip install cadquery networkx"
+        MsgBox "No Python installation with the required packages was found." & vbCrLf & vbCrLf & _
+               "Starting with: " & fallback & vbCrLf & _
+               "STEP import will not work (and the app may not start)." & vbCrLf & vbCrLf & _
+               "Fix: run in a terminal" & vbCrLf & "    pip install cadquery networkx" & vbCrLf & vbCrLf & _
+               "Details: " & logFile, vbExclamation, "Assembly Grapher"
     Else
         ' Last resort: use Windows py launcher
         Log "WARNING: no Python found at all — using 'py' launcher"

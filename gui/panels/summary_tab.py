@@ -129,7 +129,8 @@ class SummaryTab(ttk.Frame):
         parts  = assembly.all_parts()
         nsub   = len(assembly.subassemblies)
         try:
-            n_min = assembly.theoretical_minimum_parts()
+            # 0 means no part carries necessity flags (e.g. raw STEP import)
+            n_min = assembly.theoretical_minimum_parts() or "— (not in file)"
         except Exception:
             n_min = "—"
         self._asm_card.set_lines([

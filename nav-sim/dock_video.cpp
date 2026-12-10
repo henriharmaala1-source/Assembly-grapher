@@ -73,7 +73,7 @@ bool planPatrol(const kshow::FlightShow& f, float altM, Patrol& out, std::string
             const cv::Point2f p = a + (b - a) * (s / std::max(L, 1e-3f));
             // Leaving and reaching the dock, the box's own walls are allowed
             // close: it climbs straight out and comes straight down.
-            const float need = cv::norm(p - cv::Point2f(sx, sy)) < 2.5f ? 0.f : 1.3f;
+            const float need = cv::norm(p - cv::Point2f(sx, sy)) < 2.5f ? 0.f : 2.0f;
             if (clearAt(p.x, p.y) < need) return false;
         }
         return true;
@@ -87,7 +87,7 @@ bool planPatrol(const kshow::FlightShow& f, float altM, Patrol& out, std::string
         for (int b = 0; b < 360; b += 10) {
             const float a = float(b * kPi / 180);
             const cv::Point2f p(sx + R * std::sin(a), sy + R * std::cos(a));
-            if (clearAt(p.x, p.y) >= 2.f && segClear(home, p)) { c.push_back(p); brg.push_back(b); }
+            if (clearAt(p.x, p.y) >= 3.f && segClear(home, p)) { c.push_back(p); brg.push_back(b); }
         }
         // Two waypoints, 70-170 deg apart in bearing, every leg clear (home ->
         // A -> B -> home): the biggest triangle wins.

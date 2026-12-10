@@ -282,6 +282,11 @@ int run(const std::vector<std::string>& args) {
     const float patrolAlt = std::max(3.f, o.fp.altM);
     if (o.dock) {
         o.fp.dock = true;
+        // Straight up out of the box to the patrol's height: the route is
+        // checked there, and lower down a street's cars, fences and hedges
+        // trapped the planner short of its first waypoint.
+        o.fp.altM = patrolAlt;
+        o.sitl.takeoffM = patrolAlt;
         if (o.gpsError < 0.f) o.gpsError = 1.f;
         o.seconds = std::max(o.seconds, 480.f);
         if (o.script.empty()) {

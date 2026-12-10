@@ -618,7 +618,13 @@ int run(const std::vector<std::string>& args) {
                 const MavlinkBackend::SimTruth& tr0 = plant->fc().simTruth();
                 const float v0 = std::hypot(tr0.vN, tr0.vE);
                 const bool still = o.faultWhen.empty() ? o.fault == "gust" : o.faultWhen == "still";
-                const bool ready = still ? v0 < 0.2f : v0 > 0.5f;
+                // STILL MEANS AT A VANTAGE, not merely slow: under 0.2 m/s is
+                // also the first instant of a leg committed BEFORE the fault,
+                // and flying that leg is the accepted behaviour (as mid-leg) --
+                // CI struck there once and read the leg as "moving again".
+                const std::string ph = f.state().missionPhase;
+                const bool vantage = ph.rfind("THINK", 0) == 0 || ph.rfind("SCAN", 0) == 0 || ph.rfind("SETTLE", 0) == 0;
+                const bool ready = still ? (v0 < 0.2f && vantage) : v0 > 0.5f;
                 if (!faultOn && st.timeS >= o.faultAt && (ready || st.timeS >= o.faultAt + 30.f)) {
                     setFault(true);
                     faultOn = true;

@@ -393,7 +393,7 @@ int run(const std::vector<std::string>& args) {
     double nextVideoT = -1e9, nextDownT = -1e9, lastGlitchT = -1e9, flyT0 = -1, lat0 = 0, simStart = -1;
     bool lat0Set = false, liftedOff = false, landStarted = false, touchedDown = false, rimContact = false;
     size_t wpIdx = 0;
-    double tdE = 0, tdN = 0, tdYaw = 0, minRimClear = 1e9, gnssNow = 0;
+    double tdE = 0, tdN = 0, tdYaw = 0, minRimClear = 1e9, gnssNow = 0, scriptEndT = -1, lastLandAskT = -1e9;
     long targetsSent = 0;
     std::string plndText;
     long fcTextSeen = 0;
@@ -751,7 +751,19 @@ int run(const std::vector<std::string>& args) {
             // A DOCK SORTIE does not end at the script's `land`: the landing
             // into the box is the point. It ends when the aircraft is down.
             if (o.dock && touchedDown) break;
-            if ((f.scriptEnded() && !(o.dock && (dockLanding || landStarted))) || st.stuck) break;
+            // The script's `land` hands LAND to the FC; the mode change comes
+            // back a moment later. Ending the run in that moment (as it did)
+            // never filmed the landing: ask again each second until it lands.
+            if (o.dock && f.scriptEnded() && !landStarted) {
+                if (scriptEndT < 0) scriptEndT = st.timeS;
+                if (plant->fc().copterMode() != mav::COPTER_LAND && st.timeS - lastLandAskT >= 1.0) {
+                    lastLandAskT = st.timeS;
+                    plant->fc().setMode(FcMode::LAND);
+                }
+                if (st.timeS - scriptEndT > 20.0) break;   // it would not land
+            } else if ((f.scriptEnded() && !(o.dock && (dockLanding || landStarted))) || st.stuck) {
+                break;
+            }
             const WorldState w = f.state();
             if (st.timeS - lastPrint >= 5.0 || w.missionPhase != lastPhase) {
                 const sim::CamPose& p = f.truth();

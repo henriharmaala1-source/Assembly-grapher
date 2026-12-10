@@ -101,12 +101,13 @@ class AssemblyPlan:
         lines.append("─" * 60)
         return "\n".join(lines)
 
-    def optimized_steps(self) -> list[dict]:
+    def optimized_steps(self, scored: "ScoredSequence | None" = None) -> list[dict]:
         """
-        Return the optimized sequence as a list of step dicts suitable for the GUI.
+        Return the optimized sequence (or the given scored sequence) as a list
+        of step dicts suitable for the GUI.
         Each dict: {part_id, part_name, process, direction, time_s}
         """
-        seq = self.optimized_sequence.sequence
+        seq = (scored or self.optimized_sequence).sequence
         steps = []
         for pid in seq:
             node = self.graph.nodes.get(pid)

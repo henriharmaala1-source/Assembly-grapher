@@ -31,6 +31,7 @@ from assembly_graph.importers._debug import dbg
 
 dbg("step_importer.py: module loading...")
 
+import re
 from pathlib import Path
 from typing import Any, Callable
 
@@ -177,59 +178,32 @@ def import_step(
     dbg(f"  file size: {p.stat().st_size} bytes")
     warnings: list[str] = []
 
-    # ── read STEP file ────────────────────────────────────────────────────────
-    dbg("STEPControl_Reader().ReadFile()...")
-    reader = STEPControl_Reader()
-    status = reader.ReadFile(str(p))
-    dbg(f"  ReadFile status={status}")
+    # ── read bodies: XCAF (names + hierarchy) first, plain reader as fallback ─
+    bodies: list[tuple[str, Any, tuple[str, ...]]] = []
+    if _OCC_BACKEND == "ocp":
+        try:
+            bodies = _read_bodies_xcaf(str(p), warnings)
+        except Exception as exc:
+            dbg(f"  XCAF read failed, falling back to STEPControl_Reader: {exc}")
+            bodies = []
+    if not bodies:
+        bodies = _read_bodies_plain(str(p), path, warnings)
 
-    # Status is an enum in OCP, an int in OCC — check both ways
-    ok = (status == 1) or (hasattr(status, 'name') and 'Done' in status.name)
-    if not ok:
-        raise ImportError(
-            f"STEPControl_Reader failed (status={status}) reading '{path}'.\n"
-            "The file may be corrupt or use an unsupported STEP dialect."
-        )
-
-    dbg("TransferRoots()...")
-    reader.TransferRoots()
-    dbg("OneShape()...")
-    compound = reader.OneShape()
-    dbg(f"  compound IsNull={compound.IsNull()}")
-
-    if compound.IsNull():
-        raise ImportError(f"STEP file produced no geometry: '{path}'")
-
-    # ── extract part names (best-effort, never crashes the import) ────────────
-    dbg("_extract_step_names()...")
-    step_names = _extract_step_names(reader)
-    dbg(f"  {len(step_names)} name(s) found")
-
-    # ── walk solid bodies ─────────────────────────────────────────────────────
+    # ── build parts ───────────────────────────────────────────────────────────
     assembly = Assembly(id="ROOT", name=p.stem)
+    subasm_by_path: dict[tuple[str, ...], Assembly] = {(): assembly}
     poses:  dict[str, PartPose] = {}
     shapes: dict[str, Any]      = {}
     bboxes: dict[str, tuple]    = {}
     counter = 0
 
-    dbg("TopExp_Explorer over TopAbs_SOLID...")
-    explorer = TopExp_Explorer(compound, TopAbs_SOLID)
-    while explorer.More():
+    for name, solid, sub_path in bodies:
         counter += 1
         part_id = f"P{counter:04d}"
-
-        dbg(f"  [{counter}] Current()...")
-        solid = explorer.Current()
-        dbg(f"  [{counter}]   IsNull={solid.IsNull()}")
-
-        if solid.IsNull():
-            dbg(f"  [{counter}]   skipping null solid")
-            explorer.Next()
-            continue
-
-        name    = step_names.get(counter - 1, "") or f"Part_{counter}"
+        name    = name or f"Part_{counter}"
         bbox_mm = _compute_bbox_mm(solid, counter)
         geom    = _bbox_to_geometry(solid, bbox_mm, density_map or {}, counter)
+        geom.is_fastener = _looks_like_fastener(name)
 
         dbg(f"  [{counter}]   name={name!r}  L={geom.length} W={geom.width} H={geom.height}  mass={geom.mass_grams}g")
 
@@ -241,7 +215,7 @@ def import_step(
             geom.is_fastener,
         )
 
-        assembly.parts.append(Part(
+        _subassembly_for(sub_path, subasm_by_path).parts.append(Part(
             id=part_id, name=name,
             geometry=geom, material=Material.UNKNOWN, process=proc,
         ))
@@ -259,24 +233,19 @@ def import_step(
             ),
         )
 
-        dbg(f"  [{counter}] Next()...")
-        explorer.Next()
-
-    dbg(f"Explorer done — {counter} solid(s)")
-
     if counter == 0:
         raise ImportError(
             f"No solid bodies found in '{path}'.\n"
             "The file may contain only surfaces, wireframes, or assembly references."
         )
 
-    warnings.append(
-        f"Loaded {counter} solid body/bodies via {_OCC_BACKEND.upper()} backend."
+    warnings.insert(0,
+        f"Loaded {counter} body/bodies via {_OCC_BACKEND.upper()} backend."
     )
 
     # ── build liaison matrix ──────────────────────────────────────────────────
     dbg("LiaisonMatrix + contact inference...")
-    part_ids = [pt.id for pt in assembly.parts]
+    part_ids = [pt.id for pt in assembly.all_parts()]
     liaison  = LiaisonMatrix(part_ids)
 
     if infer_contacts:
@@ -294,60 +263,170 @@ def import_step(
     return result
 
 
-# ── name extraction ────────────────────────────────────────────────────────────
+# ── body extraction ────────────────────────────────────────────────────────────
 
-def _extract_step_names(reader: Any) -> dict[int, str]:
+# Names STEP writers emit when the CAD model carried none.
+_PLACEHOLDER_NAME = re.compile(
+    r"^(\d+|=>\[.*\]|open cascade step translator.*|nauo\d*|solid\d*|body\d*)$",
+    re.IGNORECASE,
+)
+_FASTENER_NAME = re.compile(
+    r"bolt|screw|\bnut\b|^nut|washer|rivet|stud|dowel|\bpin\b|^pin|"
+    r"\bm\d{1,2}\b|^m\d{1,2}[ x_-]|din\s?9\d\d|iso\s?4\d{3}|iso\s?7\d{3}|clip",
+    re.IGNORECASE,
+)
+
+
+def _clean_name(name: str) -> str:
+    name = (name or "").strip()
+    return "" if _PLACEHOLDER_NAME.match(name) else name
+
+
+def _looks_like_fastener(name: str) -> bool:
+    return bool(_FASTENER_NAME.search(name or ""))
+
+
+def _subassembly_for(
+    sub_path: tuple[str, ...],
+    by_path: dict[tuple[str, ...], Assembly],
+) -> Assembly:
+    """Return (creating as needed) the nested Assembly for a STEP sub-assembly path."""
+    if sub_path in by_path:
+        return by_path[sub_path]
+    parent = _subassembly_for(sub_path[:-1], by_path)
+    sub = Assembly(id=f"SA{len(by_path):03d}", name=sub_path[-1] or f"Subassembly_{len(by_path)}")
+    parent.subassemblies.append(sub)
+    by_path[sub_path] = sub
+    return sub
+
+
+def _bodies_in(shape: Any) -> tuple[list[Any], bool]:
+    """Solids in a shape; if it has none, its free shells (surface bodies)."""
+    from OCP.TopAbs import TopAbs_SHELL
+    found = []
+    exp = TopExp_Explorer(shape, TopAbs_SOLID)
+    while exp.More():
+        if not exp.Current().IsNull():
+            found.append(exp.Current())
+        exp.Next()
+    if found:
+        return found, False
+    exp = TopExp_Explorer(shape, TopAbs_SHELL)
+    while exp.More():
+        if not exp.Current().IsNull():
+            found.append(exp.Current())
+        exp.Next()
+    return found, True
+
+
+def _read_bodies_xcaf(
+    path: str, warnings: list[str],
+) -> list[tuple[str, Any, tuple[str, ...]]]:
     """
-    Best-effort part name extraction from STEP model entities.
-
-    Works with both OCP entity names  (e.g. "StepRepr_ProductDefinitionShape")
-    and OCC entity names              (e.g. "PRODUCT_DEFINITION_SHAPE").
-    Null DynamicType handles are skipped safely.
+    Walk the STEP product structure (NEXT_ASSEMBLY_USAGE_OCCURRENCE tree) via
+    XCAF, returning (instance name, placed body, sub-assembly path) per body.
+    Shared parts placed several times (e.g. 4× the same bolt) yield one body
+    per placement, each moved to its world location.
     """
-    names: dict[int, str] = {}
-    try:
-        model = reader.StepModel()
-        if model is None:
-            return names
+    from OCP.STEPCAFControl import STEPCAFControl_Reader
+    from OCP.TDocStd        import TDocStd_Document
+    from OCP.TCollection    import TCollection_ExtendedString
+    from OCP.XCAFDoc        import XCAFDoc_DocumentTool, XCAFDoc_ShapeTool
+    from OCP.TDF            import TDF_LabelSequence, TDF_Label
+    from OCP.TDataStd       import TDataStd_Name
+    from OCP.TopLoc         import TopLoc_Location
+    from OCP.IFSelect       import IFSelect_RetDone
 
-        nb = model.NbEntities()
-        dbg(f"  _extract_step_names: {nb} entities")
-        product_idx = 0
+    dbg("STEPCAFControl_Reader (XCAF) ...")
+    doc = TDocStd_Document(TCollection_ExtendedString("XmlOcaf"))
+    reader = STEPCAFControl_Reader()
+    reader.SetNameMode(True)
+    if reader.ReadFile(path) != IFSelect_RetDone:
+        raise ImportError(
+            f"Could not read STEP file '{path}'.\n"
+            "The file may be corrupt or use an unsupported STEP dialect."
+        )
+    reader.Transfer(doc)
+    shape_tool = XCAFDoc_DocumentTool.ShapeTool_s(doc.Main())
 
-        for i in range(1, nb + 1):
-            try:
-                entity = model.Value(i)
-                if entity is None:
-                    continue
+    def label_name(label: Any) -> str:
+        attr = TDataStd_Name()
+        if label.FindAttribute(TDataStd_Name.GetID_s(), attr):
+            return attr.Get().ToExtString()
+        return ""
 
-                dt = entity.DynamicType()
-                if dt is None:
-                    continue
-                etype = dt.Name()
-                if not etype:
-                    continue
+    bodies: list[tuple[str, Any, tuple[str, ...]]] = []
+    n_surface = 0
 
-                # Match both "StepRepr_ProductDefinitionShape" (OCP)
-                #       and "PRODUCT_DEFINITION_SHAPE"          (OCC)
-                etype_upper = etype.upper()
-                if "PRODUCT_DEFINITION_SHAPE" not in etype_upper and \
-                   "PRODUCT_DEFINITION" not in etype_upper:
-                    continue
+    def walk(label: Any, loc: Any, sub_path: tuple[str, ...], inst_name: str) -> None:
+        nonlocal n_surface
+        if XCAFDoc_ShapeTool.IsAssembly_s(label):
+            comps = TDF_LabelSequence()
+            XCAFDoc_ShapeTool.GetComponents_s(label, comps, False)
+            for i in range(1, comps.Length() + 1):
+                comp = comps.Value(i)
+                ref  = TDF_Label()
+                XCAFDoc_ShapeTool.GetReferredShape_s(comp, ref)
+                child_loc = loc.Multiplied(XCAFDoc_ShapeTool.GetLocation_s(comp))
+                child_name = _clean_name(label_name(comp)) or _clean_name(label_name(ref))
+                child_path = sub_path
+                if XCAFDoc_ShapeTool.IsAssembly_s(ref):
+                    child_path = sub_path + (child_name or f"Subassembly_{len(bodies) + 1}",)
+                walk(ref, child_loc, child_path, child_name)
+            return
 
-                name_str = str(entity)
-                if "'" in name_str:
-                    parts_list = name_str.split("'")
-                    if len(parts_list) >= 2 and parts_list[1].strip():
-                        names[product_idx] = parts_list[1].strip()
-                product_idx += 1
+        shape = XCAFDoc_ShapeTool.GetShape_s(label)
+        if shape.IsNull():
+            return
+        found, is_surface = _bodies_in(shape.Moved(loc))
+        n_surface += len(found) if is_surface else 0
+        base = inst_name or _clean_name(label_name(label))
+        for k, body in enumerate(found, start=1):
+            name = base if len(found) == 1 or not base else f"{base} (body {k})"
+            bodies.append((name, body, sub_path))
 
-            except Exception as exc:
-                dbg(f"  _extract_step_names entity {i}: {exc}")
+    roots = TDF_LabelSequence()
+    shape_tool.GetFreeShapes(roots)
+    for i in range(1, roots.Length() + 1):
+        root = roots.Value(i)
+        # The top-level assembly is the file itself — its parts go at ROOT level.
+        walk(root, TopLoc_Location(), (), _clean_name(label_name(root)))
 
-    except Exception as exc:
-        dbg(f"  _extract_step_names outer: {exc}")
+    if n_surface:
+        warnings.append(
+            f"{n_surface} surface body/bodies (no closed solid) imported; "
+            "their mass and volume are estimates."
+        )
+    dbg(f"  XCAF: {len(bodies)} body/bodies")
+    return bodies
 
-    return names
+
+def _read_bodies_plain(
+    path: str, display_path: str, warnings: list[str],
+) -> list[tuple[str, Any, tuple[str, ...]]]:
+    """Fallback: flat list of solids via STEPControl_Reader (no names/hierarchy)."""
+    dbg("STEPControl_Reader().ReadFile()...")
+    reader = STEPControl_Reader()
+    status = reader.ReadFile(path)
+    # Status is an enum in OCP, an int in OCC — check both ways
+    ok = (status == 1) or (hasattr(status, 'name') and 'Done' in status.name)
+    if not ok:
+        raise ImportError(
+            f"STEPControl_Reader failed (status={status}) reading '{display_path}'.\n"
+            "The file may be corrupt or use an unsupported STEP dialect."
+        )
+    reader.TransferRoots()
+    compound = reader.OneShape()
+    if compound.IsNull():
+        raise ImportError(f"STEP file produced no geometry: '{display_path}'")
+
+    bodies = []
+    explorer = TopExp_Explorer(compound, TopAbs_SOLID)
+    while explorer.More():
+        if not explorer.Current().IsNull():
+            bodies.append(("", explorer.Current(), ()))
+        explorer.Next()
+    return bodies
 
 
 # ── geometry helpers ──────────────────────────────────────────────────────────

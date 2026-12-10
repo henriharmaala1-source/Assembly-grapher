@@ -12,9 +12,12 @@ All panels communicate via an EventBus (publish/subscribe); the App class
 owns the business logic handlers (run_dfma, run_screw, gen_sequence, export).
 """
 
+import queue
 import threading
 import tkinter as tk
+import traceback
 from threading import Lock
+from typing import Callable
 from tkinter import ttk, filedialog, messagebox
 
 from .panels.load_tab       import LoadTab
@@ -47,10 +50,15 @@ class App(tk.Tk):
         self._plan      = None
         self._result    = None   # most recent AnalysisResult
 
+        # Worker threads must not touch Tk; they post callables here and the
+        # main thread runs them (see _post / _drain_ui_queue).
+        self._ui_queue: "queue.Queue[Callable[[], None]]" = queue.Queue()
+
         self._build_menu()
         self._build_layout()
         self._build_status_bar()
         self._setup_handlers()
+        self.after(50, self._drain_ui_queue)
 
     # ── menu ──────────────────────────────────────────────────────────────────
 
@@ -112,6 +120,22 @@ class App(tk.Tk):
 
     def _set_status(self, msg: str) -> None:
         self._status_var.set(msg)
+
+    def _post(self, fn: "Callable[[], None]") -> None:
+        """Thread-safe: run fn on the Tk main thread."""
+        self._ui_queue.put(fn)
+
+    def _drain_ui_queue(self) -> None:
+        try:
+            while True:
+                fn = self._ui_queue.get_nowait()
+                try:
+                    fn()
+                except Exception:
+                    traceback.print_exc()
+        except queue.Empty:
+            pass
+        self.after(50, self._drain_ui_queue)
 
     # ── event wiring ──────────────────────────────────────────────────────────
 
@@ -182,10 +206,18 @@ class App(tk.Tk):
                         self.bus.publish("gen_sequence",
                                          "Optimized (Simulated Annealing)")
 
-                self.after(0, _done)
+                self._post(_done)
             except Exception as exc:
-                self.after(0, lambda: self._set_status(f"DFMA error: {exc}"))
-                self.after(0, lambda: setattr(self, "_dfma_running", False))
+                traceback.print_exc()
+                msg = f"DFMA error: {exc}"   # exc is unbound once except exits
+
+                def _failed() -> None:
+                    self._dfma_running = False
+                    self._chain_sequence_after_dfma = False
+                    self._set_status(msg)
+                    messagebox.showerror("DFMA Analysis Failed", msg)
+
+                self._post(_failed)
 
         import threading
         threading.Thread(target=_run, daemon=True).start()
@@ -235,14 +267,15 @@ class App(tk.Tk):
                 seq  = (plan.greedy_sequence if isinstance(algo, str)
                         and "greedy" in algo.lower() else plan.optimized_sequence)
 
+                steps = plan.optimized_steps(seq)
                 payload = {
-                    "steps":        plan.optimized_steps(),
+                    "steps":        steps,
                     "cost_summary": seq.summary(),
                 }
                 status = (
-                    f"Sequence generated — {len(plan.optimized_steps())} parts  |  "
+                    f"Sequence generated — {len(steps)} parts  |  "
                     f"{len(plan.subassemblies)} subassembly group(s)  |  "
-                    f"cost = {plan.optimized_sequence.total_cost:.2f}"
+                    f"cost = {seq.total_cost:.2f}"
                 )
 
                 def _done() -> None:
@@ -253,11 +286,18 @@ class App(tk.Tk):
                     self._set_status(status)
                     self._seq_running = False
 
-                self.after(0, _done)
+                self._post(_done)
 
             except Exception as exc:
-                self.after(0, lambda: self._set_status(f"Sequence error: {exc}"))
-                self.after(0, lambda: setattr(self, "_seq_running", False))
+                traceback.print_exc()
+                msg = f"Sequence error: {exc}"   # exc is unbound once except exits
+
+                def _failed() -> None:
+                    self._seq_running = False
+                    self._set_status(msg)
+                    messagebox.showerror("Sequence Generation Failed", msg)
+
+                self._post(_failed)
 
         threading.Thread(target=_run, daemon=True).start()
 

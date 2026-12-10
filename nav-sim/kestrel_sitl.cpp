@@ -393,6 +393,8 @@ int run(const std::vector<std::string>& args) {
     const float rotorR = 0.33f;
     std::string dockPhase = "ON THE PAD";
     bool dockLanding = false;
+    // The panes FlightView draws carry their own labels (the chase view, the
+    // left IR, the depth, the map, the mission); captions go only on the rest.
     auto composeFrame = [&](double simT) {
         vsnap = kshow::ShowSnap::of(f, haveSnap ? &vsnap : nullptr);
         haveSnap = true;
@@ -406,7 +408,6 @@ int run(const std::vector<std::string>& args) {
             cv::putText(fr, t, {x + 8, y + 20}, cv::FONT_HERSHEY_SIMPLEX, 0.5, cv::Scalar(240, 240, 240), 1, cv::LINE_AA);
         };
         put(vview.chase(vsnap, 1280, 720), 0, 0);
-        cap("THE SIMULATED WORLD (truth) -- chase view", 0, 0);
         // THE STEREO PAIR: left as the module sees it, right one baseline over.
         put(vview.camera(vsnap, 320, 180), 1280, 0);
         {
@@ -422,7 +423,6 @@ int run(const std::vector<std::string>& args) {
             cap("D435i right IR", 1600, 0);
         }
         put(vview.depth(vsnap, 640, 360), 1280, 180);
-        cap("STEREO DEPTH (what the map is built from)", 1280, 180);
         // THE STATUS.
         {
             cv::Mat hud(180, 640, CV_8UC3, cv::Scalar(26, 30, 34));
@@ -467,9 +467,7 @@ int run(const std::vector<std::string>& args) {
             put(kvid::dockPanel(360, dm), 480, 720);
         }
         put(vview.fpv(vsnap, 640, 360), 840, 720);
-        cap("VOXEL MAP from the aircraft's eye (pale = unknown)", 840, 720);
         put(vview.mission(vsnap, 440, 360, true), 1480, 720);
-        cap("MISSION from above", 1480, 720);
         return fr;
     };
     while (true) {

@@ -483,7 +483,10 @@ int run(const std::vector<std::string>& args) {
         // Only ticks that did the work count: before SITL's clock is known
         // the module does not run, and 2 ms ticks set SITL to x1 just before
         // the first real frame (and the SLAM's vocabulary load) arrived.
-        if (plant->timeS() >= 0.0) { costSum += tickS; ++costN; }
+        // (The cost the lockstep paces on is taken below, after everything this
+        // tick does -- the video and the downward camera too: counted from the
+        // flight tick alone, SITL ran ahead of a filming loop and the
+        // companion's control fell behind the airframe.)
         if (plant->stage() == SitlPlant::Stage::FAILED) {
             std::fprintf(stderr, "[sitl] %s\n", plant->failure().c_str());
             return 3;
@@ -741,6 +744,7 @@ int run(const std::vector<std::string>& args) {
                 lastPhase = w.missionPhase;
             }
         }
+        if (plant->timeS() >= 0.0) { costSum += nowS() - t0; ++costN; }
         const double simNow = plant->timeS();
         if (!o.realtime && simNow >= 0.0) {
             // SOFT LOCKSTEP. Late = SITL's clock ran a whole tick past when

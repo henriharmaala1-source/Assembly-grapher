@@ -135,7 +135,9 @@ text menu rather than dying. A build without OpenCV highgui does the same.
                [--lowres] [--keep-going] [--speedup X] [--realtime]
                [--vio | --slam | --slam-inertial] [--slam-socket PATH]
                [--oa [--oa-leg M]] [--prx-hold] [--fault KIND[@T[:D]]]
-               [--fault-limit S] [--csv FILE] [--shot PREFIX]
+               [--fault-limit S] [--fault-when moving|still]
+               [--dock [--tour [--intruder]]] [--gps-error M] [--video FILE]
+               [--csv FILE] [--shot PREFIX]
         THE SAME AUTONOMY FLYING ARDUPILOT. Everything `mission sim` flies --
         onboard's voxel module, MissionController, SCRIPT mode -- but the
         airframe is ArduCopter SITL: the commands go through onboard's own
@@ -215,6 +217,22 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         whether it touched anything; exit 6 if not. --fault-when moving|still
         picks when it strikes (the window: "strikes ..."). nav-sim\sitl\ci_faults.sh
         runs all seven (results: nav-sim\docs\fault_suite.md).
+        DRONE IN A BOX, THE WHOLE STACK: --dock (the window: the "dock" button,
+        which cycles). A dock at the spawn; the aircraft lifts out of it, flies
+        a patrol planned round it, comes home and lands IN it with ArduPilot's
+        precision landing on the downward camera. Start SITL with
+        kestrel_dock.parm as well. --tour (the button's third state): the
+        patrol is a ~180 m loop through the town's streets instead, planned on
+        the true world with 2 m of room and flown `nav direct`. --intruder (its
+        fourth): a delivery drone flies into the track on the tour's longest
+        straight and hovers there -- nav direct's depth brake must stop for it
+        and go on when it has gone. --gps-error M: GNSS drifts this far over
+        the first minute (default 1). --video FILE (the window: "record
+        sitl.mp4"): the sortie filmed -- the chase view, the voxel map, the
+        downward camera with its VIO tracks, the downward VIO's speed and
+        position error against the truth and the FC's GNSS, the tour from
+        above, the dock's positioning. Rendering every frame on the CPU slows
+        SITL to ~0.1x: a 3-minute tour takes ~30-40 minutes to film.
         Every run reports how well the aircraft HOLDS STILL while the mission
         commands zero velocity (THINK/SCAN): the true speed's RMS. --csv
         appends one row per run; --shot writes PREFIX_mission.png, _chase.png,

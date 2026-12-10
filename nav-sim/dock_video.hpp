@@ -108,4 +108,111 @@ private:
     void* writer_ = nullptr;            // cv::VideoWriter, kept out of the header
 };
 
+// ---------------------------------------------------------------------------
+// THE TOWN TOUR (`--tour`): a loop of ~targetM through the town's streets
+// and back to the dock. Planned on the TRUE world at flight height: a 2D
+// distance transform of everything solid within 1.6 m of that height, routes
+// between far points that keep 2.3 m from it, the routes cut to straight
+// segments, and every segment re-checked against the exact 3D clearance
+// (2 m). Flown `nav direct`, so the depth brake is the only check in flight.
+// The leg it is planned for the CROSSING (`--intruder`): the longest straight
+// segment, a point 55 % along it, and a side with 5 m of room to come from.
+struct Tour {
+    std::vector<cv::Point2f> wps;   // world metres, home excluded
+    std::string kms;
+    float lengthM = 0.f;
+    bool haveCross = false;
+    cv::Point2f crossAt, crossFrom;
+};
+bool planTour(const kshow::FlightShow& f, float altM, float targetM, Tour& out, std::string& why);
+
+// THE INTRUDER: a delivery drone (red airframe, a parcel slung under it)
+// written into the TRUE voxel world, so every sensor -- the depth camera,
+// the downward camera, the chase view -- sees the same thing. Waits until
+// the aircraft is within triggerM of the crossing point and short of it,
+// flies in from the side at 2 m/s, hovers in the track for hoverS, and leaves
+// the way it came.
+class Intruder {
+public:
+    void setup(cv::Point2f at, cv::Point2f from, float z, float triggerM = 9.f, float hoverS = 6.f);
+    // Moves it (rewriting its cells) and says whether it is in the world.
+    bool update(sim::VoxelWorld& w, double t, const sim::CamPose& aircraft);
+    bool armed() const { return set_; }
+    bool present() const { return phase_ == IN || phase_ == HOVER || phase_ == OUT; }
+    cv::Point3f pos() const { return pos_; }
+    const char* phaseName() const;
+
+private:
+    enum Phase { WAIT, IN, HOVER, OUT, GONE };
+    void stamp(sim::VoxelWorld& w, bool on);
+    bool set_ = false;
+    Phase phase_ = WAIT;
+    cv::Point2f at_, from_;
+    float z_ = 0.f, triggerM_ = 9.f, hoverS_ = 6.f, speed_ = 2.f;
+    double t0_ = 0;
+    cv::Point3f pos_;
+    struct Cell { int x, y, z; };
+    std::vector<Cell> cells_;       // what it wrote (each was empty before)
+};
+
+// VIO ON THE DOWNWARD CAMERA: the aircraft's own DepthVio (navcore/vio.hpp)
+// on DownCam's image, depth from a MONO + HEIGHT model -- each pixel's ray cut
+// against the ground plane, the height from the FC's EKF (baro-led) -- the
+// cheap downward option measured in docs/downward_vio.md. Attitude from the
+// IMU (the truth plus 0.2 deg of tilt noise). Started where the aircraft
+// takes off, which the dock knows; from there it is odometry: drift grows.
+class DownVio {
+public:
+    void init(const DownCam& cam);
+    void reset(const sim::CamPose& airframe, float heightM);
+    bool step(const DownCam& cam, const sim::CamPose& airframe, float heightM, double t);
+    bool started() const { return started_; }
+    bool valid() const { return valid_; }
+    double e() const { return e_; }
+    double n() const { return n_; }
+    // Velocity, ENU m/s, over the last ~0.5 s of VIO positions.
+    double ve() const { return ve_; }
+    double vn() const { return vn_; }
+    int inliers() const { return inliers_; }
+    int tracked() const { return tracked_; }
+    int lost() const { return lost_; }
+
+private:
+    void* vio_ = nullptr;           // sim::DepthVio (vio.hpp), kept out of the header
+    void* cam_ = nullptr;           // sim::DepthCamera
+    bool started_ = false, valid_ = false;
+    double e_ = 0, n_ = 0, ve_ = 0, vn_ = 0;
+    int inliers_ = 0, tracked_ = 0, lost_ = 0;
+    unsigned noise_ = 1;
+    std::deque<cv::Point3d> hist_;  // (t, e, n)
+public:
+    ~DownVio();
+};
+
+// A time plot: series against t, a grid, a legend.
+struct Series {
+    std::vector<float> t, v;
+    cv::Scalar col;
+    std::string name;
+};
+cv::Mat plotPanel(int w, int h, const std::string& title, const std::vector<Series>& s, double t0, double t1,
+                  double y0, double y1, const std::string& unit);
+
+// THE TOUR FROM ABOVE: an orthophoto of the true world under the route, the
+// route planned, and three tracks -- the truth, the VIO's, the FC's (GNSS).
+class TourMap {
+public:
+    void build(const sim::VoxelWorld& w, cv::Point2f home, const std::vector<cv::Point2f>& route, cv::Size size);
+    cv::Mat draw(const std::vector<cv::Point2f>& truth, const std::vector<cv::Point2f>& vio,
+                 const std::vector<cv::Point2f>& ekf, cv::Point2f at, float yawDeg, bool intruder,
+                 cv::Point2f intruderAt) const;
+
+private:
+    cv::Mat base_;
+    float e0_ = 0, n1_ = 0, mpp_ = 0.25f;
+    cv::Point2f home_;
+    std::vector<cv::Point2f> route_;
+    cv::Point px(cv::Point2f p) const;
+};
+
 }  // namespace kvid

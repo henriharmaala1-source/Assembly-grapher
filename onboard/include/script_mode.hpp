@@ -59,6 +59,17 @@ public:
         // few metres so it stops near the target rather than through it.
         float directPitch  = 0.35f;
         float directSlowM  = 4.f;
+        // ...and its ONE check: a DEPTH BRAKE on the live proximity scan
+        // (WorldState::voxProx, valid while moving). Anything inside the
+        // corridor the aircraft is about to sweep -- directHalfWidthM either
+        // side of the track, nearer than directBrakeM along it -- stops it
+        // where it is; it goes on once that corridor has been clear for
+        // directClearS. A stale scan brakes nothing (there is nothing to go
+        // on), as the ModeManager's reflex does.
+        float directBrakeM     = 4.f;
+        float directHalfWidthM = 0.8f;
+        float directClearS     = 1.0f;
+        float directProxStaleS = 0.5f;
         float newRadiusM   = 3.f;      // `new`: farther than this from anything visited
         // A path's anchor follows each new measurement of its object by this
         // fraction per tick it is in view (a smoothed re-grounding, not a jump).
@@ -248,6 +259,9 @@ private:
     bool opBegun_ = false;
     bool facing_ = false;     // turning onto a goal, until within 5 deg
     bool direct_ = false;     // `nav direct`: no certified legs
+    bool braked_ = false;     // `nav direct`'s depth brake is holding it
+    double brakeClearT_ = 0;  // ...and how long the corridor has been clear
+    float brakeAtM_ = -1.f;   // nearest return in the corridor, this tick (-1 none)
     double noPosT_ = 0;
     std::string status_;
 };

@@ -5,6 +5,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
+#include <queue>
+#include <random>
 #include <thread>
 
 #include <opencv2/imgproc.hpp>
@@ -12,7 +15,9 @@
 #include <opencv2/videoio.hpp>
 
 #include "flight_show.hpp"
+#include "footage.hpp"     // sim::renderOrtho
 #include "geo_world.hpp"   // kgeo::exposeFrame
+#include "vio.hpp"
 
 namespace kvid {
 
@@ -357,6 +362,490 @@ std::string Video::finish() {
     }
     std::printf("[video] no ffmpeg to make %s: the video is %s\n", target_.c_str(), avi_.c_str());
     return avi_;
+}
+
+// ---------------------------------------------------------------------------
+// THE TOWN TOUR
+// ---------------------------------------------------------------------------
+bool planTour(const kshow::FlightShow& f, float altM, float targetM, Tour& out, std::string& why) {
+    const sim::VoxelWorld& w = f.world();
+    const float z = f.floorZ() + altM;
+    const cv::Point2f home(f.spawnE(), f.spawnN());
+    // THE SLAB: a 0.5 m grid, a cell solid if any voxel under it lies within
+    // 1.6 m of the flight height.
+    const float g = 0.5f, c = w.cell();
+    const int W = int(w.nx() * c / g), H = int(w.ny() * c / g);
+    if (W < 8 || H < 8) { why = "the world is too small for a tour"; return false; }
+    int z0, z1, dx_, dy_;
+    w.worldToCell(w.ox(), w.oy(), z - 1.6f, dx_, dy_, z0);
+    w.worldToCell(w.ox(), w.oy(), z + 1.6f, dx_, dy_, z1);
+    const int per = std::max(1, int(std::lround(g / c)));
+    cv::Mat freeImg(H, W, CV_8U, cv::Scalar(255));
+    parallelRows(H, [&](int gy) {
+        for (int gx = 0; gx < W; ++gx) {
+            bool solid = gx == 0 || gy == 0 || gx == W - 1 || gy == H - 1;   // the world's edge
+            for (int y = gy * per; y < (gy + 1) * per && !solid; ++y)
+                for (int x = gx * per; x < (gx + 1) * per && !solid; ++x)
+                    for (int zz = z0; zz <= z1; ++zz)
+                        if (w.solid(x, y, zz)) { solid = true; break; }
+            if (solid) freeImg.at<uchar>(gy, gx) = 0;
+        }
+    });
+    cv::Mat dist;
+    cv::distanceTransform(freeImg, dist, cv::DIST_L2, 5);
+    dist *= g;                                                  // metres
+    auto toCell = [&](cv::Point2f p) { return cv::Point(int((p.x - w.ox()) / g), int((p.y - w.oy()) / g)); };
+    auto toWorld = [&](cv::Point q) { return cv::Point2f(w.ox() + (q.x + 0.5f) * g, w.oy() + (q.y + 0.5f) * g); };
+    const float needM = 2.3f;
+    const cv::Point hc = toCell(home);
+    auto pass = [&](int x, int y) {
+        if (x < 0 || y < 0 || x >= W || y >= H) return false;
+        if (std::hypot(x - hc.x, y - hc.y) * g < 2.5f) return true;   // climbing out of / into the dock
+        return dist.at<float>(y, x) >= needM;
+    };
+    // Dijkstra, weighted to keep to the middle of a street.
+    auto dijkstra = [&](cv::Point src, std::vector<float>& D, std::vector<int>& par) {
+        D.assign(size_t(W) * H, 1e30f);
+        par.assign(size_t(W) * H, -1);
+        using QE = std::pair<float, int>;
+        std::priority_queue<QE, std::vector<QE>, std::greater<QE>> q;
+        const int s0 = src.y * W + src.x;
+        D[size_t(s0)] = 0; q.push({0.f, s0});
+        static const int ddx[8] = {1, -1, 0, 0, 1, 1, -1, -1}, ddy[8] = {0, 0, 1, -1, 1, -1, 1, -1};
+        while (!q.empty()) {
+            const auto [d, i] = q.top(); q.pop();
+            if (d > D[size_t(i)]) continue;
+            const int x = i % W, y = i / W;
+            for (int k = 0; k < 8; ++k) {
+                const int nx = x + ddx[k], ny = y + ddy[k];
+                if (!pass(nx, ny)) continue;
+                const float cl = dist.at<float>(ny, nx);
+                const float step = (k < 4 ? 1.f : 1.4142f) * g * (1.f + 1.5f * std::max(0.f, 5.f - cl) / 5.f);
+                const int j = ny * W + nx;
+                if (d + step < D[size_t(j)]) { D[size_t(j)] = d + step; par[size_t(j)] = i; q.push({d + step, j}); }
+            }
+        }
+    };
+    auto pathTo = [&](const std::vector<int>& par, int dst) {
+        std::vector<cv::Point> p;
+        for (int i = dst; i >= 0; i = par[size_t(i)]) p.push_back({i % W, i / W});
+        std::reverse(p.begin(), p.end());
+        return p;
+    };
+    // EXACT check of a straight segment: 2 m of 3D clearance (the dock's
+    // own walls allowed close, as the patrol does).
+    auto segClear = [&](cv::Point2f a, cv::Point2f b) {
+        const float L = float(cv::norm(b - a));
+        for (float s = 0.f; s <= L; s += 0.35f) {
+            const cv::Point2f p = a + (b - a) * (s / std::max(L, 1e-3f));
+            const float need = cv::norm(p - home) < 2.5f ? 0.f : 2.0f;
+            if (f.clearance(p.x, p.y, z, 2.5f) < need) return false;
+        }
+        return true;
+    };
+    auto lineOk = [&](cv::Point a, cv::Point b) {
+        const int n = std::max(std::abs(b.x - a.x), std::abs(b.y - a.y));
+        for (int k = 0; k <= n; ++k) {
+            const int x = a.x + (b.x - a.x) * k / std::max(n, 1), y = a.y + (b.y - a.y) * k / std::max(n, 1);
+            if (!pass(x, y)) return false;
+        }
+        return true;
+    };
+    // A cell path as straight segments, each verified exactly.
+    auto simplify = [&](const std::vector<cv::Point>& p, std::vector<cv::Point2f>& outPts) {
+        size_t i = 0;
+        while (i + 1 < p.size()) {
+            size_t j = p.size() - 1;
+            while (j > i + 1 && !(lineOk(p[i], p[j]) && segClear(toWorld(p[i]), toWorld(p[j])))) --j;
+            if (!segClear(toWorld(p[i]), toWorld(p[j]))) return false;
+            outPts.push_back(toWorld(p[j]));
+            i = j;
+        }
+        return true;
+    };
+    std::vector<float> D0;
+    std::vector<int> P0;
+    dijkstra(hc, D0, P0);
+    double bestScore = -1;
+    for (float R : {0.16f, 0.2f, 0.24f, 0.28f, 0.33f}) {
+        const float rad = R * targetM;
+        // Far points, by the weighted distance, inside `rad`, in open space.
+        auto pick = [&](const std::vector<const std::vector<float>*>& from) {
+            int best = -1; float bv = -1;
+            for (int i = 0; i < W * H; ++i) {
+                const float d0 = D0[size_t(i)];
+                if (d0 > 1e29f || d0 > rad) continue;
+                if (dist.at<float>(i / W, i % W) < 3.f) continue;
+                float m = 1e30f;
+                for (const auto* Dk : from) m = std::min(m, (*Dk)[size_t(i)]);
+                if (m > bv) { bv = m; best = i; }
+            }
+            return best;
+        };
+        const int A = pick({&D0});
+        if (A < 0) continue;
+        std::vector<float> DA, DB; std::vector<int> PA, PB;
+        dijkstra({A % W, A / W}, DA, PA);
+        const int B = pick({&D0, &DA});
+        if (B < 0) continue;
+        dijkstra({B % W, B / W}, DB, PB);
+        const int C = pick({&D0, &DA, &DB});
+        if (C < 0) continue;
+        std::vector<float> DC; std::vector<int> PC;
+        dijkstra({C % W, C / W}, DC, PC);
+        // home -> A -> B -> C -> home, or with B and C swapped: the shorter.
+        const float l1 = D0[size_t(A)] + DA[size_t(B)] + DB[size_t(C)] + DC[size_t(hc.y * W + hc.x)];
+        const float l2 = D0[size_t(A)] + DA[size_t(C)] + DC[size_t(B)] + DB[size_t(hc.y * W + hc.x)];
+        std::vector<std::vector<cv::Point>> legs;
+        if (l1 <= l2) legs = {pathTo(P0, A), pathTo(PA, B), pathTo(PB, C), pathTo(PC, hc.y * W + hc.x)};
+        else legs = {pathTo(P0, A), pathTo(PA, C), pathTo(PC, B), pathTo(PB, hc.y * W + hc.x)};
+        std::vector<cv::Point2f> pts;
+        bool ok = true;
+        for (const auto& leg : legs) ok = ok && simplify(leg, pts);
+        if (!ok || pts.empty()) continue;
+        pts.back() = home;
+        float L = 0.f;
+        cv::Point2f prev = home;
+        for (const cv::Point2f& p : pts) { L += float(cv::norm(p - prev)); prev = p; }
+        // Closest to the target length, and not over it by more than 30 %.
+        const double score = L > 1.3f * targetM ? -1.0 : 1.0 / (1.0 + std::fabs(L - targetM));
+        if (score > bestScore) {
+            bestScore = score;
+            out.wps.assign(pts.begin(), pts.end() - 1);   // the last is home
+            out.lengthM = L;
+        }
+    }
+    if (bestScore < 0) { why = "no loop through the town keeps 2 m from everything at this height"; return false; }
+    // THE CROSSING: the longest segment away from the dock.
+    out.haveCross = false;
+    {
+        float bestL = 0.f;
+        cv::Point2f prev = home;
+        for (size_t k = 0; k < out.wps.size(); ++k) {
+            const cv::Point2f a = prev, b = out.wps[k];
+            prev = b;
+            const float L = float(cv::norm(b - a));
+            if (k == 0 || L < 12.f || L <= bestL) continue;
+            const cv::Point2f dir = (b - a) / L, nrm(-dir.y, dir.x);
+            const cv::Point2f P = a + (b - a) * 0.55f;
+            for (float side : {1.f, -1.f}) {
+                const cv::Point2f S = P + nrm * (5.f * side);
+                bool room = true;
+                for (float t = 0.f; t <= 5.f && room; t += 0.25f) {
+                    const cv::Point2f q = P + nrm * (t * side);
+                    if (f.clearance(q.x, q.y, z, 1.f) < 0.8f) room = false;
+                }
+                if (room) { bestL = L; out.haveCross = true; out.crossAt = P; out.crossFrom = S; break; }
+            }
+        }
+    }
+    // THE SCRIPT.
+    float far = 0.f;
+    for (const cv::Point2f& p : out.wps) far = std::max(far, float(cv::norm(p - home)));
+    char head[200];
+    std::snprintf(head, sizeof head,
+                  "mission \"dock: a tour of the town\"\nfence %.0f m\ntimeout 20 min\nlet home = here\nnav direct\n",
+                  double(far + 15.f));
+    std::string s = head;
+    for (const cv::Point2f& p : out.wps) {
+        const float dx = p.x - home.x, dy = p.y - home.y;
+        char line[200];
+        std::snprintf(line, sizeof line, "goto home + (%s %.1f, %s %.1f) height %.1f m radius 1.5 m\n",
+                      dx >= 0 ? "east" : "west", std::fabs(dx), dy >= 0 ? "north" : "south", std::fabs(dy),
+                      double(altM));
+        s += line;
+    }
+    char tail[120];
+    std::snprintf(tail, sizeof tail, "goto home height %.1f m radius 0.6 m\nyaw to 0\nhold 2 s\nland\n", double(altM));
+    out.kms = s + tail;
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// THE INTRUDER
+// ---------------------------------------------------------------------------
+void Intruder::setup(cv::Point2f at, cv::Point2f from, float z, float triggerM, float hoverS) {
+    set_ = true; phase_ = WAIT;
+    at_ = at; from_ = from; z_ = z; triggerM_ = triggerM; hoverS_ = hoverS;
+    pos_ = {from.x, from.y, z};
+}
+
+const char* Intruder::phaseName() const {
+    switch (phase_) {
+        case WAIT: return "waiting";
+        case IN: return "flying into the track";
+        case HOVER: return "hovering in the track";
+        case OUT: return "leaving";
+        default: return "gone";
+    }
+}
+
+void Intruder::stamp(sim::VoxelWorld& w, bool on) {
+    if (!on) {
+        for (const Cell& k : cells_) w.set(k.x, k.y, k.z, false);
+        cells_.clear();
+        return;
+    }
+    const float c = w.cell();
+    auto put = [&](float de, float dn, float du, uint8_t mat) {
+        int x, y, z;
+        w.worldToCell(pos_.x + de, pos_.y + dn, pos_.z + du, x, y, z);
+        if (!w.inBounds(x, y, z) || w.solid(x, y, z)) return;
+        w.set(x, y, z, true);
+        w.setMat(x, y, z, mat);
+        w.setTex(x, y, z, 0.85f);
+        cells_.push_back({x, y, z});
+    };
+    // Airframe: a body, four arms on the diagonals, a rotor disc on each.
+    for (float a = -0.12f; a <= 0.12f; a += c) for (float b = -0.12f; b <= 0.12f; b += c) put(a, b, 0.f, sim::M_CAR_RED);
+    for (int k = 0; k < 4; ++k) {
+        const float sx = (k & 1) ? 1.f : -1.f, sy = (k & 2) ? 1.f : -1.f;
+        for (float r = 0.f; r <= 0.34f; r += c * 0.7f) put(sx * r * 0.7071f, sy * r * 0.7071f, 0.f, sim::M_METAL);
+        const float mx = sx * 0.34f * 0.7071f, my = sy * 0.34f * 0.7071f;
+        for (float a = -0.16f; a <= 0.16f; a += c)
+            for (float b = -0.16f; b <= 0.16f; b += c)
+                if (a * a + b * b <= 0.16f * 0.16f) put(mx + a, my + b, c, sim::M_CAR_DARK);
+    }
+    // The parcel, slung 0.25 m under it: 0.4 m on a side.
+    for (float a = -0.2f; a <= 0.2f; a += c)
+        for (float b = -0.2f; b <= 0.2f; b += c)
+            for (float u = -0.65f; u <= -0.25f; u += c) put(a, b, u, sim::M_WOOD);
+}
+
+bool Intruder::update(sim::VoxelWorld& w, double t, const sim::CamPose& a) {
+    if (!set_ || phase_ == GONE) return false;
+    if (phase_ == WAIT) {
+        // Short of the crossing point and within reach of it.
+        const cv::Point2f to = at_ - cv::Point2f(a.e, a.n);
+        if (cv::norm(to) > triggerM_) return false;
+        phase_ = IN; t0_ = t;
+    }
+    const float L = float(cv::norm(at_ - from_));
+    const double tin = L / speed_;
+    cv::Point2f p;
+    if (phase_ == IN) {
+        const double k = std::min(1.0, (t - t0_) / tin);
+        p = from_ + (at_ - from_) * float(k);
+        if (k >= 1.0) { phase_ = HOVER; t0_ = t; }
+    } else if (phase_ == HOVER) {
+        p = at_;
+        if (t - t0_ >= hoverS_) { phase_ = OUT; t0_ = t; }
+    } else {
+        const double k = std::min(1.0, (t - t0_) / tin);
+        p = at_ + (from_ - at_) * float(k);
+        if (k >= 1.0) { stamp(w, false); phase_ = GONE; return false; }
+    }
+    stamp(w, false);
+    pos_ = {p.x, p.y, z_ + 0.03f * float(std::sin(t * 5.0))};
+    stamp(w, true);
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// VIO ON THE DOWNWARD CAMERA
+// ---------------------------------------------------------------------------
+namespace {
+// A camera with optical axis `zA` and image-right `xA` (ENU unit vectors) as a
+// CamPose in navcore's Euler convention (depth_camera.cpp camToWorld; the
+// same construction as nav-sim/test/downvio_sweep.cpp). Straight down is a
+// gimbal lock: there roll is 0 and yaw takes it.
+sim::CamPose camPoseOf(double e, double n, double u, const double zA[3], const double xA[3]) {
+    sim::CamPose p;
+    p.e = float(e); p.n = float(n); p.u = float(u);
+    const double sp = std::max(-1.0, std::min(1.0, zA[2]));
+    const double pitch = std::asin(sp), cp = std::cos(pitch);
+    double yaw, roll;
+    if (cp > 1e-6) {
+        yaw = std::atan2(zA[0], zA[1]);
+        const double sr = -xA[2] / cp;
+        const double cr = xA[0] * std::cos(yaw) - xA[1] * std::sin(yaw);
+        roll = std::atan2(sr, cr);
+    } else {
+        roll = 0.0;
+        yaw = std::atan2(-xA[1], xA[0]);
+    }
+    p.yawDeg = float(yaw * 180 / kPi); p.pitchDeg = float(pitch * 180 / kPi); p.rollDeg = float(roll * 180 / kPi);
+    return p;
+}
+// The downward camera's pose as navcore sees it, from the same rotation
+// DownCam renders with (geo::CamPose::fromAttitude): columns 0 and 2 of R are
+// image-right and the optical axis.
+sim::CamPose downPose(const sim::CamPose& a, float rollDeg, float pitchDeg) {
+    const geo::CamPose cp = geo::CamPose::fromAttitude(a.e, a.n, 1.f, rollDeg, pitchDeg, a.yawDeg);
+    const double xA[3] = {cp.R[0], cp.R[3], cp.R[6]}, zA[3] = {cp.R[2], cp.R[5], cp.R[8]};
+    return camPoseOf(a.e, a.n, a.u - 0.08, zA, xA);
+}
+}  // namespace
+
+DownVio::~DownVio() {
+    delete static_cast<sim::DepthVio*>(vio_);
+    delete static_cast<sim::DepthCamera*>(cam_);
+}
+
+void DownVio::init(const DownCam& dc) {
+    const geo::Pinhole& pin = dc.cam();
+    sim::CamParams cp;
+    cp.width = pin.w; cp.height = pin.h;
+    cp.fxPx = pin.fx; cp.fyPx = pin.fy; cp.ppxPx = pin.cx; cp.ppyPx = pin.cy;
+    cp.hfovDeg = float(2.0 * std::atan(0.5 * pin.w / pin.fx) * 180 / kPi);
+    cp.maxRangeM = 40.f;
+    delete static_cast<sim::DepthCamera*>(cam_);
+    cam_ = new sim::DepthCamera(cp);
+    sim::VioParams vp;
+    vp.maxDepthM = 15.f;            // a downward lens sees the ground obliquely
+    vp.maxJumpM = 1.0f;             // 10 Hz: up to ~4 m/s a frame
+    delete static_cast<sim::DepthVio*>(vio_);
+    auto* v = new sim::DepthVio;
+    v->init(*static_cast<sim::DepthCamera*>(cam_), vp);
+    vio_ = v;
+    started_ = false;
+}
+
+void DownVio::reset(const sim::CamPose& a, float) {
+    if (!vio_) return;
+    static_cast<sim::DepthVio*>(vio_)->reset(downPose(a, a.rollDeg, a.pitchDeg));
+    started_ = true; valid_ = false;
+    e_ = a.e; n_ = a.n; ve_ = vn_ = 0;
+    hist_.clear();
+}
+
+bool DownVio::step(const DownCam& dc, const sim::CamPose& a, float heightM, double t) {
+    if (!started_ || dc.grey().empty()) return false;
+    auto* vio = static_cast<sim::DepthVio*>(vio_);
+    const sim::DepthCamera& cam = *static_cast<sim::DepthCamera*>(cam_);
+    // The IMU's attitude: the truth with 0.2 deg of tilt noise.
+    std::mt19937 rng(noise_++ * 2654435761u);
+    std::normal_distribution<float> N(0.f, 0.2f);
+    const sim::CamPose imu = downPose(a, a.rollDeg + N(rng), a.pitchDeg + N(rng));
+    // MONO + HEIGHT: each pixel's ray, by the IMU's attitude, cut against the
+    // ground plane heightM below the lens.
+    const int w = dc.grey().cols, h = dc.grey().rows;
+    cv::Mat depth(h, w, CV_32F);
+    for (int v = 0; v < h; ++v) {
+        float* row = depth.ptr<float>(v);
+        for (int u = 0; u < w; ++u) {
+            float dx, dy, dz;
+            cam.rayFor(imu, float(u), float(v), dx, dy, dz);
+            row[u] = dz < -0.05f ? heightM / -dz : 0.f;
+        }
+    }
+    const sim::VioResult r = vio->step(dc.grey(), depth, imu);
+    valid_ = r.valid;
+    inliers_ = r.inliers; tracked_ = r.tracked;
+    if (!r.valid) ++lost_;
+    e_ = r.pose.e; n_ = r.pose.n;
+    hist_.push_back({t, e_, n_});
+    while (hist_.size() > 2 && hist_.front().x < t - 0.5) hist_.pop_front();
+    if (hist_.size() >= 2) {
+        const double dt = hist_.back().x - hist_.front().x;
+        if (dt > 1e-3) { ve_ = (hist_.back().y - hist_.front().y) / dt; vn_ = (hist_.back().z - hist_.front().z) / dt; }
+    }
+    return valid_;
+}
+
+// ---------------------------------------------------------------------------
+// PLOTS AND THE MAP
+// ---------------------------------------------------------------------------
+cv::Mat plotPanel(int w, int h, const std::string& title, const std::vector<Series>& ss, double t0, double t1,
+                  double y0, double y1, const std::string& unit) {
+    cv::Mat im(h, w, CV_8UC3, cv::Scalar(26, 30, 34));
+    const int L = 46, R = 12, T = 30, B = 22;
+    const int pw = w - L - R, ph = h - T - B;
+    auto X = [&](double t) { return L + int((t - t0) / std::max(1e-6, t1 - t0) * pw); };
+    auto Y = [&](double v) { return T + ph - int((std::max(y0, std::min(y1, v)) - y0) / std::max(1e-6, y1 - y0) * ph); };
+    cv::rectangle(im, {L, T}, {L + pw, T + ph}, cv::Scalar(60, 64, 70), 1);
+    const double ystep = (y1 - y0) / 4.0;
+    for (int k = 0; k <= 4; ++k) {
+        const double v = y0 + k * ystep;
+        cv::line(im, {L, Y(v)}, {L + pw, Y(v)}, cv::Scalar(48, 52, 58), 1);
+        char b[32]; std::snprintf(b, sizeof b, ystep < 1 ? "%.1f" : "%.0f", v);
+        cv::putText(im, b, {4, Y(v) + 4}, cv::FONT_HERSHEY_SIMPLEX, 0.38, cv::Scalar(170, 170, 170), 1, cv::LINE_AA);
+    }
+    for (double t = std::ceil(t0 / 10) * 10; t <= t1; t += 10) {
+        cv::line(im, {X(t), T}, {X(t), T + ph}, cv::Scalar(44, 48, 54), 1);
+        char b[32]; std::snprintf(b, sizeof b, "%.0f", t);
+        cv::putText(im, b, {X(t) - 8, h - 6}, cv::FONT_HERSHEY_SIMPLEX, 0.36, cv::Scalar(150, 150, 150), 1, cv::LINE_AA);
+    }
+    cv::putText(im, title, {10, 20}, cv::FONT_HERSHEY_SIMPLEX, 0.52, cv::Scalar(235, 235, 235), 1, cv::LINE_AA);
+    cv::putText(im, unit, {w - 8 - 9 * int(unit.size()), 20}, cv::FONT_HERSHEY_SIMPLEX, 0.4, cv::Scalar(160, 160, 160), 1,
+                cv::LINE_AA);
+    int lx = 10 + 9 * int(title.size()) + 16;
+    for (const Series& s : ss) {
+        std::vector<cv::Point> pts;
+        for (size_t i = 0; i < s.t.size(); ++i)
+            if (s.t[i] >= t0) pts.push_back({X(s.t[i]), Y(s.v[i])});
+        if (pts.size() >= 2) cv::polylines(im, pts, false, s.col, 2, cv::LINE_AA);
+        cv::line(im, {lx, 16}, {lx + 16, 16}, s.col, 3, cv::LINE_AA);
+        cv::putText(im, s.name, {lx + 20, 20}, cv::FONT_HERSHEY_SIMPLEX, 0.42, s.col, 1, cv::LINE_AA);
+        lx += 26 + 8 * int(s.name.size());
+    }
+    return im;
+}
+
+void TourMap::build(const sim::VoxelWorld& w, cv::Point2f home, const std::vector<cv::Point2f>& route, cv::Size size) {
+    home_ = home; route_ = route;
+    float e0 = home.x, e1 = home.x, n0 = home.y, n1 = home.y;
+    for (const cv::Point2f& p : route) {
+        e0 = std::min(e0, p.x); e1 = std::max(e1, p.x); n0 = std::min(n0, p.y); n1 = std::max(n1, p.y);
+    }
+    e0 -= 8; e1 += 8; n0 -= 8; n1 += 8;
+    mpp_ = std::max((e1 - e0) / size.width, (n1 - n0) / size.height);
+    const float ce = 0.5f * (e0 + e1), cn = 0.5f * (n0 + n1);
+    e0_ = ce - 0.5f * size.width * mpp_;
+    n1_ = cn + 0.5f * size.height * mpp_;
+    base_ = sim::renderOrtho(w, e0_, n1_, size.width, size.height, mpp_);
+    base_ = base_ * 0.75;
+}
+
+cv::Point TourMap::px(cv::Point2f p) const { return {int((p.x - e0_) / mpp_), int((n1_ - p.y) / mpp_)}; }
+
+cv::Mat TourMap::draw(const std::vector<cv::Point2f>& truth, const std::vector<cv::Point2f>& vio,
+                      const std::vector<cv::Point2f>& ekf, cv::Point2f at, float yawDeg, bool intruder,
+                      cv::Point2f intruderAt) const {
+    cv::Mat im = base_.clone();
+    if (im.empty()) return im;
+    // The route planned, dashed.
+    cv::Point2f prev = home_;
+    std::vector<cv::Point2f> r = route_;
+    r.push_back(home_);
+    for (const cv::Point2f& p : r) {
+        const float L = float(cv::norm(p - prev));
+        for (float s = 0; s < L; s += 2.f) {
+            const cv::Point2f a = prev + (p - prev) * (s / L), b = prev + (p - prev) * (std::min(L, s + 1.f) / L);
+            cv::line(im, px(a), px(b), cv::Scalar(200, 200, 200), 1, cv::LINE_AA);
+        }
+        prev = p;
+    }
+    auto track = [&](const std::vector<cv::Point2f>& t, cv::Scalar col, int th) {
+        std::vector<cv::Point> pts;
+        for (const cv::Point2f& p : t) pts.push_back(px(p));
+        if (pts.size() >= 2) cv::polylines(im, pts, false, col, th, cv::LINE_AA);
+    };
+    track(ekf, cv::Scalar(60, 160, 255), 2);
+    track(vio, cv::Scalar(255, 220, 60), 2);
+    track(truth, cv::Scalar(255, 255, 255), 2);
+    // The dock, and the aircraft as an arrow.
+    cv::rectangle(im, px(home_ + cv::Point2f(-0.8f, 0.8f)), px(home_ + cv::Point2f(0.8f, -0.8f)), cv::Scalar(120, 255, 140), 2);
+    const float y = yawDeg * float(kPi) / 180.f;
+    const cv::Point2f f(std::sin(y), std::cos(y)), rgt(std::cos(y), -std::sin(y));
+    const float s = 7.f * mpp_;
+    std::vector<cv::Point> tri = {px(at + f * (1.6f * s)), px(at - f * s + rgt * s), px(at - f * s - rgt * s)};
+    cv::fillConvexPoly(im, tri, cv::Scalar(255, 255, 255), cv::LINE_AA);
+    if (intruder) {
+        cv::circle(im, px(intruderAt), 6, cv::Scalar(40, 40, 230), cv::FILLED, cv::LINE_AA);
+        cv::circle(im, px(intruderAt), 10, cv::Scalar(40, 40, 230), 1, cv::LINE_AA);
+    }
+    cv::putText(im, "TOUR from above", {8, 18}, cv::FONT_HERSHEY_SIMPLEX, 0.5, cv::Scalar(240, 240, 240), 1, cv::LINE_AA);
+    int ly = im.rows - 50;
+    auto leg = [&](const char* t, cv::Scalar c) {
+        cv::line(im, {8, ly}, {26, ly}, c, 3, cv::LINE_AA);
+        cv::putText(im, t, {32, ly + 4}, cv::FONT_HERSHEY_SIMPLEX, 0.4, c, 1, cv::LINE_AA);
+        ly += 16;
+    };
+    leg("truth", cv::Scalar(255, 255, 255));
+    leg("VIO (downward camera)", cv::Scalar(255, 220, 60));
+    leg("FC EKF (GNSS)", cv::Scalar(60, 160, 255));
+    return im;
 }
 
 }  // namespace kvid

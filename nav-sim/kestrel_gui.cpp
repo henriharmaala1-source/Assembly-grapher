@@ -732,7 +732,8 @@ struct Cfg {
     bool  sPrxHold = false;       // --prx-hold: the ring is "no reading" on the ground
     int   sFault = 0, sFaultLimit = 1;   // --fault (SITL_FAULT), --fault-limit (SITL_FLIMIT)
     int   sFaultWhen = 0;                // --fault-when: 0 the fault's own, 1 moving, 2 still
-    bool  sDock = false, sVideo = false; // --dock, --video sitl.mp4
+    int   sDock = 0;                     // 0 none, 1 --dock, 2 + --tour, 3 + --intruder
+    bool  sVideo = false;                // --video sitl.mp4
     int   sGps = 0;                      // --gps-error: SITL_GPS (0: the command's own)
     // geoloc: GNSS-denied flight home on the ground's appearance. Indices into
     // the GEO_* presets; index 0 is kestrel's own default and emits nothing.
@@ -1035,6 +1036,8 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.sFault && c.sFaultLimit != 1) { a.push_back("--fault-limit"); a.push_back(SITL_FLIMIT[c.sFaultLimit]); }
             if (c.sFault && c.sFaultWhen) { a.push_back("--fault-when"); a.push_back(SITL_FWHEN[c.sFaultWhen]); }
             if (c.sDock) a.push_back("--dock");
+            if (c.sDock >= 2) a.push_back("--tour");
+            if (c.sDock == 3) a.push_back("--intruder");
             if (c.sGps) { a.push_back("--gps-error"); a.push_back(SITL_GPS[c.sGps]); }
             if (c.sVideo) { a.push_back("--video"); a.push_back("sitl.mp4"); }
             if (c.sKeep) a.push_back("--keep-going");
@@ -2207,7 +2210,11 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
     }
     // DRONE IN A BOX (--dock; start SITL with kestrel_dock.parm too) and the
     // whole sortie filmed (--video).
-    bs.push_back({cv::Rect(x, 492, 250, 36), c.sDock ? "dock: patrol, land in the box" : "no dock", ID_S_DOCK, c.sDock});
+    // Four states: no dock; a short patrol round it; a ~180 m tour of the town
+    // (--tour); the tour with a drone flying into its track (--intruder).
+    static const char* const DOCKS[4] = {"no dock", "dock: patrol, land in the box", "dock: a tour of the town",
+                                         "dock: tour + an intruder"};
+    bs.push_back({cv::Rect(x, 492, 250, 36), DOCKS[c.sDock], ID_S_DOCK, c.sDock != 0});
     bs.push_back({cv::Rect(x + 260, 492, 220, 36),
                   c.sGps ? std::string("GNSS drift ") + SITL_GPS[c.sGps] + " m" : std::string("GNSS drift: default"),
                   ID_S_GPS, c.sGps != 0});
@@ -2715,7 +2722,7 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_S_FAULT)  { c.sFault = (c.sFault + 1) % NSITL_FAULT; return; }
     if (id == ID_S_FLIMIT) { c.sFaultLimit = (c.sFaultLimit + 1) % 3; return; }
     if (id == ID_S_FWHEN)  { c.sFaultWhen = (c.sFaultWhen + 1) % 3; return; }
-    if (id == ID_S_DOCK)   { c.sDock = !c.sDock; return; }
+    if (id == ID_S_DOCK)   { c.sDock = (c.sDock + 1) % 4; return; }
     if (id == ID_S_VIDEO)  { c.sVideo = !c.sVideo; return; }
     if (id == ID_S_GPS)    { c.sGps = (c.sGps + 1) % 4; return; }
     if (id == ID_K_CONN)   { c.dConn = (c.dConn + 1) % NSITL_CONN; return; }

@@ -80,8 +80,8 @@ bool visible(const sim::VoxelWorld& w, const sim::CamPose& cam, float x, float y
 // THE AIRFRAME, drawn: an X quad, 0.44 m motor to motor, nose marked. Its
 // shadow goes on the floor straight below, which is what makes its height
 // readable in a still frame.
-void drawDrone(cv::Mat& im, const sim::CamPose& cam, float fov, const sim::CamPose& a,
-               float floorZ, bool shadow) {
+void drawDroneRaw(cv::Mat& im, const sim::CamPose& cam, float fov, const sim::CamPose& a,
+                  float floorZ, bool shadow, bool body) {
     const int w = im.cols, h = im.rows;
     const float yr = a.yawDeg * kPi / 180.f;
     const float fe = std::sin(yr), fn = std::cos(yr);     // forward
@@ -105,6 +105,7 @@ void drawDrone(cv::Mat& im, const sim::CamPose& cam, float fov, const sim::CamPo
             cv::addWeighted(over, 0.35, im, 0.65, 0.0, im);
         }
     }
+    if (!body) return;
     cv::Point2f c;
     if (!at(0.f, 0.f, a.u, c)) return;
     for (const auto& m : mot) {                            // arms
@@ -128,13 +129,52 @@ void drawDrone(cv::Mat& im, const sim::CamPose& cam, float fov, const sim::CamPo
             cv::polylines(im, poly, true, {250, 250, 250}, 1, cv::LINE_AA);
         }
     }
-    std::vector<cv::Point> body;                           // the hull
+    std::vector<cv::Point> hull;                           // the hull
     for (const auto& q : {std::array<float, 2>{0.10f, 0.f}, {0.f, 0.07f},
                           {-0.09f, 0.f}, {0.f, -0.07f}}) {
         cv::Point2f p;
-        if (at(q[0], q[1], a.u + 0.02f, p)) body.push_back(p);
+        if (at(q[0], q[1], a.u + 0.02f, p)) hull.push_back(p);
     }
-    if (body.size() == 4) cv::fillConvexPoly(im, body, {30, 30, 34}, cv::LINE_AA);
+    if (hull.size() == 4) cv::fillConvexPoly(im, hull, {30, 30, 34}, cv::LINE_AA);
+}
+
+// ...and drawn BEHIND what is in front of it. The overlay goes on after the
+// render, so on its own it sat on top of everything: an aircraft inside the
+// dock, below the walls' top, was painted over the near wall and looked
+// perched on the rim. Each pass (the shadow on the floor, then the airframe)
+// is drawn on a copy; a changed pixel is kept only if the ray through it
+// reaches the overlay's depth -- the floor for the shadow, the airframe's
+// own range for the rest -- before the true world stops it.
+void drawDrone(cv::Mat& im, const sim::VoxelWorld* world, const sim::CamPose& cam, float fov,
+               const sim::CamPose& a, float floorZ, bool shadow) {
+    if (!world) { drawDroneRaw(im, cam, fov, a, floorZ, shadow, true); return; }
+    const float rangeA = std::sqrt((a.e - cam.e) * (a.e - cam.e) + (a.n - cam.n) * (a.n - cam.n) +
+                                   (a.u - cam.u) * (a.u - cam.u));
+    auto pass = [&](bool shadowPass) {
+        cv::Mat d = im.clone();
+        drawDroneRaw(d, cam, fov, a, floorZ, shadowPass, !shadowPass);
+        cv::Mat diff, mask;
+        cv::absdiff(d, im, diff);
+        cv::cvtColor(diff, mask, cv::COLOR_BGR2GRAY);
+        std::vector<cv::Point> px;
+        cv::findNonZero(mask, px);
+        for (const cv::Point& q : px) {
+            float dx, dy, dz;
+            sim::VoxelMap::fpvRay(cam.yawDeg, cam.pitchDeg, im.cols, im.rows, fov, float(q.x) + 0.5f,
+                                  float(q.y) + 0.5f, dx, dy, dz);
+            float want;
+            if (shadowPass) {
+                if (dz > -1e-3f) continue;
+                want = (floorZ + 0.02f - cam.u) / dz - 0.15f;
+            } else {
+                want = rangeA - 0.45f;
+            }
+            if (want <= 0.f) continue;
+            if (world->raycast(cam.e, cam.n, cam.u, dx, dy, dz, want) >= want) im.at<cv::Vec3b>(q) = d.at<cv::Vec3b>(q);
+        }
+    };
+    if (shadow) pass(true);
+    pass(false);
 }
 
 // A polyline through world points, skipping the parts a wall hides.
@@ -357,15 +397,17 @@ ShowSnap ShowSnap::of(const FlightShow& f, const ShowSnap* prev) {
 
 sim::CamPose FlightView::chasePose(const ShowSnap& s) const {
     const sim::CamPose& a = s.truth;
-    const float up = 2.1f;
+    const float up = upM_;
     const float yr = camYaw_ * kPi / 180.f;
     sim::CamPose c;
     c.e = a.e - std::sin(yr) * boomM_;
     c.n = a.n - std::cos(yr) * boomM_;
     c.u = a.u + up;
     c.yawDeg = camYaw_;
-    // Aim a little ahead of the aircraft, so the leg in front of it is in frame.
-    c.pitchDeg = -std::atan2(up, boomM_ + 2.5f) * 180.f / kPi;
+    // Aim a little ahead of the aircraft, so the leg in front of it is in
+    // frame -- and, raised over the dock, at the aircraft itself.
+    const float ahead = 2.5f * std::max(0.f, std::min(1.f, (4.f - up) / 1.9f));
+    c.pitchDeg = -std::atan2(up, boomM_ + ahead) * 180.f / kPi;
     // THE EYE ITSELF must be in the clear. update() shortens the boom along
     // the 4.5 m-back, 2.1 m-up line, but a shortened boom keeps the 2.1 m rise
     // and so sits on a steeper line nobody tested: under an overhanging
@@ -442,12 +484,24 @@ void FlightView::update(const ShowSnap& s) {
     // the aircraft, as a game camera does. Otherwise a stop beside a wall is
     // filmed from inside the wall.
     const sim::CamPose& a = s.truth;
+    // OVER THE DOCK: up to 4 m above the aircraft and 2.2 m back, ~60 deg
+    // down, blended in over the last 3 m of approach and while low.
+    float boomMax = 4.5f, upWant = 2.1f;
+    if (dockSet_) {
+        const float dh = std::hypot(a.e - dockE_, a.n - dockN_);
+        const float low = a.u - s.floorZ;
+        const float near = std::max(0.f, std::min(1.f, (4.f - dh) / 3.f)) *
+                           std::max(0.f, std::min(1.f, (5.f - low) / 2.f));
+        boomMax = 4.5f - near * 2.3f;
+        upWant = 2.1f + near * 1.9f;
+    }
+    upM_ += (upWant - upM_) * std::min(1.f, k * 2.f);
     const float yr = camYaw_ * kPi / 180.f;
-    float dx = -std::sin(yr) * 4.5f, dy = -std::cos(yr) * 4.5f, dz = 2.1f;
+    float dx = -std::sin(yr) * boomMax, dy = -std::cos(yr) * boomMax, dz = upM_;
     const float L = std::sqrt(dx * dx + dy * dy + dz * dz);
     dx /= L; dy /= L; dz /= L;
     const float hit = (*s.world).raycast(a.e, a.n, a.u, dx, dy, dz, L + 0.5f, nullptr);
-    const float want = std::max(1.2f, std::min(4.5f, (hit - 0.5f) * 4.5f / L));
+    const float want = std::max(1.2f, std::min(boomMax, (hit - 0.5f) * boomMax / L));
     boomM_ += (want - boomM_) * std::min(1.f, k * 3.f);
 
 }
@@ -563,7 +617,7 @@ cv::Mat FlightView::chase(const ShowSnap& s, int w, int h) const {
         }
         drawPath3d(im, s.world.get(), cam, fov, ring, kLeg, 2, false);
     }
-    drawDrone(im, cam, fov, s.truth, s.floorZ, true);
+    drawDrone(im, s.world.get(), cam, fov, s.truth, s.floorZ, true);
 
     // HUD: the mission's phase, what it means, and the airframe's numbers.
     const cv::Scalar pc = phaseColour(ph);

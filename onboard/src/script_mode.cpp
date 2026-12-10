@@ -88,6 +88,7 @@ void ScriptMode::reset_() {
     pc_ = 0; savedPc_ = -1; inHandler_ = false;
     state_ = -1; trackReqT_ = -1;
     direct_ = false;
+    braked_ = false; brakeClearT_ = 0; brakeAtM_ = -1.f;
     visited_.clear();
     gYaw_ = p_.yawPid; gStrafe_ = p_.strafePid; gVert_ = p_.divePid; gRange_ = p_.rangePid;
     gTrack_ = p_.trackPid;
@@ -466,6 +467,35 @@ ControlCmd ScriptMode::fly_(WorldState& s, float dt, bool goal, float bearing, f
         const float err = float(wrap180(bearing - s.vehYawDeg));
         ControlCmd c = hover_();
         c.yaw = yawTo_(err);
+        // THE DEPTH BRAKE: the nearest return inside the corridor ahead.
+        // Each proximity bin is a direction (5 deg, clockwise from the nose)
+        // and a range; split it along the track and across it.
+        brakeAtM_ = -1.f;
+        const bool proxFresh = s.voxProxN > 0 && s.tickMonoS - s.voxProxStampS <= p_.directProxStaleS;
+        if (proxFresh) {
+            const float track = float(wrap180(bearing - s.vehYawDeg));
+            const float binDeg = 360.f / float(s.voxProxN);
+            for (int i = 0; i < s.voxProxN && i < WorldState::kProxBins; ++i) {
+                const float d = s.voxProx[i];
+                if (!(d > 0.f)) continue;
+                const float rel = float(wrap180(i * binDeg - track)) * float(kD2R);
+                const float along = d * std::cos(rel), across = std::fabs(d * std::sin(rel));
+                if (along > 0.f && along < p_.directBrakeM && across < p_.directHalfWidthM &&
+                    (brakeAtM_ < 0.f || along < brakeAtM_))
+                    brakeAtM_ = along;
+            }
+        }
+        if (brakeAtM_ >= 0.f) { braked_ = true; brakeClearT_ = 0; }
+        else if (braked_ && (brakeClearT_ += dt) >= p_.directClearS) braked_ = false;
+        if (braked_) {
+            // Stop, keep facing the way: the depth camera looks where the
+            // aircraft looks, and the corridor must be SEEN clear to go on.
+            s.missionActive = true;
+            s.missionPhase = "BRAKE";
+            status_ += brakeAtM_ >= 0.f ? fmt(" -- BRAKE: something %.1f m ahead", double(brakeAtM_))
+                                        : fmt(" -- BRAKE: clear %.1f of %.1f s", brakeClearT_, double(p_.directClearS));
+            return c;
+        }
         if (std::fabs(err) < 25.f) {
             const float ease = capM > 0.f ? std::max(0.25f, std::min(1.f, capM / p_.directSlowM)) : 1.f;
             c.pitch = p_.directPitch * ease * (1.f - std::fabs(err) / 25.f * 0.5f);

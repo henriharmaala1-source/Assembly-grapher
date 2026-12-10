@@ -116,6 +116,10 @@ public:
     // the frame rate. 0.75 by default; the demo lowers it when it falls behind.
     void  setChaseScale(float k) { chaseScale_ = std::max(0.3f, std::min(1.f, k)); }
     float chaseScale() const { return chaseScale_; }
+    // A DOCK at (e, n): within a few metres of it and low, the chase camera
+    // climbs and closes in, so it looks down INTO the box -- from the usual
+    // 2.1 m up a 0.45 m wall hides the pad and the aircraft landing on it.
+    void  setDock(float e, float n) { dockSet_ = true; dockE_ = e; dockN_ = n; }
     cv::Mat camera(const ShowSnap& s, int w, int h) const;
     cv::Mat depth(const ShowSnap& s, int w, int h) const;
     // The stop's map FROM THE AIRCRAFT'S EYE -- the first-person voxel view
@@ -132,6 +136,9 @@ private:
     float  camYaw_ = 0.f;
     double lastT_ = -1.0;
     float  boomM_ = 4.5f;
+    float  upM_ = 2.1f;                          // the chase eye's rise over the aircraft
+    bool   dockSet_ = false;
+    float  dockE_ = 0.f, dockN_ = 0.f;
     float  chaseScale_ = 0.75f;
     const sim::VoxelWorld* planOf_ = nullptr;   // which world plan_ was drawn from
     cv::Mat plan_;        // the true world at flight altitude, 1 px per cell

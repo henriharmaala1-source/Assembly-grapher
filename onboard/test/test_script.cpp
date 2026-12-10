@@ -128,6 +128,51 @@ int main() {
         check("goto reaches a place 10 m away (turns to it first)", m.finished() && !m.failed() && d < 1.6, b);
     }
 
+    // ------------------------------- `nav direct`'s DEPTH BRAKE: something in
+    // the way. A goto 20 m north; at 10 m north a 0.8 m object comes into the
+    // track as the aircraft nears it, stays 6 s and goes. The proximity scan
+    // is what the depth camera would give: the object's near face in its bin,
+    // 20 m (clear) elsewhere across the 87 deg view, unknown behind.
+    for (int sidewaysCase = 0; sidewaysCase < 2; ++sidewaysCase) {
+        ScriptMode m(params());
+        std::string err;
+        m.load(compileOk("nav direct\nlet a = enu(0, 20)\ngoto a radius 1 m\nend\n"), &err);
+        Sim sim; sim.init();
+        m.onEnter(sim.s); sim.s.missionGo = true;
+        // Case 1: the same object 1.5 m to the side of the track -- not in the
+        // corridor, and the brake must not touch it.
+        const double ox = sidewaysCase ? 1.5 : 0.0, oy = 10.0, rad = 0.4;
+        double appearT = -1, goneT = -1, closest = 1e9, brakedS = 0;
+        for (int i = 0; i < 20 * 90 && !m.finished(); ++i) {
+            const double dx = ox - sim.s.estPe, dy = oy - sim.s.estPn, dist = std::hypot(dx, dy);
+            if (appearT < 0 && dist < 7.0) appearT = sim.t;
+            const bool there = appearT >= 0 && sim.t - appearT < 6.0;
+            if (appearT >= 0 && !there && goneT < 0) goneT = sim.t;
+            sim.s.voxProxN = WorldState::kProxBins;
+            sim.s.voxProxStampS = sim.t;
+            const double brg = std::atan2(dx, dy) * 180.0 / 3.14159265358979;
+            const double rel = std::fmod(brg - sim.s.vehYawDeg + 720.0, 360.0);
+            for (int k = 0; k < WorldState::kProxBins; ++k) {
+                const double a = std::fmod(k * 5.0 + 180.0, 360.0) - 180.0;
+                sim.s.voxProx[k] = std::fabs(a) <= 43.5 ? 20.f : -1.f;
+            }
+            if (there) sim.s.voxProx[int(std::lround(rel / 5.0)) % WorldState::kProxBins] = float(dist - rad);
+            sim.step(m);
+            if (there) closest = std::min(closest, std::hypot(ox - sim.s.estPe, oy - sim.s.estPn) - rad);
+            if (m.status().find("BRAKE") != std::string::npos) brakedS += 0.05;
+        }
+        const double d = std::hypot(sim.s.estPe, sim.s.estPn - 20.0);
+        char b[200];
+        std::snprintf(b, sizeof b, "nearest %.2f m while there; braked %.1f s; ends %.2f m off at %.0f s; %s", closest,
+                      brakedS, d, sim.t, m.status().c_str());
+        if (!sidewaysCase)
+            check("nav direct: brakes for something in the track, goes on once it has gone",
+                  closest > 1.5 && brakedS > 3.0 && m.finished() && !m.failed() && d < 1.6, b);
+        else
+            check("nav direct: does not brake for something beside the track", brakedS == 0.0 && m.finished() && d < 1.6,
+                  b);
+    }
+
     // --------------------------------------------- seen -> a path around it
     {
         ScriptMode m(params());

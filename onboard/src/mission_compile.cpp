@@ -937,8 +937,9 @@ private:
             at_(pc).a = m == "direct" ? 1.f : 0.f;
             if (m == "direct" && !warnedDirect_) {
                 warnedDirect_ = true;
-                warn(L, t.col, "nav direct: goto, over and approach fly straight lines that NOTHING "
-                               "checks for obstacles -- fly above them (climb) and keep the fence tight");
+                warn(L, t.col, "nav direct: goto, over and approach fly straight lines that only a depth "
+                               "BRAKE checks -- it stops for what the camera sees in the way, it does not "
+                               "go round it; fly above them (climb) and keep the fence tight");
             }
             endStatement(); return false;
         }

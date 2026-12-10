@@ -179,6 +179,9 @@ public:
     const sim::VoxelWorld& world() const { return *world_; }
     // Shared, so a picture of this flight can outlive it (the tour moves on).
     std::shared_ptr<const sim::VoxelWorld> worldPtr() const { return world_; }
+    // The TRUE world, writable: for things that move in it (kvid::Intruder).
+    // Every sensor renders from this one object, so all of them see the change.
+    sim::VoxelWorld& worldMut() { return *world_; }
     const sim::CamPose&   truth()  const { return truth_; }  // the airframe
     float                 speed()  const { return v_; }
     float                 floorZ() const { return floorZ_; }

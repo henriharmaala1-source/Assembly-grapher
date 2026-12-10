@@ -64,8 +64,12 @@ int main(int argc, char** argv) {
 
     // ---- 2, 3 -----------------------------------------------------------------
     const geo::Pinhole cam = geo::Pinhole::fromHfov(640, 480, 100.f);
+    // PORTABLE DRAWS: mt19937 is specified to the bit, but
+    // uniform_real_distribution is not -- MSVC and libstdc++ map the same
+    // stream to different numbers, so Windows was testing other scenes than
+    // Linux and its one failure could not be reproduced here.
     std::mt19937 rng(3);
-    std::uniform_real_distribution<double> U(0, 1);
+    auto U = [](std::mt19937& g) { return double(g() >> 8) * (1.0 / 16777216.0); };
     int tried = 0, found = 0, bad = 0, low = 0, lowFound = 0, bigUsed = 0, smallUsed = 0, smallLow = 0, lowN = 0;
     double sumErr = 0, maxErr = 0, sumYaw = 0, maxYaw = 0;
     for (int k = 0; k < 160; ++k) {
@@ -76,9 +80,9 @@ int main(int argc, char** argv) {
         sc.groundSeed = unsigned(k + 1);
         const double h = 0.8 + U(rng) * 9.2;
         const double a = U(rng) * 6.283, r = U(rng) * 0.3 * h;
-        const geo::CamPose p = geo::CamPose::fromAttitude(r * std::cos(a), r * std::sin(a), float(h),
-                                                          float(U(rng) * 16 - 8), float(U(rng) * 16 - 8),
-                                                          float(U(rng) * 360));
+        const float rollD = float(U(rng) * 16 - 8), pitchD = float(U(rng) * 16 - 8), yawD = float(U(rng) * 360);
+        const geo::CamPose p = geo::CamPose::fromAttitude(r * std::cos(a), r * std::sin(a), float(h), rollD, pitchD,
+                                                          yawD);
         cv::Point2f truth, nth;
         double bx = 0, by = 0.1;   // pad north, in the box frame -> world
         const double ya = sc.geom.yawDeg * 3.14159265358979 / 180;
@@ -114,6 +118,9 @@ int main(int argc, char** argv) {
         const double errM = err / cam.fx * h;
         if (errM > std::max(0.03, 0.01 * h) || yawErr > (fx.sidePx > 60.f ? 3.0 : 8.0)) {
             ++bad;
+            std::printf("  scene k=%d: box %.2f deg, sun %.2f/%.2f, ground %u; camera e %.3f n %.3f h %.3f, "
+                        "roll %.2f pitch %.2f yaw %.2f\n", k, sc.geom.yawDeg, sc.sunElevDeg, sc.sunAzDeg,
+                        sc.groundSeed, p.e, p.n, h, rollD, pitchD, yawD);
             std::printf("  BAD k=%d h=%.1f marker %d (%.0f px): centre %.1f px (%.1f cm) off, north %.1f deg off\n", k, h,
                         fx.id, fx.sidePx, err, 100 * errM, yawErr);
         }

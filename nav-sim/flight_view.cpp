@@ -366,6 +366,21 @@ sim::CamPose FlightView::chasePose(const ShowSnap& s) const {
     c.yawDeg = camYaw_;
     // Aim a little ahead of the aircraft, so the leg in front of it is in frame.
     c.pitchDeg = -std::atan2(up, boomM_ + 2.5f) * 180.f / kPi;
+    // THE EYE ITSELF must be in the clear. update() shortens the boom along
+    // the 4.5 m-back, 2.1 m-up line, but a shortened boom keeps the 2.1 m rise
+    // and so sits on a steeper line nobody tested: under an overhanging
+    // canopy that put the eye inside the leaves and the pane went solid green.
+    // Test the segment actually used, and slide the eye in along it.
+    if (s.world) {
+        float dx = c.e - a.e, dy = c.n - a.n, dz = c.u - a.u;
+        const float L = std::sqrt(dx * dx + dy * dy + dz * dz);
+        dx /= L; dy /= L; dz /= L;
+        const float hit = s.world->raycast(a.e, a.n, a.u, dx, dy, dz, L + 0.4f, nullptr);
+        if (hit < L + 0.4f) {
+            const float t = std::max(0.6f, hit - 0.4f);
+            c.e = a.e + dx * t; c.n = a.n + dy * t; c.u = a.u + dz * t;
+        }
+    }
     return c;
 }
 

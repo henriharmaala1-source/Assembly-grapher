@@ -38,6 +38,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <fstream>
 #include <memory>
 #include <thread>
@@ -382,6 +383,7 @@ int run(const std::vector<std::string>& args) {
     // THE DOCK AND THE VIDEO (--dock, --video).
     kvid::DownCam down;
     kvid::Video vid;
+    std::deque<cv::Mat> padFrames;      // the last 2.5 s on the pad, before arming
     kshow::FlightView vview;
     vview.setChaseScale(0.6f);
     kshow::ShowSnap vsnap;
@@ -414,6 +416,11 @@ int run(const std::vector<std::string>& args) {
             cv::putText(fr, t, {x + 8, y + 20}, cv::FONT_HERSHEY_SIMPLEX, 0.5, cv::Scalar(0, 0, 0), 3, cv::LINE_AA);
             cv::putText(fr, t, {x + 8, y + 20}, cv::FONT_HERSHEY_SIMPLEX, 0.5, cv::Scalar(240, 240, 240), 1, cv::LINE_AA);
         };
+        // While the FC flies it (on the pad, and the landing) the mission's own
+        // state is a stale SCAN: say whose hands the aircraft is in instead.
+        if (o.dock && touchedDown) vsnap.phase = "DOCKED  on the pad, motors off";
+        else if (o.dock && landStarted) vsnap.phase = "LAND  the flight controller's precision landing";
+        else if (o.dock && !liftedOff) vsnap.phase = "ON THE PAD  the flight controller arms and lifts";
         put(vview.chase(vsnap, 1280, 720), 0, 0);
         // THE STEREO PAIR: left as the module sees it, right one baseline over.
         put(vview.camera(vsnap, 320, 180), 1280, 0);
@@ -577,7 +584,17 @@ int run(const std::vector<std::string>& args) {
             }
             if (vid.isOpen() && simT >= nextVideoT) {
                 nextVideoT = simT + 0.1;
-                vid.add(composeFrame(simT));
+                // THE WAIT ON THE PAD is the FC's EKF and arming checks, half
+                // a minute of a motionless box: only its last 2.5 s are kept,
+                // so the film opens just before the lift.
+                if (!tel.armed && !liftedOff) {
+                    padFrames.push_back(composeFrame(simT));
+                    if (padFrames.size() > 25) padFrames.pop_front();
+                } else {
+                    for (const cv::Mat& m : padFrames) vid.add(m);
+                    padFrames.clear();
+                    vid.add(composeFrame(simT));
+                }
             }
         }
         const kshow::FlightStats& st = f.stats();
@@ -839,6 +856,8 @@ int run(const std::vector<std::string>& args) {
         dockPhase = v.substr(0, v.find(':'));
     }
     if (vid.isOpen()) {
+        for (const cv::Mat& m : padFrames) vid.add(m);   // never armed: still film the pad
+        padFrames.clear();
         // Two seconds on the verdict.
         const double t = plant->timeS();
         const cv::Mat last = composeFrame(t);

@@ -109,6 +109,77 @@ bool decode(const cv::Mat& grey, const std::vector<cv::Point2f>& q, const Marker
     return true;
 }
 
+float bilinear(const cv::Mat& g, float x, float y) {
+    const int x0 = int(std::floor(x)), y0 = int(std::floor(y));
+    if (x0 < 0 || y0 < 0 || x0 + 1 >= g.cols || y0 + 1 >= g.rows) return -1.f;
+    const float fx = x - float(x0), fy = y - float(y0);
+    const uint8_t* r0 = g.ptr<uint8_t>(y0);
+    const uint8_t* r1 = g.ptr<uint8_t>(y0 + 1);
+    return (1 - fy) * ((1 - fx) * r0[x0] + fx * r0[x0 + 1]) + fy * ((1 - fx) * r1[x0] + fx * r1[x0 + 1]);
+}
+
+// THE CORNERS FROM THE EDGES. A corner is a few pixels; an edge is the whole
+// side. Where a wall's shadow crosses a corner, the corner itself walks (4 cm
+// at 1.7 m on one OpenCV build), but most of each edge is still a clean
+// dark-inside / bright-outside step. So: along each side, find that step on
+// many short profiles across it, fit a line through them (robustly), and take
+// the corners as the lines' intersections. A shadow's edge steps the OTHER way
+// (bright to dark going outward) and is not picked.
+void refineEdges(const cv::Mat& g, Detection& d) {
+    cv::Vec4f ln[4];
+    bool ok[4] = {};
+    float side = 0.f;
+    for (int i = 0; i < 4; ++i) side += float(cv::norm(d.corners[i] - d.corners[(i + 1) % 4]));
+    side *= 0.25f;
+    const float reach = std::max(1.5f, std::min(4.f, side / 40.f));
+    for (int i = 0; i < 4; ++i) {
+        const cv::Point2f a = d.corners[i], b = d.corners[(i + 1) % 4];
+        const float len = float(cv::norm(b - a));
+        if (len < 8.f) continue;
+        const cv::Point2f dir = (b - a) * (1.f / len);
+        const cv::Point2f out(dir.y, -dir.x);       // clockwise corners: this points outward
+        const int n = std::max(8, std::min(40, int(len / 3.f)));
+        std::vector<cv::Point2f> pts;
+        for (int k = 0; k < n; ++k) {
+            const float t = 0.12f + 0.76f * float(k) / float(n - 1);
+            const cv::Point2f p = a + (b - a) * t;
+            float best = 0.f, bestS = 0.f, dm = 0.f, dp = 0.f;
+            for (float s = -reach; s <= reach + 1e-3f; s += 0.5f) {
+                const float lo = bilinear(g, p.x + (s - 0.5f) * out.x, p.y + (s - 0.5f) * out.y);
+                const float hi = bilinear(g, p.x + (s + 0.5f) * out.x, p.y + (s + 0.5f) * out.y);
+                if (lo < 0.f || hi < 0.f) continue;
+                const float dv = hi - lo;                 // dark inside -> bright outside
+                if (dv > best) { best = dv; bestS = s; }
+            }
+            if (best < 12.f) continue;
+            // Sub-sample: a parabola through the step's neighbours.
+            auto D = [&](float s) {
+                const float lo = bilinear(g, p.x + (s - 0.5f) * out.x, p.y + (s - 0.5f) * out.y);
+                const float hi = bilinear(g, p.x + (s + 0.5f) * out.x, p.y + (s + 0.5f) * out.y);
+                return (lo < 0.f || hi < 0.f) ? 0.f : hi - lo;
+            };
+            dm = D(bestS - 0.5f);
+            dp = D(bestS + 0.5f);
+            const float den = dm - 2.f * best + dp;
+            const float off = std::fabs(den) > 1e-3f ? std::max(-0.5f, std::min(0.5f, 0.5f * (dm - dp) / den)) * 0.5f : 0.f;
+            pts.push_back(p + out * (bestS + off));
+        }
+        if (pts.size() < 6) continue;
+        cv::fitLine(pts, ln[i], cv::DIST_HUBER, 0, 0.01, 0.01);
+        ok[i] = true;
+    }
+    cv::Point2f nc[4];
+    for (int i = 0; i < 4; ++i) {
+        const int e0 = (i + 3) % 4, e1 = i;        // corner i: where edge (i-1 -> i) meets edge (i -> i+1)
+        if (!ok[e0] || !ok[e1]) return;
+        const cv::Point2f p0(ln[e0][2], ln[e0][3]), v0(ln[e0][0], ln[e0][1]);
+        const cv::Point2f p1(ln[e1][2], ln[e1][3]), v1(ln[e1][0], ln[e1][1]);
+        nc[i] = lineCross(p0, p0 + v0, p1, p1 + v1);
+        if (cv::norm(nc[i] - d.corners[i]) > 0.1f * side) return;   // not the same corner: keep the old
+    }
+    for (int i = 0; i < 4; ++i) d.corners[i] = nc[i];
+}
+
 }  // namespace
 
 PadLayout defaultPad() {
@@ -207,6 +278,7 @@ std::vector<Detection> detect(const cv::Mat& in, const PadLayout& pad, const Det
             for (const MarkerDef& m : pad.markers) {
                 Detection d;
                 if (!decode(grey, q, m, d)) continue;
+                refineEdges(grey, d);
                 d.centre = lineCross(d.corners[0], d.corners[2], d.corners[1], d.corners[3]);
                 float s = 0.f;
                 for (int i = 0; i < 4; ++i) s += float(cv::norm(d.corners[i] - d.corners[(i + 1) % 4]));

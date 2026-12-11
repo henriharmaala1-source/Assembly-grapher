@@ -989,8 +989,16 @@ int run(const std::vector<std::string>& args) {
                     plant->fc().setMode(FcMode::LAND);
                 }
                 if (st.timeS - scriptEndT > 20.0) break;   // it would not land
-            } else if ((f.scriptEnded() && !(o.dock && (dockLanding || landStarted))) || st.stuck) {
+            } else if (f.scriptEnded() && !(o.dock && (dockLanding || landStarted))) {
                 break;
+            } else if (st.stuck) {
+                // STUCK is the mission hovering with nowhere to go. With a fault
+                // in and no verdict yet, keep flying until the window closes:
+                // CI's depth-freeze waited 30 s for the aircraft to move, went
+                // in at 44 s as it gave up, and the run then ended on STUCK two
+                // seconds later -- "never reached a safe state", unjudged.
+                const bool judging = faultOn && safeT < 0 && st.timeS - faultT0 <= o.faultLimit + 3.0;
+                if (!judging) break;
             }
             const WorldState w = f.state();
             if (st.timeS - lastPrint >= 5.0 || w.missionPhase != lastPhase) {

@@ -52,6 +52,7 @@
 #include "footage.hpp"
 #include "flight_view.hpp"
 #include "kestrel_mission.hpp"
+#include "map_synth.hpp"
 #include "mission_compile.hpp"
 #include "mission_program.hpp"
 #include "sitl_plant.hpp"
@@ -92,6 +93,10 @@ struct Options {
     // (kvid::planTour); --intruder: something flies into its track on the
     // way, for nav direct's depth brake (kvid::Intruder).
     bool tour = false, intruder = false;
+    // --gcs-map DIR: write the map folder of THIS flight for the ground station
+    // (kmapsynth::writeFlightMap: its world and seed, the dock, the spawn at
+    // SITL's home), so `kestrel gcs --tiles DIR` draws the street it flies in.
+    std::string gcsMap;
     // The whole sortie as a video: every sensor at once (dock_video.hpp).
     std::string video;
 };
@@ -145,6 +150,7 @@ bool parse(const std::vector<std::string>& a, Options& o) {
         else if (a[i] == "--dock") o.dock = true;
         else if (a[i] == "--tour") o.tour = o.dock = true;
         else if (a[i] == "--intruder") o.intruder = true;
+        else if (a[i] == "--gcs-map" && more) o.gcsMap = a[++i];
         else if (a[i] == "--gps-error" && more) o.gpsError = float(std::atof(a[++i].c_str()));
         else if (a[i] == "--video" && more) o.video = a[++i];
         else if (a[i] == "--fault-when" && more) {
@@ -221,7 +227,7 @@ const char* usageText() {
         "             [--speedup X] [--realtime] [--vio | --slam | --slam-inertial]\n"
         "             [--slam-socket P] [--oa [--oa-leg M]] [--prx-hold]\n"
         "             [--fault KIND[@T[:D]]] [--fault-limit S] [--fault-when moving|still]\n"
-        "             [--dock [--tour [--intruder]]] [--gps-error M] [--video FILE]\n"
+        "             [--dock [--tour [--intruder]]] [--gps-error M] [--video FILE] [--gcs-map DIR]\n"
         "             [--csv FILE] [--shot PREFIX]\n"
         "  The aircraft's own autonomy flying ArduPilot SITL: commands through\n"
         "  onboard's MAVLink backend, the simulated D435i rendered from SITL's TRUE\n"
@@ -274,6 +280,9 @@ const char* usageText() {
         "  --intruder  (with --tour) a delivery drone flies into the track mid-tour and\n"
         "              hovers there: nav direct's depth brake must stop for it\n"
         "  --gps-error M  GNSS drifts this far over the first minute (default 1 with --dock)\n"
+        "  --gcs-map DIR  write this flight's map folder for the ground station first --\n"
+        "              the world from above, the dock, take-off at SITL's home -- then\n"
+        "              watch it: kestrel gcs --tiles DIR --map gps (SITL's tcp:5762)\n"
         "  --video FILE   the sortie as a video: the chase view, the voxel map, the\n"
         "              downward camera with its VIO tracks, the VIO's speed and drift\n"
         "              against the truth and the FC's GNSS, the forward RGB camera with\n"
@@ -357,6 +366,20 @@ int run(const std::vector<std::string>& args) {
         }
     }
     if (o.gpsError < 0.f) o.gpsError = 0.f;
+    if (!o.gcsMap.empty()) {
+        if (o.fp.world != "town" && o.fp.world != "woodland") {
+            std::fprintf(stderr, "[sitl] --gcs-map needs --world town or woodland (a map from above of an indoor world is a floor plan)\n");
+            return 2;
+        }
+        kmapsynth::Placed at;
+        std::string why;
+        if (!kmapsynth::writeFlightMap(o.fp.world, o.fp.seed, o.dock, o.gcsMap, at, why)) {
+            std::fprintf(stderr, "[sitl] --gcs-map: %s\n", why.c_str());
+            return 2;
+        }
+        std::printf("[sitl] GCS MAP: %s (take-off at %.7f %.7f). Watch it: kestrel gcs --tiles %s --map gps\n",
+                    o.gcsMap.c_str(), at.lat, at.lon, o.gcsMap.c_str());
+    }
     auto plant = std::make_shared<SitlPlant>(o.sitl);
     std::printf("[sitl] connecting to %s ...\n", o.sitl.connect.c_str());
     if (!plant->connect()) {

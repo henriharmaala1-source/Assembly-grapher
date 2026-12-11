@@ -18,11 +18,29 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr double kMPerDeg = 111319.49;   // the Web Mercator sphere's metres per degree
 }  // namespace
 
-bool buildWorld(const std::string& name, unsigned seed, sim::VoxelWorld& w) {
+bool buildWorld(const std::string& name, unsigned seed, sim::VoxelWorld& w, double* spawnX, double* spawnY,
+                double* groundZ) {
     sim::WorldSpawn sp;
-    if (name == "town") { sim::TownParams p; p.seed = seed; sim::genTown(w, p, &sp); return true; }
-    if (name == "woodland") { sim::WoodlandParams p; p.seed = seed; sim::genWoodland(w, p, &sp); return true; }
-    return false;
+    if (name == "town") { sim::TownParams p; p.seed = seed; sim::genTown(w, p, &sp); }
+    else if (name == "woodland") { sim::WoodlandParams p; p.seed = seed; sim::genWoodland(w, p, &sp); }
+    else return false;
+    if (spawnX) *spawnX = sp.sx;
+    if (spawnY) *spawnY = sp.sy;
+    if (groundZ) *groundZ = sp.sGround;
+    return true;
+}
+
+bool writeFlightMap(const std::string& name, unsigned seed, bool dock, const std::string& dir, Placed& at,
+                    std::string& why) {
+    sim::VoxelWorld w;
+    double sx = 0, sy = 0, gz = 0;
+    if (!buildWorld(name, seed, w, &sx, &sy, &gz)) { why = "no world called '" + name + "'"; return false; }
+    if (dock) sim::carveDock(w, float(sx), float(sy), float(gz));
+    at = Placed();
+    at.cxM = sx; at.cyM = sy;
+    const std::string label = "gen" + std::string(name == "town" ? "Town" : "Woodland") + " seed " +
+                              std::to_string(seed) + (dock ? ", with the dock" : "") + " (kestrel sitl's world)";
+    return writeMap(w, at, dir, 15, 20, label, why);
 }
 
 void toLatLon(const Placed& at, double xM, double yM, double& lat, double& lon) {

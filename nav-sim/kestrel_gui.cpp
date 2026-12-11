@@ -358,7 +358,7 @@ std::vector<std::string> g_mapDirs, g_tifs, g_parms;
 // AERIAL DETECTORS for `gcs --detector`: .onnx files beside the exe or in models/.
 std::vector<std::string> g_aerial;
 const char* SYNTH_WORLD[] = {"town", "woodland"};
-const char* SYNTH_SEED[] = {"3", "7", "11", "15"};
+const char* SYNTH_SEED[] = {"101", "3", "7", "11"};   // 101: the town kestrel sitl flies
 std::string detectorName(int i) {
     return i > 0 && i <= int(g_aerial.size()) ? g_aerial[size_t(i - 1)] : std::string("classic");
 }
@@ -734,6 +734,7 @@ struct Cfg {
     int   sFaultWhen = 0;                // --fault-when: 0 the fault's own, 1 moving, 2 still
     int   sDock = 0;                     // 0 none, 1 --dock, 2 + --tour, 3 + --intruder
     bool  sVideo = false;                // --video sitl.mp4
+    bool  sGcsMap = false;               // --gcs-map sitl_map: the flight's map, for the GCS tab
     int   sGps = 0;                      // --gps-error: SITL_GPS (0: the command's own)
     // geoloc: GNSS-denied flight home on the ground's appearance. Indices into
     // the GEO_* presets; index 0 is kestrel's own default and emits nothing.
@@ -753,7 +754,8 @@ struct Cfg {
     // presets. gSrc: 0 the live link, 1 replay g_tlogs[gFile], 2 fetch a map.
     int   gSrc = 0, gFile = 0;
     int   gConn = 0, gBaud = 0, gSysid = 0, gSpeed = 0, gHeadless = 0;
-    bool  gTlog = true, gShot = false;
+    bool  gTlog = true;
+    int   gShot = 0;                     // 0 none, 1 --shot gcs.png, 2 --video gcs.mp4, 3 both
     int   gMapMode = 0, gMapDir = -1, gDrift = 1;   // gMapDir: -1 none, else g_mapDirs
     bool  gCommands = false;                        // --allow-commands
     int   gScript = 0;                              // GCS_SCRIPT: 0 none
@@ -1040,6 +1042,7 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.sDock == 3) a.push_back("--intruder");
             if (c.sGps) { a.push_back("--gps-error"); a.push_back(SITL_GPS[c.sGps]); }
             if (c.sVideo) { a.push_back("--video"); a.push_back("sitl.mp4"); }
+            if (c.sGcsMap) { a.push_back("--gcs-map"); a.push_back("sitl_map"); }
             if (c.sKeep) a.push_back("--keep-going");
             if (c.sCsv) { a.push_back("--csv"); a.push_back("sitl.csv"); }
             if (c.sShot) { a.push_back("--shot"); a.push_back("sitl"); }
@@ -1142,7 +1145,8 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.gSrc == 0 && c.gPSave) { a.push_back("--params-save"); a.push_back("params.parm"); }
             if (c.gSrc == 0 && c.gCheck) a.push_back("--check-gnss-denied");
             if (c.gHeadless) { a.push_back("--headless"); a.push_back(GCS_HEADLESS[c.gHeadless]); }
-            if (c.gShot) { a.push_back("--shot"); a.push_back("gcs.png"); }
+            if (c.gShot & 1) { a.push_back("--shot"); a.push_back("gcs.png"); }
+            if (c.gShot & 2) { a.push_back("--video"); a.push_back("gcs.mp4"); }
             break;
         case WATCH:
             a.push_back("--panes");  a.push_back(std::to_string(c.panes));
@@ -1320,7 +1324,7 @@ enum {
     ID_M_RUNS_M = 940, ID_M_RUNS_P, ID_M_SEED_M, ID_M_SEED_P, ID_M_TARGET, ID_M_VIDEO, ID_M_SHOW,
     ID_M_ALT = 950, ID_M_DIST, ID_M_WIND, ID_M_DROP, ID_M_LAT,
     ID_S_CONN = 1000, ID_S_WORLD, ID_S_SEED_M, ID_S_SEED_P, ID_S_SECS, ID_S_ALT,
-    ID_S_SPEED, ID_S_SCRIPT, ID_S_LOWRES, ID_S_KEEP, ID_S_CSV, ID_S_SHOT, ID_S_VIO, ID_S_RT, ID_S_OA, ID_S_PRX, ID_S_FAULT, ID_S_FLIMIT, ID_S_FWHEN, ID_S_DOCK, ID_S_VIDEO, ID_S_GPS,
+    ID_S_SPEED, ID_S_SCRIPT, ID_S_LOWRES, ID_S_KEEP, ID_S_CSV, ID_S_SHOT, ID_S_VIO, ID_S_RT, ID_S_OA, ID_S_PRX, ID_S_FAULT, ID_S_FLIMIT, ID_S_FWHEN, ID_S_DOCK, ID_S_VIDEO, ID_S_GPS, ID_S_GCSMAP,
     ID_L_SEED_M = 1300, ID_L_SEED_P, ID_L_SEEDS, ID_L_MEMORY, ID_L_TEACH, ID_L_SEASON, ID_L_SATSEASON,
     ID_L_YEARS, ID_L_SUN, ID_L_ALT, ID_L_CSV, ID_L_SHOT,
     ID_L_TSEASON, ID_L_SIZE, ID_L_OUT, ID_L_EVERY, ID_L_QUIET, ID_L_MAP, ID_L_MAPLAYER, ID_L_CAMLAYER,
@@ -1927,6 +1931,7 @@ const FlagBtn FLAG_BTNS[] = {
     {SITL,  ID_S_DOCK,      "--dock"},
     {SITL,  ID_S_VIDEO,     "--video"},
     {SITL,  ID_S_GPS,       "--gps-error"},
+    {SITL,  ID_S_GCSMAP,    "--gcs-map"},
     {DOCK,  ID_K_OUT,       "--out"},
     {DOCK,  ID_K_ALT,       "--alt"},
     {DOCK,  ID_K_APPROACH,  "--approach"},
@@ -1961,7 +1966,8 @@ const FlagBtn FLAG_BTNS[] = {
     // Multi-state choices (connection, baud, sysid, file, speed, headless):
     // lit for any non-default, no one flag name.
     {GCS,   ID_G_TLOG,      "--tlog"},
-    {GCS,   ID_G_SHOT,      "--shot"},
+    // Four-state (none / --shot / --video / both): lit for any, no one flag.
+    {GCS,   ID_G_SHOT,      ""},
     {GCS,   ID_G_COMMANDS,  "--allow-commands"},
     {GCS,   ID_G_PSAVE,     "--params-save"},
     {GCS,   ID_G_PLOAD,     "--params-load"},
@@ -2214,12 +2220,16 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
     // (--tour); the tour with a drone flying into its track (--intruder).
     static const char* const DOCKS[4] = {"no dock", "dock: patrol, land in the box", "dock: a tour of the town",
                                          "dock: tour + an intruder"};
-    bs.push_back({cv::Rect(x, 492, 250, 36), DOCKS[c.sDock], ID_S_DOCK, c.sDock != 0});
-    bs.push_back({cv::Rect(x + 260, 492, 220, 36),
+    bs.push_back({cv::Rect(x, 492, 200, 36), DOCKS[c.sDock], ID_S_DOCK, c.sDock != 0});
+    bs.push_back({cv::Rect(x + 210, 492, 180, 36),
                   c.sGps ? std::string("GNSS drift ") + SITL_GPS[c.sGps] + " m" : std::string("GNSS drift: default"),
                   ID_S_GPS, c.sGps != 0});
-    bs.push_back({cv::Rect(x + 490, 492, 270, 36), c.sVideo ? "record sitl.mp4 (every sensor)" : "no video", ID_S_VIDEO,
+    bs.push_back({cv::Rect(x + 400, 492, 190, 36), c.sVideo ? "record sitl.mp4" : "no video", ID_S_VIDEO,
                   c.sVideo});
+    // THE FLIGHT'S MAP for the ground station (--gcs-map): the world from above
+    // with the dock, take-off at SITL's home -- the GCS tab finds sitl_map.
+    bs.push_back({cv::Rect(x + 600, 492, 180, 36), c.sGcsMap ? "map for the GCS" : "no GCS map", ID_S_GCSMAP,
+                  c.sGcsMap});
 
     txt(im, "Scored as everything here is: metres flown before a collision, the "
             "collision, net", x, 542, 0.42, DIM);
@@ -2461,8 +2471,8 @@ void panelGcs(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
     bs.push_back({cv::Rect(x + 160, 296, 210, 36),
                   c.gHeadless ? std::string("no window, ") + GCS_HEADLESS[c.gHeadless] + " s" : "open the window",
                   ID_G_HEADLESS, c.gHeadless != 0});
-    bs.push_back({cv::Rect(x + 380, 296, 140, 36), c.gShot ? "write gcs.png" : "no picture", ID_G_SHOT,
-                  c.gShot});
+    static const char* const GCS_PIC[4] = {"no picture", "gcs.png", "gcs.mp4", "png + mp4"};
+    bs.push_back({cv::Rect(x + 380, 296, 140, 36), GCS_PIC[c.gShot], ID_G_SHOT, c.gShot != 0});
     const bool haveMap = c.gMapDir >= 0 && c.gMapDir < int(g_mapDirs.size());
     bs.push_back({cv::Rect(x, 346, 170, 36), std::string("map: ") + GCS_MAPMODE[c.gMapMode], ID_G_MAPMODE,
                   c.gMapMode != 0});
@@ -2724,6 +2734,7 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_S_FWHEN)  { c.sFaultWhen = (c.sFaultWhen + 1) % 3; return; }
     if (id == ID_S_DOCK)   { c.sDock = (c.sDock + 1) % 4; return; }
     if (id == ID_S_VIDEO)  { c.sVideo = !c.sVideo; return; }
+    if (id == ID_S_GCSMAP) { c.sGcsMap = !c.sGcsMap; return; }
     if (id == ID_S_GPS)    { c.sGps = (c.sGps + 1) % 4; return; }
     if (id == ID_K_CONN)   { c.dConn = (c.dConn + 1) % NSITL_CONN; return; }
     if (id == ID_K_SEED_M) { c.dSeed = std::max(1, c.dSeed - 1); return; }
@@ -2793,7 +2804,7 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_G_DSM)    { c.gDsm = c.gDsm + 1 >= int(g_tifs.size()) ? -1 : c.gDsm + 1; return; }
     if (id == ID_G_SPEED)  { c.gSpeed = (c.gSpeed + 1) % 4; return; }
     if (id == ID_G_HEADLESS) { c.gHeadless = (c.gHeadless + 1) % 3; return; }
-    if (id == ID_G_SHOT)   { c.gShot = !c.gShot; return; }
+    if (id == ID_G_SHOT)   { c.gShot = (c.gShot + 1) % 4; return; }
     if (id >= ID_D_MODEL && id < ID_D_MODEL + 30) {
         c.dModel = id - ID_D_MODEL - 1;      // the first entry is "none"
         return;

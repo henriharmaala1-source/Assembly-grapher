@@ -137,7 +137,7 @@ text menu rather than dying. A build without OpenCV highgui does the same.
                [--oa [--oa-leg M]] [--prx-hold] [--fault KIND[@T[:D]]]
                [--fault-limit S] [--fault-when moving|still]
                [--dock [--tour [--intruder]]] [--gps-error M] [--video FILE]
-               [--csv FILE] [--shot PREFIX]
+               [--gcs-map DIR] [--csv FILE] [--shot PREFIX]
         THE SAME AUTONOMY FLYING ARDUPILOT. Everything `mission sim` flies --
         onboard's voxel module, MissionController, SCRIPT mode -- but the
         airframe is ArduCopter SITL: the commands go through onboard's own
@@ -235,7 +235,9 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         towns, nav-sim\test\atr_train; YOLO trained on photographs does not
         see the voxel town), and a LANDMARK: the nearest vehicle at liftoff is
         locked and learned with the lock-on tracker, then found again among the
-        ATR's boxes on the way home. The dock's positioning. Rendering every frame on the CPU slows
+        ATR's boxes on the way home. The dock's positioning. --gcs-map DIR:
+        this flight's map folder for the ground station (see THE GCS ON THE
+        SIMULATOR, under kestrel gcs). Rendering every frame on the CPU slows
         SITL to ~0.1x: a 3-minute tour takes ~30-40 minutes to film.
         Every run reports how well the aircraft HOLDS STILL while the mission
         commands zero velocity (THINK/SCAN): the true speed's RMS. --csv
@@ -401,10 +403,21 @@ text menu rather than dying. A build without OpenCV highgui does the same.
                       the same scan without the window (--box LAT0,LON0,
                       LAT1,LON1 for part of the folder)
           kestrel gcs --synth-map synth_town [--world town|woodland]
-                      [--seed N]   NO INTERNET? A simulated town or wood
-                      rendered from straight above into a map folder at
-                      SITL's home -- try the GPS map, DETECT and OBJECTS on
-                      it; a SITL flight appears over it. Not a real place.
+                      [--seed N] [--place spawn|centre] [--dock]
+                      NO INTERNET? A simulated town or wood rendered from
+                      straight above into a map folder, its take-off point
+                      (or --place centre: its middle) at SITL's home -- try
+                      the GPS map, DETECT and OBJECTS on it. Not a real
+                      place. Seed 101 by default, the town kestrel sitl flies.
+        THE GCS ON THE SIMULATOR: `kestrel sitl ... --gcs-map sitl_map`
+        writes the folder of THAT flight (its world, its seed, the dock) with
+        take-off at SITL's home, so the street under the aircraft on the GPS
+        map is the street it is flying in; then, beside it:
+          kestrel gcs --connect tcp:127.0.0.1:5762 --tiles sitl_map --map gps
+        (kestrel sitl keeps 5760). --video gcs.mp4 records the station (5
+        frames a second, headless too). In the kestrel window: SITL -> "map
+        for the GCS", then the GCS tab's folder picks sitl_map; its picture
+        button cycles gcs.png / gcs.mp4 / both.
         In the kestrel window: GCS -> "map objects" does both; "objects
         on" and "classic rules" / "aerial model" set the station's.
         If the companion panel says "!! on the GCS sysid 255", ArduPilot's

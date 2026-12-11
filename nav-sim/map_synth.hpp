@@ -21,12 +21,24 @@ namespace sim { class VoxelWorld; }
 namespace kmapsynth {
 
 struct Placed {
-    double lat = -35.3632, lon = 149.1652;   // ArduPilot SITL's default home, near Canberra
+    // ArduPilot SITL's default home (CMAC, near Canberra), to the digit SITL
+    // uses: rounded to 4 places it sat ~7 m from where SITL flies.
+    double lat = -35.3632621, lon = 149.1652374;
     double cxM = 0, cyM = 0;                 // the world point placed there (world metres)
 };
 
 // The world to build: "town" or "woodland", with `seed`. False on an unknown name.
-bool buildWorld(const std::string& name, unsigned seed, sim::VoxelWorld& w);
+// `spawnX/Y/Z`, if given, receive where the flights start (the dock's place).
+bool buildWorld(const std::string& name, unsigned seed, sim::VoxelWorld& w, double* spawnX = nullptr,
+                double* spawnY = nullptr, double* groundZ = nullptr);
+
+// THE MAP OF A SIMULATED FLIGHT: the world `kestrel sitl` flies (name, seed,
+// and its dock if `dock`), written as a map folder with the SPAWN -- where the
+// aircraft takes off, and so where SITL's home is -- placed at SITL's home.
+// What the ground station then draws under the aircraft is the street it is
+// actually flying in. `at` receives the placement.
+bool writeFlightMap(const std::string& name, unsigned seed, bool dock, const std::string& dir, Placed& at,
+                    std::string& why);
 
 // Writes DIR/map.txt and DIR/<layer>/z/x/y.png for zooms zmin..zmax.
 bool writeMap(const sim::VoxelWorld& w, const Placed& at, const std::string& dir, int zmin, int zmax,

@@ -28,6 +28,7 @@
 #include "kestrel_map.hpp"
 #include "kestrel_ui.hpp"
 #include "map_detect.hpp"
+#include "dock_video.hpp"   // kvid::Video
 #include "map_synth.hpp"
 #include "voxel_world.hpp"
 #include "ap_param_rules.hpp"
@@ -858,8 +859,14 @@ kmap::View viewOf(const kmap::Overlay& o, const Ui& ui, int w, int h) {
             la0 = std::min(la0, p.x); la1 = std::max(la1, p.x);
             lo0 = std::min(lo0, p.y); lo1 = std::max(lo1, p.y);
         }
-        const double dla = std::max({la1 - v.lat, v.lat - la0, 200.0 / 111320.0}) * 1.2;
-        const double dlo = std::max({lo1 - v.lon, v.lon - lo0, 200.0 / (111320.0 * std::cos(v.lat * kPi / 180))}) * 1.2;
+        // At least 200 m either side -- or, over a map folder smaller than
+        // that (a simulated town, --synth-map: ~100 m across), 0.6 of its own
+        // radius, so the street the aircraft is in fills the panel.
+        double minHalf = 200.0;
+        if (ui.store.isOpen() && ui.store.radiusKm() > 0.0)
+            minHalf = std::min(200.0, std::max(25.0, 600.0 * ui.store.radiusKm()));
+        const double dla = std::max({la1 - v.lat, v.lat - la0, minHalf / 111320.0}) * 1.2;
+        const double dlo = std::max({lo1 - v.lon, v.lon - lo0, minHalf / (111320.0 * std::cos(v.lat * kPi / 180))}) * 1.2;
         la0 = v.lat - dla; la1 = v.lat + dla; lo0 = v.lon - dlo; lo1 = v.lon + dlo;
     } else if (ui.store.isOpen()) {
         v.lat = ui.store.areaLat(); v.lon = ui.store.areaLon();
@@ -1605,7 +1612,7 @@ void detectMouse(MouseState& ms, Ui& ui) {
 
 const char* usageText() {
     return "usage: kestrel gcs [--connect SPEC] [--baud N] [--sysid N] [--tlog FILE]\n"
-           "                   [--replay FILE] [--speed X] [--headless SECONDS] [--shot FILE]\n"
+           "                   [--replay FILE] [--speed X] [--headless SECONDS] [--shot FILE] [--video FILE]\n"
            "                   [--map local|gps|3d] [--tiles DIR] [--drift-pct N]\n"
            "                   [--allow-commands] [--do \"STEPS\"]\n"
            "                   [--params-save FILE] [--params-load FILE] [--check-gnss-denied]\n"
@@ -1624,6 +1631,8 @@ const char* usageText() {
            "              --do script ends; a replay: to its end), print the state every\n"
            "              5 s; exit 3 if no autopilot was ever heard\n"
            "  --shot      write the station to this PNG at the end (no display needed)\n"
+           "  --video     record the station as it is drawn, 5 frames a second (.mp4 needs\n"
+           "              ffmpeg, else .avi); headless too\n"
            "  --map       local | gps | 3d | params: the map panel (window: its tabs; + -,\n"
            "              < > turn 3D; Tab cycles them)\n"
            "  --tiles DIR a map folder made by --fetch-map; gps/3d draw from it\n"
@@ -1680,10 +1689,14 @@ const char* usageText() {
            "  saved to DIR/objects/objects.geojson; --shot draws the result. Exit 0 done,\n"
            "  2 usage, 3 it could not start.\n"
            "\n"
-           "kestrel gcs --synth-map DIR [--world town|woodland] [--seed N]\n"
+           "kestrel gcs --synth-map DIR [--world town|woodland] [--seed N] [--place spawn|centre] [--dock]\n"
            "  A SYNTHETIC map folder: a simulated world rendered from straight above into\n"
            "  the tiles a fetch writes, placed at ArduPilot SITL's home -- to try the GPS\n"
-           "  map, DETECT and OBJECTS with no internet. Not a place on earth.\n";
+           "  map, DETECT and OBJECTS with no internet. Not a place on earth. --place spawn\n"
+           "  (default) puts where kestrel sitl takes off at SITL's home, so the map under\n"
+           "  the aircraft is the street it flies in (seed default 101, as kestrel sitl);\n"
+           "  --dock draws the dock as kestrel sitl --dock carves it. kestrel sitl\n"
+           "  --gcs-map DIR writes the same folder for its own flight.\n";
 }
 
 namespace {
@@ -1832,33 +1845,49 @@ int runDetectMap(const std::vector<std::string>& args) {
 
 // --synth-map: a rendered world as a map folder.
 int runSynthMap(const std::vector<std::string>& args) {
-    std::string dir, world = "town";
-    unsigned seed = 3;
+    std::string dir, world = "town", place = "spawn";
+    unsigned seed = 101;
+    bool dock = false;
     for (size_t i = 0; i < args.size(); ++i) {
         const std::string& a = args[i];
         const bool more = i + 1 < args.size();
         if (a == "--synth-map" && more) dir = args[++i];
         else if (a == "--world" && more) world = args[++i];
         else if (a == "--seed" && more) seed = unsigned(std::atoi(args[++i].c_str()));
+        else if (a == "--place" && more) place = args[++i];
+        else if (a == "--dock") dock = true;
         else { std::fprintf(stderr, "kestrel gcs --synth-map: bad argument '%s'\n%s", a.c_str(), usageText()); return 2; }
     }
-    sim::VoxelWorld w;
-    if (dir.empty() || !kmapsynth::buildWorld(world, seed, w)) {
-        std::fprintf(stderr, "kestrel gcs --synth-map DIR [--world town|woodland] [--seed N]\n");
+    if (dir.empty() || (place != "spawn" && place != "centre")) {
+        std::fprintf(stderr, "kestrel gcs --synth-map DIR [--world town|woodland] [--seed N] [--place spawn|centre] [--dock]\n");
         return 2;
     }
-    kmapsynth::Placed at;
-    at.cxM = w.ox() + 0.5 * w.nx() * w.cell();
-    at.cyM = w.oy() + 0.5 * w.ny() * w.cell();
     std::string why;
-    const std::string label = "gen" + std::string(world == "town" ? "Town" : "Woodland") + " seed " + std::to_string(seed);
-    if (!kmapsynth::writeMap(w, at, dir, 15, 20, label, why)) {
+    kmapsynth::Placed at;
+    bool ok;
+    if (place == "spawn") {
+        ok = kmapsynth::writeFlightMap(world, seed, dock, dir, at, why);
+    } else {
+        sim::VoxelWorld w;
+        double sx, sy, gz;
+        if (!kmapsynth::buildWorld(world, seed, w, &sx, &sy, &gz)) {
+            std::fprintf(stderr, "kestrel gcs --synth-map: no world called '%s'\n", world.c_str());
+            return 2;
+        }
+        if (dock) sim::carveDock(w, float(sx), float(sy), float(gz));
+        at.cxM = w.ox() + 0.5 * w.nx() * w.cell();
+        at.cyM = w.oy() + 0.5 * w.ny() * w.cell();
+        const std::string label = "gen" + std::string(world == "town" ? "Town" : "Woodland") + " seed " + std::to_string(seed);
+        ok = kmapsynth::writeMap(w, at, dir, 15, 20, label, why);
+    }
+    if (!ok) {
         std::fprintf(stderr, "kestrel gcs --synth-map: %s\n", why.c_str());
         return 3;
     }
-    std::printf("[gcs] wrote %s: %s, rendered from above at z15-20, placed at %.4f %.4f (SITL's home)\n"
+    std::printf("[gcs] wrote %s: %s %s seed %u%s, rendered from above at z15-20, its %s at %.7f %.7f (SITL's home)\n"
                 "[gcs] try it: kestrel gcs --tiles %s --map gps   (then DETECT and drag a box)\n",
-                dir.c_str(), label.c_str(), at.lat, at.lon, dir.c_str());
+                dir.c_str(), world.c_str(), "world", seed, dock ? " with the dock" : "",
+                place == "spawn" ? "spawn (where kestrel sitl takes off)" : "centre", at.lat, at.lon, dir.c_str());
     return 0;
 }
 
@@ -1867,8 +1896,21 @@ int runSynthMap(const std::vector<std::string>& args) {
 // ------------------------------------------------------------- the station
 struct Station::Impl {
     GcsLink::Options o;
-    std::string script, tiles, shot;
+    std::string script, tiles, shot, videoPath;
     double headless = -1;
+    // --video FILE: the station as it is drawn, 5 frames a second.
+    kvid::Video video;
+    double lastFrameT = -1e9;
+    void record(double t) {
+        if (videoPath.empty() || last.empty() || t - lastFrameT < 0.2) return;
+        if (!video.isOpen() && !video.open(videoPath, 5.0, last.size())) {
+            std::fprintf(stderr, "kestrel gcs: cannot write %s\n", videoPath.c_str());
+            videoPath.clear();
+            return;
+        }
+        lastFrameT = t;
+        video.add(last);
+    }
     ParamJobs jobs;
     DoRunner runner;
     Ui ui;
@@ -1894,6 +1936,7 @@ struct Station::Impl {
             else if (a == "--speed" && numArg(args, i, x) && x >= 0) o.speed = x;
             else if (a == "--headless" && numArg(args, i, x) && x >= 0) headless = x;
             else if (a == "--shot" && i + 1 < args.size()) shot = args[++i];
+            else if (a == "--video" && i + 1 < args.size()) videoPath = args[++i];
             else if (a == "--tiles" && i + 1 < args.size()) tiles = args[++i];
             else if (a == "--drift-pct" && numArg(args, i, x) && x >= 0) ui.driftPct = x;
             else if (a == "--allow-commands") o.allowCommands = true;
@@ -2040,6 +2083,10 @@ struct Station::Impl {
         if (ui.job) { ui.job->cancel(); ui.job->wait(); ui.job.reset(); }
         g.stop();
         started = false;
+        if (video.isOpen()) {
+            const long n = video.frames();
+            std::printf("[gcs] video: %s (%ld frames)\n", video.finish().c_str(), n);
+        }
         if (!shot.empty() && !last.empty()) {
             if (cv::imwrite(shot, last)) std::printf("[gcs] wrote %s\n", shot.c_str());
             else std::fprintf(stderr, "kestrel gcs: could not write %s\n", shot.c_str());
@@ -2067,6 +2114,12 @@ bool Station::started() const { return d_ && d_->started; }
 
 const cv::Mat& Station::frame() {
     d_->tick();
+    // The window's tab records as the station's own window does (--video).
+    if (!d_->videoPath.empty()) {
+        using clk = std::chrono::steady_clock;
+        static const clk::time_point t0 = clk::now();
+        d_->record(std::chrono::duration<double>(clk::now() - t0).count());
+    }
     return d_->last;
 }
 
@@ -2134,6 +2187,7 @@ int run(const std::vector<std::string>& args, const Host& host) {
             st.everLocked = st.everLocked || v.locked();
             st.stepScript();
             if (el - lastPrint >= 5.0) { std::printf("%s\n", summary(v, g.stats(), now).c_str()); lastPrint = el; }
+            if (!st.videoPath.empty() && el - st.lastFrameT >= 0.2) { st.draw(); st.record(el); }
             if (g_stop) break;
             if (st.headless == 0 && (st.jobs.any() || !st.script.empty()) && (!st.jobs.any() || st.jobs.finished()) &&
                 (st.script.empty() || st.runner.finished()))
@@ -2158,8 +2212,10 @@ int run(const std::vector<std::string>& args, const Host& host) {
         const char* WIN = "kestrel gcs";
         cv::namedWindow(WIN, cv::WINDOW_AUTOSIZE);
         cv::setMouseCallback(WIN, onStationMouse, &st);
+        const auto tw0 = std::chrono::steady_clock::now();
         for (;;) {
             st.tick();
+            st.record(std::chrono::duration<double>(std::chrono::steady_clock::now() - tw0).count());
             cv::imshow(WIN, st.last);
             if (!st.key(cv::waitKeyEx(40))) break;
             if (cv::getWindowProperty(WIN, cv::WND_PROP_VISIBLE) < 1) break;

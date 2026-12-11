@@ -171,6 +171,27 @@ struct Painter {
 }  // namespace
 
 // ============================================================== the town
+void carveDock(VoxelWorld& w, float sx, float sy, float floorZ, float a, float wallM) {
+    const float c = w.cell(), t = std::max(c, 0.12f);
+    int x0, y0, z0, x1, y1, z1;
+    w.worldToCell(sx - 2.5f, sy - 2.5f, floorZ - c, x0, y0, z0);
+    w.worldToCell(sx + 2.5f, sy + 2.5f, floorZ + 5.f, x1, y1, z1);
+    for (int z = z0; z <= z1; ++z)
+        for (int y = y0; y <= y1; ++y)
+            for (int x = x0; x <= x1; ++x) {
+                float wx, wy, wz;
+                w.cellCentre(x, y, z, wx, wy, wz);
+                const float m = std::max(std::fabs(wx - sx), std::fabs(wy - sy));
+                if (wz > floorZ) {
+                    const bool wall = m >= a && m < a + t && wz < floorZ + wallM;
+                    w.set(x, y, z, wall);
+                    if (wall) { w.setMat(x, y, z, M_METAL); w.setTex(x, y, z, 0.5f); }
+                } else if (m < a && w.solid(x, y, z)) {
+                    w.setMat(x, y, z, M_PAINT);
+                }
+            }
+}
+
 void genTown(VoxelWorld& w, const TownParams& p, WorldSpawn* spawn) {
     const float c = p.cell, S = p.sizeM;
     const int n = int(S / c), nz = int(p.heightM / c);

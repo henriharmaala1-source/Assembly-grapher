@@ -596,6 +596,14 @@ struct TownParams {
 };
 void genTown(VoxelWorld& w, const TownParams& p, WorldSpawn* spawn = nullptr);
 
+// A DRONE DOCK at (x, y) on ground whose top is `floorZ`: whatever stood
+// within 2.5 m is cleared (a dock is not put in a hedge), one wall cell thick
+// (at least 0.12 m) round an opening 2 * halfM across, wallM high (metal),
+// and the ground's top cells under the opening become the pad (white paint).
+// Axis-aligned. The flights (kestrel sitl --dock) and the ground station's
+// synthetic map (kestrel gcs --synth-map --dock) carve the same box.
+void carveDock(VoxelWorld& w, float x, float y, float floorZ, float halfM = 0.8f, float wallM = 0.5f);
+
 // Mixed temperate woodland on rolling ground: spruce (whorls of branches, dead
 // lower twigs), broadleaf (limbs forking into gappy canopies) and birch;
 // saplings, bushes, fallen logs, stumps and boulders; a winding stream with

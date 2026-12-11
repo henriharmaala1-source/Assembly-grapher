@@ -314,6 +314,21 @@ add_executable(fiducial_check test/fiducial_check.cpp dock_world.cpp geo_world.c
 target_link_libraries(fiducial_check PRIVATE navcore ${OpenCV_LIBS})
 target_include_directories(fiducial_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
 add_test(NAME fiducial_check COMMAND fiducial_check)
+
+# THE VEHICLE ATR's trainer: towns 1-24 rendered and labelled from their own
+# voxels, HOG + linear SVM, measured on seed 101 (atr.hpp). Writes the model
+# kestrel compiles in, models/atr_vehicle_hog.yml.
+if(OpenCV_objdetect_FOUND OR TARGET opencv_objdetect)
+  add_executable(atr_train test/atr_train.cpp atr.cpp)
+  target_link_libraries(atr_train PRIVATE navcore ${OpenCV_LIBS})
+  target_include_directories(atr_train PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
+  target_compile_definitions(atr_train PRIVATE KESTREL_HAVE_OBJDETECT=1)
+  # The model kestrel compiles in, on the town it never saw (seed 101):
+  # precision and recall at the film's threshold may not fall below these.
+  add_test(NAME atr_check COMMAND atr_train --eval ${CMAKE_CURRENT_SOURCE_DIR}/models/atr_vehicle_hog.yml
+                                            --assert 0.5 0.85 0.35)
+  set_tests_properties(atr_check PROPERTIES TIMEOUT 300)
+endif()
 target_include_directories(flow_velocity_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(flow_velocity_check PRIVATE ${OpenCV_LIBS})
 add_test(NAME flow_velocity_check COMMAND flow_velocity_check)
@@ -545,6 +560,16 @@ if(BUILD_TESTS)
   add_test(NAME flight_show_check COMMAND flight_show_check 30)
   set_tests_properties(flight_show_check PROPERTIES ENVIRONMENT "FLIGHT_LOWRES=1")
 endif()
+# THE VEHICLE ATR's model (atr.hpp; trained by test/atr_train on simulated
+# towns), compiled in as YOLOX is: 21 KB of HOG + linear SVM.
+set(ATR_MODEL ${CMAKE_CURRENT_SOURCE_DIR}/models/atr_vehicle_hog.yml)
+set(ATR_CPP ${CMAKE_CURRENT_BINARY_DIR}/embedded_atr.cpp)
+add_custom_command(OUTPUT ${ATR_CPP}
+  COMMAND ${CMAKE_COMMAND} -DIN=${ATR_MODEL} -DOUT=${ATR_CPP} -DNS=katr
+          -DSYM=atrModel -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_file.cmake
+  DEPENDS ${ATR_MODEL} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_file.cmake
+  COMMENT "Embedding the vehicle ATR into kestrel")
+target_sources(kestrel PRIVATE atr.cpp ${ATR_CPP})
 if(OpenCV_objdetect_FOUND OR TARGET opencv_objdetect)
   target_compile_definitions(kestrel PRIVATE KESTREL_HAVE_OBJDETECT=1)
   message(STATUS "kestrel: objdetect found - demo can detect people")

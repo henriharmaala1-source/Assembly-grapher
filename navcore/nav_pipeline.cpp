@@ -74,6 +74,7 @@ void NavPipeline::init(const DepthCamera& cam, const NavPipelineParams& p,
     p_ = p;
     mp_ = fineMapParams(cam, p.cell, p.stride, p.subpixelPx);
     mp_.maxCarveM = p.maxCarveM;
+    if (p.mapSpanM > 0.f) mp_.nx = mp_.ny = int(std::ceil(p.mapSpanM / p.cell));
 
     TrajParams tp;
     tp.robotR = p.robotR;

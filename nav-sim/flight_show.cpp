@@ -163,6 +163,7 @@ FlightShow::FlightShow(const FlightParams& p)
     vp.emitter = sim::EmitterMode::Off;
     vp.legMaxM = std::max(mp.stepM + mp.voxStopMarginM, 1.f);
     vp.persistMap = vp.integrateMoving = p.persistMap;
+    if (p.persistMap) vp.nav.mapSpanM = 120.f;      // a route, not a stop: room for a tour
 
     src_ = new Source(*world_, cp, p.stereo, &truth_, p.vio, p.slam, p.plant.get());
     mod_.reset(new VoxelNavModule(std::unique_ptr<sim::FrameSource>(src_), vp));

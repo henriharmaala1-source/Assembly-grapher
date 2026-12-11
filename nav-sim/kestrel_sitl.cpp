@@ -471,6 +471,7 @@ int run(const std::vector<std::string>& args) {
     }
     kvid::Landmark landmark;
     bool lmkShow = false;
+    bool vioOnMarker = false;           // the VIO restarted from the pad's marker this frame
     cv::Mat fwd;
     std::vector<katr::Detection> fwdDets;
     long atrFrames = 0, atrBoxes = 0;
@@ -534,6 +535,8 @@ int run(const std::vector<std::string>& args) {
                               flownM > 1 ? 100.0 * vioErrNow / flownM : 0.0, flownM, std::max(0.0, ekfErrNow));
             else
                 std::snprintf(b, sizeof b, "VIO starts at liftoff   GNSS drift %.1f m", gnssNow);
+            if (vioOnMarker)
+                std::snprintf(b, sizeof b, "VIO anchored on the pad's marker   GNSS off by %.2f m", std::max(0.0, ekfErrNow));
             line(b, 122, 0.52, cv::Scalar(255, 220, 60));
             std::snprintf(b, sizeof b, "VIO inliers %d   height %.2f m (%s)   ATR %zu", dvio.inliers(), dvio.heightUsed(),
                           dvio.rangefinderGated() ? "EKF: rangefinder sees a car" : "rangefinder", fwdDets.size());
@@ -693,8 +696,25 @@ int run(const std::vector<std::string>& args) {
                     ++targetsSent;
                 // THE DOWNWARD VIO: from liftoff, until it is down again.
                 const double ekfH = tel.localValid ? -(tel.localD - ekfD0) : double(h);
+                // ANCHORED ON THE PAD'S MARKER as it leaves: over the dock the
+                // downward camera knows exactly where the aircraft is (cm), and
+                // the box below breaks the flat-ground depth (walls 0.45 m up),
+                // so the VIO is restarted from the marker's fix every frame it
+                // has one on the way out, and runs free from there.
+                bool anchored = false;
+                if (liftedOff && wpIdx == 0 && !landStarted && down.haveFix()) {
+                    double ce, cn;
+                    if (down.aircraftFromPad(tp, std::max(0.1f, h + 0.07f), ce, cn)) {
+                        sim::CamPose a = tp;
+                        a.e = float(f.spawnE() + ce); a.n = float(f.spawnN() + cn);
+                        dvio.reset(a, ekfH, f.world());
+                        anchored = true;
+                        if (vioT0 < 0) vioT0 = simT;
+                    }
+                }
+                vioOnMarker = anchored;
                 if (liftedOff && !dvio.started()) { dvio.reset(tp, ekfH, f.world()); vioT0 = simT; }
-                if (dvio.started() && !touchedDown) dvio.step(down, tp, ekfH, f.world(), simT);
+                if (dvio.started() && !touchedDown && !anchored) dvio.step(down, tp, ekfH, f.world(), simT);
                 msDown += 1000.0 * (nowS() - td0); ++nDown;
                 // THE FORWARD RGB CAMERA, the ATR on it, and the landmark.
                 if (vid.isOpen()) {
@@ -704,7 +724,7 @@ int run(const std::vector<std::string>& args) {
                     // only the wall, and a box-shaped grey wall is what the ATR
                     // calls a vehicle when there is nothing else in view.
                     const bool outOfBox = liftedOff && h > 1.5f;
-                    fwdDets = atr.ready() && outOfBox ? atr.detect(fwd, 0.3f) : std::vector<katr::Detection>{};
+                    fwdDets = atr.ready() && outOfBox ? atr.detect(fwd, 0.5f) : std::vector<katr::Detection>{};
                     ++atrFrames; atrBoxes += long(fwdDets.size());
                     const double dHome = std::hypot(tp.e - f.spawnE(), tp.n - f.spawnN());
                     const bool outbound = liftedOff && wpIdx == 0 && dHome < 12.0;

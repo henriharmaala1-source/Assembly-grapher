@@ -54,6 +54,11 @@ struct NavPipelineParams {
     float vMax      = 1.5f;   // voxel_live's, not rl_env's 3.0 -- a D435i's
                               // confident range bounds how fast it may fly
     float farRangeM = 20.f;   // bearing field: scores directions, never vetoes
+    // The fine map's horizontal span, metres; 0 = VoxelMapParams' (60 m at
+    // 0.25 m cells). A per-stop map needs no more; ONE map kept over a route
+    // (VoxelNavModule::Params::persistMap) does: a 150 m town tour reached
+    // 31 m from where the map began, off its edge, and mapped nothing there.
+    float mapSpanM  = 0.f;
     // How far free space may be carved along a ray (VoxelMapParams::
     // maxCarveM). The aircraft keeps 25 m; a DISPLAY map (the demo's live
     // pane at 10 cm cells) can stop much sooner -- carving is most of the

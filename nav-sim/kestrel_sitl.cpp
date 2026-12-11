@@ -707,7 +707,9 @@ int run(const std::vector<std::string>& args) {
                     ++atrFrames; atrBoxes += long(fwdDets.size());
                     const double dHome = std::hypot(tp.e - f.spawnE(), tp.n - f.spawnN());
                     const bool outbound = liftedOff && wpIdx == 0 && dHome < 12.0;
-                    const bool inbound = liftedOff && wpIdx >= patrolWps.size() && !patrolWps.empty() && dHome < 25.0;
+                    // Searched for from where it was learned -- over the dock -- so
+                    // a car on the way in is not mistaken for it.
+                    const bool inbound = liftedOff && wpIdx >= patrolWps.size() && !patrolWps.empty() && dHome < 4.0;
                     landmark.step(fwd, fwdDets, simT, outbound, inbound);
                 }
                 // THE RECORD.

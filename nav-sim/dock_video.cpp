@@ -847,7 +847,15 @@ float Landmark::score(const View& c) const {
 void Landmark::step(const cv::Mat& bgr, const std::vector<katr::Detection>& dets, double t, bool outbound,
                     bool inbound) {
     if (bgr.empty()) return;
-    if (!trk_) trk_ = new track::LockTracker;
+    if (!trk_) {
+        // COLOUR CUES, in the reference's order (edge, chroma, luma), as the
+        // tracker bench runs colour video. The default -- luma alone -- does
+        // not lock on this render even on a frame held still: its panels are
+        // flat-shaded, and luma NCC has nothing to correlate on a flat panel.
+        auto* t = new track::LockTracker;
+        t->setCues({track::CropFilter::EDGE, track::CropFilter::CHROMA, track::CropFilter::NONE});
+        trk_ = t;
+    }
     auto* trk = static_cast<track::LockTracker*>(trk_);
     const track::GrayFrame g = track::GrayFrame::fromBgr(bgr.data, bgr.cols, bgr.rows, int(bgr.step), 3);
     locked_ = false;

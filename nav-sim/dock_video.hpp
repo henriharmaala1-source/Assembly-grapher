@@ -221,7 +221,8 @@ cv::Mat plotPanel(int w, int h, const std::string& title, const std::vector<Seri
 // ATR's nearest detection is DESIGNATED to the aircraft's own lock-on tracker
 // (onboard lock_tracker_fused: cue fusion, anchor + adaptive templates, a
 // keyframe bank). While it holds the lock, the box it reports is the object's
-// appearance from a moving viewpoint: up to 12 views are kept -- a 64x40 grey
+// appearance from a moving viewpoint: up to 12 views are kept (one per frame or
+// two) -- a 64x40 grey
 // crop and a hue-saturation histogram each -- until the lock is lost.
 //
 // Inbound, near home again, every ATR detection is scored against those views

@@ -546,7 +546,9 @@ bool planTour(const kshow::FlightShow& f, float altM, float targetM, Tour& out, 
     std::snprintf(head, sizeof head,
                   "mission \"dock: a tour of the town\"\nfence %.0f m\ntimeout 20 min\nlet home = here\nnav direct\n",
                   double(far + 15.f));
-    std::string s = head;
+    // Out of the box: face the dock's heading and hold, so the camera takes in
+    // what is round the dock -- the landmark is learned here (kvid::Landmark).
+    std::string s = std::string(head) + "yaw to 0\nhold 2 s\n";
     for (const cv::Point2f& p : out.wps) {
         const float dx = p.x - home.x, dy = p.y - home.y;
         char line[200];
@@ -877,7 +879,7 @@ void Landmark::step(const cv::Mat& bgr, const std::vector<katr::Detection>& dets
             box_ = cv::Rect(r.x + r.w / 2 - bw / 2, r.y + r.h / 2 - bh / 2, bw, bh);
         }
         if (phase_ == LEARNING) {
-            if (locked_ && t - lastView_ >= 0.5 && views_.size() < 12) {
+            if (locked_ && t - lastView_ >= 0.15 && views_.size() < 12) {
                 views_.push_back(viewOf(bgr, box_));
                 lastView_ = t;
             }

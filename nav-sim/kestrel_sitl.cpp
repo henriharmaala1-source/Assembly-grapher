@@ -661,7 +661,9 @@ int run(const std::vector<std::string>& args) {
             if (touchedDown) dockPhase = rimContact ? "HIT THE RIM" : "DOCKED";
             else if (landStarted) dockPhase = "PRECISION LANDING";
             else if (!liftedOff || (wpIdx == 0 && std::hypot(tp.e - f.spawnE(), tp.n - f.spawnN()) < 1.5))
-                dockPhase = liftedOff ? "LIFTOFF: out of the box" : "ON THE PAD: lid open";
+                dockPhase = !liftedOff ? "ON THE PAD: lid open"
+                            : landmark.phase() == kvid::Landmark::LEARNING ? "LEARNING the home landmark"
+                                                                            : "LIFTOFF: out of the box";
             else if (f.phase() == "BRAKE")
                 dockPhase = "BRAKE: something in the way";
             else if (wpIdx < patrolWps.size())
@@ -697,7 +699,11 @@ int run(const std::vector<std::string>& args) {
                 if (vid.isOpen()) {
                     fwd = sim::renderFootage(f.world(), tp, katr::kCamW, katr::kCamH, katr::kCamHfov, 60.f,
                                              f.floorZ() + 0.3f, sim::materialStyle());
-                    fwdDets = atr.ready() ? atr.detect(fwd, 0.3f) : std::vector<katr::Detection>{};
+                    // Not from inside the box: below the walls' top the camera sees
+                    // only the wall, and a box-shaped grey wall is what the ATR
+                    // calls a vehicle when there is nothing else in view.
+                    const bool outOfBox = liftedOff && h > 1.5f;
+                    fwdDets = atr.ready() && outOfBox ? atr.detect(fwd, 0.3f) : std::vector<katr::Detection>{};
                     ++atrFrames; atrBoxes += long(fwdDets.size());
                     const double dHome = std::hypot(tp.e - f.spawnE(), tp.n - f.spawnN());
                     const bool outbound = liftedOff && wpIdx == 0 && dHome < 12.0;

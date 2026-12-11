@@ -122,7 +122,16 @@ public:
     // A DOCK at (e, n): within a few metres of it and low, the chase camera
     // climbs and closes in, so it looks down INTO the box -- from the usual
     // 2.1 m up a 0.45 m wall hides the pad and the aircraft landing on it.
-    void  setDock(float e, float n) { dockSet_ = true; dockE_ = e; dockN_ = n; }
+    // ...and there it stops turning with the aircraft and looks along the
+    // dock's own axis (`yawDeg`, the docking heading), so the aircraft's turn
+    // onto that heading is SEEN -- a camera that follows the heading makes
+    // every turn invisible.
+    void  setDock(float e, float n, float yawDeg = 0.f) { dockSet_ = true; dockE_ = e; dockN_ = n; dockYaw_ = yawDeg; }
+    // How far the voxel pane draws the map, metres; 0 = the honest marking
+    // range (the default: a per-stop map holds nothing further). A PERSISTENT
+    // map holds everything integrated along the route, and drawn only to the
+    // marking range it showed almost nothing but the far tier.
+    void  setMapRange(float m) { mapRange_ = m; }
     cv::Mat camera(const ShowSnap& s, int w, int h) const;
     cv::Mat depth(const ShowSnap& s, int w, int h) const;
     // The stop's map FROM THE AIRCRAFT'S EYE -- the first-person voxel view
@@ -141,7 +150,8 @@ private:
     float  boomM_ = 4.5f;
     float  upM_ = 2.1f;                          // the chase eye's rise over the aircraft
     bool   dockSet_ = false;
-    float  dockE_ = 0.f, dockN_ = 0.f;
+    float  dockE_ = 0.f, dockN_ = 0.f, dockYaw_ = 0.f, dockNear_ = 0.f;
+    float  mapRange_ = 0.f;
     float  chaseScale_ = 0.75f;
     float  paneScale_ = 1.f;
     const sim::VoxelWorld* planOf_ = nullptr;   // which world plan_ was drawn from

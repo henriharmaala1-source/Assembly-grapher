@@ -26,6 +26,7 @@
 
 #include "depth_camera.hpp"
 #include "fiducial.hpp"
+#include "atr.hpp"
 #include "geo_memory.hpp"
 #include "voxel_world.hpp"
 
@@ -157,15 +158,25 @@ private:
 
 // VIO ON THE DOWNWARD CAMERA: the aircraft's own DepthVio (navcore/vio.hpp)
 // on DownCam's image, depth from a MONO + HEIGHT model -- each pixel's ray cut
-// against the ground plane, the height from the FC's EKF (baro-led) -- the
-// cheap downward option measured in docs/downward_vio.md. Attitude from the
-// IMU (the truth plus 0.2 deg of tilt noise). Started where the aircraft
-// takes off, which the dock knows; from there it is odometry: drift grows.
+// against the ground plane -- the cheap downward option measured in
+// docs/downward_vio.md. Attitude from the IMU (the truth plus 0.2 deg of tilt
+// noise). Started where the aircraft takes off, which the dock knows; from
+// there it is odometry: drift grows.
+//
+// THE HEIGHT IS THE SCALE. With one camera and a height, every metre the
+// camera sees moving is scaled by that height: 4 % wrong height is 4 % wrong
+// distance, for the whole flight. The first film took it from the EKF's
+// change in height plus the lens's height over the spawn's FLOOR -- but the
+// street's surface is a voxel above the floor, and the VIO ran 3-4 % long (the
+// speed plot showed it). So: a downward RANGEFINDER (1 % noise, along the
+// body's down axis), gated by the EKF -- a reading more than 0.3 m from the
+// EKF's height plus the ground offset it has learned is a car or a wall
+// passing underneath and is not used; one within it updates that offset.
 class DownVio {
 public:
     void init(const DownCam& cam);
-    void reset(const sim::CamPose& airframe, float heightM);
-    bool step(const DownCam& cam, const sim::CamPose& airframe, float heightM, double t);
+    void reset(const sim::CamPose& airframe, double ekfHeightM, const sim::VoxelWorld& w);
+    bool step(const DownCam& cam, const sim::CamPose& airframe, double ekfHeightM, const sim::VoxelWorld& w, double t);
     bool started() const { return started_; }
     bool valid() const { return valid_; }
     double e() const { return e_; }
@@ -176,12 +187,17 @@ public:
     int inliers() const { return inliers_; }
     int tracked() const { return tracked_; }
     int lost() const { return lost_; }
+    double heightUsed() const { return hUsed_; }
+    double rangefinder() const { return rf_; }
+    bool rangefinderGated() const { return gated_; }
 
 private:
+    double rangeDown(const sim::CamPose& a, const sim::VoxelWorld& w);
     void* vio_ = nullptr;           // sim::DepthVio (vio.hpp), kept out of the header
     void* cam_ = nullptr;           // sim::DepthCamera
-    bool started_ = false, valid_ = false;
+    bool started_ = false, valid_ = false, gated_ = false;
     double e_ = 0, n_ = 0, ve_ = 0, vn_ = 0;
+    double offset_ = 0, hUsed_ = 0, rf_ = 0;
     int inliers_ = 0, tracked_ = 0, lost_ = 0;
     unsigned noise_ = 1;
     std::deque<cv::Point3d> hist_;  // (t, e, n)
@@ -199,21 +215,50 @@ struct Series {
 cv::Mat plotPanel(int w, int h, const std::string& title, const std::vector<Series>& s, double t0, double t1,
                   double y0, double y1, const std::string& unit);
 
-// THE TOUR FROM ABOVE: an orthophoto of the true world under the route, the
-// route planned, and three tracks -- the truth, the VIO's, the FC's (GNSS).
-class TourMap {
+// A LANDMARK AT HOME, learned with the lock-on tracker and found again.
+//
+// Outbound, just after liftoff and still within reach of the dock, the vehicle
+// ATR's nearest detection is DESIGNATED to the aircraft's own lock-on tracker
+// (onboard lock_tracker_fused: cue fusion, anchor + adaptive templates, a
+// keyframe bank). While it holds the lock, the box it reports is the object's
+// appearance from a moving viewpoint: up to 12 views are kept -- a 64x40 grey
+// crop and a hue-saturation histogram each -- until the lock is lost.
+//
+// Inbound, near home again, every ATR detection is scored against those views
+// (best NCC of the crop, and the histogram's correlation). A candidate that
+// scores >= 0.55, beats the runner-up by 0.1 and does so on 3 frames running
+// is the landmark RE-DETECTED, and is handed back to the tracker to hold.
+// Nothing in this is told which object it is: the ATR proposes, the learned
+// appearance picks, the tracker follows.
+class Landmark {
 public:
-    void build(const sim::VoxelWorld& w, cv::Point2f home, const std::vector<cv::Point2f>& route, cv::Size size);
-    cv::Mat draw(const std::vector<cv::Point2f>& truth, const std::vector<cv::Point2f>& vio,
-                 const std::vector<cv::Point2f>& ekf, cv::Point2f at, float yawDeg, bool intruder,
-                 cv::Point2f intruderAt) const;
+    enum Phase { WAITING, LEARNING, LEARNED, SEARCHING, FOUND };
+    // One forward frame (BGR) and its detections. `outbound`: lifted off,
+    // near home, before the first turn; `inbound`: near home on the way back.
+    void step(const cv::Mat& bgr, const std::vector<katr::Detection>& dets, double t, bool outbound, bool inbound);
+    void draw(cv::Mat& bgr) const;
+    Phase phase() const { return phase_; }
+    std::string status() const;
+    int views() const { return int(views_.size()); }
+    float match() const { return match_; }
 
 private:
-    cv::Mat base_;
-    float e0_ = 0, n1_ = 0, mpp_ = 0.25f;
-    cv::Point2f home_;
-    std::vector<cv::Point2f> route_;
-    cv::Point px(cv::Point2f p) const;
+    struct View { cv::Mat grey; cv::Mat hist; };
+    View viewOf(const cv::Mat& bgr, const cv::Rect& r) const;
+    float score(const View& v) const;
+    Phase phase_ = WAITING;
+    void* trk_ = nullptr;            // track::LockTracker, kept out of the header
+    std::vector<float> d_, u_, v_;
+    std::vector<View> views_;
+    double lastView_ = -1e9, t0_ = 0;
+    bool locked_ = false;
+    cv::Rect box_;
+    float match_ = 0.f, runnerUp_ = 0.f;
+    int streak_ = 0;
+    cv::Rect cand_;
+    std::vector<std::pair<cv::Rect, float>> scored_;
+public:
+    ~Landmark();
 };
 
 }  // namespace kvid

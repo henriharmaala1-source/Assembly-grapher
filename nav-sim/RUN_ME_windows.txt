@@ -230,8 +230,12 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         the first minute (default 1). --video FILE (the window: "record
         sitl.mp4"): the sortie filmed -- the chase view, the voxel map, the
         downward camera with its VIO tracks, the downward VIO's speed and
-        position error against the truth and the FC's GNSS, the tour from
-        above, the dock's positioning. Rendering every frame on the CPU slows
+        position error against the truth and the FC's GNSS, the forward RGB
+        camera with the vehicle ATR's boxes (HOG + SVM trained on simulated
+        towns, nav-sim\test\atr_train; YOLO trained on photographs does not
+        see the voxel town), and a LANDMARK: the nearest vehicle at liftoff is
+        locked and learned with the lock-on tracker, then found again among the
+        ATR's boxes on the way home. The dock's positioning. Rendering every frame on the CPU slows
         SITL to ~0.1x: a 3-minute tour takes ~30-40 minutes to film.
         Every run reports how well the aircraft HOLDS STILL while the mission
         commands zero velocity (THINK/SCAN): the true speed's RMS. --csv

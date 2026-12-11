@@ -15,8 +15,8 @@
 #include <opencv2/videoio.hpp>
 
 #include "flight_show.hpp"
-#include "footage.hpp"     // sim::renderOrtho
 #include "geo_world.hpp"   // kgeo::exposeFrame
+#include "lock_tracker_fused.hpp"
 #include "vio.hpp"
 
 namespace kvid {
@@ -556,7 +556,10 @@ bool planTour(const kshow::FlightShow& f, float altM, float targetM, Tour& out, 
         s += line;
     }
     char tail[120];
-    std::snprintf(tail, sizeof tail, "goto home height %.1f m radius 0.6 m\nyaw to 0\nhold 2 s\nland\n", double(altM));
+    // Over the box: turn to the DOCK'S HEADING (nose north, the contacts on
+    // the south side) and hold there 3 s -- which also faces the landmark the
+    // aircraft learned at liftoff, if it is still there to be found.
+    std::snprintf(tail, sizeof tail, "goto home height %.1f m radius 0.6 m\nyaw to 0\nhold 3 s\nland\n", double(altM));
     out.kms = s + tail;
     return true;
 }
@@ -701,18 +704,40 @@ void DownVio::init(const DownCam& dc) {
     started_ = false;
 }
 
-void DownVio::reset(const sim::CamPose& a, float) {
+double DownVio::rangeDown(const sim::CamPose& a, const sim::VoxelWorld& w) {
+    // Along the body's down axis (the optical axis), from the lens, 1 % noise;
+    // reported as the VERTICAL height it implies.
+    const geo::CamPose cp = geo::CamPose::fromAttitude(a.e, a.n, 1.f, a.rollDeg, a.pitchDeg, a.yawDeg);
+    const float dx = cp.R[2], dy = cp.R[5], dz = cp.R[8];
+    const float r = w.raycast(a.e, a.n, a.u - 0.08f, dx, dy, dz, 40.f);
+    std::mt19937 rng(noise_ * 2246822519u + 7u);
+    std::normal_distribution<double> N(0.0, 0.01);
+    return double(r) * (1.0 + N(rng)) * -double(dz);
+}
+
+void DownVio::reset(const sim::CamPose& a, double ekfHeightM, const sim::VoxelWorld& w) {
     if (!vio_) return;
     static_cast<sim::DepthVio*>(vio_)->reset(downPose(a, a.rollDeg, a.pitchDeg));
     started_ = true; valid_ = false;
     e_ = a.e; n_ = a.n; ve_ = vn_ = 0;
     hist_.clear();
+    rf_ = rangeDown(a, w);
+    offset_ = rf_ - ekfHeightM;       // the ground under the start, against the EKF's zero
+    hUsed_ = rf_;
 }
 
-bool DownVio::step(const DownCam& dc, const sim::CamPose& a, float heightM, double t) {
+bool DownVio::step(const DownCam& dc, const sim::CamPose& a, double ekfHeightM, const sim::VoxelWorld& world, double t) {
     if (!started_ || dc.grey().empty()) return false;
     auto* vio = static_cast<sim::DepthVio*>(vio_);
     const sim::DepthCamera& cam = *static_cast<sim::DepthCamera*>(cam_);
+    // THE HEIGHT: the rangefinder where it agrees with the EKF (+ the ground
+    // offset it has learned), else the EKF with that offset.
+    rf_ = rangeDown(a, world);
+    const double pred = ekfHeightM + offset_;
+    gated_ = std::fabs(rf_ - pred) > 0.3;
+    if (!gated_) offset_ += 0.3 * (rf_ - pred);
+    hUsed_ = gated_ ? pred : rf_;
+    const float heightM = float(std::max(0.3, hUsed_));
     // The IMU's attitude: the truth with 0.2 deg of tilt noise.
     std::mt19937 rng(noise_++ * 2654435761u);
     std::normal_distribution<float> N(0.f, 0.2f);
@@ -782,70 +807,136 @@ cv::Mat plotPanel(int w, int h, const std::string& title, const std::vector<Seri
     return im;
 }
 
-void TourMap::build(const sim::VoxelWorld& w, cv::Point2f home, const std::vector<cv::Point2f>& route, cv::Size size) {
-    home_ = home; route_ = route;
-    float e0 = home.x, e1 = home.x, n0 = home.y, n1 = home.y;
-    for (const cv::Point2f& p : route) {
-        e0 = std::min(e0, p.x); e1 = std::max(e1, p.x); n0 = std::min(n0, p.y); n1 = std::max(n1, p.y);
-    }
-    e0 -= 8; e1 += 8; n0 -= 8; n1 += 8;
-    mpp_ = std::max((e1 - e0) / size.width, (n1 - n0) / size.height);
-    const float ce = 0.5f * (e0 + e1), cn = 0.5f * (n0 + n1);
-    e0_ = ce - 0.5f * size.width * mpp_;
-    n1_ = cn + 0.5f * size.height * mpp_;
-    base_ = sim::renderOrtho(w, e0_, n1_, size.width, size.height, mpp_);
-    base_ = base_ * 0.75;
+// ---------------------------------------------------------------------------
+// THE LANDMARK
+// ---------------------------------------------------------------------------
+Landmark::~Landmark() { delete static_cast<track::LockTracker*>(trk_); }
+
+Landmark::View Landmark::viewOf(const cv::Mat& bgr, const cv::Rect& r0) const {
+    View v;
+    const cv::Rect r = r0 & cv::Rect(0, 0, bgr.cols, bgr.rows);
+    if (r.width < 8 || r.height < 8) return v;
+    cv::Mat g;
+    cv::cvtColor(bgr(r), g, cv::COLOR_BGR2GRAY);
+    cv::resize(g, v.grey, {64, 40}, 0, 0, cv::INTER_AREA);
+    cv::Mat hsv;
+    cv::cvtColor(bgr(r), hsv, cv::COLOR_BGR2HSV);
+    const int ch[] = {0, 1}, bins[] = {16, 8};
+    const float hr[] = {0, 180}, sr[] = {0, 256};
+    const float* ranges[] = {hr, sr};
+    cv::calcHist(&hsv, 1, ch, cv::Mat(), v.hist, 2, bins, ranges);
+    cv::normalize(v.hist, v.hist, 1, 0, cv::NORM_L1);
+    return v;
 }
 
-cv::Point TourMap::px(cv::Point2f p) const { return {int((p.x - e0_) / mpp_), int((n1_ - p.y) / mpp_)}; }
+float Landmark::score(const View& c) const {
+    if (c.grey.empty()) return -1.f;
+    float best = -1.f;
+    for (const View& v : views_) {
+        cv::Mat r;
+        cv::matchTemplate(c.grey, v.grey, r, cv::TM_CCOEFF_NORMED);
+        const float ncc = r.at<float>(0, 0);
+        const float hc = float(cv::compareHist(c.hist, v.hist, cv::HISTCMP_CORREL));
+        best = std::max(best, 0.6f * ncc + 0.4f * hc);
+    }
+    return best;
+}
 
-cv::Mat TourMap::draw(const std::vector<cv::Point2f>& truth, const std::vector<cv::Point2f>& vio,
-                      const std::vector<cv::Point2f>& ekf, cv::Point2f at, float yawDeg, bool intruder,
-                      cv::Point2f intruderAt) const {
-    cv::Mat im = base_.clone();
-    if (im.empty()) return im;
-    // The route planned, dashed.
-    cv::Point2f prev = home_;
-    std::vector<cv::Point2f> r = route_;
-    r.push_back(home_);
-    for (const cv::Point2f& p : r) {
-        const float L = float(cv::norm(p - prev));
-        for (float s = 0; s < L; s += 2.f) {
-            const cv::Point2f a = prev + (p - prev) * (s / L), b = prev + (p - prev) * (std::min(L, s + 1.f) / L);
-            cv::line(im, px(a), px(b), cv::Scalar(200, 200, 200), 1, cv::LINE_AA);
+void Landmark::step(const cv::Mat& bgr, const std::vector<katr::Detection>& dets, double t, bool outbound,
+                    bool inbound) {
+    if (bgr.empty()) return;
+    if (!trk_) trk_ = new track::LockTracker;
+    auto* trk = static_cast<track::LockTracker*>(trk_);
+    const track::GrayFrame g = track::GrayFrame::fromBgr(bgr.data, bgr.cols, bgr.rows, int(bgr.step), 3);
+    locked_ = false;
+    if (phase_ == WAITING && outbound && !dets.empty()) {
+        // The nearest vehicle: the biggest box, not at the frame's edge.
+        const katr::Detection* pick = nullptr;
+        for (const katr::Detection& d : dets) {
+            const cv::Point c = (d.box.tl() + d.box.br()) / 2;
+            if (c.x < bgr.cols * 0.1 || c.x > bgr.cols * 0.9) continue;
+            if (!pick || d.box.area() > pick->box.area()) pick = &d;
         }
-        prev = p;
+        if (pick) {
+            const cv::Point2f c = (cv::Point2f(pick->box.tl()) + cv::Point2f(pick->box.br())) * 0.5f;
+            trk->designate(g, c.x, c.y, float(std::min(160, std::max(pick->box.width, pick->box.height))));
+            phase_ = LEARNING; t0_ = t;
+            box_ = pick->box;
+            views_.push_back(viewOf(bgr, pick->box));
+            lastView_ = t;
+            return;
+        }
     }
-    auto track = [&](const std::vector<cv::Point2f>& t, cv::Scalar col, int th) {
-        std::vector<cv::Point> pts;
-        for (const cv::Point2f& p : t) pts.push_back(px(p));
-        if (pts.size() >= 2) cv::polylines(im, pts, false, col, th, cv::LINE_AA);
-    };
-    track(ekf, cv::Scalar(60, 160, 255), 2);
-    track(vio, cv::Scalar(255, 220, 60), 2);
-    track(truth, cv::Scalar(255, 255, 255), 2);
-    // The dock, and the aircraft as an arrow.
-    cv::rectangle(im, px(home_ + cv::Point2f(-0.8f, 0.8f)), px(home_ + cv::Point2f(0.8f, -0.8f)), cv::Scalar(120, 255, 140), 2);
-    const float y = yawDeg * float(kPi) / 180.f;
-    const cv::Point2f f(std::sin(y), std::cos(y)), rgt(std::cos(y), -std::sin(y));
-    const float s = 7.f * mpp_;
-    std::vector<cv::Point> tri = {px(at + f * (1.6f * s)), px(at - f * s + rgt * s), px(at - f * s - rgt * s)};
-    cv::fillConvexPoly(im, tri, cv::Scalar(255, 255, 255), cv::LINE_AA);
-    if (intruder) {
-        cv::circle(im, px(intruderAt), 6, cv::Scalar(40, 40, 230), cv::FILLED, cv::LINE_AA);
-        cv::circle(im, px(intruderAt), 10, cv::Scalar(40, 40, 230), 1, cv::LINE_AA);
+    if (phase_ == LEARNING || phase_ == FOUND) {
+        const track::LockTracker::Result r = trk->update(g, t);
+        locked_ = r.state == track::LockTracker::State::LOCKED;
+        if (r.state == track::LockTracker::State::LOCKED || r.state == track::LockTracker::State::COASTING) {
+            // The tracker's centre, the box's last known shape scaled to its size.
+            const float k = r.w > 0 ? float(r.w) / float(std::max(box_.width, box_.height)) : 1.f;
+            const int bw = int(box_.width * k), bh = int(box_.height * k);
+            box_ = cv::Rect(r.x + r.w / 2 - bw / 2, r.y + r.h / 2 - bh / 2, bw, bh);
+        }
+        if (phase_ == LEARNING) {
+            if (locked_ && t - lastView_ >= 0.5 && views_.size() < 12) {
+                views_.push_back(viewOf(bgr, box_));
+                lastView_ = t;
+            }
+            const bool gone = r.state == track::LockTracker::State::LOST || r.state == track::LockTracker::State::SEARCHING ||
+                              (box_ & cv::Rect(0, 0, bgr.cols, bgr.rows)).area() < 0.3 * box_.area();
+            if (gone || t - t0_ > 12.0) phase_ = LEARNED;
+        }
+        return;
     }
-    cv::putText(im, "TOUR from above", {8, 18}, cv::FONT_HERSHEY_SIMPLEX, 0.5, cv::Scalar(240, 240, 240), 1, cv::LINE_AA);
-    int ly = im.rows - 50;
-    auto leg = [&](const char* t, cv::Scalar c) {
-        cv::line(im, {8, ly}, {26, ly}, c, 3, cv::LINE_AA);
-        cv::putText(im, t, {32, ly + 4}, cv::FONT_HERSHEY_SIMPLEX, 0.4, c, 1, cv::LINE_AA);
-        ly += 16;
-    };
-    leg("truth", cv::Scalar(255, 255, 255));
-    leg("VIO (downward camera)", cv::Scalar(255, 220, 60));
-    leg("FC EKF (GNSS)", cv::Scalar(60, 160, 255));
-    return im;
+    if ((phase_ == LEARNED || phase_ == SEARCHING) && inbound) {
+        phase_ = SEARCHING;
+        scored_.clear();
+        float best = -1.f, second = -1.f;
+        cv::Rect bestBox;
+        for (const katr::Detection& d : dets) {
+            const float s = score(viewOf(bgr, d.box));
+            scored_.push_back({d.box, s});
+            if (s > best) { second = best; best = s; bestBox = d.box; }
+            else if (s > second) second = s;
+        }
+        match_ = std::max(0.f, best); runnerUp_ = std::max(0.f, second);
+        const bool clear = best >= 0.55f && best - std::max(0.f, second) >= 0.1f;
+        if (clear && (streak_ == 0 || katr::iou(bestBox, cand_) > 0.3)) ++streak_;
+        else streak_ = clear ? 1 : 0;
+        cand_ = bestBox;
+        if (streak_ >= 3) {
+            const cv::Point2f c = (cv::Point2f(bestBox.tl()) + cv::Point2f(bestBox.br())) * 0.5f;
+            trk->reset();
+            trk->designate(g, c.x, c.y, float(std::min(160, std::max(bestBox.width, bestBox.height))));
+            box_ = bestBox;
+            phase_ = FOUND;
+        }
+    }
+}
+
+std::string Landmark::status() const {
+    char b[160];
+    switch (phase_) {
+        case WAITING: return "LANDMARK: waiting for a vehicle near the dock";
+        case LEARNING: std::snprintf(b, sizeof b, "LANDMARK: LEARNING (locked, %d views)", views()); return b;
+        case LEARNED: std::snprintf(b, sizeof b, "LANDMARK: learned, %d views", views()); return b;
+        case SEARCHING: std::snprintf(b, sizeof b, "LANDMARK: searching, best match %.2f", double(match_)); return b;
+        default: std::snprintf(b, sizeof b, "LANDMARK: RE-DETECTED (match %.2f), locked", double(match_)); return b;
+    }
+}
+
+void Landmark::draw(cv::Mat& im) const {
+    const cv::Scalar mag(255, 80, 255);
+    if (phase_ == SEARCHING)
+        for (const auto& c : scored_) {
+            char b[16]; std::snprintf(b, sizeof b, "%.2f", double(c.second));
+            cv::putText(im, b, {c.first.x, c.first.y + c.first.height + 14}, cv::FONT_HERSHEY_SIMPLEX, 0.45, mag, 1, cv::LINE_AA);
+        }
+    if (phase_ == LEARNING || phase_ == FOUND) {
+        cv::rectangle(im, box_, mag, 3, cv::LINE_AA);
+        const char* t = phase_ == LEARNING ? "LEARNING landmark" : "LANDMARK found";
+        cv::putText(im, t, {box_.x, std::max(14, box_.y - 6)}, cv::FONT_HERSHEY_SIMPLEX, 0.5, {0, 0, 0}, 3, cv::LINE_AA);
+        cv::putText(im, t, {box_.x, std::max(14, box_.y - 6)}, cv::FONT_HERSHEY_SIMPLEX, 0.5, mag, 1, cv::LINE_AA);
+    }
 }
 
 }  // namespace kvid

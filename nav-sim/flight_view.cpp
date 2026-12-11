@@ -479,7 +479,15 @@ void FlightView::update(const ShowSnap& s) {
     // THE CHASE CAMERA follows the heading with a lag (0.9 s), so a turn in
     // place reads as a turn instead of the world spinning round the aircraft.
     const float k = 1.f - std::exp(-std::max(0.f, dt) / 0.9f);
-    camYaw_ += wrap180(s.truth.yawDeg - camYaw_) * k;
+    // Over the dock, the camera holds the dock's axis instead (setDock).
+    float yawWant = s.truth.yawDeg;
+    if (dockSet_) {
+        const float dh = std::hypot(s.truth.e - dockE_, s.truth.n - dockN_);
+        dockNear_ = std::max(0.f, std::min(1.f, (4.f - dh) / 3.f));
+        if (dockNear_ > 0.f) yawWant = camYaw_ + wrap180(dockYaw_ - camYaw_) * dockNear_ +
+                                       wrap180(s.truth.yawDeg - camYaw_) * (1.f - dockNear_);
+    }
+    camYaw_ += wrap180(yawWant - camYaw_) * k;
     // THE BOOM never goes through a wall: shorten it to what is clear behind
     // the aircraft, as a game camera does. Otherwise a stop beside a wall is
     // filmed from inside the wall.
@@ -756,7 +764,7 @@ cv::Mat FlightView::fpv(const ShowSnap& s, int w, int h) const {
     std::vector<sim::VoxelMap::Layer> layers(1);
     layers[0].map = s.map.get();
     layers[0].minRange = 0.f;
-    layers[0].range = s.maxIntegM > 0.f ? s.maxIntegM : 4.f;
+    layers[0].range = mapRange_ > 0.f ? mapRange_ : s.maxIntegM > 0.f ? s.maxIntegM : 4.f;
     cv::Mat hitMask, hitDist;
     const cv::Mat vox = sim::VoxelMap::renderLadder(layers, eye.e, eye.n, eye.u, eye.yawDeg,
                                                     eye.pitchDeg, ws, hs, fov, sim::FpvStyle(),

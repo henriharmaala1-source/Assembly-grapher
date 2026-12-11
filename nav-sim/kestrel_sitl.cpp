@@ -46,8 +46,10 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
+#include "atr.hpp"
 #include "dock_video.hpp"
 #include "flight_show.hpp"
+#include "footage.hpp"
 #include "flight_view.hpp"
 #include "kestrel_mission.hpp"
 #include "mission_compile.hpp"
@@ -274,8 +276,9 @@ const char* usageText() {
         "  --gps-error M  GNSS drifts this far over the first minute (default 1 with --dock)\n"
         "  --video FILE   the sortie as a video: the chase view, the voxel map, the\n"
         "              downward camera with its VIO tracks, the VIO's speed and drift\n"
-        "              against the truth and the FC's GNSS, the tour from above, the\n"
-        "              dock's positioning. .mp4 needs ffmpeg, else .avi\n"
+        "              against the truth and the FC's GNSS, the forward RGB camera with\n"
+        "              the vehicle ATR's boxes and the landmark learned at the dock,\n"
+        "              the dock's positioning. .mp4 needs ffmpeg, else .avi\n"
         "  --csv       append one row of the result to FILE\n"
         "  --shot      write PREFIX_mission.png, _chase.png and _depth.png at the end\n"
         "  exit: 0 flown clean, 1 contact, 2 usage, 3 SITL not reached or not airborne,\n"
@@ -428,7 +431,9 @@ int run(const std::vector<std::string>& args) {
     // lockstep slows SITL to -- and the chase view most of it. 0.45 casts 20 %
     // of the chase's pixels (0.6: 36 %); the voxel pane 0.6.
     vview.setChaseScale(0.45f);
-    vview.setPaneScale(0.6f);
+    vview.setPaneScale(0.75f);
+    // The persistent map holds the whole route: draw it out to 20 m.
+    if (o.fp.persistMap) vview.setMapRange(20.f);
     kshow::ShowSnap vsnap;
     bool haveSnap = false;
     if (!o.video.empty() && !vid.open(o.video, 10.0, {1920, 1080})) {
@@ -453,18 +458,29 @@ int run(const std::vector<std::string>& args) {
     dvio.init(down);
     kvid::Intruder intruder;
     if (haveCross) intruder.setup(crossAt, crossFrom, f.floorZ() + patrolAlt + 0.15f);
-    vview.setDock(f.spawnE(), f.spawnN());
-    kvid::TourMap tmap;
-    tmap.build(f.world(), {f.spawnE(), f.spawnN()}, patrolWps, {440, 360});
+    // The dock's heading: nose NORTH on the pad (the script's `yaw to 0`).
+    vview.setDock(f.spawnE(), f.spawnN(), 0.f);
+    // THE FORWARD RGB CAMERA (the D435i's colour imager) and what runs on it:
+    // the vehicle ATR (atr.hpp, trained on simulated towns) and the landmark
+    // the aircraft learns at home with its lock-on tracker.
+    katr::VehicleAtr atr;
+    {
+        std::string note;
+        if (vid.isOpen() && !atr.loadBuiltin(note)) std::fprintf(stderr, "[sitl] ATR: %s\n", note.c_str());
+        else if (vid.isOpen()) std::printf("[sitl] %s\n", note.c_str());
+    }
+    kvid::Landmark landmark;
+    cv::Mat fwd;
+    std::vector<katr::Detection> fwdDets;
+    long atrFrames = 0, atrBoxes = 0;
     // The truth drawn wide underneath: where the estimates agree with it they
     // cover it, and it shows as a white edge -- or alone, where they do not.
     kvid::Series spTrue{{}, {}, cv::Scalar(255, 255, 255), "truth", 6}, spVio{{}, {}, cv::Scalar(255, 220, 60), "VIO"},
         spEkf{{}, {}, cv::Scalar(60, 160, 255), "FC EKF"};
     kvid::Series erVio{{}, {}, cv::Scalar(255, 220, 60), "VIO"}, erEkf{{}, {}, cv::Scalar(60, 160, 255), "FC EKF (GNSS)"};
-    std::vector<cv::Point2f> trTrue, trVio, trEkf;
     std::deque<cv::Point3d> truthHist;          // (t, e, n) for the true velocity
     double vioT0 = -1, flownM = 0, vioErrNow = -1, ekfErrNow = -1, trueSp = 0, vioSp = 0, ekfSp = 0;
-    double ekfD0 = 0, camH0 = 0, lastTrail = -1e9, brakeSeenS = 0, brakeNearest = -1;
+    double ekfD0 = 0, brakeSeenS = 0, brakeNearest = -1;
     bool armedSeen = false;
     cv::Point2f lastTrue(0, 0);
     bool haveLastTrue = false;
@@ -518,15 +534,17 @@ int run(const std::vector<std::string>& args) {
             else
                 std::snprintf(b, sizeof b, "VIO starts at liftoff   GNSS drift %.1f m", gnssNow);
             line(b, 122, 0.52, cv::Scalar(255, 220, 60));
-            std::snprintf(b, sizeof b, "VIO inliers %d   lost frames %d   map frames %d", dvio.inliers(), dvio.lost(),
-                          vsnap.mapFrames);
+            std::snprintf(b, sizeof b, "VIO inliers %d   height %.2f m (%s)   ATR %zu", dvio.inliers(), dvio.heightUsed(),
+                          dvio.rangefinderGated() ? "EKF: rangefinder sees a car" : "rangefinder", fwdDets.size());
             line(b, 148, 0.52, cv::Scalar(230, 230, 230));
             if (intruder.armed() && intruder.present() && brakeNearest >= 0)
                 std::snprintf(b, sizeof b, "INTRUDER %s   in the track %.1f m ahead", intruder.phaseName(), brakeNearest);
             else if (intruder.armed() && intruder.present())
                 std::snprintf(b, sizeof b, "INTRUDER %s", intruder.phaseName());
-            else
+            else if (landStarted || touchedDown)
                 std::snprintf(b, sizeof b, "LANDING_TARGET sent %ld   %s", targetsSent, plndText.c_str());
+            else
+                std::snprintf(b, sizeof b, "%s", landmark.status().c_str());
             line(b, 174, 0.52, intruder.present() ? cv::Scalar(80, 80, 255) : cv::Scalar(255, 120, 255));
             line("ArduPilot SITL | kestrel onboard stack | " + o.fp.world + " seed " + std::to_string(o.fp.seed), 194,
                  0.4, cv::Scalar(140, 140, 140));
@@ -546,17 +564,26 @@ int run(const std::vector<std::string>& args) {
                                 std::ceil(etop * 2) / 2, "m"),
                 1280, 460);
         }
-        // THE BOTTOM ROW: downward camera, voxel map, the tour, the dock.
+        // THE BOTTOM ROW: downward camera, forward camera + ATR, voxel map, dock.
         put(down.annotated(), 0, 720);
         cap("DOWNWARD CAMERA  yellow: VIO tracks  magenta: the pad", 0, 720);
+        if (!fwd.empty()) {
+            cv::Mat im = fwd.clone();
+            for (const katr::Detection& d : fwdDets) {
+                cv::rectangle(im, d.box, cv::Scalar(0, 230, 255), 2, cv::LINE_AA);
+                char t[32]; std::snprintf(t, sizeof t, "vehicle %.2f", double(d.score));
+                cv::putText(im, t, {d.box.x, std::max(12, d.box.y - 4)}, cv::FONT_HERSHEY_SIMPLEX, 0.42, {0, 0, 0}, 3, cv::LINE_AA);
+                cv::putText(im, t, {d.box.x, std::max(12, d.box.y - 4)}, cv::FONT_HERSHEY_SIMPLEX, 0.42, {0, 230, 255}, 1, cv::LINE_AA);
+            }
+            landmark.draw(im);
+            put(im, 480, 720);
+            cap("FORWARD RGB  yellow: ATR (HOG+SVM, sim-trained)  magenta: landmark", 480, 720);
+        }
         {
             const double tc = nowS();
-            put(vview.fpv(vsnap, 640, 360), 480, 720);
+            put(vview.fpv(vsnap, 480, 360), 1120, 720);
             msFpv += 1000.0 * (nowS() - tc);
         }
-        put(tmap.draw(trTrue, trVio, trEkf, {tp.e, tp.n}, tp.yawDeg, intruder.present(),
-                      {intruder.pos().x, intruder.pos().y}),
-            1120, 720);
         {
             kvid::DockMarks dm;
             dm.trueE = tp.e - f.spawnE();
@@ -570,7 +597,7 @@ int run(const std::vector<std::string>& args) {
             plant->fc().poll(tel);
             if (tel.localValid) { dm.gnssOk = true; dm.gnssE = tel.localE; dm.gnssN = tel.localN; }
             dm.status = dockLanding ? "precision landing: camera -> PLND" : "";
-            put(kvid::dockPanel(360, dm), 1560, 720);
+            put(kvid::dockPanel(320, dm), 1600, 740);
         }
         msFrame += 1000.0 * (nowS() - tf0); ++nFrame;
         return fr;
@@ -645,11 +672,10 @@ int run(const std::vector<std::string>& args) {
             // THE INTRUDER, written into the true world every pass.
             if (intruder.armed()) intruder.update(f.worldMut(), simT, tp);
             if (tel.armed && !armedSeen) {
-                // The downward VIO's height: the EKF's change in height since
-                // arming, plus the lens's height over the street on the pad.
+                // The EKF's height is reckoned from here (DownVio's height
+                // prior; its rangefinder learns the ground under it).
                 armedSeen = true;
                 ekfD0 = tel.localValid ? tel.localD : 0.0;
-                camH0 = (tp.u - 0.08) - f.floorZ();
             }
             // THE DOWNWARD CAMERA, 10 Hz: the VIO front end always, the pad's
             // marker -> LANDING_TARGET while landing.
@@ -663,10 +689,21 @@ int run(const std::vector<std::string>& args) {
                     plant->fc().sendLandingTarget(down.angleX(), down.angleY(), down.fix().distM))
                     ++targetsSent;
                 // THE DOWNWARD VIO: from liftoff, until it is down again.
-                if (liftedOff && !dvio.started()) { dvio.reset(tp, h); vioT0 = simT; }
-                const double hgt = tel.localValid ? camH0 - (tel.localD - ekfD0) : double(h) + 0.07;
-                if (dvio.started() && !touchedDown) dvio.step(down, tp, float(std::max(0.3, hgt)), simT);
+                const double ekfH = tel.localValid ? -(tel.localD - ekfD0) : double(h);
+                if (liftedOff && !dvio.started()) { dvio.reset(tp, ekfH, f.world()); vioT0 = simT; }
+                if (dvio.started() && !touchedDown) dvio.step(down, tp, ekfH, f.world(), simT);
                 msDown += 1000.0 * (nowS() - td0); ++nDown;
+                // THE FORWARD RGB CAMERA, the ATR on it, and the landmark.
+                if (vid.isOpen()) {
+                    fwd = sim::renderFootage(f.world(), tp, katr::kCamW, katr::kCamH, katr::kCamHfov, 60.f,
+                                             f.floorZ() + 0.3f, sim::materialStyle());
+                    fwdDets = atr.ready() ? atr.detect(fwd, 0.3f) : std::vector<katr::Detection>{};
+                    ++atrFrames; atrBoxes += long(fwdDets.size());
+                    const double dHome = std::hypot(tp.e - f.spawnE(), tp.n - f.spawnN());
+                    const bool outbound = liftedOff && wpIdx == 0 && dHome < 12.0;
+                    const bool inbound = liftedOff && wpIdx >= patrolWps.size() && !patrolWps.empty() && dHome < 25.0;
+                    landmark.step(fwd, fwdDets, simT, outbound, inbound);
+                }
                 // THE RECORD.
                 const double tRel = simT - simStart;
                 truthHist.push_back({simT, tp.e, tp.n});
@@ -688,12 +725,6 @@ int run(const std::vector<std::string>& args) {
                 if (tel.localValid && liftedOff) {
                     ekfErrNow = std::hypot(tel.localE - (tp.e - f.spawnE()), tel.localN - (tp.n - f.spawnN()));
                     erEkf.t.push_back(float(tRel)); erEkf.v.push_back(float(ekfErrNow));
-                }
-                if (liftedOff && simT - lastTrail >= 0.5) {
-                    lastTrail = simT;
-                    trTrue.push_back({tp.e, tp.n});
-                    if (dvio.started()) trVio.push_back({float(dvio.e()), float(dvio.n())});
-                    if (tel.localValid) trEkf.push_back({float(f.spawnE() + tel.localE), float(f.spawnN() + tel.localN)});
                 }
                 // The nearest return in the corridor ahead (the brake's view).
                 brakeNearest = -1;

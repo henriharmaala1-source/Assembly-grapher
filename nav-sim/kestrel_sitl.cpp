@@ -432,8 +432,7 @@ int run(const std::vector<std::string>& args) {
     // of the chase's pixels (0.6: 36 %); the voxel pane 0.6.
     vview.setChaseScale(0.45f);
     vview.setPaneScale(0.75f);
-    // The persistent map holds the whole route: draw it out to 20 m.
-    if (o.fp.persistMap) vview.setMapRange(20.f);
+
     kshow::ShowSnap vsnap;
     bool haveSnap = false;
     if (!o.video.empty() && !vid.open(o.video, 10.0, {1920, 1080})) {

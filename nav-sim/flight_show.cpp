@@ -1,5 +1,7 @@
 #include "flight_show.hpp"
 
+#include "nav_pipeline.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -295,7 +297,44 @@ void FlightShow::tick() {
     if (mod_->resets() != lastResets_) {       // a new vantage: a new map, here
         lastResets_ = mod_->resets();
         vantage_ = truth_;
+        // ONE MAP OVER A ROUTE (persistMap) is not in the vantage frame: the
+        // module places it by the ESTIMATE -- e, n from the EKF, up from the
+        // altitude over home -- and it began wherever that estimate stood. So
+        // the vantage is the world point under the map's (0,0,0): every pane
+        // that works map = world - vantage then lines up with it. Taking the
+        // truth here put the films' eye 3 m under a map begun in the air, and
+        // the voxel pane drew nothing but the far tier.
+        if (p_.persistMap) {
+            const WorldState w = wm_.snapshot();
+            vantage_.e = truth_.e - w.estPe;
+            vantage_.n = truth_.n - w.estPn;
+            vantage_.u = truth_.u - w.vehAltM;
+        }
         ++stats_.stops;
+    }
+    // THE DISPLAY LADDER: each new depth frame, at the pose the module used
+    // (the estimate's position, the frame's attitude).
+    if (p_.persistMap && src_ && src_->count != dispSeen_ && !src_->last.empty() && lastResets_ > 0) {
+        dispSeen_ = src_->count;
+        const WorldState w = wm_.snapshot();
+        if (w.estValid) {
+            sim::CamPose pose = src_->lastPose;
+            pose.e = w.estPe; pose.n = w.estPn; pose.u = w.vehAltM;
+            const float cells[2] = {0.5f, 1.0f};
+            const int strides[2] = {4, 6};
+            for (int i = 0; i < 2; ++i) {
+                if (!disp_[i]) {
+                    sim::VoxelMapParams mp = sim::fineMapParams(camera(), cells[i], strides[i]);
+                    mp.nx = mp.ny = int(120.f / cells[i]);
+                    mp.nz = int(24.f / cells[i]);
+                    disp_[i].reset(new sim::VoxelMap);
+                    disp_[i]->init(mp, pose.e, pose.n, pose.u);
+                }
+                disp_[i]->integrate(src_->last, camera(), pose);
+                disp_[i]->recentre(pose.e, pose.n, pose.u);
+            }
+            ++dispCount_;
+        }
     }
 
     ControlCmd c;

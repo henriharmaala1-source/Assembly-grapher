@@ -78,6 +78,10 @@ struct ShowSnap {
     std::shared_ptr<const sim::VoxelWorld> world;
     std::shared_ptr<const sim::VoxelMap>   map;     // this stop's map (a copy)
     std::shared_ptr<const sim::BearingField> field; // and its far tier (a copy)
+    // The display ladder (FlightShow::displayRung), coarser rungs past the
+    // fine map's range; empty unless the map persists.
+    std::vector<std::shared_ptr<const sim::VoxelMap>> rungs;
+    long        rungKey = -1;
     float       maxIntegM = 0, farRangeM = 0;       // the ranges the two cover
     int         mapFrames = 0;
     long        mapKey = -1;                        // which map, and how far along
@@ -127,11 +131,6 @@ public:
     // onto that heading is SEEN -- a camera that follows the heading makes
     // every turn invisible.
     void  setDock(float e, float n, float yawDeg = 0.f) { dockSet_ = true; dockE_ = e; dockN_ = n; dockYaw_ = yawDeg; }
-    // How far the voxel pane draws the map, metres; 0 = the honest marking
-    // range (the default: a per-stop map holds nothing further). A PERSISTENT
-    // map holds everything integrated along the route, and drawn only to the
-    // marking range it showed almost nothing but the far tier.
-    void  setMapRange(float m) { mapRange_ = m; }
     cv::Mat camera(const ShowSnap& s, int w, int h) const;
     cv::Mat depth(const ShowSnap& s, int w, int h) const;
     // The stop's map FROM THE AIRCRAFT'S EYE -- the first-person voxel view
@@ -151,7 +150,6 @@ private:
     float  upM_ = 2.1f;                          // the chase eye's rise over the aircraft
     bool   dockSet_ = false;
     float  dockE_ = 0.f, dockN_ = 0.f, dockYaw_ = 0.f, dockNear_ = 0.f;
-    float  mapRange_ = 0.f;
     float  chaseScale_ = 0.75f;
     float  paneScale_ = 1.f;
     const sim::VoxelWorld* planOf_ = nullptr;   // which world plan_ was drawn from

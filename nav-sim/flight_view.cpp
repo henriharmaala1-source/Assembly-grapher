@@ -361,6 +361,12 @@ ShowSnap ShowSnap::of(const FlightShow& f, const ShowSnap* prev) {
         s.field = std::make_shared<const sim::BearingField>(nav.field());
     }
     s.maxIntegM = nav.mapParams().maxIntegM;
+    // The display ladder, copied when it has taken a new frame.
+    s.rungKey = f.displayFrames();
+    if (prev && prev->rungKey == s.rungKey && prev->world == s.world) s.rungs = prev->rungs;
+    else
+        for (int i = 0; i < f.displayRungs(); ++i)
+            s.rungs.push_back(std::make_shared<const sim::VoxelMap>(f.displayRung(i)));
     s.farRangeM = nav.params().farRangeM;
     s.cam = f.camera().params();
     s.floorZ = f.floorZ(); s.speed = f.speed();
@@ -764,7 +770,15 @@ cv::Mat FlightView::fpv(const ShowSnap& s, int w, int h) const {
     std::vector<sim::VoxelMap::Layer> layers(1);
     layers[0].map = s.map.get();
     layers[0].minRange = 0.f;
-    layers[0].range = mapRange_ > 0.f ? mapRange_ : s.maxIntegM > 0.f ? s.maxIntegM : 4.f;
+    layers[0].range = s.maxIntegM > 0.f ? s.maxIntegM : 4.f;
+    // The display ladder past it, each rung to its own honest range.
+    for (const auto& r : s.rungs) {
+        sim::VoxelMap::Layer L;
+        L.map = r.get();
+        L.minRange = layers.back().range;
+        L.range = std::max(L.minRange, r->params().maxIntegM);
+        layers.push_back(L);
+    }
     cv::Mat hitMask, hitDist;
     const cv::Mat vox = sim::VoxelMap::renderLadder(layers, eye.e, eye.n, eye.u, eye.yawDeg,
                                                     eye.pitchDeg, ws, hs, fov, sim::FpvStyle(),
@@ -772,7 +786,7 @@ cv::Mat FlightView::fpv(const ShowSnap& s, int w, int h) const {
     vox.copyTo(view, hitMask);
     // The far tier past the map's honest range, as the live pane draws it.
     if (s.field)
-        overlayFar(view, hitMask, hitDist, *s.field, eye, fov, layers[0].range, s.farRangeM, 0.7);
+        overlayFar(view, hitMask, hitDist, *s.field, eye, fov, layers.back().range, s.farRangeM, 0.7);
     if (ws != w || hs != h) {
         cv::resize(view, view, {w, h}, 0, 0, cv::INTER_LINEAR);
         cv::resize(hitDist, hitDist, {w, h}, 0, 0, cv::INTER_NEAREST);
@@ -809,7 +823,9 @@ cv::Mat FlightView::fpv(const ShowSnap& s, int w, int h) const {
     }
     if (!leg.empty())
         drawRibbon(view, eye, fov, hitDist, leg, cv::Scalar(255, 110, 40), 0.08f, 0.95, true, drop);
-    label(view, cv::format("%d frames   voxels over the camera image", s.mapFrames),
+    label(view, s.rungs.empty() ? cv::format("%d frames   voxels over the camera image", s.mapFrames)
+                                : cv::format("%d frames   voxels 0.25 m to %.1f m, then 0.5 m and 1 m rungs", s.mapFrames,
+                                             double(layers[0].range)),
           {10, 22}, 0.45, kInk, 1);
     label(view, "legs laid 0.6 m below the eye", {10, h - 12}, 0.42, kDim, 1);
     return view;

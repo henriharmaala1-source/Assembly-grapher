@@ -37,6 +37,7 @@
 
 #include "depth_camera.hpp"
 #include "frame_source.hpp"
+#include "voxel_map.hpp"
 #include "voxel_world.hpp"
 
 #include "fc_odometry.hpp"  // onboard: visionOdomFromWorld
@@ -208,6 +209,16 @@ public:
     const sim::DepthCamera& camera() const;
     // The depth frame the module was last given, and the true pose it was
     // taken from. Empty until the first frame.
+    // THE DISPLAY LADDER (persistMap only): two coarser maps fed the same
+    // depth frames at the same pose as the aircraft's own -- 0.5 m and 1 m
+    // cells, each marking only out to its OWN honest range (fineMapParams:
+    // ~6.5 m and ~9 m on the D435i), scrolling with the aircraft over 120 m.
+    // For the pictures only; nothing flies on them. The aircraft's fine map
+    // marks to ~3.5 m, and a route kept 2 m clear of everything puts almost
+    // nothing inside that: its voxel pane was the far tier and little else.
+    int                     displayRungs() const { return disp_[0] ? 2 : 0; }
+    const sim::VoxelMap&    displayRung(int i) const { return *disp_[i]; }
+    long                    displayFrames() const { return dispCount_; }
     const cv::Mat&        lastDepth() const;
     const sim::CamPose&   lastDepthPose() const;
     long                  depthFrames() const;   // frames the module has taken
@@ -247,6 +258,8 @@ private:
     bool  plantLastSet_ = false;           // a Plant's pose at the last tick's end
     float plantLastE_ = 0.f, plantLastN_ = 0.f;
     sim::CamPose vantage_;
+    std::unique_ptr<sim::VoxelMap> disp_[2];
+    long dispCount_ = -1, dispSeen_ = -1;
     FlightStats stats_;
     std::vector<char> visited_;
     std::vector<cv::Point3f> trail_;

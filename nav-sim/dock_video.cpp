@@ -845,7 +845,7 @@ float Landmark::score(const View& c) const {
 }
 
 void Landmark::step(const cv::Mat& bgr, const std::vector<katr::Detection>& dets, double t, bool outbound,
-                    bool inbound) {
+                    bool inbound, float headingDeg) {
     if (bgr.empty()) return;
     if (!trk_) {
         // COLOUR CUES, in the reference's order (edge, chroma, luma), as the
@@ -871,6 +871,9 @@ void Landmark::step(const cv::Mat& bgr, const std::vector<katr::Detection>& dets
             const cv::Point2f c = (cv::Point2f(pick->box.tl()) + cv::Point2f(pick->box.br())) * 0.5f;
             trk->designate(g, c.x, c.y, float(std::min(160, std::max(pick->box.width, pick->box.height))));
             phase_ = LEARNING; t0_ = t;
+            learnYaw_ = headingDeg;
+            std::printf("[landmark] LEARNING: vehicle at (%d,%d) %dx%d, heading %.0f\n", pick->box.x, pick->box.y,
+                        pick->box.width, pick->box.height, double(headingDeg));
             box_ = pick->box;
             views_.push_back(viewOf(bgr, pick->box));
             lastView_ = t;
@@ -893,11 +896,24 @@ void Landmark::step(const cv::Mat& bgr, const std::vector<katr::Detection>& dets
             }
             const bool gone = r.state == track::LockTracker::State::LOST || r.state == track::LockTracker::State::SEARCHING ||
                               (box_ & cv::Rect(0, 0, bgr.cols, bgr.rows)).area() < 0.3 * box_.area();
-            if (gone || t - t0_ > 12.0) phase_ = LEARNED;
+            if (gone || t - t0_ > 12.0) {
+                phase_ = LEARNED;
+                std::printf("[landmark] learned: %d views\n", views());
+            }
+            return;
+        }
+        // FOUND: the lock must keep agreeing with an ATR box that still matches.
+        for (const katr::Detection& d : dets)
+            if (katr::iou(d.box, box_) > 0.3 && score(viewOf(bgr, d.box)) >= 0.5f) { lastConfirm_ = t; break; }
+        if (t - lastConfirm_ > 1.0) {
+            std::printf("[landmark] lock no longer on a matching vehicle: searching again\n");
+            phase_ = SEARCHING;
+            streak_ = 0;
         }
         return;
     }
-    if ((phase_ == LEARNED || phase_ == SEARCHING) && inbound) {
+    const float off = std::fabs(std::remainder(headingDeg - learnYaw_, 360.f));
+    if ((phase_ == LEARNED || phase_ == SEARCHING) && inbound && off < 25.f) {
         phase_ = SEARCHING;
         scored_.clear();
         float best = -1.f, second = -1.f;
@@ -909,7 +925,7 @@ void Landmark::step(const cv::Mat& bgr, const std::vector<katr::Detection>& dets
             else if (s > second) second = s;
         }
         match_ = std::max(0.f, best); runnerUp_ = std::max(0.f, second);
-        const bool clear = best >= 0.55f && best - std::max(0.f, second) >= 0.1f;
+        const bool clear = best >= 0.6f && best - std::max(0.f, second) >= 0.1f;
         if (clear && (streak_ == 0 || katr::iou(bestBox, cand_) > 0.3)) ++streak_;
         else streak_ = clear ? 1 : 0;
         cand_ = bestBox;
@@ -919,6 +935,9 @@ void Landmark::step(const cv::Mat& bgr, const std::vector<katr::Detection>& dets
             trk->designate(g, c.x, c.y, float(std::min(160, std::max(bestBox.width, bestBox.height))));
             box_ = bestBox;
             phase_ = FOUND;
+            lastConfirm_ = t;
+            std::printf("[landmark] RE-DETECTED: match %.2f (next best %.2f), heading %.0f\n", double(best),
+                        double(std::max(0.f, second)), double(headingDeg));
         }
     }
 }
@@ -941,7 +960,7 @@ void Landmark::draw(cv::Mat& im) const {
             char b[16]; std::snprintf(b, sizeof b, "%.2f", double(c.second));
             cv::putText(im, b, {c.first.x, c.first.y + c.first.height + 14}, cv::FONT_HERSHEY_SIMPLEX, 0.45, mag, 1, cv::LINE_AA);
         }
-    if (phase_ == LEARNING || phase_ == FOUND) {
+    if ((phase_ == LEARNING || phase_ == FOUND) && locked_) {
         cv::rectangle(im, box_, mag, 3, cv::LINE_AA);
         const char* t = phase_ == LEARNING ? "LEARNING landmark" : "LANDMARK found";
         cv::putText(im, t, {box_.x, std::max(14, box_.y - 6)}, cv::FONT_HERSHEY_SIMPLEX, 0.5, {0, 0, 0}, 3, cv::LINE_AA);

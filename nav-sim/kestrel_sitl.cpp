@@ -470,6 +470,7 @@ int run(const std::vector<std::string>& args) {
         else if (vid.isOpen()) std::printf("[sitl] %s\n", note.c_str());
     }
     kvid::Landmark landmark;
+    bool lmkShow = false;
     cv::Mat fwd;
     std::vector<katr::Detection> fwdDets;
     long atrFrames = 0, atrBoxes = 0;
@@ -575,7 +576,7 @@ int run(const std::vector<std::string>& args) {
                 cv::putText(im, t, {d.box.x, std::max(12, d.box.y - 4)}, cv::FONT_HERSHEY_SIMPLEX, 0.42, {0, 0, 0}, 3, cv::LINE_AA);
                 cv::putText(im, t, {d.box.x, std::max(12, d.box.y - 4)}, cv::FONT_HERSHEY_SIMPLEX, 0.42, {0, 230, 255}, 1, cv::LINE_AA);
             }
-            landmark.draw(im);
+            if (lmkShow) landmark.draw(im);
             put(im, 480, 720);
             cap("FORWARD RGB  yellow: ATR (HOG+SVM, sim-trained)  magenta: landmark", 480, 720);
         }
@@ -710,7 +711,8 @@ int run(const std::vector<std::string>& args) {
                     // Searched for from where it was learned -- over the dock -- so
                     // a car on the way in is not mistaken for it.
                     const bool inbound = liftedOff && wpIdx >= patrolWps.size() && !patrolWps.empty() && dHome < 4.0;
-                    landmark.step(fwd, fwdDets, simT, outbound, inbound);
+                    if (outOfBox && !landStarted) landmark.step(fwd, fwdDets, simT, outbound, inbound, tp.yawDeg);
+                    lmkShow = outOfBox && !landStarted;
                 }
                 // THE RECORD.
                 const double tRel = simT - simStart;

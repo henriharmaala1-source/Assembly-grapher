@@ -227,8 +227,12 @@ cv::Mat plotPanel(int w, int h, const std::string& title, const std::vector<Seri
 //
 // Inbound, near home again, every ATR detection is scored against those views
 // (best NCC of the crop, and the histogram's correlation). A candidate that
-// scores >= 0.55, beats the runner-up by 0.1 and does so on 3 frames running
-// is the landmark RE-DETECTED, and is handed back to the tracker to hold.
+// scores >= 0.6, beats the runner-up by 0.1 and does so on 3 frames running
+// is the landmark RE-DETECTED, and is handed back to the tracker to hold --
+// which must keep agreeing with an ATR box that still matches (>= 0.5): a
+// second without one and the lock is dropped and the search resumes. A
+// tracker left to itself slid off the car onto the road as the aircraft
+// turned.
 // Nothing in this is told which object it is: the ATR proposes, the learned
 // appearance picks, the tracker follows.
 class Landmark {
@@ -236,7 +240,12 @@ public:
     enum Phase { WAITING, LEARNING, LEARNED, SEARCHING, FOUND };
     // One forward frame (BGR) and its detections. `outbound`: lifted off,
     // near home, before the first turn; `inbound`: near home on the way back.
-    void step(const cv::Mat& bgr, const std::vector<katr::Detection>& dets, double t, bool outbound, bool inbound);
+    // `headingDeg`: the aircraft's. The landmark is searched for only facing
+    // within 25 deg of the way it was learned -- on the first film it was
+    // "found" on a dark car at the next junction while the aircraft still
+    // faced its approach, the one candidate in view and so unopposed.
+    void step(const cv::Mat& bgr, const std::vector<katr::Detection>& dets, double t, bool outbound, bool inbound,
+              float headingDeg);
     void draw(cv::Mat& bgr) const;
     Phase phase() const { return phase_; }
     std::string status() const;
@@ -256,6 +265,8 @@ private:
     cv::Rect box_;
     float match_ = 0.f, runnerUp_ = 0.f;
     int streak_ = 0;
+    float learnYaw_ = 0.f;
+    double lastConfirm_ = -1e9;
     cv::Rect cand_;
     std::vector<std::pair<cv::Rect, float>> scored_;
 public:

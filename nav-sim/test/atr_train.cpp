@@ -193,7 +193,7 @@ Score evaluate(const cv::HOGDescriptor& hog, const std::vector<View>& views, dou
 }  // namespace
 
 int main(int argc, char** argv) {
-    int s0 = 1, s1 = 24, nViews = 60;
+    int s0 = 1, s1 = 24, nViews = 60, nTest = 120;
     unsigned testSeed = 101;
     std::string out = "atr_vehicle_hog.yml", dump, evalOnly;
     float upscale = 1.4f;
@@ -205,6 +205,7 @@ int main(int argc, char** argv) {
         if (a == "--seeds" && more) std::sscanf(argv[++i], "%d-%d", &s0, &s1);
         else if (a == "--test-seed" && more) testSeed = unsigned(std::atoi(argv[++i]));
         else if (a == "--views" && more) nViews = std::atoi(argv[++i]);
+        else if (a == "--test-views" && more) nTest = std::atoi(argv[++i]);
         else if (a == "--out" && more) out = argv[++i];
         else if (a == "--dump" && more) dump = argv[++i];
         else if (a == "--eval" && more) evalOnly = argv[++i];
@@ -312,7 +313,7 @@ int main(int argc, char** argv) {
     }
     // THE HELD-OUT TOWN.
     std::mt19937 trng(777);
-    const std::vector<View> test = makeViews(testSeed, 120, trng);
+    const std::vector<View> test = makeViews(testSeed, nTest, trng);
     int tb = 0;
     for (const View& v : test) for (const katr::TruthBox& t : v.truth) tb += t.box.height >= kMinH;
     std::printf("\nheld-out seed %u: %zu views, %d vehicles asked for (box >= %d px high)\n", testSeed, test.size(), tb, kMinH);

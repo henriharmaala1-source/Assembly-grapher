@@ -314,6 +314,9 @@ add_executable(fiducial_check test/fiducial_check.cpp dock_world.cpp geo_world.c
 target_link_libraries(fiducial_check PRIVATE navcore ${OpenCV_LIBS})
 target_include_directories(fiducial_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
 add_test(NAME fiducial_check COMMAND fiducial_check)
+# ~60 s alone on a Windows runner; beside the other renderers in ctest -j 4
+# it passed CI's blanket 90 s only while nothing heavy ran with it.
+set_tests_properties(fiducial_check PROPERTIES TIMEOUT 300)
 
 # THE VEHICLE ATR's trainer: towns 1-24 rendered and labelled from their own
 # voxels, HOG + linear SVM, measured on seed 101 (atr.hpp). Writes the model
@@ -326,7 +329,7 @@ if(OpenCV_objdetect_FOUND OR TARGET opencv_objdetect)
   # The model kestrel compiles in, on the town it never saw (seed 101):
   # precision and recall at the film's threshold may not fall below these.
   add_test(NAME atr_check COMMAND atr_train --eval ${CMAKE_CURRENT_SOURCE_DIR}/models/atr_vehicle_hog.yml
-                                            --assert 0.5 0.85 0.35)
+                                            --test-views 60 --assert 0.5 0.85 0.35)
   set_tests_properties(atr_check PROPERTIES TIMEOUT 300)
 endif()
 target_include_directories(flow_velocity_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})

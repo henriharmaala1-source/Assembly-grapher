@@ -22,6 +22,7 @@ import datetime as dt
 import os
 import re
 import sys
+import urllib.parse
 import urllib.request
 
 BASE = "https://firmware.ardupilot.org/Tools/MissionPlanner/sitl/"
@@ -49,18 +50,52 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     print("[ardupilot] listing %s" % BASE, flush=True)
     page = get(BASE).decode("utf-8", "replace")
-    dlls = sorted(set(re.findall(r'href="(?:[^"]*/)?(cyg[^"/]*\.dll)"', page)))
-    if "ArduCopter.elf.exe" not in page:
-        print("[ardupilot] ArduCopter.elf.exe is not listed at %s any more: get SITL from Mission Planner's "
-              "simulator instead (RUN_ME_windows.txt)" % BASE)
+    hrefs = [h.split("/")[-1] for h in re.findall(r'href="([^"?#]+)"', page)]
+    hrefs = [urllib.parse.unquote(h) for h in hrefs if h and not h.endswith("/")]
+    dlls = sorted(set(h for h in hrefs if re.match(r"(?i)cyg.*\.dll$", h)))
+    # THE COPTER, BY WHATEVER NAME IT HAS THERE: ArduPilot's build script
+    # calls it ArduCopter.elf.exe, Mission Planner has fetched ArduCopter.elf;
+    # take what the page lists, else try the names directly.
+    listed = [h for h in hrefs if re.match(r"(?i)arducopter(\.elf)?(\.exe)?$", h)]
+    tries = sorted(set(listed), key=lambda h: (not h.lower().endswith(".exe"), h)) + \
+        ["ArduCopter.elf.exe", "ArduCopter.elf", "ArduCopter.exe"]
+    exe = os.path.join(a.out, "ArduCopter.elf.exe")      # what kestrel starts, whatever it was called there
+    got = None
+    if os.path.exists(exe) and os.path.getsize(exe) > 0 and not a.force:
+        got = "already here"
+    for name in ([] if got else tries):
+        try:
+            body = get(BASE + urllib.parse.quote(name))
+        except Exception as e:  # 404 and the like: the next name
+            print("[ardupilot]   %-22s not there (%s)" % (name, e), flush=True)
+            continue
+        if len(body) < 100000 or body[:2] != b"MZ":
+            print("[ardupilot]   %-22s is not a Windows program (%d bytes)" % (name, len(body)), flush=True)
+            continue
+        with open(exe, "wb") as fh:
+            fh.write(body)
+        got = name
+        print("[ardupilot]   %-22s %8.1f kB -> ArduCopter.elf.exe" % (name, len(body) / 1024.0), flush=True)
+        break
+    if not got:
+        print("[ardupilot] no ArduCopter program at %s. What the page lists:" % BASE)
+        for h in hrefs[:60]:
+            print("[ardupilot]     " + h)
+        print("[ardupilot] Paste this output back; meanwhile Mission Planner's simulator works (RUN_ME_windows.txt).")
         return 1
-    files = ["ArduCopter.elf.exe", "git.txt"] + dlls
-    for f in files:
+    if not dlls:   # the page did not list them: the ones a Cygwin C++ program needs
+        dlls = ["cygwin1.dll", "cyggcc_s-seh-1.dll", "cygstdc++-6.dll"]
+    for f in ["git.txt"] + dlls:
         p = os.path.join(a.out, f)
         if os.path.exists(p) and os.path.getsize(p) > 0 and not a.force:
             print("[ardupilot]   %-22s already here" % f, flush=True)
             continue
-        body = get(BASE + f)
+        try:
+            body = get(BASE + urllib.parse.quote(f))
+        except Exception as e:
+            print("[ardupilot]   %-22s not fetched (%s)%s" % (f, e, "" if f == "git.txt" else " -- SITL may not start"),
+                  flush=True)
+            continue
         with open(p, "wb") as fh:
             fh.write(body)
         print("[ardupilot]   %-22s %8.1f kB" % (f, len(body) / 1024.0), flush=True)

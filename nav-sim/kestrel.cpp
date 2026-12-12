@@ -108,10 +108,13 @@ int spawn(const std::string& exe, const std::vector<std::string>& args) {
     const std::string& line = cmd;
 #endif
     const int rc = std::system(line.c_str());
+    // "Not found" is 9009 from cmd.exe and 127 from sh (32512 raw); anything
+    // else is the program's own answer, already printed above.
+    const bool notFound = rc == 9009 || rc == 127 || rc == 32512;
     if (rc != 0)
-        std::fprintf(stderr,
-                     "[kestrel] '%s' exited %d. If it was not found, build it first "
-                     "(cmake --build build) or pass its path explicitly.\n",
+        std::fprintf(stderr, notFound ? "[kestrel] '%s' was not found (exit %d): build it first (cmake --build build) "
+                                        "or pass its path explicitly.\n"
+                                      : "[kestrel] '%s' exited %d: see what it printed above.\n",
                      exe.c_str(), rc);
     return rc;
 }

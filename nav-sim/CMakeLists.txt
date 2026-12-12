@@ -464,6 +464,7 @@ add_executable(kestrel
   # onboard's own MAVLink backend (serial or tcp:/udp:, byte_link.hpp).
   kestrel_sitl.cpp
   sitl_plant.cpp
+  child_proc.cpp
   # `kestrel geoloc`: GNSS-denied flight home on the ground's appearance
   # (navcore/geo_memory.hpp), over a procedural landscape with seasons.
   kestrel_geoloc.cpp
@@ -574,6 +575,19 @@ add_custom_command(OUTPUT ${ATR_CPP}
   DEPENDS ${ATR_MODEL} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_file.cmake
   COMMENT "Embedding the vehicle ATR into kestrel")
 target_sources(kestrel PRIVATE atr.cpp ${ATR_CPP})
+# kestrel's own SITL parameter files (sitl/kestrel_*.parm), compiled in:
+# `kestrel sitl --ardupilot` writes them beside an ArduPilot SITL that has
+# none (the one --get-ardupilot fetches), so the exe alone is enough.
+foreach(P sitl dock vio oa)
+  set(_parm ${CMAKE_CURRENT_SOURCE_DIR}/sitl/kestrel_${P}.parm)
+  set(_cpp ${CMAKE_CURRENT_BINARY_DIR}/embedded_parm_${P}.cpp)
+  add_custom_command(OUTPUT ${_cpp}
+    COMMAND ${CMAKE_COMMAND} -DIN=${_parm} -DOUT=${_cpp} -DNS=ksitl -DSYM=parm_${P}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_file.cmake
+    DEPENDS ${_parm} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_file.cmake
+    COMMENT "Embedding kestrel_${P}.parm into kestrel")
+  target_sources(kestrel PRIVATE ${_cpp})
+endforeach()
 if(OpenCV_objdetect_FOUND OR TARGET opencv_objdetect)
   target_compile_definitions(kestrel PRIVATE KESTREL_HAVE_OBJDETECT=1)
   message(STATUS "kestrel: objdetect found - demo can detect people")

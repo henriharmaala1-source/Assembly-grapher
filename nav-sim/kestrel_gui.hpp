@@ -25,6 +25,8 @@ struct Tab {
     virtual void mouse(int event, int x, int y, int flags) = 0;
     virtual bool key(int code) = 0;                  // false: q / Esc, close
     virtual std::string status() const = 0;
+    // The station's START SITL FLIGHT: what it runs (the window's Sitl panel).
+    virtual void setStartSitl(std::function<std::string()>) {}
 };
 
 // Bound by kestrel.cpp to its own cmdTrack / cmdBench / voxelLiveMain / cmdDemo /

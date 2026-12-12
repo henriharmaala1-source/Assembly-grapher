@@ -735,6 +735,11 @@ struct Cfg {
     int   sDock = 0;                     // 0 none, 1 --dock, 2 + --tour, 3 + --intruder
     bool  sVideo = false;                // --video sitl.mp4
     bool  sGcsMap = false;               // --gcs-map sitl_map: the flight's map, for the GCS tab
+    // --ardupilot auto: kestrel starts ArduPilot SITL itself (the one in
+    // ardupilot\ beside it), else connects to one already running.
+    // sHome: -1 SITL's own home, else --home-map g_mapDirs[sHome].
+    bool  sAp = true;
+    int   sHome = -1;
     int   sGps = 0;                      // --gps-error: SITL_GPS (0: the command's own)
     // geoloc: GNSS-denied flight home on the ground's appearance. Indices into
     // the GEO_* presets; index 0 is kestrel's own default and emits nothing.
@@ -1053,6 +1058,10 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.sGps) { a.push_back("--gps-error"); a.push_back(SITL_GPS[c.sGps]); }
             if (c.sVideo) { a.push_back("--video"); a.push_back("sitl.mp4"); }
             if (c.sGcsMap) { a.push_back("--gcs-map"); a.push_back("sitl_map"); }
+            if (c.sAp) { a.push_back("--ardupilot"); a.push_back("auto"); }
+            if (c.sAp && c.sHome >= 0 && c.sHome < int(g_mapDirs.size())) {
+                a.push_back("--home-map"); a.push_back(g_mapDirs[size_t(c.sHome)]);
+            }
             if (c.sKeep) a.push_back("--keep-going");
             if (c.sCsv) { a.push_back("--csv"); a.push_back("sitl.csv"); }
             if (c.sShot) { a.push_back("--shot"); a.push_back("sitl"); }
@@ -1343,6 +1352,7 @@ enum {
     ID_M_ALT = 950, ID_M_DIST, ID_M_WIND, ID_M_DROP, ID_M_LAT,
     ID_S_CONN = 1000, ID_S_WORLD, ID_S_SEED_M, ID_S_SEED_P, ID_S_SECS, ID_S_ALT,
     ID_S_SPEED, ID_S_SCRIPT, ID_S_LOWRES, ID_S_KEEP, ID_S_CSV, ID_S_SHOT, ID_S_VIO, ID_S_RT, ID_S_OA, ID_S_PRX, ID_S_FAULT, ID_S_FLIMIT, ID_S_FWHEN, ID_S_DOCK, ID_S_VIDEO, ID_S_GPS, ID_S_GCSMAP,
+    ID_S_AP, ID_S_HOME, ID_S_GETAP,
     ID_L_SEED_M = 1300, ID_L_SEED_P, ID_L_SEEDS, ID_L_MEMORY, ID_L_TEACH, ID_L_SEASON, ID_L_SATSEASON,
     ID_L_YEARS, ID_L_SUN, ID_L_ALT, ID_L_CSV, ID_L_SHOT,
     ID_L_TSEASON, ID_L_SIZE, ID_L_OUT, ID_L_EVERY, ID_L_QUIET, ID_L_MAP, ID_L_MAPLAYER, ID_L_CAMLAYER,
@@ -1951,6 +1961,8 @@ const FlagBtn FLAG_BTNS[] = {
     {SITL,  ID_S_VIDEO,     "--video"},
     {SITL,  ID_S_GPS,       "--gps-error"},
     {SITL,  ID_S_GCSMAP,    "--gcs-map"},
+    {SITL,  ID_S_AP,        "--ardupilot"},
+    {SITL,  ID_S_HOME,      "--home-map"},
     {DOCK,  ID_K_OUT,       "--out"},
     {DOCK,  ID_K_ALT,       "--alt"},
     {DOCK,  ID_K_APPROACH,  "--approach"},
@@ -2184,7 +2196,8 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
         x, 128, 0.44, DIM);
     txt(im, "go to ArduCopter over onboard's MAVLink backend, and the simulated D435i is",
         x, 146, 0.44, DIM);
-    txt(im, "rendered from ArduPilot's TRUE pose. Start SITL first: RUN_ME_windows.txt.",
+    txt(im, c.sAp ? "rendered from ArduPilot's TRUE pose. ArduPilot SITL is started for you."
+                  : "rendered from ArduPilot's TRUE pose. Start SITL first: RUN_ME_windows.txt.",
         x, 164, 0.44, DIM);
 
     bs.push_back({cv::Rect(x, 200, 250, 36), std::string("FC at ") + SITL_CONN[c.sConn],
@@ -2240,6 +2253,20 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
     // (--tour); the tour with a drone flying into its track (--intruder).
     static const char* const DOCKS[4] = {"no dock", "dock: patrol, land in the box", "dock: a tour of the town",
                                          "dock: tour + an intruder"};
+    // ARDUPILOT ITSELF: started by kestrel (the SITL it carries), or one that
+    // is already running; and where it takes off.
+    bs.push_back({cv::Rect(x, 446, 260, 36), c.sAp ? "start ArduPilot SITL" : "SITL already running", ID_S_AP,
+                  c.sAp});
+    // ArduPilot's own Windows SITL, fetched once into ardupilot\ (an action,
+    // like train's install: it runs at once, in the console).
+    bs.push_back({cv::Rect(x + 580, 446, 180, 36), "get ArduPilot SITL", ID_S_GETAP, false});
+    if (c.sAp) {
+        const bool h = c.sHome >= 0 && c.sHome < int(g_mapDirs.size());
+        bs.push_back({cv::Rect(x + 580, 200, 180, 36),
+                      h ? fit("home: " + fs::path(g_mapDirs[size_t(c.sHome)]).filename().string(), 160, 0.5)
+                        : std::string("home: SITL's own"),
+                      ID_S_HOME, h});
+    }
     bs.push_back({cv::Rect(x, 492, 200, 36), DOCKS[c.sDock], ID_S_DOCK, c.sDock != 0});
     bs.push_back({cv::Rect(x + 210, 492, 180, 36),
                   c.sGps ? std::string("GNSS drift ") + SITL_GPS[c.sGps] + " m" : std::string("GNSS drift: default"),
@@ -2790,6 +2817,8 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_S_DOCK)   { c.sDock = (c.sDock + 1) % 4; return; }
     if (id == ID_S_VIDEO)  { c.sVideo = !c.sVideo; return; }
     if (id == ID_S_GCSMAP) { c.sGcsMap = !c.sGcsMap; return; }
+    if (id == ID_S_AP)     { c.sAp = !c.sAp; return; }
+    if (id == ID_S_HOME)   { c.sHome = c.sHome + 1 >= int(g_mapDirs.size()) ? -1 : c.sHome + 1; return; }
     if (id == ID_S_GPS)    { c.sGps = (c.sGps + 1) % 4; return; }
     if (id == ID_K_CONN)   { c.dConn = (c.dConn + 1) % NSITL_CONN; return; }
     if (id == ID_K_SEED_M) { c.dSeed = std::max(1, c.dSeed - 1); return; }
@@ -3085,6 +3114,23 @@ int run(const Actions& act, const std::string& exeDir) {
         g_tabLine = line;
         g_tabErr.clear();
         c.gSetup = false;
+        // START SITL FLIGHT, on the station: the Sitl panel's flight, ArduPilot
+        // started by it, in its own console -- and, if that panel has no home
+        // of its own, taking off at the middle of the map the station shows.
+        if (act.launch)
+            g_tab->setStartSitl([&]() -> std::string {
+                Cfg t = c;
+                t.mode = SITL;
+                t.sAp = true;
+                if (t.sHome < 0 && c.gMapDir >= 0 && c.gMapDir < int(g_mapDirs.size())) t.sHome = c.gMapDir;
+                std::vector<std::string> a{"sitl"};
+                const std::vector<std::string> rest = buildArgs(t, inputs, recs);
+                a.insert(a.end(), rest.begin(), rest.end());
+                std::string l;
+                if (!act.launch(a, l)) return "could not start it";
+                g_launched = "flying in its own window";
+                return "the Sitl panel's flight, in its own window; ArduPilot starting";
+            });
     };
 
     for (;;) {
@@ -3133,7 +3179,8 @@ int run(const Actions& act, const std::string& exeDir) {
         const bool isPythons = (hit == ID_TRAIN_PYTHONS);
         const bool isShot    = (hit == ID_D_SHOT);
         const bool isExport  = (hit == ID_D_EXPORT);
-        if (hit != ID_RUN && !isInstall && !isPythons && !isShot && !isExport) {
+        const bool isGetAp   = (hit == ID_S_GETAP);
+        if (hit != ID_RUN && !isInstall && !isPythons && !isShot && !isExport && !isGetAp) {
             const int before = c.mode;
             apply(hit, c, inputs, recs);
             // OPENING THE GCS TAB OPENS THE STATION, with what the panel says.
@@ -3152,7 +3199,8 @@ int run(const Actions& act, const std::string& exeDir) {
         // Install is dispatched through train, so there is exactly one place
         // that decides which interpreter is meant.
         std::vector<std::string> args =
-            isExport  ? std::vector<std::string>{"--script", "export_onnx.py"}
+            isGetAp   ? std::vector<std::string>{"--get-ardupilot"}
+          : isExport  ? std::vector<std::string>{"--script", "export_onnx.py"}
           : isInstall ? std::vector<std::string>{"--install"}
           : isPythons ? std::vector<std::string>{}
                       : buildArgs(c, inputs, recs);
@@ -3179,7 +3227,7 @@ int run(const Actions& act, const std::string& exeDir) {
         // window used to close for the whole flight (handing the screen over,
         // below), so the GCS tab -- the thing that watches a SITL flight --
         // could not be opened until it had landed.
-        if (hit == ID_RUN && c.mode == SITL && act.launch) {
+        if (hit == ID_RUN && c.mode == SITL && act.launch && !isGetAp) {
             std::vector<std::string> full{"sitl"};
             full.insert(full.end(), args.begin(), args.end());
             std::string line;
@@ -3228,7 +3276,7 @@ int run(const Actions& act, const std::string& exeDir) {
         // The listing is read in the terminal, so hold the window closed until
         // it has been: reopening instantly would put it back over the output.
         // A mission check or compile is read in the terminal too.
-        if (isPythons || (c.mode == MISSION && !missionOpensPage(c.mAction) && hit == ID_RUN)) {
+        if (isPythons || isGetAp || (c.mode == MISSION && !missionOpensPage(c.mAction) && hit == ID_RUN)) {
             std::printf("\n[kestrel] press Enter to return to the window ");
             std::fflush(stdout);
             int ch; while ((ch = std::getchar()) != '\n' && ch != EOF) {}
@@ -3452,7 +3500,7 @@ int check() {
                 const std::vector<std::string> argv0 = buildArgs(c, inputs, recs);
                 for (const Btn& b : bs) {
                     if (b.id == ID_RUN || b.id == ID_TRAIN_INSTALL || b.id == ID_TRAIN_PYTHONS ||
-                        b.id == ID_D_SHOT || b.id == ID_D_EXPORT)
+                        b.id == ID_D_SHOT || b.id == ID_D_EXPORT || b.id == ID_S_GETAP)
                         continue;
                     // THE CLICK MUST LAND ON THIS BUTTON: its own highlight or
                     // label changes, or the command does. A change somewhere

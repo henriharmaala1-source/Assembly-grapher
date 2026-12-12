@@ -139,7 +139,7 @@ enum HotId {
     H_NONE = 0, H_ARM, H_DISARM, H_TAKEOFF, H_TALT_M, H_TALT_P, H_GUIDED, H_LOITER, H_ALTHOLD, H_BRAKE, H_RTL,
     H_LAND, H_FORCE, H_TAB_LOCAL, H_TAB_GPS, H_TAB_3D, H_ZOOM_IN, H_ZOOM_OUT, H_TURN_L, H_TURN_R,
     H_TAB_PARAMS, H_P_CHECK, H_P_REFETCH, H_P_EDIT, H_P_SET, H_P_CANCEL,
-    H_DETECT, H_OBJECTS, H_SCAN, H_BOX_CANCEL, H_STYLE, H_CENTRE, H_MAPPED,
+    H_DETECT, H_OBJECTS, H_SCAN, H_BOX_CANCEL, H_STYLE, H_CENTRE, H_MAPPED, H_START_SITL,
     H_P_ROW0 = 1000                  // + the visible row
 };
 struct Hot { cv::Rect r; int id; };
@@ -182,6 +182,10 @@ struct Ui {
     // synthetic world's truth), map_known.hpp -- 'k' or its button.
     kknown::Known known;
     bool haveKnown = false, mappedOn = false;
+    // START SITL FLIGHT (Station::setStartSitl): drawn while nothing is heard.
+    bool canStartSitl = false, startSitlClicked = false;
+    std::string startMsg;
+    double startMsgUntil = 0;
     double freeLat = 0, freeLon = 0;
     kmap::View frozenView, lastView;
     double frozenBias = 0;
@@ -413,7 +417,7 @@ void drawPfd(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now, doubl
 }
 
 // ---------------------------------------------------------------- top bar
-void drawTop(cv::Mat& im, const Vehicle& v, const LinkStats& ls, double now, const Ui& ui) {
+void drawTop(cv::Mat& im, const Vehicle& v, const LinkStats& ls, double now, Ui& ui) {
     cv::rectangle(im, {0, 0, W, 44}, BAR, cv::FILLED);
     cv::line(im, {0, 44}, {W, 44}, RULE, 1);
     int x = 12;
@@ -429,6 +433,16 @@ void drawTop(cv::Mat& im, const Vehicle& v, const LinkStats& ls, double now, con
     T(im, veh, x, 21, 15, v.locked() ? INK : DIM, SANS_BOLD);
     T(im, kui::fit((v.locked() ? "sys " + std::to_string(v.sysid) + "   " : std::string()) + ui.source, 300, 11, MONO),
       x, 37, 11, DIM, MONO);
+    // NOTHING HEARD, AND THIS STATION CAN START SITL: the button, where the
+    // flight mode goes once there is one.
+    if (ui.canStartSitl && !v.locked() && !ui.replay) {
+        const cv::Rect r(470, 7, 190, 30);
+        const bool hover = r.contains(ui.mouse);
+        cv::rectangle(im, r, hover ? cv::Scalar(52, 46, 38) : cv::Scalar(34, 31, 28), cv::FILLED);
+        cv::rectangle(im, r, GREEN, 1);
+        T(im, "START SITL FLIGHT", r.x + r.width / 2, r.y + 20, 13, GREEN, SANS_BOLD, kui::CENTER);
+        ui.hots.push_back({r, H_START_SITL});
+    }
 
     // Mode, armed, and who set the mode: the flight-mode annunciator.
     if (v.locked()) {
@@ -473,6 +487,7 @@ struct Alert { int level; std::string text; std::string detail; };
 std::vector<Alert> alertsOf(const Vehicle& v, double now, const Ui& ui, double uncertainty, bool gnss) {
     std::vector<Alert> a;
     if (ui.replay) a.push_back({2, "REPLAY", "what was recorded, not now"});
+    if (!ui.startMsg.empty() && wallS() < ui.startMsgUntil) a.push_back({2, "SITL", ui.startMsg});
     if (!v.locked()) { a.push_back({1, "NO AUTOPILOT", "nothing heard on " + ui.source}); return a; }
     if (!ui.replay && !v.linkUp(now)) a.push_back({0, "LINK LOST", "no heartbeat for " + age(v.hbT, now)});
     if (v.systemStatus == 5) a.push_back({0, "AUTOPILOT CRITICAL", "MAV_STATE_CRITICAL: a failsafe may be active"});
@@ -1499,6 +1514,7 @@ void click(int id, Ui& ui, GcsLink& g, double now) {
     case H_STYLE: ui.streets = !ui.streets; break;
     case H_CENTRE: ui.freeView = false; break;
     case H_MAPPED: ui.mappedOn = !ui.mappedOn; break;
+    case H_START_SITL: ui.startSitlClicked = true; break;
     case H_TURN_L: ui.azimuth -= 15; break;
     case H_TURN_R: ui.azimuth += 15; break;
     default: break;
@@ -2052,6 +2068,7 @@ int runSynthMap(const std::vector<std::string>& args) {
 
 // ------------------------------------------------------------- the station
 struct Station::Impl {
+    std::function<std::string()> startSitl;    // START SITL FLIGHT (setStartSitl)
     GcsLink::Options o;
     std::string script, tiles, shot, videoPath;
     double headless = -1;
@@ -2214,6 +2231,11 @@ struct Station::Impl {
     // One interactive frame: draw, then what the mouse did on THAT picture.
     void tick() {
         ui.mouse = ms.pos;
+        ui.canStartSitl = bool(startSitl);
+        if (ui.startSitlClicked) {
+            ui.startSitlClicked = false;
+            if (startSitl) { ui.startMsg = startSitl(); ui.startMsgUntil = wallS() + 30.0; }
+        }
         draw();
         stepScript();
         for (const cv::Point& p : ms.clicks)
@@ -2294,6 +2316,7 @@ const cv::Mat& Station::frame() {
 }
 
 void Station::mouse(int event, int x, int y, int flags) { mouseEvent(d_->ms, event, x, y, flags); }
+void Station::setStartSitl(std::function<std::string()> start) { d_->startSitl = std::move(start); }
 bool Station::key(int code) { return d_->key(code); }
 cv::Size Station::size() { return {W, H}; }
 
@@ -2343,6 +2366,22 @@ int run(const std::vector<std::string>& args, const Host& host) {
     {
         std::string why;
         if (!st.begin(why)) { std::fprintf(stderr, "kestrel gcs: %s\n", why.c_str()); return 3; }
+    }
+    // START SITL FLIGHT in this window: a SITL flight of the town, ArduPilot
+    // started by it, taking off at this map folder's middle if there is one --
+    // so it is drawn on the map shown here.
+    if (host.launch) {
+        const std::string tiles = st.tiles, conn = st.o.connect;
+        Host h = host;
+        station.setStartSitl([h, tiles, conn]() -> std::string {
+            std::vector<std::string> a{"sitl", "--ardupilot", "auto", "--world", "town", "--seed", "101",
+                                       "--seconds", "600"};
+            if (!tiles.empty()) { a.push_back("--home-map"); a.push_back(tiles); }
+            std::string line;
+            if (!h.launch(a, line)) return "could not start: " + line;
+            return conn == "tcp:127.0.0.1:5762" ? "started in its own window; this station connects on 5762"
+                                               : "started; SITL's GCS port is tcp:127.0.0.1:5762, this is " + conn;
+        });
     }
     GcsLink& g = st.g;
     Ui& ui = st.ui;

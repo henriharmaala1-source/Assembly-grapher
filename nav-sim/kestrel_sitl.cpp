@@ -39,6 +39,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <thread>
@@ -47,6 +48,8 @@
 #include <opencv2/imgproc.hpp>
 
 #include "atr.hpp"
+#include "child_proc.hpp"
+#include "kestrel_map.hpp"
 #include "dock_video.hpp"
 #include "flight_show.hpp"
 #include "footage.hpp"
@@ -58,6 +61,16 @@
 #include "sitl_plant.hpp"
 
 namespace ksitl {
+
+// kestrel's own SITL parameter files, compiled in (CMakeLists.txt).
+const unsigned char* parm_sitlBytes();
+std::size_t parm_sitlSize();
+const unsigned char* parm_dockBytes();
+std::size_t parm_dockSize();
+const unsigned char* parm_vioBytes();
+std::size_t parm_vioSize();
+const unsigned char* parm_oaBytes();
+std::size_t parm_oaSize();
 
 namespace {
 
@@ -99,6 +112,15 @@ struct Options {
     std::string gcsMap;
     // The whole sortie as a video: every sensor at once (dock_video.hpp).
     std::string video;
+    // ARDUPILOT ITSELF: "auto" starts the ArduCopter SITL kestrel carries
+    // (ardupilot/ beside the exe) if there is one, else connects to one already
+    // running; a path starts that binary; "none" only connects. Started here,
+    // it is stopped here when the flight ends.
+    std::string ardupilot = "none";
+    // Where SITL takes off: "LAT,LON[,ALT,HDG]", or a map folder's middle
+    // (its ground height from the folder's terrain) -- so the GCS draws the
+    // flight over that folder's imagery. Empty: SITL's own (CMAC).
+    std::string home, homeMap;
 };
 
 const char* const FAULTS[] = {"camera-stop", "depth-freeze", "vio-lost", "gps-lost",
@@ -153,6 +175,9 @@ bool parse(const std::vector<std::string>& a, Options& o) {
         else if (a[i] == "--gcs-map" && more) o.gcsMap = a[++i];
         else if (a[i] == "--gps-error" && more) o.gpsError = float(std::atof(a[++i].c_str()));
         else if (a[i] == "--video" && more) o.video = a[++i];
+        else if (a[i] == "--ardupilot" && more) o.ardupilot = a[++i];
+        else if (a[i] == "--home" && more) o.home = a[++i];
+        else if (a[i] == "--home-map" && more) o.homeMap = a[++i];
         else if (a[i] == "--fault-when" && more) {
             o.faultWhen = a[++i];
             if (o.faultWhen != "moving" && o.faultWhen != "still") {
@@ -211,10 +236,119 @@ bool parse(const std::vector<std::string>& a, Options& o) {
         // Long enough to see it through: the fault, the limit, and some more.
         o.seconds = std::max(o.seconds, o.faultAt + 30.f + std::max(o.faultFor, o.faultLimit) + 15.f);
     }
+    if (o.ardupilot.empty()) o.ardupilot = "none";
+    if ((!o.home.empty() || !o.homeMap.empty()) && o.ardupilot == "none") {
+        std::fprintf(stderr, "[sitl] --home / --home-map set where SITL STARTS: they need --ardupilot (a SITL "
+                             "already running has its home)\n");
+        return false;
+    }
+    if (!o.home.empty() && !o.homeMap.empty()) {
+        std::fprintf(stderr, "[sitl] --home or --home-map, not both\n");
+        return false;
+    }
     o.sitl.takeoffM = o.fp.altM;
     // Released below the take-off height, so the real ring is back before
     // the aircraft reaches the height it flies at.
     o.sitl.prxHoldAltM = std::min(1.0f, 0.7f * o.fp.altM);
+    return true;
+}
+
+// ------------------------------------------------------------ ArduPilot SITL
+namespace fs = std::filesystem;
+
+struct ArduPilotRun {
+    std::string exe, cwd;
+    std::vector<std::string> args;
+    std::string log;
+};
+
+// The first of `names` found in any of `dirs`; empty if none.
+std::string findIn(const std::vector<std::string>& dirs, const std::string& name) {
+    std::error_code ec;
+    for (const std::string& d : dirs)
+        if (!d.empty() && fs::is_regular_file(fs::path(d) / name, ec)) return (fs::path(d) / name).string();
+    return "";
+}
+
+// "LAT,LON[,ALT,HDG]" -> SITL's --home, or from a map folder's middle.
+bool homeArg(const Options& o, std::string& out, double& lat, double& lon, std::string& why) {
+    if (!o.homeMap.empty()) {
+        kmap::MapStore m;
+        if (!m.open(o.homeMap, why)) return false;
+        lat = m.areaLat(); lon = m.areaLon();
+        double alt = 0;
+        const int el = m.elevationLayer(false);
+        if (el < 0 || !m.elevation(el, lat, lon, alt)) alt = 0;
+        char b[96];
+        std::snprintf(b, sizeof b, "%.7f,%.7f,%.1f,0", lat, lon, alt);
+        out = b;
+        return true;
+    }
+    if (o.home.empty()) { out.clear(); return true; }
+    double la = 0, lo = 0, al = 0, hd = 0;
+    const int n = std::sscanf(o.home.c_str(), "%lf,%lf,%lf,%lf", &la, &lo, &al, &hd);
+    if (n < 2 || la < -90 || la > 90 || lo < -180 || lo > 180) { why = "--home is LAT,LON[,ALT,HDG]"; return false; }
+    lat = la; lon = lo;
+    char b[96];
+    std::snprintf(b, sizeof b, "%.7f,%.7f,%.1f,%.0f", la, lo, n >= 3 ? al : 0.0, n >= 4 ? hd : 0.0);
+    out = b;
+    return true;
+}
+
+// WHICH SITL, AND WITH WHAT. The binary: --ardupilot PATH, or the one kestrel
+// carries beside itself. The parameter files, wherever they are found: the
+// binary's folder first (the zip puts them all there), then nav-sim/sitl, then
+// an ArduPilot tree's own default_params. Relative names when they sit in the
+// folder SITL runs in: the Windows build is a Cygwin program, and a relative
+// name is the one thing it and Windows always agree on.
+bool planArduPilot(const Options& o, const std::string& exeDir, ArduPilotRun& r, std::string& why) {
+    std::error_code ec;
+    if (o.ardupilot == "auto") {
+        r.exe = findIn({exeDir + "/ardupilot", "ardupilot"}, "ArduCopter.elf.exe");
+        if (r.exe.empty()) r.exe = findIn({exeDir + "/ardupilot", "ardupilot"}, "arducopter");
+        if (r.exe.empty()) {
+            why = "no ArduPilot SITL beside kestrel (ardupilot/; on Windows `kestrel sitl --get-ardupilot`, or the "
+                  "Sitl panel's 'get ArduPilot SITL', fetches ArduPilot's own)";
+            return false;
+        }
+    } else {
+        r.exe = o.ardupilot;
+        if (!fs::is_regular_file(r.exe, ec)) { why = "no ArduPilot SITL at " + r.exe; return false; }
+    }
+    r.exe = fs::absolute(r.exe, ec).string();
+    const std::string binDir = fs::path(r.exe).parent_path().string();
+    const std::vector<std::string> dirs = {binDir, exeDir + "/ardupilot", exeDir + "/sitl", exeDir + "/../sitl",
+                                           exeDir + "/../nav-sim/sitl", "sitl", "nav-sim/sitl",
+                                           binDir + "/../../../Tools/autotest/default_params"};
+    std::vector<std::string> want = {"copter.parm", "kestrel_sitl.parm"};
+    if (o.dock) want.push_back("kestrel_dock.parm");
+    if (o.fp.vio || o.fp.slam) want.push_back("kestrel_vio.parm");
+    if (o.sitl.oa) want.push_back("kestrel_oa.parm");
+    r.cwd = binDir;
+    std::string defaults;
+    for (const std::string& w : want) {
+        std::string f = findIn(dirs, w);
+        // kestrel's own, if none is about: written from the copy compiled in.
+        if (f.empty() && w.rfind("kestrel_", 0) == 0) {
+            const std::string k = w.substr(8, w.size() - 8 - 5);
+            const unsigned char* b = k == "sitl" ? parm_sitlBytes() : k == "dock" ? parm_dockBytes()
+                                   : k == "vio" ? parm_vioBytes() : parm_oaBytes();
+            const std::size_t n = k == "sitl" ? parm_sitlSize() : k == "dock" ? parm_dockSize()
+                                : k == "vio" ? parm_vioSize() : parm_oaSize();
+            std::ofstream out(fs::path(binDir) / w, std::ios::binary);
+            out.write(reinterpret_cast<const char*>(b), std::streamsize(n));
+            if (out) f = (fs::path(binDir) / w).string();
+        }
+        if (f.empty()) {
+            why = "SITL's parameter file " + w + " is not beside it (" + binDir + ")" +
+                  (w == "copter.parm" ? ": kestrel sitl --get-ardupilot fetches it with SITL" : "");
+            return false;
+        }
+        const bool here = fs::equivalent(fs::path(f).parent_path(), fs::path(r.cwd), ec);
+        defaults += (defaults.empty() ? "" : ",") + (here ? w : fs::absolute(f, ec).string());
+    }
+    r.args = {"--model", "+", "--speedup", "1", "-I0", "-w", "--defaults", defaults};
+    r.log = (fs::path(r.cwd) / "arducopter.log").string();
     return true;
 }
 
@@ -228,10 +362,23 @@ const char* usageText() {
         "             [--slam-socket P] [--oa [--oa-leg M]] [--prx-hold]\n"
         "             [--fault KIND[@T[:D]]] [--fault-limit S] [--fault-when moving|still]\n"
         "             [--dock [--tour [--intruder]]] [--gps-error M] [--video FILE] [--gcs-map DIR]\n"
-        "             [--csv FILE] [--shot PREFIX]\n"
+        "             [--csv FILE] [--shot PREFIX] [--ardupilot auto|none|PATH]\n"
+        "             [--home LAT,LON[,ALT,HDG] | --home-map DIR]\n"
         "  The aircraft's own autonomy flying ArduPilot SITL: commands through\n"
         "  onboard's MAVLink backend, the simulated D435i rendered from SITL's TRUE\n"
-        "  pose. Start SITL first (ArduCopter, SERIAL0 on tcp:5760 -- RUN_ME_windows.txt).\n"
+        "  pose. SITL is ArduCopter, SERIAL0 on tcp:5760 (RUN_ME_windows.txt).\n"
+        "  --ardupilot auto  START ArduPilot SITL here: the one kestrel carries\n"
+        "              (ardupilot\\ArduCopter.elf.exe beside the exe on Windows,\n"
+        "              ardupilot/arducopter elsewhere) with its parameter files, then\n"
+        "              connect, fly, and stop it. None there: connect to one already\n"
+        "              running. PATH: that binary. none (default): only connect.\n"
+        "              SERIAL1 (tcp:5762) is left for the ground station\n"
+        "  --get-ardupilot  FETCH ArduPilot's own Windows SITL (the build Mission\n"
+        "              Planner's simulator uses, from firmware.ardupilot.org) into\n"
+        "              ardupilot\\ beside the exe, once; python\\get_ardupilot.py\n"
+        "  --home      where SITL takes off: LAT,LON[,ALT,HDG] (--ardupilot only)\n"
+        "  --home-map  ... or a map folder's middle, at its ground height, so the\n"
+        "              GCS draws the flight over that folder's imagery\n"
         "  --connect   tcp:HOST:PORT (default tcp:127.0.0.1:5760), udpout:HOST:PORT, udp:PORT\n"
         "  --seconds   flight time after takeoff (default 120)\n"
         "  --alt       takeoff and flight height above the floor, m (default 1.5)\n"
@@ -294,7 +441,7 @@ const char* usageText() {
         "        6 a --fault the aircraft did not come through safely\n";
 }
 
-int run(const std::vector<std::string>& args) {
+int run(const std::vector<std::string>& args, const std::string& exeDir) {
     // A run lasts minutes and is mostly read from a log (CI, a pipe): line by
     // line, not in 4 KB blocks at the end.
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -366,12 +513,19 @@ int run(const std::vector<std::string>& args) {
         }
     }
     if (o.gpsError < 0.f) o.gpsError = 0.f;
+    std::string homeStr;
+    double homeLat = 0, homeLon = 0;
+    {
+        std::string why;
+        if (!homeArg(o, homeStr, homeLat, homeLon, why)) { std::fprintf(stderr, "[sitl] %s\n", why.c_str()); return 2; }
+    }
     if (!o.gcsMap.empty()) {
         if (o.fp.world != "town" && o.fp.world != "woodland") {
             std::fprintf(stderr, "[sitl] --gcs-map needs --world town or woodland (a map from above of an indoor world is a floor plan)\n");
             return 2;
         }
         kmapsynth::Placed at;
+        if (!homeStr.empty()) { at.lat = homeLat; at.lon = homeLon; }     // where SITL is told to start
         std::string why;
         if (!kmapsynth::writeFlightMap(o.fp.world, o.fp.seed, o.dock, o.gcsMap, at, why)) {
             std::fprintf(stderr, "[sitl] --gcs-map: %s\n", why.c_str());
@@ -380,9 +534,43 @@ int run(const std::vector<std::string>& args) {
         std::printf("[sitl] GCS MAP: %s (take-off at %.7f %.7f). Watch it: kestrel gcs --tiles %s --map gps\n",
                     o.gcsMap.c_str(), at.lat, at.lon, o.gcsMap.c_str());
     }
+    // ARDUPILOT, STARTED HERE (--ardupilot): owned by this run, stopped when
+    // it returns -- whichever way it returns.
+    ChildProc ardupilot;
+    if (o.ardupilot != "none") {
+        ArduPilotRun r;
+        std::string why;
+        if (!planArduPilot(o, exeDir, r, why)) {
+            if (o.ardupilot != "auto") { std::fprintf(stderr, "[sitl] %s\n", why.c_str()); return 3; }
+            std::printf("[sitl] %s: connecting to one already running\n", why.c_str());
+        } else {
+            if (!homeStr.empty()) { r.args.push_back("--home"); r.args.push_back(homeStr); }
+            std::string line = r.exe;
+            for (const std::string& a : r.args) line += " " + a;
+            std::printf("[sitl] STARTING ArduPilot SITL: %s\n[sitl]   in %s, its output in %s\n", line.c_str(),
+                        r.cwd.c_str(), r.log.c_str());
+            if (!ardupilot.start(r.exe, r.args, r.cwd, r.log, why)) {
+                std::fprintf(stderr, "[sitl] %s\n", why.c_str());
+                return 3;
+            }
+            // It listens on SERIAL0, instance 0: what it was started as.
+            o.sitl.connect = "tcp:127.0.0.1:5760";
+        }
+    }
     auto plant = std::make_shared<SitlPlant>(o.sitl);
     std::printf("[sitl] connecting to %s ...\n", o.sitl.connect.c_str());
-    if (!plant->connect()) {
+    // A SITL started a moment ago takes a few seconds to open its port.
+    bool linked = plant->connect();
+    for (double t0 = nowS(); !linked && ardupilot.running() && nowS() - t0 < 60.0;) {
+        if (!ardupilot.alive()) {
+            std::fprintf(stderr, "[sitl] ArduPilot SITL exited before it answered -- is another SITL (Mission "
+                                 "Planner's simulator?) already on port 5760? Its output: see the log above\n");
+            return 3;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+        linked = plant->connect();
+    }
+    if (!linked) {
         std::fprintf(stderr, "[sitl] %s\n", plant->failure().c_str());
         return 3;
     }

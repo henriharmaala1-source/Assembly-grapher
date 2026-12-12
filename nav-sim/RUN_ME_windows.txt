@@ -481,8 +481,25 @@ neither, so it is the better thing to regression-test against.
 
 ARDUPILOT SITL (for `kestrel sitl`)
 -----------------------------------
-kestrel does not start ArduPilot; it connects to one that is running. Three
-ways to have one on a Windows machine, easiest first. ArduCopter 4.7 or later
+THE ONE-CLICK WAY. kestrel starts ArduPilot SITL itself:
+
+  1. ONCE: the Sitl panel's "get ArduPilot SITL" (or `.\kestrel sitl
+     --get-ardupilot`) fetches ArduPilot's own Windows SITL -- the build
+     Mission Planner's simulator uses, from firmware.ardupilot.org -- into
+     ardupilot\ beside kestrel.exe. Needs a python (any; standard library).
+  2. Sitl -> RUN ("start ArduPilot SITL" is on): the flight opens in a
+     console of its own, ArduPilot is started, connected to, flown, and
+     stopped when the flight ends. The kestrel window stays.
+  3. Gcs: it connects on tcp:5762 by itself. Or start everything FROM the
+     Gcs tab: START SITL FLIGHT on the station's top bar runs the Sitl
+     panel's flight the same way.
+  "home: <folder>" (Sitl panel, or --home-map DIR / --home LAT,LON) makes
+  SITL take off at a map folder's middle, so the Gcs map shows the flight
+  over that folder's imagery. With no SITL in ardupilot\, "start ArduPilot
+  SITL" falls back to connecting to one already running (below).
+
+Or start ArduPilot yourself and kestrel connects to it ("SITL already
+running" on the Sitl panel). Three ways to have one, easiest first. ArduCopter 4.7 or later
 (the vision-odometry setup in onboard/docs/gnss-denied-setup.md needs it too);
 CI flies the 4.7.2 release (.github/workflows/sitl-linux.yml). Always load
 nav-sim\sitl\kestrel_sitl.parm (kestrel's depth as the proximity sensor).

@@ -14,6 +14,9 @@ namespace kgcs {
 // kestrel.cpp owns the choosing of interpreters, and does it for every tool.
 struct Host {
     std::function<int(const std::string& script, const std::vector<std::string>& args)> python;
+    // Starts `kestrel ARGS` as a process of its own (its own console): the
+    // station's START SITL FLIGHT. Empty: the button is not drawn.
+    std::function<bool(const std::vector<std::string>& args, std::string& line)> launch;
 };
 // args: everything after `gcs`.
 int run(const std::vector<std::string>& args, const Host& host = Host{});
@@ -50,6 +53,10 @@ public:
     bool key(int code);
     // One line for a caption: the link and what was heard.
     std::string status() const;
+    // START SITL FLIGHT, on the station's top bar while no autopilot is
+    // heard: `start` runs when it is clicked and returns what to say (shown as
+    // an advisory). Empty: no button.
+    void setStartSitl(std::function<std::string()> start);
     static cv::Size size();          // what frame() draws: 1280 x 760
     struct Impl;
 private:

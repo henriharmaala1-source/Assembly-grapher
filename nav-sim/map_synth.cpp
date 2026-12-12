@@ -38,8 +38,7 @@ bool writeFlightMap(const std::string& name, unsigned seed, bool dock, const std
     double sx = 0, sy = 0, gz = 0;
     if (!buildWorld(name, seed, w, &sx, &sy, &gz)) { why = "no world called '" + name + "'"; return false; }
     if (dock) sim::carveDock(w, float(sx), float(sy), float(gz));
-    at = Placed();
-    at.cxM = sx; at.cyM = sy;
+    at.cxM = sx; at.cyM = sy;              // placed at at.lat / at.lon: SITL's home
     const std::string label = "gen" + std::string(name == "town" ? "Town" : "Woodland") + " seed " +
                               std::to_string(seed) + (dock ? ", with the dock" : "") + " (kestrel sitl's world)";
     return writeMap(w, at, dir, 15, 20, label, why);

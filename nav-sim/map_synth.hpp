@@ -36,7 +36,8 @@ bool buildWorld(const std::string& name, unsigned seed, sim::VoxelWorld& w, doub
 // and its dock if `dock`), written as a map folder with the SPAWN -- where the
 // aircraft takes off, and so where SITL's home is -- placed at SITL's home.
 // What the ground station then draws under the aircraft is the street it is
-// actually flying in. `at` receives the placement.
+// actually flying in. `at` gives where (SITL's home: CMAC unless the caller
+// sets another) and receives the placement.
 bool writeFlightMap(const std::string& name, unsigned seed, bool dock, const std::string& dir, Placed& at,
                     std::string& why);
 

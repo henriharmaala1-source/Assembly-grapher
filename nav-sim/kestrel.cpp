@@ -795,8 +795,20 @@ int runPythonTool(const std::string& dir, const std::string& name, const std::ve
     return spawn(use->exe, a);
 }
 
+bool launchSelf(const std::vector<std::string>& args, std::string& line);
+
+// `kestrel sitl`: the flight (ksitl::run), or --get-ardupilot -- ArduPilot's
+// own Windows SITL fetched by python/get_ardupilot.py (standard library only).
+int cmdSitl(const std::string& dir, const std::vector<std::string>& args) {
+    for (const std::string& a : args)
+        if (a == "--get-ardupilot")
+            return runPythonTool(dir, "get_ardupilot.py", {"--out", dir + "/ardupilot"}, "urllib.request", "");
+    return ksitl::run(args, dir);
+}
+
 kgcs::Host gcsHost(const std::string& dir) {
     kgcs::Host h;
+    h.launch = launchSelf;
     h.python = [dir](const std::string& script, const std::vector<std::string>& args) {
         return runPythonTool(dir, script, args, "rasterio, numpy, PIL.Image", "rasterio numpy pillow");
     };
@@ -811,6 +823,7 @@ struct GcsTab : kgui::Tab {
     void mouse(int e, int x, int y, int f) override { st.mouse(e, x, y, f); }
     bool key(int code) override { return st.key(code); }
     std::string status() const override { return st.status(); }
+    void setStartSitl(std::function<std::string()> f) override { st.setStartSitl(std::move(f)); }
 };
 
 // The window drives the SAME four functions the command line does -- it builds
@@ -847,7 +860,7 @@ kgui::Actions guiActions(const std::string& dir) {
     a.watch = [dir](std::vector<std::string> v) { return cmdWatch(dir, v); };
     a.report = [dir](std::vector<std::string> v) { return cmdReport(dir, v); };
     a.mission = [dir](std::vector<std::string> v) { return kmission::run(v, dir); };
-    a.sitl  = [](std::vector<std::string> v) { return ksitl::run(v); };
+    a.sitl  = [dir](std::vector<std::string> v) { return cmdSitl(dir, v); };
     a.geoloc = [](std::vector<std::string> v) { return kgeoloc::run(v); };
     a.dock  = [](std::vector<std::string> v) { return kdock::run(v); };
     a.gcs   = [dir](std::vector<std::string> v) { return kgcs::run(v, gcsHost(dir)); };
@@ -887,7 +900,7 @@ int main(int argc, char** argv) {
     if (cmd == "evaluate" || cmd == "eval") return cmdEval(dir, rest);
     if (cmd == "report") return cmdReport(dir, rest);
     if (cmd == "mission") return kmission::run(rest, dir);
-    if (cmd == "sitl") return ksitl::run(rest);
+    if (cmd == "sitl") return cmdSitl(dir, rest);
     if (cmd == "geoloc") return kgeoloc::run(rest);
     if (cmd == "dock") return kdock::run(rest);
     if (cmd == "gcs") return kgcs::run(rest, gcsHost(dir));

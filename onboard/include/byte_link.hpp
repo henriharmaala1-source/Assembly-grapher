@@ -27,6 +27,10 @@ class ByteLink {
 public:
     ~ByteLink() { close(); }
 
+    // A tcp: peer that has not answered within kConnectMs is a failed open
+    // (try again later), not a wait on the operating system's SYN retries.
+    static constexpr int kConnectMs = 1500;
+
     bool open(const std::string& spec, int baud);
     void close();
     bool isOpen() const;

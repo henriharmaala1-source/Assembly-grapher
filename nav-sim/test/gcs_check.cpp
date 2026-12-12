@@ -293,11 +293,49 @@ static void liveTest() {
     std::remove(o.tlog.c_str());
 }
 
+// A TCP LINK TO NOBODY MUST NOT HOLD UP THE CALLER. The GCS tab starts the
+// station on the window's thread, and a blocking connect to a SITL that is not
+// running took ~2 s to fail on Windows: clicking the tab froze the window.
+// start() must return at once (the link thread connects, and keeps retrying),
+// stop() within one bounded attempt, and a connect that is never answered (an
+// address that drops the SYN) gives up within ByteLink::kConnectMs.
+static void tcpNobodyTest() {
+    std::printf("tcp link to nobody (never blocks the caller)\n");
+    using clk = std::chrono::steady_clock;
+    auto since = [](clk::time_point t) { return std::chrono::duration<double>(clk::now() - t).count(); };
+    GcsLink g;
+    GcsLink::Options o;
+    o.connect = "tcp:127.0.0.1:" + std::to_string(15900 + int(clk::now().time_since_epoch().count() % 90));
+    std::string why;
+    clk::time_point t = clk::now();
+    CHECK(g.start(o, why));
+    const double started = since(t);
+    std::printf("  start %.3f s\n", started);
+    CHECK(started < 0.2);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    double now = 0;
+    CHECK(!g.snapshot(now).locked());
+    t = clk::now();
+    g.stop();
+    const double stopped = since(t);
+    std::printf("  stop %.3f s\n", stopped);
+    CHECK(stopped < ByteLink::kConnectMs / 1000.0 + 0.5);
+
+    ByteLink l;
+    t = clk::now();
+    const bool opened = l.open("tcp:10.255.255.1:5762", 0);      // unrouted: dropped or refused
+    const double tried = since(t);
+    std::printf("  unanswered connect gave up after %.3f s\n", tried);
+    CHECK(!opened);
+    CHECK(tried < ByteLink::kConnectMs / 1000.0 + 0.5);
+}
+
 int main() {
     vehicleTests();
     lossTest();
     tlogTests();
     liveTest();
+    tcpNobodyTest();
     if (fails) { std::printf("gcs_check: %d failure(s)\n", fails); return 1; }
     std::printf("gcs_check: all passed\n");
     return 0;

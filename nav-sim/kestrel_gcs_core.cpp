@@ -273,7 +273,13 @@ bool GcsLink::start(const Options& o, std::string& why) {
         // for: the thread retries every 2 s. Anything else that will not open
         // -- a serial port that is not there, a UDP port in use -- is an
         // error now, not a silent retry.
-        if (!link_.open(o.connect, o.baud) && o.connect.rfind("tcp:", 0) != 0) {
+        //
+        // TCP IS NOT OPENED HERE AT ALL: the thread's first pass does it. This
+        // runs on the window's thread when the GCS tab opens, and a connect to
+        // a SITL that is not running takes ~2 s to fail on Windows (the
+        // refused SYN is retried) -- the window froze on every click.
+        const bool tcp = o.connect.rfind("tcp:", 0) == 0;
+        if (!tcp && !link_.open(o.connect, o.baud)) {
             why = "cannot open " + o.connect;
             return false;
         }
@@ -360,7 +366,7 @@ void GcsLink::requestStreams(double now, bool all) {
 
 void GcsLink::runLive() {
     uint8_t buf[4096];
-    double lastOpenTry = 0;
+    double lastOpenTry = -10;                    // a tcp: link opens on the first pass
     while (run_) {
         const double now = steadyS() - t0_;
         int n = 0;

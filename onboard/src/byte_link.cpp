@@ -16,6 +16,7 @@ static bool sockInit() { WSADATA w; return WSAStartup(MAKEWORD(2, 2), &w) == 0; 
 static void sockClose(long long s) { closesocket(SOCKET(s)); }
 static bool sockNonBlocking(long long s) { u_long on = 1; return ioctlsocket(SOCKET(s), FIONBIO, &on) == 0; }
 static bool sockWouldBlock() { return WSAGetLastError() == WSAEWOULDBLOCK; }
+static bool sockConnectPending() { return WSAGetLastError() == WSAEWOULDBLOCK; }
 static const long long kBadSock = (long long)INVALID_SOCKET;
 #else
 #  include <arpa/inet.h>
@@ -24,6 +25,7 @@ static const long long kBadSock = (long long)INVALID_SOCKET;
 #  include <netdb.h>
 #  include <netinet/in.h>
 #  include <netinet/tcp.h>
+#  include <sys/select.h>
 #  include <sys/socket.h>
 #  include <unistd.h>
 using SockLen = socklen_t;
@@ -32,6 +34,7 @@ static bool sockInit() { return true; }
 static void sockClose(long long s) { ::close(int(s)); }
 static bool sockNonBlocking(long long s) { return fcntl(int(s), F_SETFL, fcntl(int(s), F_GETFL, 0) | O_NONBLOCK) == 0; }
 static bool sockWouldBlock() { return errno == EAGAIN || errno == EWOULDBLOCK; }
+static bool sockConnectPending() { return errno == EINPROGRESS; }
 static const long long kBadSock = -1;
 #endif
 
@@ -55,6 +58,30 @@ bool resolve(const std::string& hostPort, sockaddr_in& out) {
 
 bool startsWith(const std::string& s, const char* p) { return s.rfind(p, 0) == 0; }
 
+// A TCP connect WITH A DEADLINE. A plain blocking connect() to a port nobody
+// listens on returns at once on Linux, but Windows retries the refused SYN for
+// about two seconds -- and twenty if a firewall drops it -- and the GCS tab
+// opened its link on the window's thread, so clicking it froze the window.
+// The socket is left non-blocking, which is how the link runs anyway.
+bool connectWithin(long long s, const sockaddr_in& a, int ms) {
+    if (!sockNonBlocking(s)) return false;
+    if (connect(NativeSock(s), (const sockaddr*)&a, sizeof(a)) == 0) return true;
+    if (!sockConnectPending()) return false;
+    fd_set w, e;
+    FD_ZERO(&w);
+    FD_ZERO(&e);
+    FD_SET(NativeSock(s), &w);
+    FD_SET(NativeSock(s), &e);
+    timeval tv{};
+    tv.tv_sec = ms / 1000;
+    tv.tv_usec = (ms % 1000) * 1000;
+    if (select(int(s) + 1, nullptr, &w, &e, &tv) <= 0) return false;      // timed out
+    int err = 0;
+    SockLen len = sizeof(err);
+    if (getsockopt(NativeSock(s), SOL_SOCKET, SO_ERROR, (char*)&err, &len) != 0) return false;
+    return err == 0;
+}
+
 }  // namespace
 
 bool ByteLink::open(const std::string& spec, int baud) {
@@ -75,15 +102,14 @@ bool ByteLink::open(const std::string& spec, int baud) {
         if (!resolve(rest, a)) { std::fprintf(stderr, "[link] cannot resolve %s\n", rest.c_str()); return false; }
         sock_ = (long long)socket(AF_INET, SOCK_STREAM, 0);
         if (sock_ == kBadSock) return false;
-        // Blocking connect (a SITL on loopback answers at once), then
-        // non-blocking for the run.
-        if (connect(NativeSock(sock_), (sockaddr*)&a, sizeof(a)) != 0) {
+        // A SITL on loopback answers in a millisecond; a peer that is not
+        // there is given up on in kConnectMs, never left to the OS's retries.
+        if (!connectWithin(sock_, a, kConnectMs)) {
             std::fprintf(stderr, "[link] tcp connect to %s failed\n", rest.c_str());
             sockClose(sock_); sock_ = -1; return false;
         }
         int one = 1;
         setsockopt(NativeSock(sock_), IPPROTO_TCP, TCP_NODELAY, (const char*)&one, sizeof(one));
-        sockNonBlocking(sock_);
         kind_ = Kind::TCP;
         return true;
     }

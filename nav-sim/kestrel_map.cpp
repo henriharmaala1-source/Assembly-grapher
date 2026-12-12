@@ -180,6 +180,12 @@ cv::Mat MapStore::tile(int li, int z, int x, int y) const {
     return m;
 }
 
+bool MapStore::hasKind(const std::string& kind) const {
+    for (const Layer& L : layers_)
+        if (L.kind == kind) return true;
+    return false;
+}
+
 int MapStore::elevationLayer(bool preferSurface) const {
     int bare = -1, surface = -1;
     for (size_t i = 0; i < layers_.size(); ++i) {
@@ -225,11 +231,11 @@ namespace {
 // sharp enough here (its own zoom within one of this one) and has the tile;
 // failing that, the sharpest layer that has anything, enlarged. Returns the
 // layer and the BGRA 256x256 tile.
-int pickTile(const MapStore& m, int z, int x, int y, cv::Mat& out, bool& enlarged) {
+int pickTile(const MapStore& m, int z, int x, int y, cv::Mat& out, bool& enlarged, const std::string& kind) {
     const auto& Ls = m.layers();
     std::vector<int> order;
     for (size_t i = 0; i < Ls.size(); ++i)
-        if (Ls[i].kind == "imagery") order.push_back(int(i));
+        if (Ls[i].kind == kind) order.push_back(int(i));
     // Newest first ("unknown" sorts oldest), ties to the sharper.
     std::sort(order.begin(), order.end(), [&](int a, int b) {
         const std::string da = Ls[size_t(a)].date == "unknown" ? "" : Ls[size_t(a)].date;
@@ -274,6 +280,7 @@ void drawImagery(cv::Mat& out, const MapStore& m, const View& v, std::set<int>& 
     const int tx0 = int(std::floor((c.x - halfW) / 256)), tx1 = int(std::floor((c.x + halfW) / 256));
     const int ty0 = int(std::floor((c.y - halfH) / 256)), ty1 = int(std::floor((c.y + halfH) / 256));
     const int ntiles = 1 << zi;
+    const std::string kind = v.streets && m.hasKind("streets") ? "streets" : "imagery";
     fog(out, {0, 0, out.cols, out.rows});
     for (int ty = ty0; ty <= ty1; ++ty) {
         if (ty < 0 || ty >= ntiles) continue;
@@ -281,7 +288,7 @@ void drawImagery(cv::Mat& out, const MapStore& m, const View& v, std::set<int>& 
             const int wx = ((tx % ntiles) + ntiles) % ntiles;
             cv::Mat t;
             bool enl = false;
-            const int li = m.isOpen() ? pickTile(m, zi, wx, ty, t, enl) : -1;
+            const int li = m.isOpen() ? pickTile(m, zi, wx, ty, t, enl, kind) : -1;
             if (li < 0) continue;
             used.insert(li);
             anyEnlarged = anyEnlarged || enl;
@@ -301,6 +308,7 @@ std::string layerLabel(const Layer& L) {
     std::string name = L.name == "sentinel2" ? "Sentinel-2 (10 m)"
                      : L.name == "hires" ? "high-res"
                      : L.name == "ortho" ? "your orthophoto" : L.name;
+    if (L.kind == "streets") return "street map (Esri, OpenStreetMap contributors), fetched " + L.date;
     return name + ", " + niceDate(L);
 }
 
@@ -384,6 +392,8 @@ void drawGps(cv::Mat& out, const MapStore& m, const View& v, const Overlay& o, s
     legend.clear();
     for (int li : used) legend.push_back(layerLabel(m.layers()[size_t(li)]));
     if (enlarged) legend.push_back("(enlarged past its resolution in places)");
+    if (v.streets && m.isOpen() && !m.hasKind("streets"))
+        legend.push_back("no street map in this folder: fetch it again (--fetch-map) to add one");
     if (changesInView) legend.push_back(std::to_string(changesInView) + " outlined: " + changeLabel);
     if (!m.isOpen()) legend.push_back("no map folder: --tiles DIR (fetch one: --fetch-map)");
     else if (used.empty()) legend.push_back("no imagery here: outside the fetched area");

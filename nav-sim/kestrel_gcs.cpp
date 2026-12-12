@@ -138,7 +138,7 @@ enum HotId {
     H_NONE = 0, H_ARM, H_DISARM, H_TAKEOFF, H_TALT_M, H_TALT_P, H_GUIDED, H_LOITER, H_ALTHOLD, H_BRAKE, H_RTL,
     H_LAND, H_FORCE, H_TAB_LOCAL, H_TAB_GPS, H_TAB_3D, H_ZOOM_IN, H_ZOOM_OUT, H_TURN_L, H_TURN_R,
     H_TAB_PARAMS, H_P_CHECK, H_P_REFETCH, H_P_EDIT, H_P_SET, H_P_CANCEL,
-    H_DETECT, H_OBJECTS, H_SCAN, H_BOX_CANCEL,
+    H_DETECT, H_OBJECTS, H_SCAN, H_BOX_CANCEL, H_STYLE, H_CENTRE,
     H_P_ROW0 = 1000                  // + the visible row
 };
 struct Hot { cv::Rect r; int id; };
@@ -172,6 +172,12 @@ struct Ui {
     // pans it), a left-drag draws the box, SCAN runs the job on its own
     // thread; OBJECTS draws what DIR/objects/objects.geojson holds.
     bool objectsOn = false, detectOn = false;
+    // THE GPS MAP IS DRAGGED like any map: a left-drag (or right-drag) moves
+    // it, and from then on it stays where it was put -- it no longer follows
+    // the aircraft -- until CENTRE (or 'c'). STREETS draws the folder's street
+    // map instead of imagery ('s').
+    bool freeView = false, panning = false, streets = false;
+    double freeLat = 0, freeLon = 0;
     kmap::View frozenView, lastView;
     double frozenBias = 0;
     cv::Rect mapArea;                // the map's pixels on screen
@@ -1279,6 +1285,12 @@ void drawMapPanel(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now, 
     } else {
         const kmap::Overlay o = overlayOf(v, now, ui.driftPct);
         kmap::View view = viewOf(o, ui, a.cols, a.rows);
+        if (ui.mapMode == 1 && ui.freeView && !ui.detectOn) {
+            view.lat = ui.freeLat;
+            view.lon = ui.freeLon;
+            if (view.zoom <= 2.0) view.zoom = std::max(2.0, 15.0 + ui.zoomBias);   // nothing to fit yet
+        }
+        if (ui.mapMode == 1) view.streets = ui.streets;
         if (ui.mapMode == 1 && ui.detectOn) {
             view = ui.frozenView;
             view.zoom = std::max(2.0, std::min(21.0, ui.frozenView.zoom + ui.zoomBias - ui.frozenBias));
@@ -1289,6 +1301,16 @@ void drawMapPanel(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now, 
             kmap::drawGps(a, ui.store, view, o, legend);
             if (ui.objectsOn) kdet::drawObjects(a, view, ui.objects, legend);
             if (ui.detectOn) drawDetect(im, area, view, ui, legend);
+            // Top right, under the title row: the map's style, and CENTRE
+            // once it has been dragged off the aircraft.
+            const int rx = area.x + area.width - 12;
+            mapButton(im, {rx - 104, area.y + 8, 104, 26}, ui.streets ? "STREETS" : "SATELLITE", H_STYLE,
+                      ui.streets ? cv::Scalar(120, 200, 255) : cv::Scalar(255, 255, 0), ui);
+            if (ui.freeView && !ui.detectOn)
+                mapButton(im, {rx - 104, area.y + 40, 104, 26}, "CENTRE", H_CENTRE, cv::Scalar(150, 230, 150), ui);
+            if (ui.freeView && !ui.detectOn)
+                legend.push_back(o.haveVehicle ? "moved by hand: CENTRE follows the aircraft again"
+                                               : "moved by hand: CENTRE goes back to the map's middle");
             if (!ui.detectMsg.empty() && wallS() < ui.detectMsgUntil) legend.push_back(ui.detectMsg);
         } else {
             kmap::draw3d(a, ui.store, view, o, ui.azimuth, 35.0, 1.5, legend);
@@ -1462,6 +1484,8 @@ void click(int id, Ui& ui, GcsLink& g, double now) {
     case H_TAB_LOCAL: case H_TAB_GPS: case H_TAB_3D: ui.mapMode = id - H_TAB_LOCAL; break;
     case H_ZOOM_IN: ui.zoomBias += 0.5; break;
     case H_ZOOM_OUT: ui.zoomBias -= 0.5; break;
+    case H_STYLE: ui.streets = !ui.streets; break;
+    case H_CENTRE: ui.freeView = false; break;
     case H_TURN_L: ui.azimuth -= 15; break;
     case H_TURN_R: ui.azimuth += 15; break;
     default: break;
@@ -1553,18 +1577,20 @@ bool paramsKey(Key k, char ch, Ui& ui) {
 // THE MOUSE, in station pixels, with OpenCV's event codes (stable values,
 // written out so this compiles without highgui: the tab in the kestrel window
 // feeds it as well as the station's own window).
-enum { EV_MOVE = 0, EV_LDOWN = 1, EV_RDOWN = 2, EV_LUP = 4, EV_RUP = 5, EV_WHEEL = 10, FLAG_RBUTTON = 2 };
+enum { EV_MOVE = 0, EV_LDOWN = 1, EV_RDOWN = 2, EV_LUP = 4, EV_RUP = 5, EV_WHEEL = 10, FLAG_LBUTTON = 1,
+       FLAG_RBUTTON = 2 };
 struct MouseState {
     cv::Point pos{-1, -1};
     std::vector<cv::Point> clicks, releases;
     int wheel = 0;
     bool left = false, right = false;
-    cv::Point rightLast, pan{0, 0};   // right-drag: the map pans (DETECT)
+    cv::Point rightLast, pan{0, 0};   // right-drag: the map pans
+    cv::Point leftLast, lpan{0, 0};   // left-drag: the map pans (outside DETECT)
 };
 void mouseEvent(MouseState& m, int ev, int x, int y, int flags) {
     if (ev == EV_WHEEL) { m.wheel += (int(flags) >> 16) > 0 ? -3 : 3; return; }   // getMouseWheelDelta
     m.pos = {x, y};
-    if (ev == EV_LDOWN) { m.clicks.push_back({x, y}); m.left = true; }
+    if (ev == EV_LDOWN) { m.clicks.push_back({x, y}); m.left = true; m.leftLast = {x, y}; }
     if (ev == EV_LUP) { m.releases.push_back({x, y}); m.left = false; }
     if (ev == EV_RDOWN) { m.right = true; m.rightLast = {x, y}; }
     if (ev == EV_RUP) m.right = false;
@@ -1572,6 +1598,38 @@ void mouseEvent(MouseState& m, int ev, int x, int y, int flags) {
         m.pan += cv::Point(x, y) - m.rightLast;
         m.rightLast = {x, y};
     }
+    if (ev == EV_MOVE && m.left && (flags & FLAG_LBUTTON)) {
+        m.lpan += cv::Point(x, y) - m.leftLast;
+        m.leftLast = {x, y};
+    }
+}
+
+// THE GPS MAP'S MOUSE outside DETECT: a drag that starts on the map (not on
+// a button) moves it, left button or right. The first drag lets go of the
+// aircraft: the view stays where it was put until CENTRE.
+void panMouse(MouseState& ms, Ui& ui) {
+    if (ui.mapMode != 1 || ui.detectOn) {      // DETECT has its own (left draws the box)
+        ui.panning = false;
+        ms.lpan = {0, 0};
+        return;
+    }
+    for (const cv::Point& p : ms.clicks) {
+        bool onHot = false;
+        for (const Hot& h : ui.hots) onHot = onHot || h.r.contains(p);
+        if (!onHot && ui.mapArea.contains(p)) ui.panning = true;
+    }
+    cv::Point d = ms.pan;
+    if (ui.panning) d += ms.lpan;
+    ms.pan = ms.lpan = {0, 0};
+    if (!ms.left) ui.panning = false;
+    if (d == cv::Point(0, 0) || ui.lastView.zoom <= 2.0) return;
+    if (!ui.freeView) {
+        ui.freeView = true;
+        ui.freeLat = ui.lastView.lat;
+        ui.freeLon = ui.lastView.lon;
+    }
+    const cv::Point2d c = kmap::lonLatToWorld(ui.freeLat, ui.freeLon, ui.lastView.zoom);
+    kmap::worldToLatLon({c.x - d.x, c.y - d.y}, ui.lastView.zoom, ui.freeLat, ui.freeLon);
 }
 
 // DETECT's mouse: a left-drag on the map draws the box; release plans it.
@@ -1634,7 +1692,8 @@ const char* usageText() {
            "  --video     record the station as it is drawn, 5 frames a second (.mp4 needs\n"
            "              ffmpeg, else .avi); headless too\n"
            "  --map       local | gps | 3d | params: the map panel (window: its tabs; + -,\n"
-           "              < > turn 3D; Tab cycles them)\n"
+           "              < > turn 3D; Tab cycles them). GPS: drag to move (CENTRE / c\n"
+           "              follows the aircraft again), SATELLITE / STREETS (s) the style\n"
            "  --tiles DIR a map folder made by --fetch-map; gps/3d draw from it\n"
            "  --drift-pct N  without GNSS, how far the position is assumed to have\n"
            "              drifted, as a percentage of distance flown (default 3)\n"
@@ -2054,6 +2113,7 @@ struct Station::Impl {
         for (const cv::Point& p : ms.clicks)
             for (const Hot& h : ui.hots)
                 if (h.r.contains(p)) { click(h.id, ui, g, now); break; }
+        panMouse(ms, ui);
         detectMouse(ms, ui);
         ms.clicks.clear();
         ms.releases.clear();
@@ -2073,6 +2133,8 @@ struct Station::Impl {
         if (key == K_CHAR && ch == 'm') ui.mapMode = (ui.mapMode + 1) % N_MAP_MODES;
         if (key == K_CHAR && (ch == '+' || ch == '=')) ui.zoomBias += 0.5;
         if (key == K_CHAR && (ch == '-' || ch == '_')) ui.zoomBias -= 0.5;
+        if (key == K_CHAR && ch == 's' && ui.mapMode == 1) ui.streets = !ui.streets;
+        if (key == K_CHAR && ch == 'c') ui.freeView = false;
         if (key == K_CHAR && ch == ',') ui.azimuth -= 15;
         if (key == K_CHAR && ch == '.') ui.azimuth += 15;
         return true;

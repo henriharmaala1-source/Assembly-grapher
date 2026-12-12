@@ -68,6 +68,8 @@ public:
     // The elevation layer to use: a surface model if asked and present,
     // else the bare-earth terrain; -1 if the folder has none.
     int elevationLayer(bool preferSurface) const;
+    // Whether any layer is of this kind ("imagery", "streets", "elevation").
+    bool hasKind(const std::string& kind) const;
     // Metres above sea level at a point, bilinear; false where no tile.
     bool elevation(int layer, double lat, double lon, double& m) const;
 
@@ -99,6 +101,10 @@ struct Overlay {
 struct View {
     double lat = 0, lon = 0;              // centre
     double zoom = 15;                     // fractional Web Mercator zoom
+    // The 2D map drawn as a STREET MAP (the folder's "streets" layer: roads
+    // and names) instead of imagery. A folder without one draws imagery and
+    // says so in the legend.
+    bool streets = false;
 };
 
 // The 2D map into `out` (any size). `legend` gets one line per source drawn,

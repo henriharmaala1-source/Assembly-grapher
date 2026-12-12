@@ -2516,7 +2516,7 @@ void panelGcs(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
             x, ny + 36, 0.42, pLoad ? cv::Scalar(60, 170, 235) : DIM);
     const int my = c.gSrc == 0 ? ny + 62 : ny + 44;
     const bool mapNeedsDir = c.gMapMode == 1 || c.gMapMode == 2;
-    txt(im, haveMap || !mapNeedsDir ? "In the window: map tabs, + - zoom, < > turn 3D; GPS: DETECT a box, OBJECTS."
+    txt(im, haveMap || !mapNeedsDir ? "Window: map tabs, + - zoom; GPS: drag to move, SATELLITE/STREETS, DETECT, OBJECTS."
                                     : "gps / 3d need a map folder: 'fetch a map' first.",
         x, my, 0.42, haveMap || !mapNeedsDir ? DIM : cv::Scalar(90, 150, 230));
     txt(im, "Without GNSS the aircraft's map position carries a circle: the drift ASSUMED above.",

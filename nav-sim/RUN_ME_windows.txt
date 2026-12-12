@@ -375,7 +375,10 @@ text menu rather than dying. A build without OpenCV highgui does the same.
                       5 s; --shot FILE writes the station as a PNG
           --map gps|3d|params  the map panel: a GPS map, 3D on the
                       terrain, or the parameters (window: its tabs, or [Tab];
-                      [+ -] zoom, [, .] turn the 3D view)
+                      [+ -] zoom, [, .] turn the 3D view). The GPS map is
+                      DRAGGED with the mouse to look around; it then stays
+                      put until CENTRE ([c]). SATELLITE / STREETS ([s])
+                      swaps the photo for the folder's street map.
           --tiles DIR a map folder from --fetch-map (below)
           --drift-pct N  without GNSS, the drift ASSUMED for the circle
                       round the aircraft, % of distance flown (default 3)
@@ -387,7 +390,10 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         free -- clouds, shadows and snow judged per pixel over YOUR area),
         sharp but older Esri imagery for close-ups, elevation for the 3D
         view, and outlines of POSSIBLE CHANGE where the fresh pass and the
-        older picture disagree. Close up you see the sharp old photo with
+        older picture disagree, and a STREET MAP (roads and names, Esri's
+        World Street Map from OpenStreetMap and others) for STREETS. A
+        folder fetched before streets existed: fetch it again -- tiles
+        already there are kept, only the street map is added. Close up you see the sharp old photo with
         a warning wherever it may no longer be true. Every source is named
         on screen with its date. --at-tlog FILE fetches around a recorded
         flight's home; --ortho / --dsm add your own OpenDroneMap orthophoto

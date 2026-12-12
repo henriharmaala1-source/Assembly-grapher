@@ -30,6 +30,8 @@ Sources, all free:
   Terrain Tiles    AWS open data (elevation-tiles-prod), terrarium PNGs.
   Esri imagery     server.arcgisonline.com; free with attribution under Esri's
                    terms. Its capture date is asked for, best effort.
+  Esri streets     the same server's World Street Map: roads, names and
+                   buildings drawn as a map, for the station's STREETS view.
 
 Needs rasterio, numpy and pillow in the interpreter that runs this; if one is
 missing it prints the pip line for THIS interpreter, by absolute path.
@@ -67,6 +69,7 @@ UA = "kestrel-gcs map prefetch (https://github.com/henriharmaala1-source/Assembl
 S2_BUCKET = "https://sentinel-cogs.s3.us-west-2.amazonaws.com"
 TERRAIN_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
 ESRI_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+ESRI_STREETS_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}"
 ESRI_IDENTIFY = ("https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer/identify"
                  "?geometry={lon},{lat}&geometryType=esriGeometryPoint&sr=4326&layers=all&tolerance=1"
                  "&mapExtent={w},{s},{e},{n}&imageDisplay=400,400,96&returnGeometry=false&f=json")
@@ -345,21 +348,10 @@ def esri_date(lat, lon):
     return ""
 
 
-def fetch_xyz(args, bbox, out, manifest, notes, s2zmax):
-    if args.hires == "none":
-        return None
-    tmpl = ESRI_URL if args.hires == "esri" else args.hires
-    lat, lon = args.at
-    zooms = list(range(s2zmax + 1, args.hires_zoom + 1))
-    jobs = [(z, x, y) for z in zooms for (x, y) in tiles_covering(bbox, z)]
-    if len(jobs) > args.max_tiles:
-        notes.append("high-res capped at %d tiles; zoom %d would need %d" % (args.max_tiles, args.hires_zoom, len(jobs)))
-        while len(jobs) > args.max_tiles and zooms:
-            zooms.pop()
-            jobs = [(z, x, y) for z in zooms for (x, y) in tiles_covering(bbox, z)]
-    ext = "jpg"
-    d = os.path.join(out, "hires")
-
+def download_xyz(tmpl, d, ext, jobs):
+    """XYZ tiles into d/z/x/y.ext, four at a time (polite). A tile already on
+    disk is kept, so fetching a folder again only adds what is missing.
+    Returns (tiles there, the error that stopped it or None)."""
     def one(job):
         z, x, y = job
         p = os.path.join(d, str(z), str(x), "%d.%s" % (y, ext))
@@ -375,12 +367,59 @@ def fetch_xyz(args, bbox, out, manifest, notes, s2zmax):
 
     got = 0
     try:
-        with concurrent.futures.ThreadPoolExecutor(4) as ex:   # polite: four at a time
+        with concurrent.futures.ThreadPoolExecutor(4) as ex:
             for r in ex.map(one, jobs):
                 got += r
     except RuntimeError as e:
-        notes.append("high-res imagery not fetched: %s" % e)
-        log("high-res: %s" % e)
+        return got, e
+    return got, None
+
+
+def fetch_streets(args, bbox, out, manifest, notes):
+    """A STREET MAP of the area -- roads, names, buildings drawn as a map --
+    for the station's STREETS view: what the operator reads to say where
+    the aircraft is, where a photo only shows roofs. Zoom 10 up to the
+    high-res zoom; past that it is enlarged, which a drawn map survives."""
+    if args.streets == "none":
+        return
+    tmpl = ESRI_STREETS_URL if args.streets == "esri" else args.streets
+    zooms = list(range(10, args.streets_zoom + 1))
+    jobs = [(z, x, y) for z in zooms for (x, y) in tiles_covering(bbox, z)]
+    while len(jobs) > args.max_tiles and len(zooms) > 1:
+        zooms.pop()
+        jobs = [(z, x, y) for z in zooms for (x, y) in tiles_covering(bbox, z)]
+    got, err = download_xyz(tmpl, os.path.join(out, "streets"), "jpg", jobs)   # decoded by content
+    if err:
+        notes.append("street map not fetched: %s" % err)
+        log("streets: %s" % err)
+        if got == 0:
+            return
+    src = "Esri World Street Map (Esri, HERE, Garmin, (c) OpenStreetMap contributors, and the GIS User Community)" \
+        if args.streets == "esri" else args.streets
+    log("streets: %d tiles, zoom %d-%d" % (got, zooms[0], zooms[-1]))
+    # A drawn map has no capture date; the day it was fetched is the honest one.
+    manifest.append(("layer", dict(name="streets", kind="streets", dir="streets", ext="jpg", zmin=zooms[0],
+                                   zmax=zooms[-1], date=dt.date.today().isoformat(), source=src)))
+
+
+def fetch_xyz(args, bbox, out, manifest, notes, s2zmax):
+    if args.hires == "none":
+        return None
+    tmpl = ESRI_URL if args.hires == "esri" else args.hires
+    lat, lon = args.at
+    zooms = list(range(s2zmax + 1, args.hires_zoom + 1))
+    jobs = [(z, x, y) for z in zooms for (x, y) in tiles_covering(bbox, z)]
+    if len(jobs) > args.max_tiles:
+        notes.append("high-res capped at %d tiles; zoom %d would need %d" % (args.max_tiles, args.hires_zoom, len(jobs)))
+        while len(jobs) > args.max_tiles and zooms:
+            zooms.pop()
+            jobs = [(z, x, y) for z in zooms for (x, y) in tiles_covering(bbox, z)]
+    ext = "jpg"
+    d = os.path.join(out, "hires")
+    got, err = download_xyz(tmpl, d, ext, jobs)
+    if err:
+        notes.append("high-res imagery not fetched: %s" % err)
+        log("high-res: %s" % err)
         if got == 0:
             return None
     date = args.hires_date or (esri_date(lat, lon) if args.hires == "esri" else "")
@@ -634,6 +673,8 @@ def main():
     ap.add_argument("--hires", default="esri", help="esri, none, or an XYZ URL template with {z} {x} {y}")
     ap.add_argument("--hires-zoom", type=int, default=17)
     ap.add_argument("--hires-date", default="", help="capture date of a custom --hires source")
+    ap.add_argument("--streets", default="esri", help="esri, none, or an XYZ URL template: the street map")
+    ap.add_argument("--streets-zoom", type=int, default=17)
     ap.add_argument("--max-tiles", type=int, default=3000)
     ap.add_argument("--changes", default="auto",
                     help="auto (vs the high-res layer, else Sentinel-2 180 days back), "
@@ -665,6 +706,11 @@ def main():
         hi = fetch_xyz(args, bbox, args.out, manifest, notes, s2zmax)
     except Exception as e:
         notes.append("high-res not fetched: %s" % e)
+        log(notes[-1])
+    try:
+        fetch_streets(args, bbox, args.out, manifest, notes)
+    except Exception as e:
+        notes.append("street map not fetched: %s" % e)
         log(notes[-1])
     if not args.no_terrain:
         try:

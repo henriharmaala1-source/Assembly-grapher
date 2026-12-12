@@ -816,6 +816,27 @@ struct GcsTab : kgui::Tab {
 // The window drives the SAME four functions the command line does -- it builds
 // argument vectors and hands them over, so it cannot grow behaviour the CLI
 // does not have. Returns -1 when this build has no highgui.
+// This exe, as it was started: what `launch` runs again.
+std::string g_self = "kestrel";
+
+// A line that starts CMD in a console of its own and returns at once.
+std::string detachedLine(const std::string& cmd) {
+#ifdef _WIN32
+    return "start \"kestrel\" cmd /k \"" + cmd + "\"";      // /k: the window stays to be read
+#else
+    return cmd + " &";
+#endif
+}
+
+bool launchSelf(const std::vector<std::string>& args, std::string& line) {
+    std::string cmd = "\"" + g_self + "\"";
+    for (const std::string& a : args) cmd += needsQuoting(a) ? " \"" + a + "\"" : " " + a;
+    line = cmd;
+    std::printf("[kestrel] in a window of its own: %s\n", cmd.c_str());
+    std::fflush(stdout);
+    return std::system(detachedLine(cmd).c_str()) == 0;
+}
+
 kgui::Actions guiActions(const std::string& dir) {
     kgui::Actions a;
     a.track = [](std::vector<std::string> v) { return cmdTrack(std::move(v)); };
@@ -832,6 +853,7 @@ kgui::Actions guiActions(const std::string& dir) {
     a.gcs   = [dir](std::vector<std::string> v) { return kgcs::run(v, gcsHost(dir)); };
     a.eval  = [dir](std::vector<std::string> v) { return cmdEval(dir, v); };
     a.pythons = [dir]() { kpy::report(kpy::discover(dir), dir); return 0; };
+    a.launch = launchSelf;
     a.gcsTab = [](const std::vector<std::string>& args, std::string& why) -> std::unique_ptr<kgui::Tab> {
         std::unique_ptr<GcsTab> t(new GcsTab);
         if (!args.empty() && !t->st.start(args, why)) return nullptr;
@@ -846,6 +868,7 @@ int gui(const std::string& dir) { return kgui::run(guiActions(dir), dir); }
 
 int main(int argc, char** argv) {
     const std::string dir = exeDir(argc ? argv[0] : "");
+    if (argc && argv[0] && *argv[0]) g_self = argv[0];
     // A DOUBLE-CLICK GETS THE WINDOW. It falls back to the text menu rather
     // than failing, because a build without highgui is a supported build and
     // the two commands that matter in CI do not need a window at all.

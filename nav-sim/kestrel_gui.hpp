@@ -56,6 +56,11 @@ struct Actions {
     std::function<std::unique_ptr<Tab>(const std::vector<std::string>&, std::string& why)> gcsTab;
     // The interpreter listing. No arguments -- it reports, it does not act.
     std::function<int()> pythons;
+    // START `kestrel ARGS` AS A PROCESS OF ITS OWN, in its own console, and
+    // return at once: true if it started, `line` the command. For the runs the
+    // window must stay open beside -- a SITL flight the GCS tab watches. Still
+    // the CLI's own code: it is this exe, with the line the panel shows.
+    std::function<bool(const std::vector<std::string>&, std::string& line)> launch;
 };
 
 // Runs the window until the user quits. Returns a process exit code, or -1 if

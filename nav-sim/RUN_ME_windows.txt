@@ -451,7 +451,12 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         take-off at SITL's home, so the street under the aircraft on the GPS
         map is the street it is flying in; then, beside it:
           kestrel gcs --connect tcp:127.0.0.1:5762 --tiles sitl_map --map gps
-        (kestrel sitl keeps 5760). --video gcs.mp4 records the station (5
+        (kestrel sitl keeps 5760). WITH MISSION PLANNER'S SIMULATOR, which
+        holds 5760 itself, kestrel sitl takes 5762 and the station 5763.
+        IN THE KESTREL WINDOW: SITL -> RUN starts the flight in a console
+        window of its own and the kestrel window STAYS; then open Gcs, which
+        connects (and keeps trying until SITL answers). ArduPilot SITL must be
+        running first: kestrel does not start it (below). --video gcs.mp4 records the station (5
         frames a second, headless too). In the kestrel window: SITL -> "map
         for the GCS", then the GCS tab's folder picks sitl_map; its picture
         button cycles gcs.png / gcs.mp4 / both.

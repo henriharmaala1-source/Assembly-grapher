@@ -845,9 +845,11 @@ const char* DOCK_TIMEOUT[] = {"300", "600"};
 // `kestrel gcs` presets. tcp:5762 is SITL's SERIAL1, so `kestrel sitl` keeps
 // 5760 and both can run at once; udp:14550 is MAVProxy's and Mission
 // Planner's out port; the last two are a SiK radio on Linux and on Windows.
-const char* GCS_CONN[] = {"tcp:127.0.0.1:5762", "tcp:127.0.0.1:5760", "udp:14550",
+// 5763 is SERIAL2: with Mission Planner's simulator on 5760 and kestrel sitl
+// on 5762, the station takes the next one.
+const char* GCS_CONN[] = {"tcp:127.0.0.1:5762", "tcp:127.0.0.1:5763", "tcp:127.0.0.1:5760", "udp:14550",
                           "/dev/ttyUSB0", "COM3"};
-const int NGCS_CONN = 5;
+const int NGCS_CONN = 6;
 const char* GCS_BAUD[] = {"57600", "115200", "921600"};
 const char* GCS_SYSID[] = {"255", "254", "250"};
 const char* GCS_SPEED[] = {"1", "4", "10", "0"};
@@ -2579,6 +2581,9 @@ void panelGcs(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
 // while another tab is open, so the link is never dropped by looking away.
 std::unique_ptr<Tab> g_tab;
 std::string g_tabLine, g_tabErr;
+// A SITL flight started in a window of its own (Actions::launch): this one
+// stays, so the GCS tab can watch it.
+std::string g_launched;
 
 bool gcsTabbed(const Cfg& c) { return c.mode == GCS && (c.gSrc == 0 || c.gSrc == 1) && c.gHeadless == 0; }
 bool stationView(const Cfg& c) { return gcsTabbed(c) && !c.gSetup && g_tab != nullptr; }
@@ -2702,6 +2707,9 @@ cv::Mat compose(const Cfg& c, const std::vector<TrackInput>& inputs,
     } else if (gcsTabbed(c) && g_tab) {
         txt(im, "the station is running:", 14, runY + 74, 0.4, DIM);
         txt(im, "CONNECT applies these", 14, runY + 92, 0.4, DIM);
+    } else if (c.mode == SITL && !g_launched.empty()) {
+        txt(im, fit(g_launched, SIDEBAR_W - 28, 0.4), 14, runY + 74, 0.4, cv::Scalar(120, 200, 120));
+        txt(im, "now open Gcs to watch it", 14, runY + 92, 0.4, DIM);
     }
     txt(im, "q / esc  quit", 20, H - 22, 0.42, DIM);
 
@@ -3165,6 +3173,18 @@ int run(const Actions& act, const std::string& exeDir) {
             }
         } else if (!isInstall && !isPythons && !isShot && c.mode == TRACK) {
             args.insert(args.begin(), {"--box", "-1", "-1", std::to_string(c.boxSize)});
+        }
+
+        // A SITL FLIGHT RUNS IN A WINDOW OF ITS OWN and this one stays: the
+        // window used to close for the whole flight (handing the screen over,
+        // below), so the GCS tab -- the thing that watches a SITL flight --
+        // could not be opened until it had landed.
+        if (hit == ID_RUN && c.mode == SITL && act.launch) {
+            std::vector<std::string> full{"sitl"};
+            full.insert(full.end(), args.begin(), args.end());
+            std::string line;
+            g_launched = act.launch(full, line) ? "flying in its own window" : "could not start it";
+            continue;
         }
 
         // HAND THE SCREEN OVER. track and sim open windows of their own, and

@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -111,7 +112,8 @@ cv::Scalar classColour(const std::string& cls) {
 //               when a shadow lies against it
 //   car         a car-sized rectangle (3.2-6.2 x 1.4-2.8 m) that stands out
 //               from its surroundings on or beside paving
-std::vector<PixelObject> classicDetect(const cv::Mat& bgr, const cv::Mat& validIn, double mpp, const cv::Rect& core) {
+std::vector<PixelObject> classicDetect(const cv::Mat& bgr, const cv::Mat& validIn, double mpp, const cv::Rect& core,
+                                       const ClassicParams& prm) {
     std::vector<PixelObject> out;
     if (bgr.empty()) return out;
     const double px = 1.0 / std::max(1e-3, mpp);           // pixels per metre
@@ -141,10 +143,10 @@ std::vector<PixelObject> classicDetect(const cv::Mat& bgr, const cv::Mat& validI
     cv::blur(lum.mul(lum), mu2, {k, k});
     cv::sqrt(cv::max(mu2 - mu.mul(mu), 0), tex);
 
-    cv::Mat veg = (exg > 0.07f) & valid;
+    cv::Mat veg = (exg > prm.vegExg) & valid;
     // A canopy is ROUGH and darker than a lawn: leaves, gaps and self-shadow
     // over ~1.5 m (texture 0.10 against grass's 0.015, measured).
-    cv::Mat tree = veg & (tex > 0.05f) & (lum < 0.30f);
+    cv::Mat tree = veg & (tex > prm.treeTex) & (lum < prm.treeLum);
     cv::morphologyEx(tree, tree, cv::MORPH_CLOSE, disc(0.5 * px));
     cv::morphologyEx(tree, tree, cv::MORPH_OPEN, disc(0.8 * px));
     cv::Mat water = (B > G + 0.015f) & (G > R) & (lum < 0.40f) & (tex < 0.03f) & ~veg & valid;
@@ -154,11 +156,11 @@ std::vector<PixelObject> classicDetect(const cv::Mat& bgr, const cv::Mat& validI
     // pavements and paths (0.22 against 0.62), and less coloured than a slate
     // roof. Paths join houses to the street; were they paving here, every
     // house would be part of the road network.
-    cv::Mat grey = (S < 30) & ~veg & (lum > 0.10f) & (lum < 0.42f) & valid;
+    cv::Mat grey = (S < prm.roadSatMax) & ~veg & (lum > prm.roadLumMin) & (lum < prm.roadLumMax) & valid;
     // Close over cars and lane markings, open away thin strips, then keep
     // what is long and narrow.
     cv::Mat paved;
-    cv::morphologyEx(grey, paved, cv::MORPH_CLOSE, disc(2.0 * px));
+    cv::morphologyEx(grey, paved, cv::MORPH_CLOSE, disc(prm.roadCloseM * px));
     cv::morphologyEx(paved, paved, cv::MORPH_OPEN, disc(1.4 * px));
     cv::Mat road = cv::Mat::zeros(bgr.size(), CV_8U);
     {
@@ -172,7 +174,7 @@ std::vector<PixelObject> classicDetect(const cv::Mat& bgr, const cv::Mat& validI
             const double A = std::fabs(cv::contourArea(c)), P = cv::arcLength(c, true);
             if (A < 30.0 * px * px || P <= 0) continue;
             const double widthM = 2.0 * A / P / px, lengthM = 0.5 * P / px;
-            if (widthM < 2.5 || widthM > 30.0 || lengthM < 3.0 * widthM) continue;
+            if (widthM < prm.roadWidthMin || widthM > prm.roadWidthMax || lengthM < prm.roadAspect * widthM) continue;
             cv::drawContours(road, std::vector<std::vector<cv::Point>>{c}, 0, cv::Scalar(255), cv::FILLED);
         }
         road &= paved;
@@ -183,7 +185,7 @@ std::vector<PixelObject> classicDetect(const cv::Mat& bgr, const cv::Mat& validI
     regionsOf(water & validIn1, core, 40.0 * px * px, "water", 0.5f, 0.8 * px, out);
 
     // Shadows: dark, unsaturated-or-not, not vegetation-bright.
-    cv::Mat shadow = (lum < 0.16f) & valid;
+    cv::Mat shadow = (lum < prm.shadowLum) & valid;
 
     // --- buildings: colour regions, compact and rectangular.
     {
@@ -197,7 +199,7 @@ std::vector<PixelObject> classicDetect(const cv::Mat& bgr, const cv::Mat& validI
         for (int y = 0; y < lab.rows; y += 4)
             for (int x = 0; x < lab.cols; x += 4)
                 if (valid.at<uchar>(y, x)) samples.push_back(lab.at<cv::Vec3f>(y, x));
-        const int K = 7;
+        const int K = std::max(2, prm.bldK);
         if (samples.rows > K * 20) {
             samples = samples.reshape(1, samples.rows);
             cv::Mat lbl, centres;
@@ -233,7 +235,7 @@ std::vector<PixelObject> classicDetect(const cv::Mat& bgr, const cv::Mat& validI
                     const double l = std::max(rr.size.width, rr.size.height) / px;
                     if (w < 3.0 || l / std::max(0.1, w) > 4.0) continue;
                     const double rect = A / std::max(1.0, double(rr.size.area()));
-                    if (rect < 0.72) continue;
+                    if (rect < prm.bldRectMin) continue;
                     // What it is not.
                     cv::Mat inside = cv::Mat::zeros(bgr.size(), CV_8U);
                     cv::drawContours(inside, std::vector<std::vector<cv::Point>>{cont}, 0, cv::Scalar(255),
@@ -241,7 +243,7 @@ std::vector<PixelObject> classicDetect(const cv::Mat& bgr, const cv::Mat& validI
                     const double n = cv::countNonZero(inside);
                     if (n < 1) continue;
                     if (cv::countNonZero(inside & notBuilding) > 0.3 * n) continue;
-                    if (cv::countNonZero(inside & shadow) > 0.5 * n) continue;   // a shadow is not a roof
+                    if (cv::countNonZero(inside & shadow) > prm.bldShadowMax * n) continue;   // a shadow is not a roof
                     // A shadow against it: a ring 0.5-2 m out.
                     cv::Mat ring;
                     cv::dilate(inside, ring, disc(2.0 * px));
@@ -251,9 +253,9 @@ std::vector<PixelObject> classicDetect(const cv::Mat& bgr, const cv::Mat& validI
                     // Contrast with the ring.
                     const double ci = cv::mean(lum, inside)[0], co = cv::mean(lum, ring)[0];
                     const double contrast = std::min(1.0, std::fabs(ci - co) / 0.15);
-                    const float score = float(0.45 * std::min(1.0, (rect - 0.72) / 0.2) +
+                    const float score = float(0.45 * std::min(1.0, (rect - prm.bldRectMin) / 0.2) +
                                               0.30 * std::min(1.0, shadowFrac / 0.15) + 0.25 * contrast);
-                    if (score < 0.35f) continue;
+                    if (score < prm.bldScoreMin) continue;
                     PixelObject o;
                     o.cls = "building";
                     o.score = score;
@@ -318,11 +320,16 @@ namespace {
 
 class ClassicDetector : public Detector {
 public:
-    std::string name() const override { return "classic"; }
+    ClassicDetector() = default;
+    ClassicDetector(const ClassicParams& p, bool tuned) : p_(p), tuned_(tuned) {}
+    std::string name() const override { return tuned_ ? "classic (tuned for this folder)" : "classic"; }
     std::vector<PixelObject> detect(const cv::Mat& bgr, const cv::Mat& valid, double mpp,
                                     const cv::Rect& core) override {
-        return classicDetect(bgr, valid, mpp, core);
+        return classicDetect(bgr, valid, mpp, core, p_);
     }
+private:
+    ClassicParams p_;
+    bool tuned_ = false;
 };
 
 #if KESTREL_HAVE_DNN
@@ -405,6 +412,16 @@ private:
 #endif
 
 }  // namespace
+
+std::unique_ptr<Detector> makeDetectorFor(const std::string& mapDir, const std::string& spec,
+                                          const std::string& labels, std::string& why) {
+    if (spec.empty() || spec == "classic") {
+        ClassicParams p;
+        const bool tuned = !mapDir.empty() && p.load(mapDir + "/classic.txt");
+        return std::unique_ptr<Detector>(new ClassicDetector(tuned ? p : ClassicParams(), tuned));
+    }
+    return makeDetector(spec, labels, why);
+}
 
 std::unique_ptr<Detector> makeDetector(const std::string& spec, const std::string& labels, std::string& why) {
     if (spec.empty() || spec == "classic") return std::unique_ptr<Detector>(new ClassicDetector());
@@ -698,7 +715,7 @@ bool ScanJob::start(const std::string& mapDir, double latA, double lonA, double 
     if (running_.load()) { why = "a scan is already running"; return false; }
     wait();
     if (!store_.open(mapDir, why)) return false;
-    det_ = makeDetector(detector, labels, why);
+    det_ = makeDetectorFor(mapDir, detector, labels, why);
     if (!det_) return false;
     Plan plan = planScan(store_, latA, lonA, latB, lonB, zoomOverride);
     if (!plan.ok) { why = plan.why; return false; }
@@ -1046,6 +1063,78 @@ void drawScan(cv::Mat& out, const kmap::View& v, const ScanJob::Progress& p, dou
     legend.push_back(s);
     if (!counts.empty()) legend.push_back("found: " + countLine(counts, roadM));
     if (p.saved) legend.push_back("saved: " + p.savedTo);
+}
+
+// ------------------------------------------------------------- params file
+namespace {
+struct ParamField { const char* key; float ClassicParams::*f; int ClassicParams::*i; };
+const ParamField kParamFields[] = {
+    {"veg_exg", &ClassicParams::vegExg, nullptr},
+    {"tree_tex", &ClassicParams::treeTex, nullptr},
+    {"tree_lum", &ClassicParams::treeLum, nullptr},
+    {"road_sat_max", &ClassicParams::roadSatMax, nullptr},
+    {"road_lum_min", &ClassicParams::roadLumMin, nullptr},
+    {"road_lum_max", &ClassicParams::roadLumMax, nullptr},
+    {"road_close_m", &ClassicParams::roadCloseM, nullptr},
+    {"road_width_min", &ClassicParams::roadWidthMin, nullptr},
+    {"road_width_max", &ClassicParams::roadWidthMax, nullptr},
+    {"road_aspect", &ClassicParams::roadAspect, nullptr},
+    {"shadow_lum", &ClassicParams::shadowLum, nullptr},
+    {"bld_k", nullptr, &ClassicParams::bldK},
+    {"bld_rect_min", &ClassicParams::bldRectMin, nullptr},
+    {"bld_score_min", &ClassicParams::bldScoreMin, nullptr},
+    {"bld_shadow_max", &ClassicParams::bldShadowMax, nullptr},
+};
+}  // namespace
+
+bool ClassicParams::load(const std::string& path, std::string* why) {
+    std::ifstream f(path);
+    if (!f) { if (why) *why = "no " + path; return false; }
+    ClassicParams p;
+    std::string line;
+    int n = 0;
+    while (std::getline(f, line)) {
+        if (line.empty() || line[0] == '#') continue;
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string k = line.substr(0, eq);
+        const double v = std::atof(line.c_str() + eq + 1);
+        bool known = false;
+        for (const ParamField& pf : kParamFields)
+            if (k == pf.key) {
+                if (pf.f) p.*(pf.f) = float(v); else p.*(pf.i) = int(std::lround(v));
+                known = true;
+            }
+        if (!known) { if (why) *why = path + ": unknown key '" + k + "'"; return false; }
+        ++n;
+    }
+    if (n == 0) { if (why) *why = path + " is empty"; return false; }
+    *this = p;
+    return true;
+}
+
+bool ClassicParams::save(const std::string& path, const std::string& comment) const {
+    std::ofstream f(path);
+    if (!f) return false;
+    std::istringstream c(comment);
+    std::string l;
+    while (std::getline(c, l)) f << "# " << l << "\n";
+    for (const ParamField& pf : kParamFields) {
+        if (pf.f) f << pf.key << "=" << this->*(pf.f) << "\n";
+        else f << pf.key << "=" << this->*(pf.i) << "\n";
+    }
+    return bool(f);
+}
+
+std::string ClassicParams::summary() const {
+    const ClassicParams d;
+    std::ostringstream o;
+    for (const ParamField& pf : kParamFields) {
+        const double a = pf.f ? double(this->*(pf.f)) : double(this->*(pf.i));
+        const double b = pf.f ? double(d.*(pf.f)) : double(d.*(pf.i));
+        if (std::fabs(a - b) > 1e-6) o << (o.tellp() > 0 ? " " : "") << pf.key << "=" << a;
+    }
+    return o.tellp() > 0 ? o.str() : std::string("the defaults");
 }
 
 }  // namespace kdet

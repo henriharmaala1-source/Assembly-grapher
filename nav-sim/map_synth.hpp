@@ -44,6 +44,11 @@ bool writeFlightMap(const std::string& name, unsigned seed, bool dock, const std
 bool writeMap(const sim::VoxelWorld& w, const Placed& at, const std::string& dir, int zmin, int zmax,
               const std::string& label, std::string& why);
 
+// DIR/known/known.txt from the world itself: its roofs and carriageway, in
+// the format a fetch's OpenStreetMap layer takes (map_known.hpp). writeMap
+// calls it.
+bool writeTruth(const sim::VoxelWorld& w, const Placed& at, const std::string& dir, std::string& why);
+
 // World metres <-> latitude/longitude for a placement (local tangent plane).
 void toLatLon(const Placed& at, double xM, double yM, double& lat, double& lon);
 void toWorld(const Placed& at, double lat, double lon, double& xM, double& yM);

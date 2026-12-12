@@ -7,9 +7,11 @@
 #include <fstream>
 
 #include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
 
 #include "footage.hpp"
 #include "kestrel_map.hpp"
+#include "map_known.hpp"
 #include "voxel_world.hpp"
 
 namespace kmapsynth {
@@ -109,7 +111,61 @@ bool writeMap(const sim::VoxelWorld& w, const Placed& at, const std::string& dir
     f << "note\ttext=SYNTHETIC: " << label << ", rendered from straight above -- not a place on earth\n";
     if (!f) { why = "write failed: " + dir + "/map.txt"; return false; }
     if (!tiles) { why = "no tiles written"; return false; }
-    return true;
+    return writeTruth(w, at, dir, why);
+}
+
+// THE ANSWER KEY, in the form a fetch's OpenStreetMap layer takes
+// (map_known.hpp): every roof as a building outline, the carriageway as
+// road surfaces. So `--score-map` / `--tune-map` run on a synthetic folder
+// exactly as on a fetched one -- with a map that is complete and exact.
+bool writeTruth(const sim::VoxelWorld& w, const Placed& at, const std::string& dir, std::string& why) {
+    const double mpp = 0.2;
+    const int W = int(w.nx() * w.cell() / mpp), H = int(w.ny() * w.cell() / mpp);
+    const float west = float(w.ox()), north = float(w.oy() + w.ny() * w.cell());
+    cv::Mat mat;
+    sim::renderOrtho(w, west, north, W, H, float(mpp), sim::materialStyle(), &mat);
+    cv::Mat roof(mat.size(), CV_8U), road(mat.size(), CV_8U);
+    for (int y = 0; y < mat.rows; ++y)
+        for (int x = 0; x < mat.cols; ++x) {
+            const uint8_t m = mat.at<uint8_t>(y, x);
+            roof.at<uint8_t>(y, x) = (m == sim::M_ROOF || m == sim::M_ROOF2) ? 255 : 0;
+            road.at<uint8_t>(y, x) = (m == sim::M_ASPHALT || m == sim::M_PAINT) ? 255 : 0;
+        }
+    auto ll = [&](const cv::Point& p) {
+        double la, lo;
+        toLatLon(at, west + (p.x + 0.5) * mpp, north - (p.y + 0.5) * mpp, la, lo);
+        return cv::Point2d(la, lo);
+    };
+    kknown::Known k;
+    k.source = "SYNTHETIC truth: the rendered world";
+    k.date = "synthetic";
+    std::vector<std::vector<cv::Point>> cs;
+    cv::findContours(roof, cs, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+    for (const auto& c : cs) {
+        if (cv::contourArea(c) * mpp * mpp < 15.0) continue;
+        std::vector<cv::Point> a;
+        cv::approxPolyDP(c, a, 0.3 / mpp, true);
+        std::vector<cv::Point2d> ring;
+        for (const auto& p : a) ring.push_back(ll(p));
+        k.buildings.push_back(std::move(ring));
+    }
+    // The street network encloses its blocks; an outline of all of it would
+    // fill them in. Cut into 16 m cells, no piece can go round a block.
+    const int cell = int(16.0 / mpp);
+    for (int y0 = 0; y0 < road.rows; y0 += cell)
+        for (int x0 = 0; x0 < road.cols; x0 += cell) {
+            const cv::Rect r = cv::Rect(x0, y0, cell, cell) & cv::Rect(0, 0, road.cols, road.rows);
+            cv::Mat piece = road(r).clone();
+            std::vector<std::vector<cv::Point>> pc;
+            cv::findContours(piece, pc, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+            for (const auto& c : pc) {
+                if (cv::contourArea(c) * mpp * mpp < 2.0) continue;
+                std::vector<cv::Point2d> ring;
+                for (const auto& p : c) ring.push_back(ll(p + r.tl()));
+                k.roadAreas.push_back(std::move(ring));
+            }
+        }
+    return kknown::save(dir, k, why);
 }
 
 }  // namespace kmapsynth

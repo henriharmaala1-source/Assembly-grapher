@@ -775,7 +775,11 @@ struct Cfg {
     // applies them.
     bool  gSetup = false;
     int   gDetector = 0;                            // 0 classic, else g_aerial[gDetector - 1]
-    int   gObjAct = 0, gSynthWorld = 0, gSynthSeed = 0;
+    int   gObjAct = 0, gSynthWorld = 0, gSynthSeed = 0;   // gObjAct: detect, synth, score, tune
+    // --score-map / --tune-map: --squares GCS_SQUARES[i], --tolerance GCS_TOL[i]
+    // (index 0 is the default and emits nothing), --defaults.
+    int   gSquares = 0, gTol = 0;
+    bool  gScoreDefaults = false;
 };
 
 const char* MISSION_ACTION[] = {"check", "compile", "sim", "editor", "playground", "scenarios"};
@@ -854,6 +858,10 @@ const char* GCS_RADIUS[] = {"1", "2", "5"};              // km; index 1 is the d
 const char* GCS_HIRES[] = {"esri", "none"};
 const char* GCS_HIRESZ[] = {"16", "17", "18"};           // index 1 is the default
 const char* GCS_CHANGES[] = {"auto", "off", "sentinel:365"};
+const char* GCS_SQUARES[] = {"120", "60", "240"};
+const char* GCS_TOL[] = {"3", "2", "5"};
+const char* GCS_OBJACT_LABEL[] = {"detect objects in a folder", "make a synthetic map", "score against the map",
+                                  "tune to this folder"};
 // --do presets. Short on purpose: the strip must show the whole command, and
 // the station window stays open after a script, for whatever comes next.
 const char* GCS_SCRIPT[] = {"", "wait-link; wait position; arm; sleep 3; disarm",
@@ -1089,7 +1097,14 @@ std::vector<std::string> buildArgs(const Cfg& c,
             break;
         case GCS:
             if (c.gSrc == 3) {
-                if (c.gObjAct == 1) {
+                if (c.gObjAct == 2 || c.gObjAct == 3) {
+                    a.push_back(c.gObjAct == 2 ? "--score-map" : "--tune-map");
+                    a.push_back(c.gMapDir >= 0 && c.gMapDir < int(g_mapDirs.size()) ? g_mapDirs[size_t(c.gMapDir)]
+                                                                                    : std::string("?"));
+                    if (c.gSquares) { a.push_back("--squares"); a.push_back(GCS_SQUARES[c.gSquares]); }
+                    if (c.gTol) { a.push_back("--tolerance"); a.push_back(GCS_TOL[c.gTol]); }
+                    if (c.gObjAct == 2 && c.gScoreDefaults) a.push_back("--defaults");
+                } else if (c.gObjAct == 1) {
                     a.push_back("--synth-map");
                     a.push_back(std::string("synth_") + SYNTH_WORLD[c.gSynthWorld] + SYNTH_SEED[c.gSynthSeed]);
                     a.push_back("--world"); a.push_back(SYNTH_WORLD[c.gSynthWorld]);
@@ -1245,8 +1260,9 @@ std::string blocker(const Cfg& c, const std::vector<TrackInput>& inputs,
         return "learned only needs a teach flight to learn from";
     if (c.mode == SITL && c.sFault == 4 && c.sEst == 0)
         return "vio-lost needs no GPS: pick the VIO (or SLAM) estimator";
-    if (c.mode == GCS && c.gSrc == 3 && c.gObjAct == 0 && !(c.gMapDir >= 0 && c.gMapDir < int(g_mapDirs.size())))
-        return "detect needs a map folder: fetch one, or make a synthetic one here first";
+    if (c.mode == GCS && c.gSrc == 3 && c.gObjAct != 1 && !(c.gMapDir >= 0 && c.gMapDir < int(g_mapDirs.size())))
+        return c.gObjAct == 0 ? "detect needs a map folder: fetch one, or make a synthetic one here first"
+                              : "pick a map folder: one fetched (with its mapped roads) or synthetic";
     if (c.mode == GCS && c.gSrc == 2 && c.gAt > int(g_tlogs.size()))
         return "that .tlog is gone - pick another area";
     if (c.mode == MISSION && !missionOpensPage(c.mAction) &&
@@ -1336,6 +1352,7 @@ enum {
     ID_G_AT = 1130, ID_G_RADIUS, ID_G_HIRES, ID_G_HIRESZ, ID_G_CHANGES, ID_G_ORTHO, ID_G_DSM,
     ID_G_PSAVE = 1140, ID_G_PLOAD, ID_G_CHECK,
     ID_G_OBJECTS = 1150, ID_G_DETECTOR, ID_G_OBJACT, ID_G_SYNTHW, ID_G_SYNTHSEED, ID_G_DETSHOT,
+    ID_G_SQUARES, ID_G_TOL, ID_G_DEFAULTS,
 };
 
 void panelTrack(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c,
@@ -1975,6 +1992,7 @@ const FlagBtn FLAG_BTNS[] = {
     {GCS,   ID_G_OBJECTS,   "--objects"},
     {GCS,   ID_G_DETECTOR,  "--detector"},
     {GCS,   ID_G_DETSHOT,   "--shot"},
+    {GCS,   ID_G_DEFAULTS,  "--defaults"},
     {MISSION, ID_M_SHOW,    "--show"},
     {DEMO,  ID_D_EMITTER,   "--no-emitter"},
     {BENCH, ID_BENCH_STEREO, "--stereo"},
@@ -2379,9 +2397,38 @@ void panelGcs(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
     bs.push_back({cv::Rect(x + 520, 196, 170, 36), "map objects", ID_G_SRC + 3, c.gSrc == 3});
 
     if (c.gSrc == 3) {
-        bs.push_back({cv::Rect(x, 246, 300, 36), c.gObjAct == 0 ? "detect objects in a folder" : "make a synthetic map",
-                      ID_G_OBJACT, c.gObjAct != 0});
-        if (c.gObjAct == 0) {
+        bs.push_back({cv::Rect(x, 246, 300, 36), GCS_OBJACT_LABEL[c.gObjAct], ID_G_OBJACT, c.gObjAct != 0});
+        if (c.gObjAct == 2 || c.gObjAct == 3) {
+            const bool haveMap = c.gMapDir >= 0 && c.gMapDir < int(g_mapDirs.size());
+            bs.push_back({cv::Rect(x, 296, 380, 36),
+                          haveMap ? "folder: " + name(g_mapDirs[size_t(c.gMapDir)]) : std::string("no map folder"),
+                          ID_G_MAPDIR, haveMap});
+            bs.push_back({cv::Rect(x, 346, 170, 36), std::string("squares ") + GCS_SQUARES[c.gSquares], ID_G_SQUARES,
+                          c.gSquares != 0});
+            bs.push_back({cv::Rect(x + 180, 346, 190, 36), std::string("tolerance ") + GCS_TOL[c.gTol] + " m",
+                          ID_G_TOL, c.gTol != 0});
+            if (c.gObjAct == 2)
+                bs.push_back({cv::Rect(x + 380, 346, 260, 36),
+                              c.gScoreDefaults ? "the default rules" : "the folder's own rules", ID_G_DEFAULTS,
+                              c.gScoreDefaults});
+            const int ty = 412;
+            if (c.gObjAct == 2) {
+                txt(im, "The classic rules on the folder's imagery, scored against what is MAPPED there:", x, ty, 0.42, DIM);
+                txt(im, "OpenStreetMap's roads and buildings (fetched with the map), or a synthetic world's truth.",
+                    x, ty + 18, 0.42, DIM);
+                txt(im, "Buildings one to one, paved roads by area, within the tolerance. Where the map is", x,
+                    ty + 36, 0.42, DIM);
+                txt(im, "incomplete a right find counts as wrong: precision is a lower bound.", x, ty + 54, 0.42, DIM);
+            } else {
+                txt(im, "TUNES the classic rules to this folder's imagery: a search over their cut-offs (asphalt's",
+                    x, ty, 0.42, DIM);
+                txt(im, "brightness and colour, shadows, roofs) on half the squares against the map, reported on",
+                    x, ty + 18, 0.42, DIM);
+                txt(im, "the OTHER half, kept in the folder's classic.txt only if better there. DETECT then", x,
+                    ty + 36, 0.42, DIM);
+                txt(im, "uses it. Minutes, on this machine; nothing is sent anywhere.", x, ty + 54, 0.42, DIM);
+            }
+        } else if (c.gObjAct == 0) {
             const bool haveMap = c.gMapDir >= 0 && c.gMapDir < int(g_mapDirs.size());
             bs.push_back({cv::Rect(x, 296, 380, 36),
                           haveMap ? "folder: " + name(g_mapDirs[size_t(c.gMapDir)]) : std::string("no map folder"),
@@ -2775,7 +2822,10 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id >= ID_G_SRC && id < ID_G_SRC + 4) { c.gSrc = id - ID_G_SRC; return; }
     if (id == ID_G_OBJECTS) { c.gObjects = !c.gObjects; return; }
     if (id == ID_G_DETECTOR) { c.gDetector = (c.gDetector + 1) % (int(g_aerial.size()) + 1); return; }
-    if (id == ID_G_OBJACT)  { c.gObjAct = (c.gObjAct + 1) % 2; return; }
+    if (id == ID_G_OBJACT)  { c.gObjAct = (c.gObjAct + 1) % 4; return; }
+    if (id == ID_G_SQUARES) { c.gSquares = (c.gSquares + 1) % 3; return; }
+    if (id == ID_G_TOL)     { c.gTol = (c.gTol + 1) % 3; return; }
+    if (id == ID_G_DEFAULTS) { c.gScoreDefaults = !c.gScoreDefaults; return; }
     if (id == ID_G_SYNTHW)  { c.gSynthWorld = (c.gSynthWorld + 1) % 2; return; }
     if (id == ID_G_SYNTHSEED) { c.gSynthSeed = (c.gSynthSeed + 1) % 4; return; }
     if (id == ID_G_DETSHOT) { c.gDetShot = !c.gDetShot; return; }
@@ -3004,6 +3054,10 @@ int run(const Actions& act, const std::string& exeDir) {
     refreshMissions(exeDir);
     refreshTlogs(exeDir);
     refreshMaps(exeDir);
+    // A MAP FOLDER THAT IS HERE IS PICKED: the button read "no map folder"
+    // beside a folder fetched a minute before, and that reads as "none
+    // found", not as "click to choose".
+    if (!g_mapDirs.empty()) { c.gMapDir = 0; c.gMapMode = 1; }   // ... and the GPS map it is for
 
     cv::namedWindow(WIN, cv::WINDOW_AUTOSIZE);
     cv::setMouseCallback(WIN, onMouse);
@@ -3207,10 +3261,11 @@ int check() {
         // the only state that makes blocker() return a string -- so until it
         // existed the "pick at least one world" line was never laid out by the
         // check at all, and could overflow its column unnoticed.
-        // SIX passes; every mode but the ground station repeats its four
+        // EIGHT passes; every mode but the ground station repeats its four
         // (variant = pass % 4), whose arrays are indexed by them. The station
-        // uses passes 4 and 5 for its "map objects" source.
-        for (int pass = 0; pass < 6; ++pass) {
+        // uses passes 4-7 for its "map objects" source: detect, synth, score
+        // (with every option set) and tune.
+        for (int pass = 0; pass < 8; ++pass) {
             const int variant = pass % 4;
             // Panels change shape with their own settings -- sim grows a file
             // list, track swaps its hints -- so each is laid out in more than
@@ -3276,7 +3331,10 @@ int check() {
             c.gSrc = pass >= 4 ? 3 : variant == 0 ? 0 : variant == 1 ? 1 : variant == 2 ? 2 : 1;
             // Passes 4 and 5: the "map objects" source -- a scan with a model,
             // and a synthetic map with the longer world name.
-            c.gObjAct = pass == 5 ? 1 : 0;
+            c.gObjAct = pass == 5 ? 1 : pass == 6 ? 2 : pass == 7 ? 3 : 0;
+            c.gSquares = pass == 6 ? 2 : 0;
+            c.gTol = pass == 6 ? 2 : 0;
+            c.gScoreDefaults = pass == 6;
             c.gSynthWorld = pass == 5 ? 1 : 0;
             c.gObjects = variant == 1;
             c.gDetector = pass == 4 || variant == 1 ? 1 : 0;

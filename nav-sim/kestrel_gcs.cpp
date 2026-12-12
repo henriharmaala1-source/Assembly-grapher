@@ -28,6 +28,7 @@
 #include "kestrel_map.hpp"
 #include "kestrel_ui.hpp"
 #include "map_detect.hpp"
+#include "map_known.hpp"
 #include "dock_video.hpp"   // kvid::Video
 #include "map_synth.hpp"
 #include "voxel_world.hpp"
@@ -138,7 +139,7 @@ enum HotId {
     H_NONE = 0, H_ARM, H_DISARM, H_TAKEOFF, H_TALT_M, H_TALT_P, H_GUIDED, H_LOITER, H_ALTHOLD, H_BRAKE, H_RTL,
     H_LAND, H_FORCE, H_TAB_LOCAL, H_TAB_GPS, H_TAB_3D, H_ZOOM_IN, H_ZOOM_OUT, H_TURN_L, H_TURN_R,
     H_TAB_PARAMS, H_P_CHECK, H_P_REFETCH, H_P_EDIT, H_P_SET, H_P_CANCEL,
-    H_DETECT, H_OBJECTS, H_SCAN, H_BOX_CANCEL, H_STYLE, H_CENTRE,
+    H_DETECT, H_OBJECTS, H_SCAN, H_BOX_CANCEL, H_STYLE, H_CENTRE, H_MAPPED,
     H_P_ROW0 = 1000                  // + the visible row
 };
 struct Hot { cv::Rect r; int id; };
@@ -177,6 +178,10 @@ struct Ui {
     // the aircraft -- until CENTRE (or 'c'). STREETS draws the folder's street
     // map instead of imagery ('s').
     bool freeView = false, panning = false, streets = false;
+    // MAPPED: the folder's known roads and buildings (OpenStreetMap, or a
+    // synthetic world's truth), map_known.hpp -- 'k' or its button.
+    kknown::Known known;
+    bool haveKnown = false, mappedOn = false;
     double freeLat = 0, freeLon = 0;
     kmap::View frozenView, lastView;
     double frozenBias = 0;
@@ -1299,6 +1304,7 @@ void drawMapPanel(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now, 
         ui.mapArea = area;
         if (ui.mapMode == 1) {
             kmap::drawGps(a, ui.store, view, o, legend);
+            if (ui.mappedOn && ui.haveKnown) kknown::draw(a, view, ui.known, legend);
             if (ui.objectsOn) kdet::drawObjects(a, view, ui.objects, legend);
             if (ui.detectOn) drawDetect(im, area, view, ui, legend);
             // Top right, under the title row: the map's style, and CENTRE
@@ -1306,8 +1312,14 @@ void drawMapPanel(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now, 
             const int rx = area.x + area.width - 12;
             mapButton(im, {rx - 104, area.y + 8, 104, 26}, ui.streets ? "STREETS" : "SATELLITE", H_STYLE,
                       ui.streets ? cv::Scalar(120, 200, 255) : cv::Scalar(255, 255, 0), ui);
+            int byy = area.y + 40;
+            if (ui.haveKnown) {
+                mapButton(im, {rx - 104, byy, 104, 26}, ui.mappedOn ? "MAPPED on" : "MAPPED off", H_MAPPED,
+                          ui.mappedOn ? cv::Scalar(255, 120, 230) : cv::Scalar(150, 150, 150), ui);
+                byy += 32;
+            }
             if (ui.freeView && !ui.detectOn)
-                mapButton(im, {rx - 104, area.y + 40, 104, 26}, "CENTRE", H_CENTRE, cv::Scalar(150, 230, 150), ui);
+                mapButton(im, {rx - 104, byy, 104, 26}, "CENTRE", H_CENTRE, cv::Scalar(150, 230, 150), ui);
             if (ui.freeView && !ui.detectOn)
                 legend.push_back(o.haveVehicle ? "moved by hand: CENTRE follows the aircraft again"
                                                : "moved by hand: CENTRE goes back to the map's middle");
@@ -1486,6 +1498,7 @@ void click(int id, Ui& ui, GcsLink& g, double now) {
     case H_ZOOM_OUT: ui.zoomBias -= 0.5; break;
     case H_STYLE: ui.streets = !ui.streets; break;
     case H_CENTRE: ui.freeView = false; break;
+    case H_MAPPED: ui.mappedOn = !ui.mappedOn; break;
     case H_TURN_L: ui.azimuth -= 15; break;
     case H_TURN_R: ui.azimuth += 15; break;
     default: break;
@@ -1755,7 +1768,20 @@ const char* usageText() {
            "  (default) puts where kestrel sitl takes off at SITL's home, so the map under\n"
            "  the aircraft is the street it flies in (seed default 101, as kestrel sitl);\n"
            "  --dock draws the dock as kestrel sitl --dock carves it. kestrel sitl\n"
-           "  --gcs-map DIR writes the same folder for its own flight.\n";
+           "  --gcs-map DIR writes the same folder for its own flight. Its true roofs and\n"
+           "  carriageway are written as the folder's MAPPED layer (DIR/known/known.txt).\n"
+           "\n"
+           "kestrel gcs --score-map DIR [--squares N] [--tolerance M] [--defaults]\n"
+           "  The classic detector on the folder's imagery, scored against what is MAPPED\n"
+           "  there (the fetch's OpenStreetMap roads and buildings, or a synthetic\n"
+           "  world's truth): buildings one to one, roads by area, within M metres\n"
+           "  (default 3). Uses DIR/classic.txt if the folder has one (--defaults: not).\n"
+           "\n"
+           "kestrel gcs --tune-map DIR [--squares N] [--tolerance M]\n"
+           "  TUNES the classic rules to this folder's imagery against the same map: a\n"
+           "  search over their cut-offs on half the squares, reported on the other half,\n"
+           "  and written to DIR/classic.txt only if better there. DETECT in the folder\n"
+           "  then uses it. Nothing leaves the machine.\n";
 }
 
 namespace {
@@ -1902,6 +1928,78 @@ int runDetectMap(const std::vector<std::string>& args) {
     return p.saved || p.cancelled ? 0 : 3;
 }
 
+// --score-map / --tune-map: the classic rules against what is mapped.
+void logLine(const std::string& s) { std::printf("[tune] %s\n", s.c_str()); std::fflush(stdout); }
+
+int runScoreTune(const std::vector<std::string>& args, bool tuneIt) {
+    std::string dir;
+    int maxSquares = 120;
+    double tolM = 3.0;
+    bool fresh = false;
+    for (size_t i = 0; i < args.size(); ++i) {
+        const std::string& a = args[i];
+        const bool more = i + 1 < args.size();
+        double x = 0;
+        if ((a == "--score-map" || a == "--tune-map") && more) dir = args[++i];
+        else if (a == "--squares" && more && (x = std::atof(args[i + 1].c_str())) >= 4) { maxSquares = int(x); ++i; }
+        else if (a == "--tolerance" && more && (x = std::atof(args[i + 1].c_str())) > 0) { tolM = x; ++i; }
+        else if (a == "--defaults") fresh = true;
+        else {
+            std::fprintf(stderr, "kestrel gcs %s: bad argument '%s'\n%s", tuneIt ? "--tune-map" : "--score-map",
+                         a.c_str(), usageText());
+            return 2;
+        }
+    }
+    if (dir.empty()) { std::fprintf(stderr, "kestrel gcs: --score-map / --tune-map need a map folder\n"); return 2; }
+    kknown::Known k;
+    std::string why, note;
+    if (!kknown::load(dir, k, why)) { std::fprintf(stderr, "kestrel gcs: %s\n", why.c_str()); return 3; }
+    std::printf("[score] %s: mapped %zu buildings, %zu roads (%s, %s)\n", dir.c_str(), k.buildings.size(),
+                k.roads.size() + k.roadAreas.size(), k.source.c_str(), k.date.c_str());
+    std::vector<kknown::Square> sq;
+    if (!kknown::readSquares(dir, k, maxSquares, sq, why, &note)) {
+        std::fprintf(stderr, "kestrel gcs: %s\n", why.c_str());
+        return 3;
+    }
+    std::printf("[score] %s; tolerance %.1f m\n", note.c_str(), tolM);
+    const std::string file = dir + "/classic.txt";
+    kdet::ClassicParams cur;
+    const bool haveFile = !fresh && cur.load(file);
+    const kdet::ClassicParams defaults;
+    if (!tuneIt) {
+        const kknown::Score s = kknown::scoreClassic(sq, haveFile ? cur : defaults, -1, tolM);
+        std::printf("[score] classic (%s): %s\n", haveFile ? ("tuned: " + cur.summary()).c_str() : "the defaults",
+                    s.line().c_str());
+        std::printf("[score] where the map is incomplete a right detection counts as a wrong one: precision is a "
+                    "lower bound\n");
+        return 0;
+    }
+    // THE TUNE: on one half of the squares (a checkerboard), reported on the
+    // other half, kept only if it is better THERE.
+    int n0 = 0, n1 = 0;
+    for (const auto& q : sq) (q.parity ? n1 : n0)++;
+    if (n0 < 2 || n1 < 2) { std::fprintf(stderr, "kestrel gcs: too few squares to tune and hold some out\n"); return 3; }
+    std::printf("[tune] tuning on %d squares, holding %d out\n", n0, n1);
+    const kknown::Score before = kknown::scoreClassic(sq, defaults, 1, tolM);
+    const kdet::ClassicParams t = kknown::tune(sq, defaults, logLine);
+    const kknown::Score after = kknown::scoreClassic(sq, t, 1, tolM);
+    std::printf("[tune] HELD OUT, defaults: %s\n", before.line().c_str());
+    std::printf("[tune] HELD OUT, tuned:    %s\n", after.line().c_str());
+    const double gain = (after.bF() + after.rF()) - (before.bF() + before.rF());
+    if (gain <= 0.005) {
+        std::printf("[tune] no better on the held-out half: nothing written%s\n",
+                    haveFile ? " (the folder's classic.txt is left as it was)" : "");
+        return 0;
+    }
+    char c[400];
+    std::snprintf(c, sizeof c,
+                  "kestrel gcs --tune-map, against %s (%s)\nheld out, defaults: %s\nheld out, tuned:    %s",
+                  k.source.c_str(), k.date.c_str(), before.line().c_str(), after.line().c_str());
+    if (!t.save(file, c)) { std::fprintf(stderr, "kestrel gcs: cannot write %s\n", file.c_str()); return 3; }
+    std::printf("[tune] wrote %s (%s): DETECT in this folder uses it from now on\n", file.c_str(), t.summary().c_str());
+    return 0;
+}
+
 // --synth-map: a rendered world as a map folder.
 int runSynthMap(const std::vector<std::string>& args) {
     std::string dir, world = "town", place = "spawn";
@@ -2030,6 +2128,14 @@ struct Station::Impl {
         }
         if (!tiles.empty()) {
             if (!ui.store.open(tiles, why)) return 3;
+            {
+                std::string kw;
+                ui.haveKnown = kknown::load(tiles, ui.known, kw) && !ui.known.empty();
+                if (ui.haveKnown)
+                    std::printf("[gcs] mapped: %zu buildings, %zu roads (%s) -- MAPPED on the GPS map\n",
+                                ui.known.buildings.size(), ui.known.roads.size() + ui.known.roadAreas.size(),
+                                ui.known.source.c_str());
+            }
             std::printf("[gcs] map %s: %zu layers, %zu change outlines\n", tiles.c_str(), ui.store.layers().size(),
                         ui.store.changes().size());
             for (const kmap::Layer& L : ui.store.layers())
@@ -2135,6 +2241,7 @@ struct Station::Impl {
         if (key == K_CHAR && (ch == '-' || ch == '_')) ui.zoomBias -= 0.5;
         if (key == K_CHAR && ch == 's' && ui.mapMode == 1) ui.streets = !ui.streets;
         if (key == K_CHAR && ch == 'c') ui.freeView = false;
+        if (key == K_CHAR && ch == 'k') ui.mappedOn = !ui.mappedOn;
         if (key == K_CHAR && ch == ',') ui.azimuth -= 15;
         if (key == K_CHAR && ch == '.') ui.azimuth += 15;
         return true;
@@ -2163,7 +2270,8 @@ bool Station::start(const std::vector<std::string>& args, std::string& why) {
     stop();
     d_.reset(new Impl);
     for (const std::string& a : args)
-        if (a == "--fetch-map" || a == "--detect-map" || a == "--synth-map" || a == "--headless") {
+        if (a == "--fetch-map" || a == "--detect-map" || a == "--synth-map" || a == "--score-map" ||
+            a == "--tune-map" || a == "--headless") {
             why = a + " is a run of its own, not the station";
             return false;
         }
@@ -2212,6 +2320,10 @@ int run(const std::vector<std::string>& args, const Host& host) {
         if (a == "--detect-map") return runDetectMap(args);
     for (const std::string& a : args)
         if (a == "--synth-map") return runSynthMap(args);
+    for (const std::string& a : args)
+        if (a == "--score-map") return runScoreTune(args, false);
+    for (const std::string& a : args)
+        if (a == "--tune-map") return runScoreTune(args, true);
     for (const std::string& a : args)
         if (a == "--help" || a == "-h") { std::printf("%s", usageText()); return 0; }
     Station station;

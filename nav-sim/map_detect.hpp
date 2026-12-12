@@ -92,9 +92,38 @@ public:
 // "classic", or a path to an .onnx file (with `labels`, a text file, one
 // class per line; optional). Null and `why` when it cannot be made.
 std::unique_ptr<Detector> makeDetector(const std::string& spec, const std::string& labels, std::string& why);
+// The same, for a map folder: "classic" there uses DIR/classic.txt if the
+// folder has one (and says so in its name: "classic (tuned for this folder)").
+std::unique_ptr<Detector> makeDetectorFor(const std::string& mapDir, const std::string& spec,
+                                          const std::string& labels, std::string& why);
+
+// THE BUILT-IN RULES' CUT-OFFS. The defaults are what was measured on the
+// rendered town (test/map_detect_check.cpp). Real imagery is lit and coloured
+// differently -- a real road is a lighter grey than the renderer's asphalt, a
+// real roof can be darker than its shadow rule -- so a map folder may carry
+// its own, TUNED on that folder against OpenStreetMap (`kestrel gcs
+// --tune-map DIR`, map_known.hpp): DIR/classic.txt, key=value per line.
+struct ClassicParams {
+    float vegExg = 0.07f;            // excess green above this is vegetation
+    float treeTex = 0.05f, treeLum = 0.30f;     // a canopy: rougher and darker than these
+    float roadSatMax = 30.f;         // paving: HSV saturation below this (0-255)
+    float roadLumMin = 0.10f, roadLumMax = 0.42f;   // ... and brightness between these
+    float roadCloseM = 2.0f;         // closed over cars, markings and tree shadows (m)
+    float roadWidthMin = 2.5f, roadWidthMax = 30.f, roadAspect = 3.f;
+    float shadowLum = 0.16f;         // darker than this is shadow
+    int   bldK = 7;                  // colour clusters the roofs are found among
+    float bldRectMin = 0.72f;        // how rectangular a roof must be (area / its box)
+    float bldScoreMin = 0.35f;
+    float bldShadowMax = 0.5f;       // a region more than this much shadow is not a roof
+    // DIR/classic.txt: false (and defaults) when there is none or it is damaged.
+    bool load(const std::string& path, std::string* why = nullptr);
+    bool save(const std::string& path, const std::string& comment) const;
+    std::string summary() const;     // one line, the values that differ from the defaults
+};
 
 // The built-in one's rules, exposed for the test.
-std::vector<PixelObject> classicDetect(const cv::Mat& bgr, const cv::Mat& valid, double mpp, const cv::Rect& core);
+std::vector<PixelObject> classicDetect(const cv::Mat& bgr, const cv::Mat& valid, double mpp, const cv::Rect& core,
+                                       const ClassicParams& prm = ClassicParams());
 
 // A colour per class, BGR; and the class a model's label is drawn as.
 cv::Scalar classColour(const std::string& cls);

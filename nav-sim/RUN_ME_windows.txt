@@ -390,10 +390,12 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         free -- clouds, shadows and snow judged per pixel over YOUR area),
         sharp but older Esri imagery for close-ups, elevation for the 3D
         view, and outlines of POSSIBLE CHANGE where the fresh pass and the
-        older picture disagree, and a STREET MAP (roads and names, Esri's
-        World Street Map from OpenStreetMap and others) for STREETS. A
-        folder fetched before streets existed: fetch it again -- tiles
-        already there are kept, only the street map is added. Close up you see the sharp old photo with
+        older picture disagree, a STREET MAP (roads and names, Esri's
+        World Street Map from OpenStreetMap and others) for STREETS, and
+        OpenStreetMap's own roads and building outlines (Overpass API,
+        ODbL) for the MAPPED layer ([k]) and the detector's answer key. A
+        folder fetched before these existed: fetch it again -- tiles
+        already there are kept, only what is new is added. Close up you see the sharp old photo with
         a warning wherever it may no longer be true. Every source is named
         on screen with its date. --at-tlog FILE fetches around a recorded
         flight's home; --ortho / --dsm add your own OpenDroneMap orthophoto
@@ -401,6 +403,26 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         terrain is bare earth and says so). It runs python\fetch_map.py on
         a python that has rasterio, numpy and pillow -- if none has, it
         prints the pip line for one, by its full path.
+        HOW GOOD IS THE DETECTOR HERE, AND MAKE IT BETTER (a folder with
+        its mapped roads and buildings):
+          kestrel gcs --score-map kammenniemi
+                      the classic rules on the folder's imagery against
+                      OpenStreetMap: buildings one to one, paved roads by
+                      area, within 3 m (--tolerance M). Gravel roads, roads
+                      the map gives no surface for, and footpaths are not
+                      scored. Where the map is incomplete a right find counts
+                      as wrong, so precision is a lower bound.
+          kestrel gcs --tune-map kammenniemi
+                      TUNES the rules to that imagery: the cut-offs (asphalt's
+                      brightness and colour, how far roads are closed over
+                      tree shadows, the shadow line, the roof rules) searched
+                      on half the area's squares, the result shown on the
+                      OTHER half beside the defaults, and kept in
+                      kammenniemi\classic.txt only if better there. DETECT in
+                      that folder uses it from then on. Runs on this machine;
+                      nothing is sent anywhere. Paste its output back if you
+                      want it looked at. In the window: GCS -> map objects ->
+                      "score against the map" / "tune to this folder".
         OBJECTS FROM THE SATELLITE VIEW (nav-sim\docs\map_detect.md): on
         the GPS tab click DETECT, drag a box over what to scan (right-drag
         pans, the wheel zooms), and SCAN. The box is cut into squares of

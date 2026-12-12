@@ -32,6 +32,10 @@ Sources, all free:
                    terms. Its capture date is asked for, best effort.
   Esri streets     the same server's World Street Map: roads, names and
                    buildings drawn as a map, for the station's STREETS view.
+  OpenStreetMap    every highway and building in the area, from the Overpass
+                   API (ODbL, (c) OpenStreetMap contributors): the station's
+                   MAPPED layer, and the answer key `kestrel gcs --score-map`
+                   and `--tune-map` measure the detector against.
 
 Needs rasterio, numpy and pillow in the interpreter that runs this; if one is
 missing it prints the pip line for THIS interpreter, by absolute path.
@@ -45,6 +49,7 @@ import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
@@ -73,11 +78,25 @@ ESRI_STREETS_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_S
 ESRI_IDENTIFY = ("https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer/identify"
                  "?geometry={lon},{lat}&geometryType=esriGeometryPoint&sr=4326&layers=all&tolerance=1"
                  "&mapExtent={w},{s},{e},{n}&imageDisplay=400,400,96&returnGeometry=false&f=json")
+OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 R_EARTH = 6378137.0
 
 
 def log(*a):
     print("[map]", *a, flush=True)
+
+
+def http_post(url, data, tries=3, timeout=120):
+    last = None
+    for k in range(tries):
+        try:
+            req = urllib.request.Request(url, data=data, headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read()
+        except Exception as e:  # Overpass is busy now and then: back off and retry
+            last = e
+        time.sleep(5.0 * (k + 1))
+    raise RuntimeError("POST %s failed: %s" % (url, last))
 
 
 def http_get(url, tries=3, timeout=30):
@@ -402,6 +421,75 @@ def fetch_streets(args, bbox, out, manifest, notes):
                                    zmax=zooms[-1], date=dt.date.today().isoformat(), source=src)))
 
 
+# Carriageway width by highway= (metres): a guess, used only to draw the road
+# and to say where its surface is. Footways and paths are kept, thin, and
+# never scored as road.
+ROAD_WIDTH = {"motorway": 12, "trunk": 10, "primary": 8, "secondary": 7, "tertiary": 6, "unclassified": 5,
+              "residential": 5, "living_street": 4.5, "service": 3.5, "track": 3, "road": 5,
+              "motorway_link": 6, "trunk_link": 6, "primary_link": 6, "secondary_link": 6, "tertiary_link": 5}
+NOT_CARRIAGEWAY = {"footway", "path", "cycleway", "steps", "bridleway", "pedestrian", "corridor", "platform"}
+PAVED = {"asphalt", "paved", "concrete", "concrete:plates", "concrete:lanes", "paving_stones", "sett", "chipseal",
+         "metal", "wood"}
+UNPAVED = {"unpaved", "gravel", "fine_gravel", "compacted", "dirt", "earth", "ground", "grass", "sand", "mud",
+           "pebblestone", "rock", "woodchips"}
+MAJOR = {"motorway", "trunk", "primary", "secondary", "tertiary", "motorway_link", "trunk_link", "primary_link",
+         "secondary_link", "tertiary_link"}
+
+
+def fetch_known(args, bbox, out, notes):
+    """Every highway and building in the area, from OpenStreetMap, into
+    OUT/known/known.txt -- the station's MAPPED layer and the answer key the
+    detector is scored and tuned against. A surface the map does not give is
+    written as unknown, not guessed (a major road is taken as paved)."""
+    if args.no_osm:
+        return
+    w, s_, e, n = bbox
+    q = ('[out:json][timeout:90];(way["highway"](%f,%f,%f,%f);way["building"](%f,%f,%f,%f););out geom;'
+         % (s_, w, n, e, s_, w, n, e))
+    body = http_post(OVERPASS_URL, urllib.parse.urlencode({"data": q}).encode())
+    data = json.loads(body.decode("utf-8"))
+    lines, nb, nr, unk = [], 0, 0, 0
+
+    def pts(geom):
+        return ";".join("%.7f,%.7f" % (g["lat"], g["lon"]) for g in geom)
+
+    for el in data.get("elements", []):
+        if el.get("type") != "way" or not el.get("geometry"):
+            continue
+        tags = el.get("tags", {})
+        geom = el["geometry"]
+        if "building" in tags and len(geom) >= 4:
+            lines.append("building\tring=" + pts(geom[:-1] if geom[0] == geom[-1] else geom))
+            nb += 1
+        elif "highway" in tags and len(geom) >= 2:
+            hw = tags["highway"]
+            surf = tags.get("surface", "")
+            if surf in PAVED or (not surf and hw in MAJOR):
+                sv = "paved"
+            elif surf in UNPAVED or (not surf and hw == "track"):
+                sv = "unpaved"
+            else:
+                sv = "unknown"
+                unk += 1
+            cw = 0 if hw in NOT_CARRIAGEWAY else 1
+            width = ROAD_WIDTH.get(hw, 1.5 if not cw else 4)
+            try:
+                width = float(tags.get("width", width))
+            except ValueError:
+                pass
+            lines.append("road\ttype=%s\twidth=%g\tsurface=%s\tcarriageway=%d\tline=%s" % (hw, width, sv, cw, pts(geom)))
+            nr += 1
+    d = os.path.join(out, "known")
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "known.txt"), "w", encoding="utf-8") as f:
+        f.write("kestrel-known\t1\n")
+        f.write("source\ttext=OpenStreetMap (ODbL, (c) OpenStreetMap contributors)\tdate=%s\n" % dt.date.today().isoformat())
+        f.write("\n".join(lines) + ("\n" if lines else ""))
+    log("mapped (OpenStreetMap): %d buildings, %d roads (%d of unknown surface)" % (nb, nr, unk))
+    if not nb and not nr:
+        notes.append("OpenStreetMap has nothing mapped here")
+
+
 def fetch_xyz(args, bbox, out, manifest, notes, s2zmax):
     if args.hires == "none":
         return None
@@ -675,6 +763,7 @@ def main():
     ap.add_argument("--hires-date", default="", help="capture date of a custom --hires source")
     ap.add_argument("--streets", default="esri", help="esri, none, or an XYZ URL template: the street map")
     ap.add_argument("--streets-zoom", type=int, default=17)
+    ap.add_argument("--no-osm", action="store_true", help="skip OpenStreetMap's roads and buildings")
     ap.add_argument("--max-tiles", type=int, default=3000)
     ap.add_argument("--changes", default="auto",
                     help="auto (vs the high-res layer, else Sentinel-2 180 days back), "
@@ -711,6 +800,11 @@ def main():
         fetch_streets(args, bbox, args.out, manifest, notes)
     except Exception as e:
         notes.append("street map not fetched: %s" % e)
+        log(notes[-1])
+    try:
+        fetch_known(args, bbox, args.out, notes)
+    except Exception as e:
+        notes.append("OpenStreetMap roads and buildings not fetched: %s" % e)
         log(notes[-1])
     if not args.no_terrain:
         try:

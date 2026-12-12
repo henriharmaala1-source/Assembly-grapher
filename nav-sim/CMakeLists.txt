@@ -481,6 +481,7 @@ add_executable(kestrel
   # the synthetic map folder it is scored on and can be tried with.
   map_detect.cpp
   map_synth.cpp
+  map_known.cpp
   ../onboard/src/mavlink_backend.cpp
   ../onboard/src/mavlink_v2.cpp
   ../onboard/src/byte_link.cpp
@@ -881,10 +882,19 @@ add_test(NAME gcs_map_check COMMAND gcs_map_check)
 # The detection engine end to end on a rendered town with a known answer
 # (test/map_detect_check.cpp): precision and recall per class, nothing found
 # twice across squares, no-imagery squares as NOT LOOKED AT, the store.
-add_executable(map_detect_check test/map_detect_check.cpp map_detect.cpp map_synth.cpp kestrel_map.cpp)
+add_executable(map_detect_check test/map_detect_check.cpp map_detect.cpp map_synth.cpp map_known.cpp kestrel_map.cpp)
 target_include_directories(map_detect_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(map_detect_check PRIVATE navcore ${OpenCV_LIBS} kui)
 add_test(NAME map_detect_check COMMAND map_detect_check)
+
+# What is MAPPED (map_known.hpp) and the classic rules scored and TUNED
+# against it: a rendered town's truth as the known map, the same town
+# lightened as real photos are, the tune on half the squares measured on the
+# other half, and the folder's classic.txt used by DETECT.
+add_executable(map_known_check test/map_known_check.cpp map_detect.cpp map_synth.cpp map_known.cpp kestrel_map.cpp)
+target_include_directories(map_known_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(map_known_check PRIVATE navcore ${OpenCV_LIBS} kui)
+add_test(NAME map_known_check COMMAND map_known_check)
 if(BUILD_TESTS)
   # The CLI end to end: a synthetic town as a map folder, the DETECT scan of
   # its whole area headless, and the station drawn over it with the OBJECTS

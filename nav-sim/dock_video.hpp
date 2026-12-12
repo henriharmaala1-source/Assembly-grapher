@@ -1,0 +1,276 @@
+#pragma once
+// ---------------------------------------------------------------------------
+// THE DOCK SORTIE, FILMED -- for `kestrel sitl --dock --video FILE`.
+//
+// What a drone-in-a-box flight looks like from every sensor at once:
+//   - the TRUE world from behind the aircraft (FlightView::chase), the dock
+//     in it
+//   - the forward D435i's STEREO PAIR (left and right IR) and the depth the
+//     aircraft maps from
+//   - the voxel MAP from the aircraft's eye, and the mission from above
+//   - the DOWNWARD camera with its VIO front end drawn on it: every tracked
+//     corner and its trail
+//   - over the dock: the pad's marker found in that camera, and the
+//     positioning it gives -- where the camera puts the aircraft against the
+//     box, where GNSS puts it, and where it truly is
+// The patrol is chosen from the world's free space round the dock (planPatrol)
+// and flown by the aircraft's own SCRIPT mode; the landing is ArduPilot's
+// precision landing on the downward camera's fix (LANDING_TARGET).
+// ---------------------------------------------------------------------------
+
+#include <deque>
+#include <string>
+#include <vector>
+
+#include <opencv2/core.hpp>
+
+#include "depth_camera.hpp"
+#include "fiducial.hpp"
+#include "atr.hpp"
+#include "geo_memory.hpp"
+#include "voxel_world.hpp"
+
+namespace kshow { class FlightShow; }
+
+namespace kvid {
+
+// A patrol round (sx, sy): two waypoints ~9 m out, every leg (and the way back)
+// a straight line with room either side, as a mission script ending in
+// `goto home` and `land`.
+struct Patrol {
+    std::vector<cv::Point2f> wps;   // world metres
+    std::string kms;
+};
+bool planPatrol(const kshow::FlightShow& f, float altM, Patrol& out, std::string& why);
+
+// THE DOWNWARD CAMERA: the true voxel world straight below the airframe (body
+// frame, image top towards the nose, exactly as the LANDING_TARGET angles
+// assume), the pad's marker on the dock's floor, a sun with shadows, auto
+// exposure and noise. Plus the VIO front end on it: corners tracked frame to
+// frame (pyramidal LK, forward-backward checked), with their trails.
+class DownCam {
+public:
+    explicit DownCam(int w = 480, int h = 360, float hfovDeg = 100.f);
+    void render(const sim::VoxelWorld& world, const sim::CamPose& airframe, float floorZ, float padE, float padN,
+                unsigned seed);
+    void track();                       // the VIO front end, on the last render
+    void findPad();                     // the pad's marker, on the last render
+    const cv::Mat& grey() const { return grey_; }
+    const geo::Pinhole& cam() const { return cam_; }
+    int tracked() const;
+    // The marker, and the angles to the pad's centre (LANDING_TARGET).
+    bool haveFix() const { return fix_.ok; }
+    const fid::PadFix& fix() const { return fix_; }
+    float angleX() const;
+    float angleY() const;
+    // Where the camera puts the AIRCRAFT relative to the pad's centre (metres
+    // E, N), from the fix, the attitude and the height over the pad.
+    bool aircraftFromPad(const sim::CamPose& airframe, float heightM, double& e, double& n) const;
+    cv::Mat annotated() const;          // BGR: tracks, the marker, the fix
+
+private:
+    geo::Pinhole cam_;
+    fid::PadLayout pad_ = fid::defaultPad();
+    cv::Mat grey_, prev_;
+    struct Track { std::deque<cv::Point2f> pts; };
+    std::vector<Track> tracks_;
+    std::vector<fid::Detection> dets_;
+    fid::PadFix fix_;
+};
+
+// The dock from above, in the box's frame, 4 m across: the walls, the pad and
+// its marker, and three positions -- the truth (with the rotors' reach), the
+// camera's fix, GNSS's belief.
+struct DockMarks {
+    double trueE = 0, trueN = 0;
+    bool camOk = false;  double camE = 0, camN = 0;
+    bool gnssOk = false; double gnssE = 0, gnssN = 0;
+    float rotorR = 0.33f, halfM = 0.8f, wallM = 0.125f;
+    float height = 0.f;
+    std::string status;
+};
+cv::Mat dockPanel(int size, const DockMarks& m);
+
+// A video file: frames are written as MJPEG; a path ending in .mp4 is
+// converted with ffmpeg at the end, if there is one (else the .avi stays).
+class Video {
+public:
+    bool open(const std::string& path, double fps, cv::Size size);
+    void add(const cv::Mat& frame);
+    std::string finish();               // the file written, "" if none
+    bool isOpen() const { return open_; }
+    long frames() const { return frames_; }
+
+private:
+    bool open_ = false;
+    std::string target_, avi_;
+    cv::Size size_;
+    long frames_ = 0;
+    void* writer_ = nullptr;            // cv::VideoWriter, kept out of the header
+};
+
+// ---------------------------------------------------------------------------
+// THE TOWN TOUR (`--tour`): a loop of ~targetM through the town's streets
+// and back to the dock. Planned on the TRUE world at flight height: a 2D
+// distance transform of everything solid within 1.6 m of that height, routes
+// between far points that keep 2.3 m from it, the routes cut to straight
+// segments, and every segment re-checked against the exact 3D clearance
+// (2 m). Flown `nav direct`, so the depth brake is the only check in flight.
+// The leg it is planned for the CROSSING (`--intruder`): the longest straight
+// segment, a point 55 % along it, and a side with 5 m of room to come from.
+struct Tour {
+    std::vector<cv::Point2f> wps;   // world metres, home excluded
+    std::string kms;
+    float lengthM = 0.f;
+    bool haveCross = false;
+    cv::Point2f crossAt, crossFrom;
+};
+bool planTour(const kshow::FlightShow& f, float altM, float targetM, Tour& out, std::string& why);
+
+// THE INTRUDER: a delivery drone (red airframe, a parcel slung under it)
+// written into the TRUE voxel world, so every sensor -- the depth camera,
+// the downward camera, the chase view -- sees the same thing. Waits until
+// the aircraft is within triggerM of the crossing point and short of it,
+// flies in from the side at 2 m/s, hovers in the track for hoverS, and leaves
+// the way it came.
+class Intruder {
+public:
+    void setup(cv::Point2f at, cv::Point2f from, float z, float triggerM = 9.f, float hoverS = 6.f);
+    // Moves it (rewriting its cells) and says whether it is in the world.
+    bool update(sim::VoxelWorld& w, double t, const sim::CamPose& aircraft);
+    bool armed() const { return set_; }
+    bool present() const { return phase_ == IN || phase_ == HOVER || phase_ == OUT; }
+    cv::Point3f pos() const { return pos_; }
+    const char* phaseName() const;
+
+private:
+    enum Phase { WAIT, IN, HOVER, OUT, GONE };
+    void stamp(sim::VoxelWorld& w, bool on);
+    bool set_ = false;
+    Phase phase_ = WAIT;
+    cv::Point2f at_, from_;
+    float z_ = 0.f, triggerM_ = 9.f, hoverS_ = 6.f, speed_ = 2.f;
+    double t0_ = 0;
+    cv::Point3f pos_;
+    struct Cell { int x, y, z; };
+    std::vector<Cell> cells_;       // what it wrote (each was empty before)
+};
+
+// VIO ON THE DOWNWARD CAMERA: the aircraft's own DepthVio (navcore/vio.hpp)
+// on DownCam's image, depth from a MONO + HEIGHT model -- each pixel's ray cut
+// against the ground plane -- the cheap downward option measured in
+// docs/downward_vio.md. Attitude from the IMU (the truth plus 0.2 deg of tilt
+// noise). Started where the aircraft takes off, which the dock knows; from
+// there it is odometry: drift grows.
+//
+// THE HEIGHT IS THE SCALE. With one camera and a height, every metre the
+// camera sees moving is scaled by that height: 4 % wrong height is 4 % wrong
+// distance, for the whole flight. The first film took it from the EKF's
+// change in height plus the lens's height over the spawn's FLOOR -- but the
+// street's surface is a voxel above the floor, and the VIO ran 3-4 % long (the
+// speed plot showed it). So: a downward RANGEFINDER (1 % noise, along the
+// body's down axis), gated by the EKF -- a reading more than 0.3 m from the
+// EKF's height plus the ground offset it has learned is a car or a wall
+// passing underneath and is not used; one within it updates that offset.
+class DownVio {
+public:
+    void init(const DownCam& cam);
+    void reset(const sim::CamPose& airframe, double ekfHeightM, const sim::VoxelWorld& w);
+    bool step(const DownCam& cam, const sim::CamPose& airframe, double ekfHeightM, const sim::VoxelWorld& w, double t);
+    bool started() const { return started_; }
+    bool valid() const { return valid_; }
+    double e() const { return e_; }
+    double n() const { return n_; }
+    // Velocity, ENU m/s, over the last ~0.5 s of VIO positions.
+    double ve() const { return ve_; }
+    double vn() const { return vn_; }
+    int inliers() const { return inliers_; }
+    int tracked() const { return tracked_; }
+    int lost() const { return lost_; }
+    double heightUsed() const { return hUsed_; }
+    double rangefinder() const { return rf_; }
+    bool rangefinderGated() const { return gated_; }
+
+private:
+    double rangeDown(const sim::CamPose& a, const sim::VoxelWorld& w);
+    void* vio_ = nullptr;           // sim::DepthVio (vio.hpp), kept out of the header
+    void* cam_ = nullptr;           // sim::DepthCamera
+    bool started_ = false, valid_ = false, gated_ = false;
+    double e_ = 0, n_ = 0, ve_ = 0, vn_ = 0;
+    double offset_ = 0, hUsed_ = 0, rf_ = 0;
+    int inliers_ = 0, tracked_ = 0, lost_ = 0;
+    unsigned noise_ = 1;
+    std::deque<cv::Point3d> hist_;  // (t, e, n)
+public:
+    ~DownVio();
+};
+
+// A time plot: series against t, a grid, a legend.
+struct Series {
+    std::vector<float> t, v;
+    cv::Scalar col;
+    std::string name;
+    int thick = 2;   // the reference series drawn wide, first, so the others on top leave it showing
+};
+cv::Mat plotPanel(int w, int h, const std::string& title, const std::vector<Series>& s, double t0, double t1,
+                  double y0, double y1, const std::string& unit);
+
+// A LANDMARK AT HOME, learned with the lock-on tracker and found again.
+//
+// Outbound, just after liftoff and still within reach of the dock, the vehicle
+// ATR's nearest detection is DESIGNATED to the aircraft's own lock-on tracker
+// (onboard lock_tracker_fused: cue fusion, anchor + adaptive templates, a
+// keyframe bank). While it holds the lock, the box it reports is the object's
+// appearance from a moving viewpoint: up to 12 views are kept (one per frame or
+// two) -- a 64x40 grey
+// crop and a hue-saturation histogram each -- until the lock is lost.
+//
+// Inbound, near home again, every ATR detection is scored against those views
+// (best NCC of the crop, and the histogram's correlation). A candidate that
+// scores >= 0.6, beats the runner-up by 0.1 and does so on 3 frames running
+// is the landmark RE-DETECTED, and is handed back to the tracker to hold --
+// which must keep agreeing with an ATR box that still matches (>= 0.5): a
+// second without one and the lock is dropped and the search resumes. A
+// tracker left to itself slid off the car onto the road as the aircraft
+// turned.
+// Nothing in this is told which object it is: the ATR proposes, the learned
+// appearance picks, the tracker follows.
+class Landmark {
+public:
+    enum Phase { WAITING, LEARNING, LEARNED, SEARCHING, FOUND };
+    // One forward frame (BGR) and its detections. `outbound`: lifted off,
+    // near home, before the first turn; `inbound`: near home on the way back.
+    // `headingDeg`: the aircraft's. The landmark is searched for only facing
+    // within 25 deg of the way it was learned -- on the first film it was
+    // "found" on a dark car at the next junction while the aircraft still
+    // faced its approach, the one candidate in view and so unopposed.
+    void step(const cv::Mat& bgr, const std::vector<katr::Detection>& dets, double t, bool outbound, bool inbound,
+              float headingDeg);
+    void draw(cv::Mat& bgr) const;
+    Phase phase() const { return phase_; }
+    std::string status() const;
+    int views() const { return int(views_.size()); }
+    float match() const { return match_; }
+
+private:
+    struct View { cv::Mat grey; cv::Mat hist; };
+    View viewOf(const cv::Mat& bgr, const cv::Rect& r) const;
+    float score(const View& v) const;
+    Phase phase_ = WAITING;
+    void* trk_ = nullptr;            // track::LockTracker, kept out of the header
+    std::vector<float> d_, u_, v_;
+    std::vector<View> views_;
+    double lastView_ = -1e9, t0_ = 0;
+    bool locked_ = false;
+    cv::Rect box_;
+    float match_ = 0.f, runnerUp_ = 0.f;
+    int streak_ = 0;
+    float learnYaw_ = 0.f;
+    double lastConfirm_ = -1e9;
+    cv::Rect cand_;
+    std::vector<std::pair<cv::Rect, float>> scored_;
+public:
+    ~Landmark();
+};
+
+}  // namespace kvid

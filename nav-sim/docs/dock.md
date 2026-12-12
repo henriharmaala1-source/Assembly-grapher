@@ -1,0 +1,161 @@
+# Drone in a box: precision landing into a dock on one downward camera
+
+2026-12-10. ArduCopter SITL lands into a box; the box is judged on SITL's
+TRUE position. The landing is ArduPilot's own precision landing (PLND_TYPE 1,
+MAVLink), steered by `LANDING_TARGET` messages from a downward camera that
+reads a marker on the pad. The baseline is the same sortie with no camera:
+GNSS alone.
+
+```
+kestrel dock [--seed N] [--gps-error M] [--wind M/S] [--no-camera] [--sun EL,AZ]   (the window: DOCK)
+kestrel sitl --dock [--video FILE] [--gps-error M]                                 (patrol + dock, the whole stack)
+nav-sim/sitl/ci_dock.sh SEED...                         (camera and no-camera per seed; CI runs seeds 1 2)
+```
+
+Start SITL with `nav-sim/sitl/kestrel_dock.parm` on top of `kestrel_sitl.parm`.
+
+## The box, and what counts as docked
+
+| part | size |
+|---|---|
+| opening | 1.6 m square (`dockHalfM` 0.8) |
+| walls | 0.12 m thick, 0.45 m high |
+| pad | 1.4 m, the marker printed on it |
+| rotors | a 0.33 m disc round the airframe's centre (`--radius`) |
+
+So a perfectly centred aircraft has **0.47 m** between its rotor tips and
+each wall. That is the whole error budget, and GNSS drift spends it.
+
+SITL knows nothing about the box; to SITL the box is ground. So `kestrel dock`
+judges the box itself, at every SIM_STATE:
+
+- **HIT THE RIM**: the rotor disc overlaps a wall while below the wall's top.
+  Motors would cut, as in a crash.
+- **MISSED THE BOX**: it touched down outside the opening.
+- **DOCKED**: inside, no contact, and within 30 deg of square. Pushers can
+  square an X quad to the nearest 90 deg from that far; further, they jam.
+
+## The marker
+
+`navcore/fiducial.hpp`. Core + imgproc only, because the Windows OpenCV
+prebuilt ships without aruco.
+
+- **Two markers, one inside the other.** The big one is 8x8 cells and 1.2 m
+  across, for range. The small one is 6x6 cells and 0.24 m, set in a 2x2 hole
+  in the big one's middle. The big marker fills the frame and runs off its
+  edges in the last metre. `padFix` hands over to the small one once it
+  spans 40 px.
+- **Cells decided in log brightness.** The walls throw hard shadows across the
+  pad. A linear threshold reads a shadowed white cell as black; in log space,
+  a shadow is an offset and not a decision.
+- **Corners by edge-line fitting.** Each corner is the intersection of Huber
+  `fitLine`s along the quad's edges, not `cornerSubPix`, which was off by 3-5 px
+  at the frame's edge.
+- **The centre via the homography**, not the quad's mean.
+
+`fiducial_check` (ctest, Linux and Windows) renders 160 frames of the box from
+0.8-10 m up, with sun, the walls' shadows, the aircraft's own shadow, exposure
+and noise. Landing needs the centre within 3 cm, or 1 % of the height:
+
+- found 160/160;
+- centre error 0.16 px mean;
+- the small marker read on every frame below 1.6 m;
+- 0 false positives.
+
+Its scenes are drawn with a portable generator, because MSVC's
+`uniform_real_distribution` produced different scenes and a different answer.
+
+## The sortie
+
+1. Lid opens. Take off straight out of the box.
+2. Fly out `--out` m (default 120) at `--alt` m (default 20).
+3. Come home on GNSS. GNSS has drifted by `--gps-error` m since takeoff:
+   SITL's GPS glitch (`SIM_GPS1_GLTCH_X/Y`), ramped in over 60 s as real
+   drift is.
+4. **HOLD** over home at `--approach` m (default 8). The camera, if any,
+   finds the pad. The aircraft **turns square to the box**: with the camera,
+   from the marker's own heading; without, from the box yaw the dock was
+   surveyed at. It goes on once within 3 deg, no sooner than 6 s (the lid) and no later
+   than 20 s.
+5. **LAND**: ArduPilot's precision landing, from `LANDING_TARGET` (msg 149,
+   BODY_FRD angles, the distance from the marker's size, since there is no
+   rangefinder) at the camera's 20 fps.
+
+The parameters that matter (`kestrel_dock.parm`): `PLND_ENABLED 1`,
+`PLND_TYPE 1`, `PLND_EST_TYPE 1`, and `PLND_ALT_MIN 0`, `PLND_ALT_MAX 0`.
+The ALT limits must be 0 without a rangefinder, or the target is ignored.
+`PLND_STRICT 1` and `PLND_RET_MAX 4` make a lost target a retry, not a blind
+landing. `PRX1_TYPE 0`, because the dock parm runs without the proximity
+sensor and arming refuses with "PRX1: No Data" otherwise.
+
+## Results
+
+Four seeds per arm. Seed sets the box's yaw, the sun, and the drift's
+bearing. Final code, 2026-12-10; raw: [dock_matrix.txt](dock_matrix.txt).
+
+| condition | arm | docked | off centre | off square | rotors' nearest wall | outcome |
+|---|---|---|---|---|---|---|
+| 2.5 m drift, 3 m/s wind | camera | **4/4** | 0.01-0.05 m | 1-2 deg | 0.41-0.46 m | |
+| 2.5 m drift, 3 m/s wind | GNSS only | 0/4 | 2.47-2.54 m | | | MISSED THE BOX x4 (*) |
+| 0.8 m drift, 3 m/s wind | camera | **4/4** | 0.01-0.04 m | 0-1 deg | 0.43-0.45 m | |
+| 0.8 m drift, 3 m/s wind | GNSS only | 0/4 | 0.80-0.86 m | 1 deg | -0.09 to -0.33 m | HIT THE RIM x4 |
+| 2.5 m drift, 8 m/s wind | camera | **4/4** | 0.05-0.07 m | 0-2 deg | 0.40-0.42 m | (before squaring: 3/4, one at 44 deg) |
+| 2.5 m drift, low sun (15 deg) | camera | **4/4** | 0.01-0.03 m | 0-1 deg | 0.43-0.46 m | |
+
+(*) From the run before squaring. Squaring changes the heading, not where
+GNSS puts the aircraft, so a miss at 2.5 m stays a miss.
+
+### What it shows
+
+**GNSS alone does not dock at any drift that was tried.** At 2.5 m it misses
+the box. At 0.8 m, well inside ordinary GNSS error, it does
+worse than miss: it lands half on the wall. The rotor disc overlapped the rim
+by 0.09-0.33 m on every seed. A miss is a bent landing gear; a rim strike is a
+rotor into aluminium. The opening is 1.6 m and the aircraft spans 0.66 m, so
+any error over 0.47 m is a strike or a miss.
+
+**The camera docks every time: 16 of 16, 1-7 cm from the centre.** The
+error does not depend on the drift, because by the time the aircraft is low
+the GNSS position is not steering it. Wind is what moves it: 5-7 cm at 8 m/s
+against 1-5 cm at 3, and still 0.40 m of the 0.47 m clearance left. A 15 deg
+sun, which lays the walls' shadows right across the marker, changed nothing.
+
+**Squaring was missing, and wind found it.** Before the HOLD phase turned the
+aircraft to the box, it landed at whatever heading it flew home on: 9-15 deg
+off square in calm air. In an 8 m/s wind, one seed came down at 44 deg, past
+the pushers' 30. It was on the pad, centred, and could not be docked. Now
+every landing is 0-2 deg off square, the 8 m/s wind included.
+
+## The film
+
+`kestrel sitl --dock --video FILE` flies the whole aircraft stack
+(MissionController, VoxelNavModule, MAVLink) on a short patrol from the dock
+and back, then the same precision landing. The film is 1920x1080 at 10 fps:
+
+- the chase view;
+- both D435i IR images, and the depth;
+- the voxel map over the camera image, and the map from above;
+- the downward camera with its VIO tracks and the marker found;
+- the dock panel: true position, the camera's fix and the GNSS position,
+  in the box's frame.
+
+The patrol is planned before takeoff (`kvid::planPatrol`). Two waypoints sit
+7-13 m out, each with 3 m clear at patrol height, and every segment is
+checked against the true world with 2 m of room. It is flown `nav direct` on
+one persistent map. The certified-leg planner dithered between waypoints this
+close to buildings.
+
+Seed 101, town: docked 0.02 m from the centre, 4 deg off square, rotors no
+nearer a wall than 0.45 m, with 123 `LANDING_TARGET`s sent.
+
+## Not modelled
+
+- **Ground effect and the box's own downwash recirculation** in the last
+  0.5 m. SITL has neither. The walls will make the last half-metre gustier
+  than this.
+- **A dirty or wet marker.** The detector has been tested against shadow,
+  not against occlusion by leaves or water.
+- **Night.** The marker needs light; a real dock would light the pad or use an
+  IR-reflective print.
+- **The lid and pushers** are verdicts, not mechanisms: a lid that closes on
+  a rotor is not simulated.

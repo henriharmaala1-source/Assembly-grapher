@@ -1,0 +1,105 @@
+baselines through VoxelEnv -- the same harness a learned policy uses
+4 episodes at a time (one per hardware thread)
+corefrac 0.00   truth depth   3000 steps
+policy   world    seed  outcome                  travel      net  cells   loops    minClr
+freeMC   forest   101   flew the whole budget     267.5     31.7    288    8.4x      0.78
+freeMC   forest   102   flew the whole budget     265.6    131.8    296    2.0x      0.74
+freeMC   forest   103   flew the whole budget     261.5     98.8    255    2.6x      0.75
+freeMC   forest   104   flew the whole budget     267.1     58.8    295    4.5x      0.88
+freeMC   forest   105   flew the whole budget     264.1     55.4    287    4.8x      0.74
+freeMC   forest   106   COLLIDED(unknown)         176.9     90.2    195    2.0x      0.57
+freeMC   forest   107   flew the whole budget     263.6    185.1    296    1.4x      0.79
+freeMC   forest   108   flew the whole budget     266.2    149.6    292    1.8x      0.81
+freeMC   maze     101   flew the whole budget     276.0     26.7    208   10.3x      0.67
+freeMC   maze     102   COLLIDED(unknown)          75.4     27.6     75    2.7x      0.59
+freeMC   maze     103   flew the whole budget     142.3      1.9     25   73.3x      0.78
+freeMC   maze     104   flew the whole budget     147.6      2.4     35   61.9x      0.70
+freeMC   maze     105   flew the whole budget     265.5     53.8    250    4.9x      0.69
+freeMC   maze     106   COLLIDED(unknown)          23.2     16.9     23    1.4x      0.59
+freeMC   maze     107   flew the whole budget     151.0     20.3     40    7.4x      0.69
+freeMC   maze     108   flew the whole budget     184.2     29.6     96    6.2x      0.71
+freeMC   corridor 101   flew the whole budget     154.5     40.7     59    3.8x      1.07
+freeMC   corridor 102   flew the whole budget     244.6     56.3    204    4.3x      0.79
+freeMC   corridor 103   flew the whole budget     250.5     29.2    187    8.6x      0.91
+freeMC   corridor 104   flew the whole budget     251.9     14.2    232   17.8x      0.88
+freeMC   corridor 105   flew the whole budget     178.1     32.2    107    5.5x      0.98
+freeMC   corridor 106   flew the whole budget     252.6     26.6    127    9.5x      0.88
+freeMC   corridor 107   flew the whole budget     250.2     40.3    191    6.2x      0.78
+freeMC   corridor 108   flew the whole budget     248.6     72.9    206    3.4x      0.64
+freeMC   city     101   flew the whole budget     110.1      3.7      4   30.0x      1.04
+freeMC   city     102   flew the whole budget     252.9     28.4    216    8.9x      0.87
+freeMC   city     103   flew the whole budget     143.1      8.0      9   17.9x      0.96
+freeMC   city     104   flew the whole budget      99.1      0.1      4  991.3x      1.20
+freeMC   city     105   flew the whole budget     252.3     11.1    147   22.7x      0.86
+freeMC   city     106   flew the whole budget     242.0     40.7    185    6.0x      0.90
+freeMC   city     107   flew the whole budget       0.0      0.0      1    0.4x      0.98
+freeMC   city     108   flew the whole budget     240.6     81.9    213    2.9x      0.87
+freeMC   road     101   flew the whole budget     233.8     12.0    132   19.5x      0.64
+freeMC   road     102   flew the whole budget     231.9      2.9     73   79.0x      0.72
+freeMC   road     103   COLLIDED(unknown)          15.8     13.8     18    1.1x      0.59
+freeMC   road     104   flew the whole budget     237.9     23.9    157   10.0x      0.72
+freeMC   road     105   flew the whole budget     227.7      9.7    119   23.4x      0.71
+freeMC   road     106   flew the whole budget     236.4      2.4     73   99.8x      0.75
+freeMC   road     107   flew the whole budget     230.7     18.8    112   12.2x      0.69
+freeMC   road     108   flew the whole budget     236.6      9.0     90   26.4x      0.64
+freeMC   culdesac 101   flew the whole budget     233.2      3.5     62   66.3x      0.98
+freeMC   culdesac 102   flew the whole budget     233.2      3.5     62   66.3x      0.98
+freeMC   culdesac 103   flew the whole budget     236.3      4.6     68   50.9x      0.98
+freeMC   culdesac 104   flew the whole budget     226.8      7.5     75   30.3x      1.00
+freeMC   culdesac 105   flew the whole budget     233.2      3.5     62   66.3x      0.98
+freeMC   culdesac 106   flew the whole budget     233.2      3.5     62   66.3x      0.98
+freeMC   culdesac 107   flew the whole budget     233.2      3.5     62   66.3x      0.98
+freeMC   culdesac 108   flew the whole budget     233.2      3.5     62   66.3x      0.98
+  -> freeMC   runs 48  collisions 4 (4 into unknown)  mean travel 208.0 m  net 33.2 m  cells 132  loops 6.3x
+
+world difficulty (true world at spawn altitude; AvoidBench-style):
+world    seed    free run m   gap p10 xR   gap med xR
+forest   101           21.4         1.48         3.09
+forest   102           25.9         1.88         3.72
+forest   103           21.1         1.32         2.83
+forest   104           25.3         1.85         3.63
+forest   105           21.9         1.54         2.87
+forest   106           24.3         1.74         3.79
+forest   107           20.8         1.40         2.90
+forest   108           24.5         1.87         3.61
+maze     101            5.5         1.40         2.29
+maze     102            4.2         1.18         1.93
+maze     103            4.1         1.20         2.13
+maze     104            5.4         1.27         2.29
+maze     105            5.2         1.33         2.29
+maze     106            3.8         1.15         1.81
+maze     107            4.1         1.22         2.18
+maze     108            5.3         1.26         2.25
+corridor 101            7.0         1.52         3.11
+corridor 102            4.9         1.26         2.18
+corridor 103            7.3         1.37         2.92
+corridor 104            6.7         1.33         2.72
+corridor 105           10.3         1.62         4.21
+corridor 106            4.1         1.20         2.05
+corridor 107            6.9         1.26         2.59
+corridor 108            4.6         1.25         2.27
+city     101           19.1         2.00         5.00
+city     102           21.9         2.46         5.00
+city     103           26.2         4.04         5.00
+city     104           24.0         3.28         5.00
+city     105           24.7         2.93         5.00
+city     106           21.2         2.12         5.00
+city     107           24.6         3.18         5.00
+city     108           20.4         2.41         5.00
+road     101           30.0         4.25         4.92
+road     102           29.9         3.67         4.92
+road     103           30.0         4.53         4.92
+road     104           30.0         3.62         4.92
+road     105           29.7         3.78         4.92
+road     106           29.9         3.55         4.92
+road     107           29.9         4.58         4.92
+road     108           30.0         4.75         4.92
+culdesac 101           28.6         5.00         5.00
+culdesac 102           28.3         5.00         5.00
+culdesac 103           28.3         5.00         5.00
+culdesac 104           28.6         5.00         5.00
+culdesac 105           28.2         5.00         5.00
+culdesac 106           29.1         5.00         5.00
+culdesac 107           28.4         5.00         5.00
+culdesac 108           28.9         5.00         5.00
+exit 0

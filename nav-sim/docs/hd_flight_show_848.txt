@@ -1,0 +1,12 @@
+town    seed 101: 120 s  travel 33.6 m  net 17.9 m  cells 36  legs 22  stops 24  min clearance 0.38 m  collisions 0
+town    seed 102: 120 s  travel 46.5 m  net 43.5 m  cells 59  legs 25  stops 26  min clearance 0.38 m  collisions 0
+town    seed 103: 120 s  travel 53.3 m  net 27.6 m  cells 61  legs 23  stops 24  min clearance 0.61 m  collisions 0
+town    seed 104: 120 s  travel 50.7 m  net 7.9 m  cells 62  legs 28  stops 29  min clearance 0.97 m  collisions 0
+
+all passed
+woodland seed 101: 120 s  travel 34.2 m  net 10.4 m  cells 28  legs 21  stops 23  min clearance 0.58 m  collisions 0
+woodland seed 102: 120 s  travel 52.2 m  net 29.4 m  cells 66  legs 25  stops 26  min clearance 0.56 m  collisions 0
+woodland seed 103: 120 s  travel 49.3 m  net 24.5 m  cells 58  legs 23  stops 24  min clearance 0.61 m  collisions 0
+woodland seed 104: 120 s  travel 49.9 m  net 20.8 m  cells 54  legs 23  stops 25  min clearance 0.68 m  collisions 0
+
+all passed

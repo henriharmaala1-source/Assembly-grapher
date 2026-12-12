@@ -1,0 +1,25 @@
+map: cell 0.10 m, marks occupied out to 2.24 m, carves free out to 25.0 m
+TRUE SOLID VOXELS the map has an opinion on: 168; with their centre in a FREE map cell: 130 (77.38%)
+    bark           9 of       9 (100.0%)
+    birch          1 of       1 (100.0%)
+    leaves         4 of       8 (50.0%)
+    leaves        15 of      15 (100.0%)
+    conifer       90 of     113 (79.6%)
+    hedge          3 of      14 (21.4%)
+    deadwood       8 of       8 (100.0%)
+woodland seed 5, 848x480, 864 frames: map FREE cells 316551 (5132 truly solid = 1.621%), OCCUPIED 239 (76 truly empty = 31.8%)
+  material     pixels  matched   abs err    over   under    map occ map FREE
+  none         813537    98.1%    0.167m   0.37%   0.03%          0        0
+  grass       2698206    99.4%    0.204m   0.34%   0.04%          0       41
+  dirt         622359    99.6%    0.205m   0.35%   0.04%          0        0
+  litter      1144689    99.3%    0.217m   0.35%   0.04%          0        1
+  moss        2778078    98.8%    0.202m   0.35%   0.04%          0       54
+  rock        1001322    98.9%    0.190m   0.36%   0.04%          0        0
+  water        131433     0.5%    0.222m   0.29%   0.15%          0        0
+  bark        6856278    98.1%    0.148m   0.37%   0.02%          0      618
+  birch        613593    98.5%    0.137m   0.37%   0.02%          0      128
+  leaves      2487819    98.7%    0.148m   0.37%   0.03%         16      447
+  leaves      2717385    98.8%    0.187m   0.35%   0.03%          0      683
+  conifer    14045292    98.0%    0.161m   0.36%   0.03%         99     2107
+  hedge       3997209    98.8%    0.160m   0.36%   0.03%         48      807
+  deadwood     551280    98.3%    0.154m   0.36%   0.03%          0      246

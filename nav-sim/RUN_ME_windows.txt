@@ -27,6 +27,15 @@ Double-click  kestrel.exe        THE WINDOW. Pick track / bench / sim / train /
                                 RL stack into the right interpreter and to list
                                 every python on the machine.
 
+TYPING A COMMAND: open PowerShell in this folder (File Explorer: click the
+address bar, type powershell, Enter) and put .\ in front -- PowerShell does
+not run programs from the folder it is in by name alone:
+    .\kestrel gcs --fetch-map map_home --at 60.1699 24.9384 --radius 2
+Every `kestrel ...` line below means `.\kestrel ...` there (Command Prompt
+takes it without). A pip line kestrel prints is given for both, PowerShell's
+starting with &: copy the WHOLE line, path included -- without it pip installs
+into whichever python is on PATH, which may not be the one kestrel uses.
+
 THE GCS IS A TAB, not a run: open Gcs on the left and the ground station is
 right there in the window (it connects with the panel's settings -- by
 default listening on tcp:127.0.0.1:5762, read-only), with the exact

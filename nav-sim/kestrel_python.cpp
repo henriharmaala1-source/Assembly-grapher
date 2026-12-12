@@ -200,6 +200,13 @@ const Py* best(const std::vector<Py>& v) {
     return nullptr;
 }
 
+std::string pasteLine(const std::string& exe, const std::string& args, const std::string& indent) {
+    const bool windowsPath = exe.find(":\\") != std::string::npos || exe.find('\\') != std::string::npos;
+    if (!windowsPath) return indent + dq(exe) + " " + args + "\n";
+    return indent + "PowerShell:      & " + dq(exe) + " " + args + "\n" +
+           indent + "Command Prompt:  " + dq(exe) + " " + args + "\n";
+}
+
 int install(const Py& p, const std::string& reqs) {
     std::string cmd = dq(p.exe) + " -m pip install ";
     cmd += reqs.empty()

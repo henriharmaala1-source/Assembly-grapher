@@ -575,11 +575,13 @@ int cmdTrain(const std::string& dir, const std::vector<std::string>& rest) {
             "          interpreter entirely:\n\n"
             "            kestrel train --install\n\n"
             "          or by hand:\n"
-            "            \"%s\" -m pip install %s%s%s\n\n"
+            "%s\n"
             "          `kestrel python` lists every interpreter found here.\n",
-            py->exe.c_str(), py->major, py->minor, py->exe.c_str(),
-            reqs.empty() ? "gymnasium stable-baselines3 sb3-contrib numpy tensorboard" : "-r \"",
-            reqs.empty() ? "" : reqs.c_str(), reqs.empty() ? "" : "\"");
+            py->exe.c_str(), py->major, py->minor,
+            kpy::pasteLine(py->exe, std::string("-m pip install ") +
+                                        (reqs.empty() ? "gymnasium stable-baselines3 sb3-contrib numpy tensorboard"
+                                                      : "-r \"" + reqs + "\""),
+                           "            ").c_str());
         return 3;
     }
 
@@ -782,9 +784,10 @@ int runPythonTool(const std::string& dir, const std::string& name, const std::ve
         std::fprintf(stderr,
                      "[kestrel] %s needs %s, and no python here has them. Install into ONE\n"
                      "          interpreter, named by its absolute path:\n\n"
-                     "            \"%s\" -m pip install %s\n\n"
+                     "%s\n"
                      "          `kestrel python` lists every interpreter found here.\n",
-                     name.c_str(), pipNames, first->exe.c_str(), pipNames);
+                     name.c_str(), pipNames,
+                     kpy::pasteLine(first->exe, std::string("-m pip install ") + pipNames, "            ").c_str());
         return 3;
     }
     std::vector<std::string> a{script};

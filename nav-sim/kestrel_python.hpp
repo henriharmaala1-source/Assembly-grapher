@@ -40,6 +40,15 @@ const Py* best(const std::vector<Py>& v);
 // This is what turns "module not found" back into "wrong python".
 std::string moduleAbi(const std::string& exeDir);
 
+// A COMMAND LINE TO PASTE, running the interpreter EXE with ARGS, each line
+// starting with INDENT. A Windows path is quoted (it has spaces), and
+// PowerShell -- the default terminal -- will not run a quoted path without `&`
+// in front: `"C:\...\python.exe" -m pip ...` is a parse error there, and the
+// natural repair, dropping the path, installs into whichever python is on
+// PATH. So a Windows path gets two lines, PowerShell's and Command Prompt's;
+// anything else one. Decided by the path, at run time.
+std::string pasteLine(const std::string& exe, const std::string& args, const std::string& indent);
+
 // pip install into ONE named interpreter, by absolute path. Returns its exit
 // code. reqs may be empty, in which case the package names are used.
 int install(const Py& p, const std::string& reqs);

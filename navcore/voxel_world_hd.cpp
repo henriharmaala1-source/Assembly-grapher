@@ -73,11 +73,11 @@ struct Painter {
 
     void put(int x, int y, int z, uint8_t m) {
         if (!w.inBounds(x, y, z)) return;
-        w.set(x, y, z, true); w.setTex(x, y, z, texOf(m)); w.setMat(x, y, z, m);
+        w.setCell(x, y, z, true, texOf(m), m);
     }
     void clear(int x, int y, int z) {
         if (!w.inBounds(x, y, z)) return;
-        w.set(x, y, z, false); w.setTex(x, y, z, 0.f); w.setMat(x, y, z, M_NONE);
+        w.setCell(x, y, z, false, 0.f, M_NONE);
     }
     // Cells whose CENTRES lie in [a, b] on one axis; at least the one nearest
     // the middle, so a thin part is never dropped.

@@ -148,8 +148,11 @@ bool renderRangesCuda(const VoxelWorld& w, const CamPose& pose,
         m[2] = o[0]; m[5] = o[1]; m[8] = o[2];
     }
 
-    const std::vector<uint8_t>& hostBits = w.bitsRef();
-    const std::vector<uint8_t>& hostTex  = w.texRef();
+    // The GPU kernel walks the old dense layout; the world is sparse now, so
+    // it is built here (once per call -- only for the small worlds this path
+    // is used with).
+    std::vector<uint8_t> hostBits, hostTex;
+    w.exportDense(hostBits, hostTex);
     uint8_t *dBits = nullptr, *dTex = nullptr;
     float *dRange = nullptr, *dTexOut = nullptr;
     bool ok = cudaMalloc(&dBits, hostBits.size()) == cudaSuccess

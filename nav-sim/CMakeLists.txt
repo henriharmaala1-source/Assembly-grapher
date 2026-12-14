@@ -290,6 +290,13 @@ add_executable(world_hd_check test/world_hd_check.cpp)
 target_link_libraries(world_hd_check PRIVATE navcore)
 add_test(NAME world_hd_check COMMAND world_hd_check)
 
+# VoxelWorld's two storage layouts -- dense, and sparse 2 m bricks for worlds
+# too big for it -- built from the same generators: every cell and every ray
+# equal, bit for bit, before and after compact().
+add_executable(world_layout_check test/world_layout_check.cpp)
+target_link_libraries(world_layout_check PRIVATE navcore)
+add_test(NAME world_layout_check COMMAND world_layout_check)
+
 # The banded (multi-core) map integrator against the serial loop, every cell
 # to the bit, on both HD worlds with a turning, wobbling, moving camera.
 add_executable(integrate_bands_check test/integrate_bands_check.cpp)

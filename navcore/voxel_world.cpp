@@ -1,5 +1,6 @@
 #include "voxel_world.hpp"
 
+#include <climits>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -13,10 +14,9 @@
 
 namespace sim {
 
-// std::popcount is C++20 and __builtin_popcount is a GCC/Clang extension that
-// MSVC does not have ("error C3861: identifier not found"). A nibble table is
-// portable, exact, and this runs once per solidCount() call rather than per
-// frame, so the lookup costs nothing that matters.
+static int g_layout = -1;     // VoxelWorld::forceLayout
+void VoxelWorld::forceLayout(int mode) { g_layout = mode; }
+
 static inline int popcount8(uint8_t b) {
     static const uint8_t T[16] = {0,1,1,2,1,2,2,3,1,2,2,3,2,3,3,4};
     return T[b & 0x0F] + T[b >> 4];
@@ -26,22 +26,252 @@ void VoxelWorld::init(float cell, float ox, float oy, float oz,
                       int nx, int ny, int nz) {
     cell_ = cell; ox_ = ox; oy_ = oy; oz_ = oz;
     nx_ = nx; ny_ = ny; nz_ = nz;
-    size_t n = size_t(nx) * ny * nz;
-    bits_.assign((n + 7) / 8, 0);
-    tex_.assign(n, 0);
+    const size_t n = size_t(nx) * ny * nz;
+    sparse_ = g_layout == 1 || (g_layout != 0 && n > DENSE_MAX);
+    matsOn_ = false;
     mat_.clear();
+    if (!sparse_) {
+        bits_.assign((n + 7) / 8, 0);
+        tex_.assign(n, 0);
+        table_.clear(); bricks_.clear();
+        nbx_ = nby_ = nbz_ = 0;
+        return;
+    }
+    bits_.clear(); bits_.shrink_to_fit(); tex_.clear(); tex_.shrink_to_fit();
+    nbx_ = (nx + BRICK - 1) >> BRICK_LOG;
+    nby_ = (ny + BRICK - 1) >> BRICK_LOG;
+    nbz_ = (nz + BRICK - 1) >> BRICK_LOG;
+    table_.assign(size_t(nbx_) * nby_ * nbz_, -1);   // all air
+    bricks_.clear();
+    bricks_.shrink_to_fit();
+    matsOn_ = false;
+}
+
+void VoxelWorld::enableMaterials() {
+    matsOn_ = true;
+    if (!sparse_) { mat_.assign(tex_.size(), 0); return; }
+    // As the dense layout did: every cell's material starts at none.
+    const uint32_t keep = ~(0xFFu << 9);
+    for (int32_t& v : table_)
+        if (v < -1) v = -int32_t(uint32_t(-(v + 1)) & keep) - 1;
+    for (Brick& b : bricks_)
+        for (uint32_t& e : b.pal) e &= keep;
+}
+
+void VoxelWorld::write(int x, int y, int z, uint32_t e) {
+    int32_t& slot = table_[bidx(x >> BRICK_LOG, y >> BRICK_LOG, z >> BRICK_LOG)];
+    if (slot < 0) {
+        const uint32_t u = uint32_t(-(slot + 1));
+        if (u == e) return;                       // the brick is already all this
+        Brick nb;
+        nb.pal.push_back(u);
+        nb.refresh();
+        slot = int32_t(bricks_.size());
+        bricks_.push_back(std::move(nb));
+    }
+    Brick& b = bricks_[size_t(slot)];
+    unsigned i = 0;
+    while (i < b.pal.size() && b.pal[i] != e) ++i;
+    if (i == b.pal.size() && b.pal.size() >= size_t(BRICK_CELLS)) {
+        // A palette as long as the brick has cells holds states no cell uses
+        // any more (cells rewritten many times): drop them before adding one.
+        std::vector<char> used(b.pal.size(), 0);
+        for (unsigned c = 0; c < unsigned(BRICK_CELLS); ++c) {
+            const unsigned pos = c * b.bits;
+            used[size_t((b.data[pos >> 6] >> (pos & 63)) & ((uint64_t(1) << b.bits) - 1))] = 1;
+        }
+        std::vector<uint32_t> remap(b.pal.size(), 0), pal;
+        for (size_t k = 0; k < b.pal.size(); ++k)
+            if (used[k]) { remap[k] = uint32_t(pal.size()); pal.push_back(b.pal[k]); }
+        for (unsigned c = 0; c < unsigned(BRICK_CELLS); ++c) {
+            const unsigned pos = c * b.bits;
+            const uint64_t m = ((uint64_t(1) << b.bits) - 1) << (pos & 63);
+            const uint64_t old = (b.data[pos >> 6] & m) >> (pos & 63);
+            b.data[pos >> 6] = (b.data[pos >> 6] & ~m) | (uint64_t(remap[size_t(old)]) << (pos & 63));
+        }
+        b.pal.swap(pal);
+        b.refresh();
+        i = 0;
+        while (i < b.pal.size() && b.pal[i] != e) ++i;
+    }
+    if (i == b.pal.size()) {
+        b.pal.push_back(e);
+        // Wider indices when the palette outgrows them: 0, 1, 2, 4, 8, 16 bits.
+        if (b.pal.size() > (size_t(1) << b.bits)) {
+            uint8_t nbits = b.bits == 0 ? 1 : uint8_t(b.bits * 2);
+            while (b.pal.size() > (size_t(1) << nbits)) nbits = uint8_t(nbits * 2);
+            std::vector<uint64_t> nd(size_t(BRICK_CELLS) * nbits / 64, 0);
+            for (unsigned c = 0; c < unsigned(BRICK_CELLS); ++c) {
+                uint64_t idx = 0;
+                if (b.bits) {
+                    const unsigned pos = c * b.bits;
+                    idx = (b.data[pos >> 6] >> (pos & 63)) & ((uint64_t(1) << b.bits) - 1);
+                }
+                const unsigned np = c * nbits;
+                nd[np >> 6] |= idx << (np & 63);
+            }
+            b.data.swap(nd);
+            b.bits = nbits;
+        }
+        b.refresh();
+    }
+    if (b.bits == 0) return;                      // one entry, and it is this one
+    const unsigned pos = local(x, y, z) << b.lb;
+    const uint64_t mask = ((uint64_t(1) << b.bits) - 1) << (pos & 63);
+    b.data[pos >> 6] = (b.data[pos >> 6] & ~mask) | (uint64_t(i) << (pos & 63));
+}
+
+void VoxelWorld::compact() {
+    if (!sparse_) return;
+    std::vector<Brick> kept;
+    std::vector<uint32_t> count;
+    for (int32_t& slot : table_) {
+        if (slot < 0) continue;
+        Brick& b = bricks_[size_t(slot)];
+        // Which entries are used, and how often.
+        count.assign(b.pal.size(), 0);
+        if (b.bits == 0) count[0] = BRICK_CELLS;
+        else
+            for (unsigned c = 0; c < unsigned(BRICK_CELLS); ++c) {
+                const unsigned pos = c * b.bits;
+                ++count[size_t((b.data[pos >> 6] >> (pos & 63)) & ((uint64_t(1) << b.bits) - 1))];
+            }
+        std::vector<uint32_t> remap(b.pal.size(), 0), pal;
+        for (size_t k = 0; k < b.pal.size(); ++k)
+            if (count[k]) { remap[k] = uint32_t(pal.size()); pal.push_back(b.pal[k]); }
+        if (pal.size() == 1) { slot = -int32_t(pal[0]) - 1; continue; }   // all one thing
+        uint8_t nbits = 1;
+        while (pal.size() > (size_t(1) << nbits)) nbits = uint8_t(nbits * 2);
+        Brick nb;
+        nb.pal = std::move(pal);
+        nb.bits = nbits;
+        nb.data.assign(size_t(BRICK_CELLS) * nbits / 64, 0);
+        for (unsigned c = 0; c < unsigned(BRICK_CELLS); ++c) {
+            uint64_t old = 0;
+            if (b.bits) {
+                const unsigned pos = c * b.bits;
+                old = (b.data[pos >> 6] >> (pos & 63)) & ((uint64_t(1) << b.bits) - 1);
+            }
+            const unsigned np = c * nbits;
+            nb.data[np >> 6] |= uint64_t(remap[size_t(old)]) << (np & 63);
+        }
+        nb.refresh();
+        slot = int32_t(kept.size());
+        kept.push_back(std::move(nb));
+    }
+    bricks_.swap(kept);
+}
+
+size_t VoxelWorld::memoryBytes() const {
+    if (!sparse_) return bits_.size() + tex_.size() + mat_.size();
+    size_t n = table_.size() * sizeof(int32_t) + bricks_.size() * sizeof(Brick);
+    for (const Brick& b : bricks_) n += b.pal.capacity() * sizeof(uint32_t) + b.data.capacity() * sizeof(uint64_t);
+    return n;
 }
 
 size_t VoxelWorld::solidCount() const {
     size_t c = 0;
-    for (uint8_t b : bits_) c += size_t(popcount8(b));
+    if (!sparse_) {
+        for (uint8_t b : bits_) c += size_t(popcount8(b));
+        return c;
+    }
+    for (int bz = 0; bz < nbz_; ++bz)
+        for (int by = 0; by < nby_; ++by)
+            for (int bx = 0; bx < nbx_; ++bx) {
+                const int32_t v = table_[bidx(bx, by, bz)];
+                if (v == -1) continue;
+                const int x1 = std::min(nx_, (bx + 1) * BRICK), y1 = std::min(ny_, (by + 1) * BRICK),
+                          z1 = std::min(nz_, (bz + 1) * BRICK);
+                for (int z = bz * BRICK; z < z1; ++z)
+                    for (int y = by * BRICK; y < y1; ++y)
+                        for (int x = bx * BRICK; x < x1; ++x) c += entry(x, y, z) & 1u;
+            }
     return c;
 }
 
-// Amanatides & Woo (1987). The classic; nothing clever, but the details matter:
-// tMax must be initialised from the ray's position WITHIN its starting cell,
-// not from the cell boundary, or every ray is biased by up to one cell.
+void VoxelWorld::exportDense(std::vector<uint8_t>& bits, std::vector<uint8_t>& tex) const {
+    if (!sparse_) { bits = bits_; tex = tex_; return; }
+    const size_t n = size_t(nx_) * ny_ * nz_;
+    bits.assign((n + 7) / 8, 0);
+    tex.assign(n, 0);
+    for (int z = 0; z < nz_; ++z)
+        for (int y = 0; y < ny_; ++y)
+            for (int x = 0; x < nx_; ++x) {
+                const uint32_t e = entry(x, y, z);
+                if (!e) continue;
+                const size_t i = (size_t(z) * ny_ + y) * nx_ + x;
+                if (e & 1u) bits[i >> 3] |= uint8_t(1u << (i & 7));
+                tex[i] = uint8_t((e >> 1) & 0xFFu);
+            }
+}
+
+bool VoxelWorld::sameAs(const VoxelWorld& o) const {
+    if (nx_ != o.nx_ || ny_ != o.ny_ || nz_ != o.nz_ || cell_ != o.cell_ || ox_ != o.ox_ || oy_ != o.oy_ ||
+        oz_ != o.oz_ || matsOn_ != o.matsOn_)
+        return false;
+    for (int z = 0; z < nz_; ++z)
+        for (int y = 0; y < ny_; ++y)
+            for (int x = 0; x < nx_; ++x)
+                if (anyEntry(x, y, z) != o.anyEntry(x, y, z)) return false;
+    return true;
+}
+
+// THE DENSE WALK, unchanged: solid() and texAt() on the dense layout.
 float VoxelWorld::raycast(float px, float py, float pz,
+                          float dx, float dy, float dz,
+                          float maxRange, float* hitTex) const {
+    if (sparse_) return raycastSparse(px, py, pz, dx, dy, dz, maxRange, hitTex);
+    float len = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (len < 1e-9f) return maxRange;
+    dx /= len; dy /= len; dz /= len;
+
+    int x, y, z;
+    worldToCell(px, py, pz, x, y, z);
+
+    const int sx = dx > 0 ? 1 : (dx < 0 ? -1 : 0);
+    const int sy = dy > 0 ? 1 : (dy < 0 ? -1 : 0);
+    const int sz = dz > 0 ? 1 : (dz < 0 ? -1 : 0);
+
+    const float INF = 1e30f;
+    // Distance along the ray to the next boundary crossing on each axis.
+    auto firstT = [&](float p, float o, int c, int s, float d) -> float {
+        if (s == 0) return INF;
+        float bound = o + (c + (s > 0 ? 1 : 0)) * cell_;
+        return (bound - p) / d;
+    };
+    float tMaxX = firstT(px, ox_, x, sx, dx);
+    float tMaxY = firstT(py, oy_, y, sy, dy);
+    float tMaxZ = firstT(pz, oz_, z, sz, dz);
+    const float tDeltaX = sx ? cell_ / std::fabs(dx) : INF;
+    const float tDeltaY = sy ? cell_ / std::fabs(dy) : INF;
+    const float tDeltaZ = sz ? cell_ / std::fabs(dz) : INF;
+
+    float t = 0.f;
+    // A ray that starts outside the grid still has to be able to enter it, so
+    // we march regardless of inBounds and only bail when we can no longer
+    // re-enter (i.e. we have passed the far side on some axis).
+    for (int guard = 0; guard < 100000; ++guard) {
+        if (inBounds(x, y, z)) {
+            const size_t i = idx(x, y, z);
+            if ((bits_[i >> 3] >> (i & 7)) & 1u) {
+                if (hitTex) *hitTex = tex_[i] / 255.f;
+                return t;
+            }
+        }
+        if (t > maxRange) break;
+        // Cheap escape: once outside and moving further out on that axis, done.
+        if ((x < 0 && sx <= 0) || (x >= nx_ && sx >= 0) ||
+            (y < 0 && sy <= 0) || (y >= ny_ && sy >= 0) ||
+            (z < 0 && sz <= 0) || (z >= nz_ && sz >= 0)) break;
+
+        if (tMaxX < tMaxY && tMaxX < tMaxZ)      { t = tMaxX; x += sx; tMaxX += tDeltaX; }
+        else if (tMaxY < tMaxZ)                  { t = tMaxY; y += sy; tMaxY += tDeltaY; }
+        else                                     { t = tMaxZ; z += sz; tMaxZ += tDeltaZ; }
+    }
+    return maxRange;
+}
+
+float VoxelWorld::raycastSparse(float px, float py, float pz,
                           float dx, float dy, float dz,
                           float maxRange, float* hitTex) const {
     float len = std::sqrt(dx * dx + dy * dy + dz * dz);
@@ -73,10 +303,36 @@ float VoxelWorld::raycast(float px, float py, float pz,
     // A ray that starts outside the grid still has to be able to enter it, so
     // we march regardless of inBounds and only bail when we can no longer
     // re-enter (i.e. we have passed the far side on some axis).
+    // THE BRICK THE RAY IS IN, looked up once per brick rather than per cell:
+    // an all-air brick costs nothing, a whole brick of one thing costs one
+    // compare, a mixed one an index read. The steps and their arithmetic are
+    // exactly the dense walk's, so the answer is too.
+    int cbx = INT32_MIN, cby = INT32_MIN, cbz = INT32_MIN;
+    int32_t cv = -1;
+    const Brick* cb = nullptr;
     for (int guard = 0; guard < 100000; ++guard) {
-        if (solid(x, y, z)) {
-            if (hitTex) *hitTex = texAt(x, y, z);
-            return t;
+        if (inBounds(x, y, z)) {
+            const int bx = x >> BRICK_LOG, by = y >> BRICK_LOG, bz = z >> BRICK_LOG;
+            if (bx != cbx || by != cby || bz != cbz) {
+                cbx = bx; cby = by; cbz = bz;
+                cv = table_[bidx(bx, by, bz)];
+                cb = cv >= 0 ? &bricks_[size_t(cv)] : nullptr;
+            }
+            if (cv != -1) {
+                uint32_t e = 0;
+                if (!cb) e = uint32_t(-(cv + 1));
+                else if (cb->bits == 0) e = cb->pal[0];
+                else {
+                    const unsigned pos = local(x, y, z) << cb->lb;
+                    const unsigned k = unsigned((cb->data[pos >> 6] >> (pos & 63)) & ((uint64_t(1) << cb->bits) - 1));
+                    // The palette is read only on a hit (or past 64 entries).
+                    if (k < 64 ? ((cb->solidPal >> k) & 1u) : (cb->pal[k] & 1u)) e = cb->pal[k];
+                }
+                if (e & 1u) {
+                    if (hitTex) *hitTex = float((e >> 1) & 0xFFu) / 255.f;
+                    return t;
+                }
+            }
         }
         if (t > maxRange) break;
         // Cheap escape: once outside and moving further out on that axis, done.

@@ -45,8 +45,7 @@ static std::vector<long> census(const sim::VoxelWorld& w, std::vector<double>& t
 }
 
 static bool sameWorld(const sim::VoxelWorld& a, const sim::VoxelWorld& b) {
-    return a.nx() == b.nx() && a.ny() == b.ny() && a.nz() == b.nz() && a.bitsRef() == b.bitsRef() &&
-           a.texRef() == b.texRef();
+    return a.sameAs(b);
 }
 
 // Free sphere of `r` around (x, y, z)?

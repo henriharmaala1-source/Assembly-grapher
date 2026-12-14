@@ -34,9 +34,22 @@
 //     footprint polygons plus a height, which extrude into columns of cells.
 //     Both import in a few lines. A mesh pipeline would need a mesher.
 //
-// The cost is memory: one bit per cell. At 0.5 m over 400x400x60 m that is
-// 76.8M cells = 9.6 MB. Cheap on a desktop, and the flight code never sees this
-// class -- it only ever sees the depth images it produces.
+// MEMORY: DENSE WHILE IT FITS, SPARSE BEYOND. Up to DENSE_MAX cells a world is
+// the plain dense grid: one bit of occupancy and a texture byte (and a
+// material byte) per cell, the fastest thing to raycast. Past that -- a ~1 km
+// region is 15 billion cells at 12.5 cm -- it is SPARSE, IN 2 m BRICKS.
+// The grid is cut into bricks of 16^3 cells. A
+// brick that is all one thing -- all air, or all the dirt under the ground --
+// is a single 4-byte entry in the brick table. Any other brick stores the
+// handful of cell states it actually holds (a palette of solid / texture /
+// material) and, per cell, an index into it: 0, 1, 2, 4, 8 or 16 bits as the
+// palette needs. A 96 m town at 12.5 cm was 140 MB dense and a wood 153 MB;
+// most of a world is air, and a ~1 km region fits in a few hundred MB.
+// Nothing outside this class can tell which: solid / texAt / matAt and
+// raycast() answer exactly alike -- raycast takes the same steps with the same
+// arithmetic either way (sparse only skips the lookups in an empty brick),
+// measured bit for bit. Sparse raycasts are ~1.8x slower per ray, which is
+// why a world that fits stays dense.
 //
 // FRAME: ENU metres, +x = East, +y = North, +z = Up. Matches sim_world.hpp.
 // ---------------------------------------------------------------------------
@@ -79,17 +92,31 @@ class VoxelWorld {
 public:
     // origin is the world coord of cell (0,0,0)'s min corner.
     void init(float cell, float ox, float oy, float oz, int nx, int ny, int nz);
+    // Worlds of more cells than this are sparse (~0.5 GB dense with materials).
+    static constexpr size_t DENSE_MAX = size_t(256) << 20;
+    // For tests: -1 decide by size (default), 0 always dense, 1 always sparse
+    // -- for the worlds init()ed after it.
+    static void forceLayout(int mode);
+    bool sparse() const { return sparse_; }
 
     float cell() const { return cell_; }
     // The world coordinate of cell (0,0,0)'s min corner. Needed by anything
     // that has to place a second grid over this one -- a loaded space does not
     // sit at the origin, and a map centred on the spawn instead of on the
     // GEOMETRY silently drops whatever falls outside it.
-    // Raw storage, for a renderer that has to hand this to a GPU. Read-only
-    // and deliberately unattractive to use: everything on the CPU side should
-    // go through solid()/texAt(), which bounds-check.
-    const std::vector<uint8_t>& bitsRef() const { return bits_; }
-    const std::vector<uint8_t>& texRef()  const { return tex_; }
+    // THE OLD DENSE LAYOUT, built on demand -- for a renderer that hands the
+    // whole grid to a GPU (1 bit/cell occupancy, x fastest, then y, then z;
+    // 1 byte/cell texture). Costs what the dense world used to: only for
+    // small worlds. Everything on the CPU side goes through solid()/texAt().
+    void exportDense(std::vector<uint8_t>& bits, std::vector<uint8_t>& tex) const;
+    // Same size, same origin and every cell's solid / texture / material equal.
+    bool sameAs(const VoxelWorld& o) const;
+    // Bytes the storage holds (brick table, bricks, palettes).
+    size_t memoryBytes() const;
+    // After building: bricks that ended up all one thing go back to a table
+    // entry, and palettes drop the states no cell uses any more. Cells answer
+    // exactly as before; only the memory changes. Generators call it.
+    void compact();
 
     float ox() const { return ox_; }
     float oy() const { return oy_; }
@@ -103,14 +130,26 @@ public:
     }
     bool solid(int x, int y, int z) const {
         if (!inBounds(x, y, z)) return false;
-        size_t i = idx(x, y, z);
-        return (bits_[i >> 3] >> (i & 7)) & 1u;
+        if (!sparse_) { const size_t i = idx(x, y, z); return (bits_[i >> 3] >> (i & 7)) & 1u; }
+        return entry(x, y, z) & 1u;
     }
     void set(int x, int y, int z, bool v = true) {
         if (!inBounds(x, y, z)) return;
-        size_t i = idx(x, y, z);
-        if (v) bits_[i >> 3] |= uint8_t(1u << (i & 7));
-        else   bits_[i >> 3] &= uint8_t(~(1u << (i & 7)));
+        if (!sparse_) {
+            const size_t i = idx(x, y, z);
+            if (v) bits_[i >> 3] |= uint8_t(1u << (i & 7));
+            else   bits_[i >> 3] &= uint8_t(~(1u << (i & 7)));
+            return;
+        }
+        const uint32_t e = entry(x, y, z);
+        write(x, y, z, v ? (e | 1u) : (e & ~1u));
+    }
+    // A whole cell at once: what a generator's brush does (one write, not three).
+    void setCell(int x, int y, int z, bool v, float t, uint8_t m) {
+        if (!inBounds(x, y, z)) return;
+        if (!sparse_) { set(x, y, z, v); setTex(x, y, z, t); setMat(x, y, z, m); return; }
+        write(x, y, z, (v ? 1u : 0u) | (uint32_t(uint8_t(t * 255.f + 0.5f)) << 1) |
+                           (uint32_t(matsOn_ ? m : 0) << 9));
     }
 
     // World <-> cell. worldToCell floors, so a point exactly on a boundary
@@ -139,33 +178,90 @@ public:
     // nothing. Every solid cell carries a texture byte so the depth camera can
     // decide, per ray, whether a match would plausibly have been found.
     void setTex(int x, int y, int z, float t) {
-        if (inBounds(x, y, z)) tex_[idx(x, y, z)] = uint8_t(t * 255.f + 0.5f);
+        if (!inBounds(x, y, z)) return;
+        if (!sparse_) { tex_[idx(x, y, z)] = uint8_t(t * 255.f + 0.5f); return; }
+        const uint32_t e = entry(x, y, z);
+        write(x, y, z, (e & ~(0xFFu << 1)) | (uint32_t(uint8_t(t * 255.f + 0.5f)) << 1));
     }
     float texAt(int x, int y, int z) const {
-        return inBounds(x, y, z) ? tex_[idx(x, y, z)] / 255.f : 0.f;
+        if (!inBounds(x, y, z)) return 0.f;
+        if (!sparse_) return tex_[idx(x, y, z)] / 255.f;
+        return float((entry(x, y, z) >> 1) & 0xFFu) / 255.f;
     }
 
     size_t solidCount() const;
 
-    // Materials: OFF until asked for (one more byte per cell). See Material.
-    void enableMaterials() { mat_.assign(tex_.size(), 0); }
-    bool hasMaterials() const { return !mat_.empty(); }
+    // Materials: OFF until asked for. See Material. (Enabling clears them.)
+    void enableMaterials();
+    bool hasMaterials() const { return matsOn_; }
     void setMat(int x, int y, int z, uint8_t m) {
-        if (!mat_.empty() && inBounds(x, y, z)) mat_[idx(x, y, z)] = m;
+        if (!matsOn_ || !inBounds(x, y, z)) return;
+        if (!sparse_) { mat_[idx(x, y, z)] = m; return; }
+        const uint32_t e = entry(x, y, z);
+        write(x, y, z, (e & ~(0xFFu << 9)) | (uint32_t(m) << 9));
     }
     uint8_t matAt(int x, int y, int z) const {
-        return (!mat_.empty() && inBounds(x, y, z)) ? mat_[idx(x, y, z)] : 0;
+        if (!matsOn_ || !inBounds(x, y, z)) return 0;
+        if (!sparse_) return mat_[idx(x, y, z)];
+        return uint8_t((entry(x, y, z) >> 9) & 0xFFu);
+    }
+
+    // THE BRICKS. A cell's state is one ENTRY: bit 0 solid, bits 1-8 the
+    // texture byte, bits 9-16 the material. Air is 0.
+    static constexpr int BRICK_LOG = 4, BRICK = 1 << BRICK_LOG, BRICK_CELLS = BRICK * BRICK * BRICK;
+    // Whether the brick holding cell (x, y, z) is all air: raycast's shortcut.
+    bool brickEmpty(int x, int y, int z) const {
+        return sparse_ && table_[bidx(x >> BRICK_LOG, y >> BRICK_LOG, z >> BRICK_LOG)] == -1;
     }
 
 private:
-    size_t idx(int x, int y, int z) const {
-        return (size_t(z) * ny_ + y) * nx_ + x;
+    struct Brick {
+        std::vector<uint32_t> pal;     // the entries this brick holds
+        std::vector<uint64_t> data;    // per cell, an index into pal: `bits` wide
+        uint64_t solidPal = 0;         // bit k: pal[k] is solid (k < 64; raycast's test)
+        uint8_t bits = 0;              // 0: every cell is pal[0]
+        uint8_t lb = 0;                // log2(bits), when bits > 0
+        void refresh() {               // solidPal and lb, after pal or bits change
+            solidPal = 0;
+            for (size_t k = 0; k < pal.size() && k < 64; ++k)
+                if (pal[k] & 1u) solidPal |= uint64_t(1) << k;
+            lb = bits <= 1 ? 0 : bits == 2 ? 1 : bits == 4 ? 2 : bits == 8 ? 3 : bits == 16 ? 4 : 5;
+        }
+    };
+    size_t bidx(int bx, int by, int bz) const { return (size_t(bz) * nby_ + by) * nbx_ + bx; }
+    static unsigned local(int x, int y, int z) {
+        return (unsigned(z & (BRICK - 1)) << (2 * BRICK_LOG)) | (unsigned(y & (BRICK - 1)) << BRICK_LOG) |
+               unsigned(x & (BRICK - 1));
     }
+    // The table: >= 0 a brick in bricks_; < 0 a whole brick of entry -(v + 1)
+    // (so -1 is all air).
+    uint32_t entry(int x, int y, int z) const {
+        const int32_t v = table_[bidx(x >> BRICK_LOG, y >> BRICK_LOG, z >> BRICK_LOG)];
+        if (v < 0) return uint32_t(-(v + 1));
+        const Brick& b = bricks_[size_t(v)];
+        if (b.bits == 0) return b.pal[0];
+        const unsigned pos = local(x, y, z) << b.lb;
+        return b.pal[(b.data[pos >> 6] >> (pos & 63)) & ((uint64_t(1) << b.bits) - 1)];
+    }
+    void write(int x, int y, int z, uint32_t e);
+    // The same entry in either layout (for the slow paths: equality, export).
+    uint32_t anyEntry(int x, int y, int z) const {
+        if (sparse_) return entry(x, y, z);
+        const size_t i = idx(x, y, z);
+        return ((bits_[i >> 3] >> (i & 7)) & 1u) | (uint32_t(tex_[i]) << 1) |
+               (matsOn_ ? uint32_t(mat_[i]) << 9 : 0u);
+    }
+    size_t idx(int x, int y, int z) const { return (size_t(z) * ny_ + y) * nx_ + x; }
+    float raycastSparse(float px, float py, float pz, float dx, float dy, float dz, float maxRange,
+                        float* hitTex) const;
     float cell_ = 0.5f, ox_ = 0, oy_ = 0, oz_ = 0;
     int nx_ = 0, ny_ = 0, nz_ = 0;
-    std::vector<uint8_t> bits_;   // 1 bit/cell occupancy
-    std::vector<uint8_t> tex_;    // 1 byte/cell texture richness
-    std::vector<uint8_t> mat_;    // 1 byte/cell Material, empty unless enabled
+    int nbx_ = 0, nby_ = 0, nbz_ = 0;
+    std::vector<int32_t> table_;
+    std::vector<Brick> bricks_;
+    bool matsOn_ = false;
+    bool sparse_ = false;
+    std::vector<uint8_t> bits_, tex_, mat_;     // the dense layout
 };
 
 // --- world generators ------------------------------------------------------

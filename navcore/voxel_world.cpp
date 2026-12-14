@@ -10,6 +10,7 @@
 #include <fstream>
 #include <random>
 #include <sstream>
+#include <thread>
 #include <utility>   // std::move -- transitive on libstdc++, not guaranteed
 
 namespace sim {
@@ -121,45 +122,117 @@ void VoxelWorld::write(int x, int y, int z, uint32_t e) {
     b.data[pos >> 6] = (b.data[pos >> 6] & ~mask) | (uint64_t(i) << (pos & 63));
 }
 
+// One brick, in place: the palette cut to the entries its cells use, the
+// indices as narrow as that allows. True if it is then all one entry.
+static bool compactBrick(std::vector<uint32_t>& palIn, std::vector<uint64_t>& dataIn, uint8_t& bitsIn, int cells) {
+    std::vector<uint32_t> count(palIn.size(), 0);
+    if (bitsIn == 0) count[0] = uint32_t(cells);
+    else
+        for (unsigned c = 0; c < unsigned(cells); ++c) {
+            const unsigned pos = c * bitsIn;
+            ++count[size_t((dataIn[pos >> 6] >> (pos & 63)) & ((uint64_t(1) << bitsIn) - 1))];
+        }
+    std::vector<uint32_t> remap(palIn.size(), 0), pal;
+    for (size_t k = 0; k < palIn.size(); ++k)
+        if (count[k]) { remap[k] = uint32_t(pal.size()); pal.push_back(palIn[k]); }
+    if (pal.size() == 1) { palIn.assign(1, pal[0]); std::vector<uint64_t>().swap(dataIn); bitsIn = 0; return true; }
+    uint8_t nbits = 1;
+    while (pal.size() > (size_t(1) << nbits)) nbits = uint8_t(nbits * 2);
+    if (nbits == bitsIn && pal.size() == palIn.size()) return false;      // already as small as it gets
+    std::vector<uint64_t> nd(size_t(cells) * nbits / 64, 0);
+    for (unsigned c = 0; c < unsigned(cells); ++c) {
+        uint64_t old = 0;
+        if (bitsIn) {
+            const unsigned pos = c * bitsIn;
+            old = (dataIn[pos >> 6] >> (pos & 63)) & ((uint64_t(1) << bitsIn) - 1);
+        }
+        const unsigned np = c * nbits;
+        nd[np >> 6] |= uint64_t(remap[size_t(old)]) << (np & 63);
+    }
+    palIn.swap(pal);
+    dataIn.swap(nd);
+    bitsIn = nbits;
+    return false;
+}
+
 void VoxelWorld::compact() {
     if (!sparse_) return;
-    std::vector<Brick> kept;
-    std::vector<uint32_t> count;
-    for (int32_t& slot : table_) {
-        if (slot < 0) continue;
-        Brick& b = bricks_[size_t(slot)];
-        // Which entries are used, and how often.
-        count.assign(b.pal.size(), 0);
-        if (b.bits == 0) count[0] = BRICK_CELLS;
-        else
-            for (unsigned c = 0; c < unsigned(BRICK_CELLS); ++c) {
-                const unsigned pos = c * b.bits;
-                ++count[size_t((b.data[pos >> 6] >> (pos & 63)) & ((uint64_t(1) << b.bits) - 1))];
+    // Which bricks the table still uses (a brick a whole-brick fill replaced is not).
+    std::vector<char> used(bricks_.size(), 0);
+    for (int32_t v : table_) if (v >= 0) used[size_t(v)] = 1;
+    // Every brick in place, on every core: no second copy of the world.
+    std::vector<char> uniform(bricks_.size(), 0);
+    const size_t nb = bricks_.size();
+    const unsigned nt = std::max(1u, std::min(16u, std::thread::hardware_concurrency()));
+    std::vector<std::thread> th;
+    for (unsigned t = 0; t < nt; ++t)
+        th.emplace_back([&, t]() {
+            for (size_t k = t; k < nb; k += nt) {
+                Brick& b = bricks_[k];
+                if (!used[k]) {           // unreferenced: its memory back
+                    std::vector<uint32_t>().swap(b.pal);
+                    std::vector<uint64_t>().swap(b.data);
+                    b.bits = 0;
+                    continue;
+                }
+                uniform[k] = compactBrick(b.pal, b.data, b.bits, BRICK_CELLS) ? 1 : 0;
+                b.refresh();
             }
-        std::vector<uint32_t> remap(b.pal.size(), 0), pal;
-        for (size_t k = 0; k < b.pal.size(); ++k)
-            if (count[k]) { remap[k] = uint32_t(pal.size()); pal.push_back(b.pal[k]); }
-        if (pal.size() == 1) { slot = -int32_t(pal[0]) - 1; continue; }   // all one thing
-        uint8_t nbits = 1;
-        while (pal.size() > (size_t(1) << nbits)) nbits = uint8_t(nbits * 2);
-        Brick nb;
-        nb.pal = std::move(pal);
-        nb.bits = nbits;
-        nb.data.assign(size_t(BRICK_CELLS) * nbits / 64, 0);
-        for (unsigned c = 0; c < unsigned(BRICK_CELLS); ++c) {
-            uint64_t old = 0;
-            if (b.bits) {
-                const unsigned pos = c * b.bits;
-                old = (b.data[pos >> 6] >> (pos & 63)) & ((uint64_t(1) << b.bits) - 1);
-            }
-            const unsigned np = c * nbits;
-            nb.data[np >> 6] |= uint64_t(remap[size_t(old)]) << (np & 63);
-        }
-        nb.refresh();
-        slot = int32_t(kept.size());
-        kept.push_back(std::move(nb));
+        });
+    for (auto& x : th) x.join();
+    for (int32_t& v : table_) {
+        if (v < 0 || !uniform[size_t(v)]) continue;
+        Brick& b = bricks_[size_t(v)];
+        const uint32_t e = b.pal[0];
+        std::vector<uint32_t>().swap(b.pal);
+        b.refresh();
+        v = -int32_t(e) - 1;
     }
-    bricks_.swap(kept);
+}
+
+void VoxelWorld::fillBox(int x0, int y0, int z0, int x1, int y1, int z1, bool v, float t, uint8_t m) {
+    x0 = std::max(x0, 0); y0 = std::max(y0, 0); z0 = std::max(z0, 0);
+    x1 = std::min(x1, nx_ - 1); y1 = std::min(y1, ny_ - 1); z1 = std::min(z1, nz_ - 1);
+    if (x1 < x0 || y1 < y0 || z1 < z0) return;
+    if (!sparse_) {
+        for (int z = z0; z <= z1; ++z)
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x) setCell(x, y, z, v, t, m);
+        return;
+    }
+    const uint32_t e = (v ? 1u : 0u) | (uint32_t(uint8_t(t * 255.f + 0.5f)) << 1) | (uint32_t(matsOn_ ? m : 0) << 9);
+    for (int bz = z0 >> BRICK_LOG; bz <= z1 >> BRICK_LOG; ++bz)
+        for (int by = y0 >> BRICK_LOG; by <= y1 >> BRICK_LOG; ++by)
+            for (int bx = x0 >> BRICK_LOG; bx <= x1 >> BRICK_LOG; ++bx) {
+                const int cx0 = std::max(x0, bx * BRICK), cx1 = std::min(x1, bx * BRICK + BRICK - 1);
+                const int cy0 = std::max(y0, by * BRICK), cy1 = std::min(y1, by * BRICK + BRICK - 1);
+                const int cz0 = std::max(z0, bz * BRICK), cz1 = std::min(z1, bz * BRICK + BRICK - 1);
+                if (cx0 == bx * BRICK && cx1 == bx * BRICK + BRICK - 1 && cy0 == by * BRICK &&
+                    cy1 == by * BRICK + BRICK - 1 && cz0 == bz * BRICK && cz1 == bz * BRICK + BRICK - 1) {
+                    // The whole brick: one entry (its old cells, if any, are gone).
+                    table_[bidx(bx, by, bz)] = -int32_t(e) - 1;
+                    continue;
+                }
+                for (int z = cz0; z <= cz1; ++z)
+                    for (int y = cy0; y <= cy1; ++y)
+                        for (int x = cx0; x <= cx1; ++x) write(x, y, z, e);
+            }
+}
+
+bool VoxelWorld::copyBrickFrom(const VoxelWorld& src, int sbx, int sby, int sbz, int dbx, int dby, int dbz) {
+    if (!sparse_ || !src.sparse_ || matsOn_ != src.matsOn_ || cell_ != src.cell_) return false;
+    if (sbx < 0 || sby < 0 || sbz < 0 || sbx >= src.nbx_ || sby >= src.nby_ || sbz >= src.nbz_) return false;
+    if (dbx < 0 || dby < 0 || dbz < 0 || dbx >= nbx_ || dby >= nby_ || dbz >= nbz_) return false;
+    // A partial brick at either grid's far edge would carry cells past it.
+    if ((sbx + 1) * BRICK > src.nx_ || (sby + 1) * BRICK > src.ny_ || (sbz + 1) * BRICK > src.nz_ ||
+        (dbx + 1) * BRICK > nx_ || (dby + 1) * BRICK > ny_ || (dbz + 1) * BRICK > nz_)
+        return false;
+    const int32_t v = src.table_[src.bidx(sbx, sby, sbz)];
+    int32_t& slot = table_[bidx(dbx, dby, dbz)];
+    if (v < 0) { slot = v; return true; }
+    slot = int32_t(bricks_.size());
+    bricks_.push_back(src.bricks_[size_t(v)]);
+    return true;
 }
 
 size_t VoxelWorld::memoryBytes() const {

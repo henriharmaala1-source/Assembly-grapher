@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -109,6 +110,10 @@ public:
     // 1 byte/cell texture). Costs what the dense world used to: only for
     // small worlds. Everything on the CPU side goes through solid()/texAt().
     void exportDense(std::vector<uint8_t>& bits, std::vector<uint8_t>& tex) const;
+    // A BOX OF CELLS SET ALIKE (inclusive cell bounds, clipped to the grid).
+    // Sparse: a brick the box covers whole becomes one table entry -- how the
+    // ground under a 1 km region is laid in seconds instead of minutes.
+    void fillBox(int x0, int y0, int z0, int x1, int y1, int z1, bool v, float t, uint8_t m);
     // Same size, same origin and every cell's solid / texture / material equal.
     bool sameAs(const VoxelWorld& o) const;
     // Bytes the storage holds (brick table, bricks, palettes).
@@ -209,6 +214,23 @@ public:
     // THE BRICKS. A cell's state is one ENTRY: bit 0 solid, bits 1-8 the
     // texture byte, bits 9-16 the material. Air is 0.
     static constexpr int BRICK_LOG = 4, BRICK = 1 << BRICK_LOG, BRICK_CELLS = BRICK * BRICK * BRICK;
+    // A brick, whole: 0 all air, 1 all one solid / texture / material (given),
+    // 2 mixed. A dense world answers 2 (it has no bricks) -- ask cells then.
+    int brickState(int bx, int by, int bz, bool& v, float& t, uint8_t& m) const {
+        if (!sparse_) return 2;
+        const int32_t e = table_[bidx(bx, by, bz)];
+        if (e == -1) return 0;
+        if (e >= 0) return 2;
+        const uint32_t u = uint32_t(-(e + 1));
+        v = u & 1u; t = float((u >> 1) & 0xFFu) / 255.f; m = uint8_t((u >> 9) & 0xFFu);
+        return 1;
+    }
+    // ONE BRICK FROM ANOTHER WORLD on the same grid (same cell; both sparse,
+    // both with materials or neither): brick (sbx, sby, sbz) of `src` becomes
+    // brick (dbx, dby, dbz) here, whole -- what a region does with a forest
+    // tile's bricks instead of 4096 cell writes each. False (nothing done) if
+    // the layouts do not allow it.
+    bool copyBrickFrom(const VoxelWorld& src, int sbx, int sby, int sbz, int dbx, int dby, int dbz);
     // Whether the brick holding cell (x, y, z) is all air: raycast's shortcut.
     bool brickEmpty(int x, int y, int z) const {
         return sparse_ && table_[bidx(x >> BRICK_LOG, y >> BRICK_LOG, z >> BRICK_LOG)] == -1;
@@ -714,8 +736,52 @@ struct WoodlandParams {
     float hillM = 1.6f;         // relief amplitude
     bool  stream = true;
     unsigned seed = 1;
+    // AS A TILE OF A LARGER WORLD (genRegion). Unset, the wood is what it
+    // always was. x0, y0: where this tile's (0, 0) is in the larger world --
+    // the floor's noise is drawn in ITS coordinates, so tiles meet. groundAt:
+    // the larger world's ground height there (replaces the relief and the
+    // stream). wooded: where trees and undergrowth may stand. trail: the
+    // walking trail and its clearing.
+    float x0 = 0.f, y0 = 0.f;
+    // The world's floor: what is below it is not drawn (a tile's buried dirt
+    // is laid by the region in whole bricks). 0 for a wood on its own.
+    float zBase = 0.f;
+    std::function<float(float, float)> groundAt;
+    std::function<bool(float, float)> wooded;
+    bool  trail = true;
 };
 void genWoodland(VoxelWorld& w, const WoodlandParams& p, WorldSpawn* spawn = nullptr);
+
+// A REGION: about a kilometre of country at the same 12.5 cm -- rolling
+// ground; a town (genTown, set into the terrain); forest everywhere else
+// (genWoodland tiles on the region's own ground, planted only in their own
+// cores so no crown is cut at a seam, overhanging into the next); a lake
+// with a level surface, banks, reeds and a jetty; fields, ploughed or
+// meadow, fenced with posts and wire; an asphalt road out of the town with
+// power lines along it, and gravel tracks to the lake and into the forest; a
+// meadow by the town for the dock. Sparse storage (a dense grid this size
+// would be ~30 GB). Deterministic per seed; forest tiles build in parallel.
+struct RegionParams {
+    float cell = 0.125f;
+    float sizeM = 1024.f;
+    float heightM = 36.f;
+    float townM = 240.f;            // the town's side
+    float stemsPerHa = 600.f;
+    int threads = 0;                // forest tiles at once; 0: the machine's cores (at most 8)
+    bool verbose = true;            // progress on stdout
+    unsigned seed = 1;
+};
+struct RegionLayout {
+    float townX0 = 0, townY0 = 0, townS = 0, townZ = 0;        // the town's square, its ground height
+    float lakeX = 0, lakeY = 0, lakeRx = 0, lakeRy = 0, lakeA = 0, lakeLevel = 0;
+    struct Field { float x0, y0, x1, y1; int kind; };          // kind 0 ploughed, 1 meadow
+    std::vector<Field> fields;
+    struct Road { std::vector<std::array<float, 2>> pts; float halfW; bool asphalt; };
+    std::vector<Road> roads;                                    // centre lines, 1 m apart
+    float dockX = 0, dockY = 0, dockZ = 0;                      // the meadow the dock is on
+    float jettyX = 0, jettyY = 0;                               // the lake's jetty (bench's goal)
+};
+void genRegion(VoxelWorld& w, const RegionParams& p, WorldSpawn* spawn = nullptr, RegionLayout* layout = nullptr);
 
 // --- real-data importers ---------------------------------------------------
 //

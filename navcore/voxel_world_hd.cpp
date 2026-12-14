@@ -8,6 +8,12 @@
 #include "voxel_world.hpp"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <mutex>
+#include <thread>
 #include <cmath>
 #include <cstdint>
 #include <random>
@@ -601,8 +607,8 @@ void genTown(VoxelWorld& w, const TownParams& p, WorldSpawn* spawn) {
 // ============================================================ the woodland
 void genWoodland(VoxelWorld& w, const WoodlandParams& p, WorldSpawn* spawn) {
     const float c = p.cell, S = p.sizeM;
-    const int n = int(S / c), nz = int(p.heightM / c);
-    w.init(c, 0, 0, 0, n, n, nz);
+    const int n = int(S / c), nz = int((p.heightM - p.zBase) / c);
+    w.init(c, 0, 0, p.zBase, n, n, nz);
     w.enableMaterials();
     Painter P(w);
     const uint32_t sd = p.seed * 2654435761u + 17u;
@@ -619,16 +625,21 @@ void genWoodland(VoxelWorld& w, const WoodlandParams& p, WorldSpawn* spawn) {
     struct Clearing { float x, y, r; };
     std::vector<Clearing> clear;
     for (int k = 0; k < 3; ++k) clear.push_back({u(10.f, S - 10.f), u(10.f, S - 10.f), u(5.f, 8.5f)});
-    clear.push_back({trailX(6.f), 6.f, 5.5f});                    // where the trail starts
+    if (p.trail) clear.push_back({trailX(6.f), 6.f, 5.5f});      // where the trail starts
 
-    auto streamD = [&](float x, float y) { return p.stream ? std::fabs(x - streamX(y)) : 1e9f; };
-    auto trailD = [&](float x, float y) { return std::fabs(x - trailX(y)); };
+    // A tile of a larger world: its ground, and where it may be wooded.
+    const bool tile = bool(p.groundAt);
+    const float X0 = p.x0, Y0 = p.y0;
+    auto mayGrow = [&](float x, float y) { return !p.wooded || p.wooded(X0 + x, Y0 + y); };
+    auto streamD = [&](float x, float y) { return (p.stream && !tile) ? std::fabs(x - streamX(y)) : 1e9f; };
+    auto trailD = [&](float x, float y) { return p.trail ? std::fabs(x - trailX(y)) : 1e9f; };
     auto inClearing = [&](float x, float y, float pad) {
         for (const Clearing& k : clear) if (std::hypot(x - k.x, y - k.y) < k.r + pad) return true;
         return false;
     };
     // Ground height: rolling relief, fine bumps, the stream's valley.
     auto ground = [&](float x, float y) {
+        if (tile) return p.groundAt(X0 + x, Y0 + y);
         float h = 1.2f + p.hillM * fbm(x / 26.f, y / 26.f, sd, 4) + 0.12f * fbm(x / 3.f, y / 3.f, sd + 5u, 2);
         const float d = streamD(x, y), bank = streamHalf + 2.2f;
         if (d < bank) { const float k = 1.f - d / bank; h -= 0.9f * k * k * (3.f - 2.f * k); }
@@ -646,8 +657,8 @@ void genWoodland(VoxelWorld& w, const WoodlandParams& p, WorldSpawn* spawn) {
             w.worldToCell(x, y, h, tmp, tmp, kt);
             const float sdist = streamD(x, y), tdist = trailD(x, y);
             // Two fields decide the floor: how damp, and where rock shows.
-            const float damp = fbm(x / 7.f, y / 7.f, sd + 11u, 3);
-            const float rock = fbm(x / 5.f, y / 5.f, sd + 23u, 3);
+            const float damp = fbm((X0 + x) / 7.f, (Y0 + y) / 7.f, sd + 11u, 3);
+            const float rock = fbm((X0 + x) / 5.f, (Y0 + y) / 5.f, sd + 23u, 3);
             const bool open = inClearing(x, y, 0.f);
             uint8_t top;
             if (sdist < streamHalf + 0.6f)          top = (damp > 0.f) ? M_GRAVEL : M_DIRT;
@@ -661,8 +672,8 @@ void genWoodland(VoxelWorld& w, const WoodlandParams& p, WorldSpawn* spawn) {
             for (int k = 0; k <= kt; ++k) P.put(i, j, k, k >= kt - 2 ? top : M_DIRT);
             // Low cover: bilberry and fern in the wood, tufts in the open --
             // detail at the 12.5 cm scale, under the flight height.
-            if (tdist > 1.0f && sdist > streamHalf + 0.4f && top != M_ROCK) {
-                const float r = h01(i, j, 1, sd + 31u);
+            if (tdist > 1.0f && sdist > streamHalf + 0.4f && top != M_ROCK && mayGrow(x, y)) {
+                const float r = h01(i + int(std::lround(X0 / c)), j + int(std::lround(Y0 / c)), 1, sd + 31u);
                 if (!open && r < 0.07f) {
                     const int hgt = r < 0.03f ? 2 : 1;
                     for (int k = 1; k <= hgt; ++k) P.put(i, j, kt + k, r < 0.035f ? M_LEAF2 : M_HEDGE);
@@ -760,6 +771,7 @@ void genWoodland(VoxelWorld& w, const WoodlandParams& p, WorldSpawn* spawn) {
             const float x = gx + u(-0.4f, 0.4f) * spacing, y = gy + u(-0.4f, 0.4f) * spacing;
             if (x < 1.5f || y < 1.5f || x > S - 1.5f || y > S - 1.5f) continue;
             if (inClearing(x, y, 0.5f) || trailD(x, y) < 1.8f || streamD(x, y) < streamHalf + 0.9f) continue;
+            if (!mayGrow(x, y)) continue;
             const float r = U(rng);
             if (r < p.coniferFrac) conifer(x, y);
             else if (r < p.coniferFrac + (1.f - p.coniferFrac) * 0.65f) broadleaf(x, y);
@@ -771,7 +783,7 @@ void genWoodland(VoxelWorld& w, const WoodlandParams& p, WorldSpawn* spawn) {
     auto spot = [&](float pad, float& x, float& y) {
         for (int t = 0; t < 20; ++t) {
             x = u(1.f, S - 1.f); y = u(1.f, S - 1.f);
-            if (trailD(x, y) > pad && streamD(x, y) > streamHalf + 0.3f) return true;
+            if (trailD(x, y) > pad && streamD(x, y) > streamHalf + 0.3f && mayGrow(x, y)) return true;
         }
         return false;
     };
@@ -837,6 +849,640 @@ void genWoodland(VoxelWorld& w, const WoodlandParams& p, WorldSpawn* spawn) {
         spawn->sy = 6.f; spawn->sx = trailX(6.f); spawn->sGround = ground(spawn->sx, spawn->sy);
         spawn->gy = S - 8.f; spawn->gx = trailX(S - 8.f); spawn->gGround = ground(spawn->gx, spawn->gy);
     }
+}
+
+
+// ============================================================== the region
+namespace {
+
+float smooth01(float e0, float e1, float x) {
+    const float t = std::min(1.f, std::max(0.f, (x - e0) / (e1 - e0)));
+    return t * t * (3.f - 2.f * t);
+}
+
+// A 2D field over the region on a coarse grid, read bilinearly.
+struct Grid2 {
+    int n = 0;
+    float step = 0.5f;
+    std::vector<float> v;
+    void init(float S, float st, float fill) { step = st; n = int(S / st) + 2; v.assign(size_t(n) * n, fill); }
+    float& at(int i, int j) { return v[size_t(j) * n + i]; }
+    float at(int i, int j) const { return v[size_t(j) * n + i]; }
+    float sample(float x, float y) const {
+        const float fx = std::max(0.f, std::min(float(n - 1.001f), x / step));
+        const float fy = std::max(0.f, std::min(float(n - 1.001f), y / step));
+        const int i = int(fx), j = int(fy);
+        const float a = fx - i, b = fy - j;
+        return (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b;
+    }
+};
+
+// A smooth line through control points (Catmull-Rom), every `step` m.
+std::vector<std::array<float, 2>> spline(const std::vector<std::array<float, 2>>& c, float step) {
+    std::vector<std::array<float, 2>> out;
+    if (c.size() < 2) return c;
+    for (size_t k = 0; k + 1 < c.size(); ++k) {
+        const auto& p0 = c[k ? k - 1 : 0];
+        const auto& p1 = c[k];
+        const auto& p2 = c[k + 1];
+        const auto& p3 = c[k + 2 < c.size() ? k + 2 : k + 1];
+        const float len = std::hypot(p2[0] - p1[0], p2[1] - p1[1]);
+        const int m = std::max(1, int(len / step));
+        for (int i = 0; i < m; ++i) {
+            const float t = float(i) / float(m), t2 = t * t, t3 = t2 * t;
+            std::array<float, 2> q;
+            for (int d = 0; d < 2; ++d)
+                q[d] = 0.5f * ((2 * p1[d]) + (-p0[d] + p2[d]) * t + (2 * p0[d] - 5 * p1[d] + 4 * p2[d] - p3[d]) * t2 +
+                               (-p0[d] + 3 * p1[d] - 3 * p2[d] + p3[d]) * t3);
+            out.push_back(q);
+        }
+    }
+    out.push_back(c.back());
+    return out;
+}
+
+bool isVegetation(uint8_t m) {
+    return m == M_LEAF || m == M_LEAF2 || m == M_CONIFER || m == M_BARK || m == M_BIRCH || m == M_DEADWOOD;
+}
+
+}  // namespace
+
+void genRegion(VoxelWorld& w, const RegionParams& p, WorldSpawn* spawn, RegionLayout* layoutOut) {
+    using clk = std::chrono::steady_clock;
+    const auto T0 = clk::now();
+    auto said = [&](const char* what) {
+        if (p.verbose)
+            std::printf("[region] %5.1f s  %s\n", std::chrono::duration<double>(clk::now() - T0).count(), what);
+        std::fflush(stdout);
+    };
+    const float c = p.cell, S = p.sizeM;
+    const int n = int(S / c), nz = int(p.heightM / c);
+    w.init(c, 0, 0, 0, n, n, nz);
+    w.enableMaterials();
+    Painter P(w);
+    const uint32_t sd = p.seed * 2246822519u + 7u;
+    std::mt19937 rng(p.seed * 15485863u + 11u);
+    std::uniform_real_distribution<float> U(0.f, 1.f);
+    auto u = [&](float a, float b) { return a + (b - a) * U(rng); };
+    RegionLayout L;
+
+    // --- where things go ---------------------------------------------------
+    auto base = [&](float x, float y) {
+        return 5.f + 3.5f * fbm(x / 240.f, y / 240.f, sd, 4) + 0.9f * fbm(x / 55.f, y / 55.f, sd + 1u, 3) +
+               0.10f * fbm(x / 3.f, y / 3.f, sd + 5u, 2);
+    };
+    L.townS = std::min(p.townM, S * 0.4f);
+    L.townX0 = std::round(S * u(0.16f, 0.26f) / 2.f) * 2.f;      // on the 2 m brick grid
+    L.townY0 = std::round(S * u(0.40f, 0.50f) / 2.f) * 2.f;
+    L.townZ = std::round(base(L.townX0 + L.townS * 0.5f, L.townY0 + L.townS * 0.5f) / c) * c;
+    L.lakeX = S * u(0.68f, 0.76f); L.lakeY = S * u(0.22f, 0.30f);
+    L.lakeRx = S * u(0.09f, 0.12f); L.lakeRy = S * u(0.055f, 0.075f); L.lakeA = u(0.f, 3.1416f);
+    auto lakeQ = [&](float x, float y) {          // < 1 inside the lake's ellipse
+        const float dx = x - L.lakeX, dy = y - L.lakeY;
+        const float ca = std::cos(L.lakeA), sa = std::sin(L.lakeA);
+        const float a = (dx * ca + dy * sa) / L.lakeRx, b = (-dx * sa + dy * ca) / L.lakeRy;
+        return std::sqrt(a * a + b * b);
+    };
+    {
+        float lo = 1e9f;
+        for (int k = 0; k < 72; ++k) {
+            const float t = 6.2832f * k / 72.f, ca = std::cos(L.lakeA), sa = std::sin(L.lakeA);
+            const float ex = std::cos(t) * L.lakeRx * 1.15f, ey = std::sin(t) * L.lakeRy * 1.15f;
+            lo = std::min(lo, base(L.lakeX + ex * ca - ey * sa, L.lakeY + ex * sa + ey * ca));
+        }
+        L.lakeLevel = std::round((lo - 0.6f) / c) * c;
+    }
+    auto townDist = [&](float x, float y) {      // 0 inside the town's square
+        const float dx = std::max({L.townX0 - x, 0.f, x - (L.townX0 + L.townS)});
+        const float dy = std::max({L.townY0 - y, 0.f, y - (L.townY0 + L.townS)});
+        return std::hypot(dx, dy);
+    };
+    // Fields: clear of the town, the lake and each other.
+    for (int tries = 0; tries < 200 && L.fields.size() < 5; ++tries) {
+        const float fw = u(70.f, 150.f), fh = u(50.f, 110.f);
+        const float x0 = u(20.f, S - 20.f - fw), y0 = u(20.f, S - 20.f - fh);
+        RegionLayout::Field f{x0, y0, x0 + fw, y0 + fh, int(L.fields.size() % 2)};
+        bool ok = true;
+        for (float yy = f.y0; yy <= f.y1 && ok; yy += 10.f)
+            for (float xx = f.x0; xx <= f.x1 && ok; xx += 10.f)
+                if (townDist(xx, yy) < 60.f || lakeQ(xx, yy) < 1.5f) ok = false;
+        for (const auto& g : L.fields)
+            if (f.x0 < g.x1 + 25.f && g.x0 < f.x1 + 25.f && f.y0 < g.y1 + 25.f && g.y0 < f.y1 + 25.f) ok = false;
+        if (ok) L.fields.push_back(f);
+    }
+    auto inField = [&](float x, float y) -> int {
+        for (size_t k = 0; k < L.fields.size(); ++k) {
+            const auto& f = L.fields[k];
+            if (x >= f.x0 && x <= f.x1 && y >= f.y0 && y <= f.y1) return int(k);
+        }
+        return -1;
+    };
+
+    // --- the town, built on its own and set in ----------------------------
+    VoxelWorld town;
+    {
+        TownParams tp;
+        tp.cell = c; tp.sizeM = L.townS; tp.seed = p.seed * 7u + 1u;
+        genTown(town, tp, nullptr);
+    }
+    said("town built");
+    // Where its streets leave it: asphalt runs along each edge.
+    auto streetEnds = [&](bool alongX, int fixed) {
+        std::vector<float> mids;
+        int run0 = -1;
+        const int N = alongX ? town.nx() : town.ny();
+        for (int i = 0; i <= N; ++i) {
+            const bool a = i < N && (alongX ? town.matAt(i, fixed, 0) : town.matAt(fixed, i, 0)) == M_ASPHALT;
+            if (a && run0 < 0) run0 = i;
+            if (!a && run0 >= 0) { if (i - run0 > int(4.f / c)) mids.push_back((run0 + i) * 0.5f * c); run0 = -1; }
+        }
+        return mids;
+    };
+    const std::vector<float> eastY = streetEnds(false, town.nx() - 2), southX = streetEnds(true, 1),
+                             northX = streetEnds(true, town.ny() - 2);
+    const float tX1 = L.townX0 + L.townS, tY1 = L.townY0 + L.townS;
+    const float kTown = L.townZ;
+
+    // --- the dock's meadow, beside the road out of town ----------------------
+    const float roadY0 = L.townY0 + (eastY.empty() ? L.townS * 0.5f : eastY[eastY.size() / 2]);
+    L.dockX = tX1 + 55.f; L.dockY = roadY0 + 22.f;
+
+    // --- roads: centre lines -------------------------------------------------
+    auto addRoad = [&](std::vector<std::array<float, 2>> ctrl, float halfW, bool asphalt) {
+        RegionLayout::Road r;
+        r.pts = spline(ctrl, 1.f);
+        r.halfW = halfW;
+        r.asphalt = asphalt;
+        L.roads.push_back(r);
+    };
+    {   // East: out of the town, past the dock, round the lake's north side, to the edge.
+        const float yEdge = S * u(0.55f, 0.75f);
+        addRoad({{tX1 - 1.f, roadY0}, {tX1 + 40.f, roadY0}, {S * 0.55f, roadY0 + u(-30.f, 30.f)},
+                 {S * 0.80f, std::max(roadY0, L.lakeY + L.lakeRx * 1.8f)}, {S + 2.f, yEdge}}, 3.3f, true);
+        // South: out of the town to the region's south edge.
+        const float sx = L.townX0 + (southX.empty() ? L.townS * 0.5f : southX[southX.size() / 2]);
+        addRoad({{sx, L.townY0 + 1.f}, {sx, L.townY0 - 40.f}, {sx + u(-60.f, 60.f), S * 0.18f}, {sx + u(-40.f, 40.f), -2.f}},
+                3.3f, true);
+        // A gravel track off the east road to the lake's shore, ending at the jetty.
+        const auto& er = L.roads[0].pts;
+        const auto from = er[er.size() * 6 / 10];
+        const float ang = std::atan2(from[1] - L.lakeY, from[0] - L.lakeX);
+        const float ca = std::cos(L.lakeA), sa = std::sin(L.lakeA);
+        // The shore along that bearing, a little outside the ellipse.
+        float qx = from[0], qy = from[1];
+        for (float t = 0.f; t < 1.f; t += 0.002f) {
+            const float x = from[0] + (L.lakeX - from[0]) * t, y = from[1] + (L.lakeY - from[1]) * t;
+            if (lakeQ(x, y) < 1.12f) break;
+            qx = x; qy = y;
+        }
+        (void)ang; (void)ca; (void)sa;
+        L.jettyX = qx; L.jettyY = qy;
+        addRoad({from, {(from[0] + qx) * 0.5f + u(-20.f, 20.f), (from[1] + qy) * 0.5f}, {qx, qy}}, 1.6f, false);
+        // A track north out of the town into the forest.
+        const float nx2 = L.townX0 + (northX.empty() ? L.townS * 0.3f : northX.front());
+        addRoad({{nx2, tY1 - 1.f}, {nx2, tY1 + 30.f}, {nx2 + u(-80.f, 80.f), S * 0.85f}, {nx2 + u(-40.f, 120.f), S + 2.f}},
+                1.6f, false);
+    }
+
+    // A field a road or track would cross is not a field: gone.
+    {
+        std::vector<RegionLayout::Field> kept;
+        for (const auto& f : L.fields) {
+            bool hit = false;
+            for (const auto& R : L.roads)
+                for (const auto& q : R.pts)
+                    if (q[0] > f.x0 - R.halfW - 3.f && q[0] < f.x1 + R.halfW + 3.f && q[1] > f.y0 - R.halfW - 3.f &&
+                        q[1] < f.y1 + R.halfW + 3.f)
+                        hit = true;
+            if (!hit) kept.push_back(f);
+        }
+        L.fields.swap(kept);
+    }
+
+    // --- the ground's height: base, flattened for the town, dished for the lake, levelled across roads.
+    auto preRoad = [&](float x, float y) {
+        float h = base(x, y);
+        const float wt = 1.f - smooth01(0.f, 50.f, townDist(x, y));
+        h += (kTown - h) * wt;
+        const float q = lakeQ(x, y);
+        if (q < 1.f) return L.lakeLevel - 0.5f - 2.0f * (1.f - q * q);
+        if (q < 1.5f) {
+            const float bank = std::max(h, L.lakeLevel + 0.3f);
+            h = bank + (h - bank) * smooth01(1.2f, 1.5f, q);
+        }
+        return h;
+    };
+    Grid2 rd, rz, rid, Hg;
+    const float gs = 0.5f;
+    rd.init(S, gs, 1e9f); rz.init(S, gs, 0.f); rid.init(S, gs, -1.f);
+    for (size_t r = 0; r < L.roads.size(); ++r) {
+        const auto& R = L.roads[r];
+        // Along the road, the ground smoothed over +-15 m: gentle grades.
+        std::vector<float> zc(R.pts.size());
+        for (size_t k = 0; k < R.pts.size(); ++k) zc[k] = preRoad(R.pts[k][0], R.pts[k][1]);
+        std::vector<float> zs(zc.size());
+        for (size_t k = 0; k < zc.size(); ++k) {
+            float a = 0; int m = 0;
+            for (int d = -15; d <= 15; ++d) {
+                const long j = long(k) + d;
+                if (j >= 0 && j < long(zc.size())) { a += zc[size_t(j)]; ++m; }
+            }
+            zs[k] = a / float(m);
+        }
+        const float reach = R.halfW + 5.f;
+        for (size_t k = 0; k < R.pts.size(); ++k) {
+            const float px = R.pts[k][0], py = R.pts[k][1];
+            const int i0 = std::max(0, int((px - reach) / gs)), i1 = std::min(rd.n - 1, int((px + reach) / gs) + 1);
+            const int j0 = std::max(0, int((py - reach) / gs)), j1 = std::min(rd.n - 1, int((py + reach) / gs) + 1);
+            for (int j = j0; j <= j1; ++j)
+                for (int i = i0; i <= i1; ++i) {
+                    const float d = std::hypot(i * gs - px, j * gs - py);
+                    if (d < rd.at(i, j)) { rd.at(i, j) = d; rz.at(i, j) = zs[k]; rid.at(i, j) = float(r); }
+                }
+        }
+    }
+    auto roadAt = [&](float x, float y, float& d, int& id) {
+        d = rd.sample(x, y);
+        const int i = std::min(rd.n - 1, std::max(0, int(std::lround(x / gs)))),
+                  j = std::min(rd.n - 1, std::max(0, int(std::lround(y / gs))));
+        id = int(rid.at(i, j));
+    };
+    Hg.init(S, gs, 0.f);
+    for (int j = 0; j < Hg.n; ++j)
+        for (int i = 0; i < Hg.n; ++i) {
+            const float x = i * gs, y = j * gs;
+            float h = preRoad(x, y);
+            const float d = rd.at(i, j);
+            const int id = int(rid.at(i, j));
+            if (id >= 0 && lakeQ(x, y) >= 1.f) {
+                const float hw = L.roads[size_t(id)].halfW;
+                const float t = 1.f - smooth01(hw + 0.5f, hw + 4.f, d);
+                h += (rz.at(i, j) - h) * t;
+            }
+            Hg.at(i, j) = h;
+        }
+    auto H = [&](float x, float y) { return Hg.sample(x, y); };
+    said("terrain, roads and land use laid out");
+
+    // --- land use, per point ---------------------------------------------------
+    enum Use { FOREST, TOWN, LAKE, ROAD, TRACK, PLOUGHED, MEADOW, CLEARING, SHORE };
+    L.dockZ = H(L.dockX, L.dockY);
+    auto useAt = [&](float x, float y) -> int {
+        if (x >= L.townX0 && x < tX1 && y >= L.townY0 && y < tY1) return TOWN;
+        const float q = lakeQ(x, y);
+        if (q < 1.f) return LAKE;
+        float d; int id;
+        roadAt(x, y, d, id);
+        if (id >= 0 && d < L.roads[size_t(id)].halfW + 0.8f) return L.roads[size_t(id)].asphalt ? ROAD : TRACK;
+        if (q < 1.08f) return SHORE;
+        const int f = inField(x, y);
+        if (f >= 0) return L.fields[size_t(f)].kind == 0 ? PLOUGHED : MEADOW;
+        if (std::hypot(x - L.dockX, y - L.dockY) < 22.f) return CLEARING;
+        if (townDist(x, y) < 14.f) return CLEARING;                          // the town's edge
+        if (id >= 0 && d < L.roads[size_t(id)].halfW + (L.roads[size_t(id)].asphalt ? 9.f : 2.5f)) return CLEARING;
+        if (fbm(x / 70.f, y / 70.f, sd + 41u, 3) > 0.42f) return CLEARING;   // glades
+        return FOREST;
+    };
+
+    // --- the open ground: everything but the forest (the forest's tiles lay their own floor)
+    {
+        const int B = VoxelWorld::BRICK;
+        std::vector<int> use(size_t(B) * B), kt(size_t(B) * B);
+        for (int bj = 0; bj < n; bj += B)
+            for (int bi = 0; bi < n; bi += B) {
+                int kmin = nz, nOpen = 0;
+                for (int j = 0; j < B; ++j)
+                    for (int i = 0; i < B; ++i) {
+                        float x, y, z;
+                        w.cellCentre(bi + i, bj + j, 0, x, y, z);
+                        const int us = useAt(x, y);
+                        use[size_t(j) * B + i] = us;
+                        int k, tmp;
+                        w.worldToCell(x, y, us == TOWN ? kTown - c : H(x, y), tmp, tmp, k);
+                        kt[size_t(j) * B + i] = k;
+                        if (us != FOREST) { kmin = std::min(kmin, k); ++nOpen; }
+                    }
+                if (!nOpen) continue;
+                // Deep ground in whole bricks, if the whole column block is open.
+                int kfill = -1;
+                if (nOpen == B * B && kmin > 4) {
+                    kfill = kmin - 4;
+                    w.fillBox(bi, bj, 0, bi + B - 1, bj + B - 1, kfill, true, texOf(M_DIRT), M_DIRT);
+                }
+                for (int j = 0; j < B; ++j)
+                    for (int i = 0; i < B; ++i) {
+                        const int us = use[size_t(j) * B + i];
+                        if (us == FOREST) continue;
+                        const int I = bi + i, J = bj + j, k1 = kt[size_t(j) * B + i];
+                        float x, y, z;
+                        w.cellCentre(I, J, 0, x, y, z);
+                        if (us == TOWN) {          // dirt up to the town's own slab
+                            for (int k = kfill + 1; k <= k1; ++k) P.put(I, J, k, M_DIRT);
+                            continue;
+                        }
+                        float d; int id;
+                        roadAt(x, y, d, id);
+                        uint8_t top = M_GRASS;
+                        if (us == ROAD) {
+                            const float hw = L.roads[size_t(id)].halfW;
+                            top = d < hw ? M_ASPHALT : M_GRAVEL;
+                            if (d < c * 0.7f) {    // dashed centre line, 3 m on, 3 m off
+                                float along = 0; (void)along;
+                                if (std::fmod(x + y + 1000.f, 6.f) < 3.f) top = M_PAINT;
+                            }
+                        } else if (us == TRACK) {
+                            top = d < 0.45f ? M_GRASS : M_GRAVEL;   // the grass strip down the middle
+                        } else if (us == LAKE) {
+                            top = lakeQ(x, y) > 0.8f ? M_GRAVEL : M_DIRT;
+                        } else if (us == SHORE) {
+                            top = h01(I, J, 2, sd) < 0.5f ? M_GRAVEL : M_GRASS;
+                        } else if (us == PLOUGHED) {
+                            top = M_DIRT;
+                        }
+                        for (int k = kfill + 1; k <= k1; ++k) P.put(I, J, k, k >= k1 - 2 ? top : M_DIRT);
+                        if (us == LAKE) {
+                            int kl, tmp;
+                            w.worldToCell(x, y, L.lakeLevel, tmp, tmp, kl);
+                            for (int k = k1 + 1; k <= kl; ++k) P.put(I, J, k, M_WATER);
+                        } else if (us == PLOUGHED) {
+                            // Furrows: a ridge every 0.8 m across the field's long side.
+                            const auto& f = L.fields[size_t(inField(x, y))];
+                            const bool alongX = (f.x1 - f.x0) > (f.y1 - f.y0);
+                            const float a = alongX ? y : x;
+                            if (std::fmod(a + 1000.f, 0.8f) < 0.4f) P.put(I, J, k1 + 1, M_DIRT);
+                        } else if (us == MEADOW || us == CLEARING || us == SHORE) {
+                            const float r = h01(I, J, 3, sd);
+                            if (r < (us == SHORE ? 0.02f : 0.06f)) P.put(I, J, k1 + 1, M_GRASS);
+                            if (us == SHORE && r > 0.97f && lakeQ(x, y) < 1.05f)       // reeds
+                                for (int k = 1; k <= 8; ++k) P.put(I, J, k1 + k, M_GRASS);
+                        }
+                    }
+            }
+    }
+    said("open ground laid");
+
+    // --- the town, set in at its height ----------------------------------------
+    {
+        int oi, oj, ok;
+        w.worldToCell(L.townX0 + c * 0.5f, L.townY0 + c * 0.5f, kTown + c * 0.5f, oi, oj, ok);
+        for (int k = 0; k < town.nz(); ++k)
+            for (int j = 0; j < town.ny(); ++j)
+                for (int i = 0; i < town.nx(); ++i) {
+                    if (town.brickEmpty(i, j, k)) { i |= VoxelWorld::BRICK - 1; continue; }
+                    if (!town.solid(i, j, k)) continue;
+                    w.setCell(oi + i, oj + j, ok + k, true, town.texAt(i, j, k), town.matAt(i, j, k));
+                }
+        town = VoxelWorld();
+    }
+    said("town set in");
+
+    // --- the forest: woodland tiles on the region's own ground, in parallel ----
+    {
+        const float T = 128.f, M = 8.f;
+        struct Tile { float x0, y0; int idx; };
+        std::vector<Tile> tiles;
+        for (int tj = 0; tj * T < S; ++tj)
+            for (int ti = 0; ti * T < S; ++ti) {
+                bool any = false;
+                for (float y = tj * T + 2.f; y < (tj + 1) * T && !any; y += 4.f)
+                    for (float x = ti * T + 2.f; x < (ti + 1) * T && !any; x += 4.f)
+                        if (useAt(x, y) == FOREST) any = true;
+                if (any) tiles.push_back({ti * T, tj * T, tj * 64 + ti});
+            }
+        unsigned nt = p.threads > 0 ? unsigned(p.threads) : std::max(1u, std::min(8u, std::thread::hardware_concurrency()));
+        nt = std::max(1u, std::min(nt, unsigned(tiles.size())));
+        std::atomic<size_t> next{0};
+        std::atomic<int> done{0};
+        std::mutex mu;
+        const int B = VoxelWorld::BRICK;
+        auto work = [&]() {
+            for (size_t t; (t = next++) < tiles.size();) {
+                const Tile& tl = tiles[t];
+                float hmax = 0, hmin = 1e9f;
+                for (float y = tl.y0 - M; y <= tl.y0 + T + M; y += 2.f)
+                    for (float x = tl.x0 - M; x <= tl.x0 + T + M; x += 2.f) {
+                        hmax = std::max(hmax, H(x, y));
+                        hmin = std::min(hmin, H(x, y));
+                    }
+                WoodlandParams wp;
+                wp.cell = c; wp.sizeM = T + 2 * M; wp.heightM = std::min(p.heightM, hmax + 24.f);
+                // Its floor a brick below its lowest ground, on the brick grid.
+                const float brickM = VoxelWorld::BRICK * c;
+                wp.zBase = std::max(0.f, std::floor((hmin - 1.5f) / brickM) * brickM);
+                wp.stemsPerHa = p.stemsPerHa; wp.seed = p.seed * 131u + uint32_t(tl.idx);
+                wp.x0 = tl.x0 - M; wp.y0 = tl.y0 - M;
+                wp.groundAt = H;
+                wp.stream = false; wp.trail = false;
+                const float cx0 = tl.x0, cy0 = tl.y0, cx1 = tl.x0 + T, cy1 = tl.y0 + T;
+                wp.wooded = [&, cx0, cy0, cx1, cy1](float x, float y) {
+                    return x >= cx0 && x < cx1 && y >= cy0 && y < cy1 && useAt(x, y) == FOREST;
+                };
+                VoxelWorld tw;
+                const auto tg0 = clk::now();
+                genWoodland(tw, wp, nullptr);
+                tw.compact();            // in this thread: what is copied is already small
+                const double tGen = std::chrono::duration<double>(clk::now() - tg0).count();
+                // Copy in: the tile's core forest whole (ground and all); and,
+                // from the core's open ground and the margin, only what grows
+                // above head height -- crowns overhanging a field or the next tile.
+                const int oi = int(std::lround(wp.x0 / c)), oj = int(std::lround(wp.y0 / c));
+                const int ok = int(std::lround(wp.zBase / c));
+                std::vector<int> cls(size_t(tw.nx()) * tw.ny());
+                std::vector<float> gnd(cls.size());
+                for (int j = 0; j < tw.ny(); ++j)
+                    for (int i = 0; i < tw.nx(); ++i) {
+                        float x, y, z;
+                        tw.cellCentre(i, j, 0, x, y, z);
+                        x += wp.x0; y += wp.y0;
+                        const bool core = x >= cx0 && x < cx1 && y >= cy0 && y < cy1;
+                        const bool in = oi + i >= 0 && oj + j >= 0 && oi + i < n && oj + j < n;
+                        cls[size_t(j) * tw.nx() + i] = !in ? 0 : (core && useAt(x, y) == FOREST) ? 2 : 1;
+                        gnd[size_t(j) * tw.nx() + i] = H(x, y);
+                    }
+                const auto tw0 = clk::now();
+                std::lock_guard<std::mutex> lk(mu);
+                const auto tc0 = clk::now();
+                // Under the tile's floor, its core forest's buried dirt, in whole bricks.
+                if (ok > 0)
+                    for (int bj = 0; bj * B < tw.ny(); ++bj)
+                        for (int bi = 0; bi * B < tw.nx(); ++bi) {
+                            bool all = true;
+                            for (int j = 0; j < B && all; ++j)
+                                for (int i = 0; i < B && all; ++i) {
+                                    const int I = bi * B + i, J = bj * B + j;
+                                    if (I >= tw.nx() || J >= tw.ny() || cls[size_t(J) * tw.nx() + I] != 2) all = false;
+                                }
+                            if (all) {
+                                w.fillBox(oi + bi * B, oj + bj * B, 0, oi + bi * B + B - 1, oj + bj * B + B - 1, ok - 1,
+                                          true, texOf(M_DIRT), M_DIRT);
+                            } else {
+                                for (int j = bj * B; j < std::min(tw.ny(), bj * B + B); ++j)
+                                    for (int i = bi * B; i < std::min(tw.nx(), bi * B + B); ++i)
+                                        if (cls[size_t(j) * tw.nx() + i] == 2)
+                                            w.fillBox(oi + i, oj + j, 0, oi + i, oj + j, ok - 1, true, texOf(M_DIRT), M_DIRT);
+                            }
+                        }
+                for (int bk = 0; bk * B < tw.nz(); ++bk)
+                    for (int bj = 0; bj * B < tw.ny(); ++bj)
+                        for (int bi = 0; bi * B < tw.nx(); ++bi) {
+                            bool v; float tx; uint8_t mm;
+                            const int st = tw.brickState(bi, bj, bk, v, tx, mm);
+                            if (st == 0) continue;
+                            if (st == 1 && v) {
+                                // A uniform solid brick (the ground): whole, if every
+                                // column under it is core forest.
+                                bool all = true;
+                                for (int j = 0; j < B && all; ++j)
+                                    for (int i = 0; i < B && all; ++i) {
+                                        const int I = bi * B + i, J = bj * B + j;
+                                        if (I >= tw.nx() || J >= tw.ny() || cls[size_t(J) * tw.nx() + I] != 2) all = false;
+                                    }
+                                if (all) {
+                                    w.fillBox(oi + bi * B, oj + bj * B, ok + bk * B, oi + bi * B + B - 1,
+                                              oj + bj * B + B - 1, ok + bk * B + B - 1, true, tx, mm);
+                                    continue;
+                                }
+                            }
+                            // A brick wholly in the tile's core forest, over air here:
+                            // handed over whole.
+                            if (st == 2) {
+                                bool all = true;
+                                for (int j = 0; j < B && all; ++j)
+                                    for (int i = 0; i < B && all; ++i) {
+                                        const int I = bi * B + i, J = bj * B + j;
+                                        if (I >= tw.nx() || J >= tw.ny() || cls[size_t(J) * tw.nx() + I] != 2) all = false;
+                                    }
+                                bool v2; float t2; uint8_t m2;
+                                const int dbx = (oi >> 4) + bi, dby = (oj >> 4) + bj, dbz = (ok >> 4) + bk;
+                                if (all && (oi & (B - 1)) == 0 && (oj & (B - 1)) == 0 && (ok & (B - 1)) == 0 &&
+                                    w.brickState(dbx, dby, dbz, v2, t2, m2) == 0 &&
+                                    w.copyBrickFrom(tw, bi, bj, bk, dbx, dby, dbz))
+                                    continue;
+                            }
+                            for (int k = bk * B; k < std::min(tw.nz(), bk * B + B); ++k)
+                                for (int j = bj * B; j < std::min(tw.ny(), bj * B + B); ++j)
+                                    for (int i = bi * B; i < std::min(tw.nx(), bi * B + B); ++i) {
+                                        const int cl = cls[size_t(j) * tw.nx() + i];
+                                        if (!cl || !tw.solid(i, j, k)) continue;
+                                        const uint8_t m = tw.matAt(i, j, k);
+                                        if (cl == 1) {
+                                            float x, y, z;
+                                            tw.cellCentre(i, j, k, x, y, z);
+                                            if (z < gnd[size_t(j) * tw.nx() + i] + 1.0f || !isVegetation(m)) continue;
+                                            if (w.solid(oi + i, oj + j, ok + k)) continue;
+                                        }
+                                        w.setCell(oi + i, oj + j, ok + k, true, tw.texAt(i, j, k), m);
+                                    }
+                        }
+                const int dn = ++done;
+                if (p.verbose) {
+                    std::printf("[region] %5.1f s  forest tile %d of %zu (built %.1f s, waited %.1f s, copied %.1f s)\n",
+                                std::chrono::duration<double>(clk::now() - T0).count(), dn, tiles.size(), tGen,
+                                std::chrono::duration<double>(tc0 - tw0).count(),
+                                std::chrono::duration<double>(clk::now() - tc0).count());
+                    std::fflush(stdout);
+                }
+            }
+        };
+        std::vector<std::thread> th;
+        for (unsigned k = 0; k < nt; ++k) th.emplace_back(work);
+        for (auto& t : th) t.join();
+    }
+    said("forest planted");
+
+    // --- what stands on the open ground -----------------------------------------
+    // Power lines along the asphalt road out of town: poles every 35 m, 6 m
+    // off the centre, three sagging wires -- the thinnest things in the region.
+    {
+        const auto& R = L.roads[0];
+        std::vector<std::array<float, 3>> poles;
+        for (size_t k = 30; k < R.pts.size(); k += 35) {
+            const auto& a = R.pts[k];
+            const auto& b = R.pts[std::min(R.pts.size() - 1, k + 1)];
+            const float dx = b[0] - a[0], dy = b[1] - a[1], l = std::max(1e-3f, std::hypot(dx, dy));
+            const float px = a[0] - dy / l * 6.f, py = a[1] + dx / l * 6.f;
+            if (px < 1 || py < 1 || px > S - 1 || py > S - 1 || useAt(px, py) == LAKE) continue;
+            const float g = H(px, py);
+            P.cylZ(px, py, g - 0.3f, g + 8.f, 0.13f, M_WOOD);
+            P.capsule(px - dx / l * 0.0f - dy / l * 0.9f, py + dx / l * 0.9f, g + 7.6f, px + dy / l * 0.9f,
+                      py - dx / l * 0.9f, g + 7.6f, 0.06f, M_WOOD);
+            poles.push_back({px, py, g});
+        }
+        for (size_t k = 0; k + 1 < poles.size(); ++k) {
+            const auto& a = poles[k];
+            const auto& b = poles[k + 1];
+            const float dx = b[0] - a[0], dy = b[1] - a[1], l = std::max(1e-3f, std::hypot(dx, dy));
+            for (int wv = -1; wv <= 1; ++wv) {
+                const float ox = -dy / l * 0.8f * wv, oy = dx / l * 0.8f * wv;
+                const int seg = 8;
+                for (int s = 0; s < seg; ++s) {
+                    const float t0 = float(s) / seg, t1 = float(s + 1) / seg;
+                    auto pz = [&](float t) { return (a[2] + (b[2] - a[2]) * t) + 7.7f - 1.1f * 4.f * t * (1 - t); };
+                    P.capsule(a[0] + dx * t0 + ox, a[1] + dy * t0 + oy, pz(t0), a[0] + dx * t1 + ox, a[1] + dy * t1 + oy,
+                              pz(t1), 0.02f, M_WIRE);
+                }
+            }
+        }
+    }
+    // Fences round the fields: posts every 3 m, two wires; a gate gap.
+    for (const auto& f : L.fields) {
+        const std::array<float, 4> xs{f.x0, f.x1, f.x1, f.x0}, ys{f.y0, f.y0, f.y1, f.y1};
+        for (int e = 0; e < 4; ++e) {
+            const float ax = xs[size_t(e)], ay = ys[size_t(e)], bx = xs[size_t((e + 1) % 4)], by = ys[size_t((e + 1) % 4)];
+            const float l = std::hypot(bx - ax, by - ay);
+            const int np = std::max(1, int(l / 3.f));
+            for (int k = 0; k <= np; ++k) {
+                const float t = float(k) / np, x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
+                if (e == 0 && t > 0.45f && t < 0.55f) continue;                // the gate
+                if (useAt(x, y) == ROAD || useAt(x, y) == TRACK) continue;
+                const float g = H(x, y);
+                P.box(x - 0.06f, y - 0.06f, g - 0.2f, x + 0.06f, y + 0.06f, g + 1.2f, M_WOOD);
+                if (k < np && !(e == 0 && t + 1.f / np > 0.45f && t < 0.55f)) {
+                    const float x2 = ax + (bx - ax) * (float(k + 1) / np), y2 = ay + (by - ay) * (float(k + 1) / np);
+                    const float g2 = H(x2, y2);
+                    for (float hgt : {0.6f, 1.05f}) P.capsule(x, y, g + hgt, x2, y2, g2 + hgt, 0.02f, M_WIRE);
+                }
+            }
+        }
+        if (f.kind == 1)    // hay bales on the meadow
+            for (int k = 0; k < 6; ++k) {
+                const float x = u(f.x0 + 8.f, f.x1 - 8.f), y = u(f.y0 + 8.f, f.y1 - 8.f), g = H(x, y);
+                const float a = u(0.f, 3.1416f), hl = 0.6f;
+                P.capsule(x - std::cos(a) * hl, y - std::sin(a) * hl, g + 0.62f, x + std::cos(a) * hl,
+                          y + std::sin(a) * hl, g + 0.62f, 0.62f, M_LITTER);
+            }
+    }
+    // The jetty: planks on posts, 14 m out into the lake from the track's end.
+    {
+        const float a = std::atan2(L.lakeY - L.jettyY, L.lakeX - L.jettyX);
+        const float ex = L.jettyX + std::cos(a) * 14.f, ey = L.jettyY + std::sin(a) * 14.f, z = L.lakeLevel + 0.6f;
+        for (int k = 0; k <= 14; k += 2) {
+            const float x = L.jettyX + std::cos(a) * k, y = L.jettyY + std::sin(a) * k;
+            for (int s = -1; s <= 1; s += 2) {
+                const float px = x - std::sin(a) * 0.9f * s, py = y + std::cos(a) * 0.9f * s;
+                P.cylZ(px, py, L.lakeLevel - 1.5f, z, 0.1f, M_WOOD);
+            }
+        }
+        for (int k = 0; k <= 56; ++k) {
+            const float t = k / 56.f, x = L.jettyX + (ex - L.jettyX) * t, y = L.jettyY + (ey - L.jettyY) * t;
+            P.capsule(x - std::sin(a) * 1.0f, y + std::cos(a) * 1.0f, z + 0.1f, x + std::sin(a) * 1.0f,
+                      y - std::cos(a) * 1.0f, z + 0.1f, 0.07f, M_WOOD);
+        }
+    }
+    said("power lines, fences, bales and the jetty");
+
+    w.compact();
+    if (p.verbose) {
+        char b[160];
+        std::snprintf(b, sizeof b, "done: %.0f x %.0f x %.0f m at %.3f m, %.0f MB", S, S, p.heightM, c,
+                      w.memoryBytes() / 1e6);
+        said(b);
+    }
+    if (spawn) {
+        spawn->sx = L.dockX; spawn->sy = L.dockY; spawn->sGround = H(L.dockX, L.dockY) + c;
+        spawn->gx = L.jettyX; spawn->gy = L.jettyY; spawn->gGround = H(L.jettyX, L.jettyY) + c;
+    }
+    if (layoutOut) *layoutOut = L;
 }
 
 }  // namespace sim

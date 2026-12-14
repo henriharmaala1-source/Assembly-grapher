@@ -297,6 +297,14 @@ add_executable(world_layout_check test/world_layout_check.cpp)
 target_link_libraries(world_layout_check PRIVATE navcore)
 add_test(NAME world_layout_check COMMAND world_layout_check)
 
+# genRegion: town, forest, lake, fields, roads and power lines in one sparse
+# world -- all present, the dock's meadow clear, the jetty at the water,
+# small for its size, and the same seed the same region.
+add_executable(region_check test/region_check.cpp)
+target_link_libraries(region_check PRIVATE navcore)
+add_test(NAME region_check COMMAND region_check)
+set_tests_properties(region_check PROPERTIES TIMEOUT 300)
+
 # The banded (multi-core) map integrator against the serial loop, every cell
 # to the bit, on both HD worlds with a turning, wobbling, moving camera.
 add_executable(integrate_bands_check test/integrate_bands_check.cpp)

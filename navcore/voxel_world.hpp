@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -782,6 +783,12 @@ struct RegionLayout {
     float jettyX = 0, jettyY = 0;                               // the lake's jetty (bench's goal)
 };
 void genRegion(VoxelWorld& w, const RegionParams& p, WorldSpawn* spawn = nullptr, RegionLayout* layout = nullptr);
+// THE SAME REGION, BUILT ONCE PER PROCESS. A run that plans a tour, writes the
+// ground station's map and then flies would otherwise build ~2 GB three
+// times. Kept until regionSharedRelease() (or a different seed / size).
+std::shared_ptr<VoxelWorld> regionShared(const RegionParams& p, WorldSpawn* spawn = nullptr,
+                                         RegionLayout* layout = nullptr);
+void regionSharedRelease();
 
 // --- real-data importers ---------------------------------------------------
 //

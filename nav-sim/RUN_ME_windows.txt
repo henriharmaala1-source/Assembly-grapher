@@ -83,6 +83,19 @@ text menu rather than dying. A build without OpenCV highgui does the same.
                     logs, stumps and boulders, a stream between banks, a
                     dirt trail and grassy clearings; moss, litter, grass
                     and rock on the floor
+          region    A KILOMETRE OF COUNTRY (kestrel sitl / mission only):
+                    the town set into rolling ground, forest everywhere else
+                    (the woodland's trees, planted across tile seams), a
+                    lake with banks, reeds and a jetty, ploughed and meadow
+                    fields fenced with posts and wire, an asphalt road out of
+                    town with power lines along it, gravel tracks to the lake
+                    and into the forest, glades, and a meadow by the road for
+                    the dock. 1024 x 1024 m at the same 12.5 cm, held sparse
+                    (~1.9 GB; a dense grid would be ~30 GB) and built in about
+                    a minute and a half on four cores -- once per run, shared
+                    by the tour planner, the GCS map and the flight. Fly it
+                    high enough for its hills: the aircraft holds height above
+                    where it took off.
         Plaster walls, car paint, GLASS and WATER are what stereo fails on
         for real, and they are given the texture to fail here too -- so
         these worlds are as hard to map as they look. Look at them without
@@ -139,7 +152,7 @@ text menu rather than dying. A build without OpenCV highgui does the same.
                      tune the PD loop, record moves (control_playground.html,
                      needs internet for three.js)
 
-  kestrel sitl [--connect tcp:127.0.0.1:5760] [--world gallery|hall|town|woodland]
+  kestrel sitl [--connect tcp:127.0.0.1:5760] [--world gallery|hall|town|woodland|region]
                [--seed N] [--seconds S] [--alt M] [--script FILE.kms]
                [--lowres] [--keep-going] [--speedup X] [--realtime]
                [--vio | --slam | --slam-inertial] [--slam-socket PATH]
@@ -439,7 +452,7 @@ text menu rather than dying. A build without OpenCV highgui does the same.
           kestrel gcs --detect-map DIR --box all [--shot detect.png]
                       the same scan without the window (--box LAT0,LON0,
                       LAT1,LON1 for part of the folder)
-          kestrel gcs --synth-map synth_town [--world town|woodland]
+          kestrel gcs --synth-map synth_town [--world town|woodland|region]
                       [--seed N] [--place spawn|centre] [--dock]
                       NO INTERNET? A simulated town or wood rendered from
                       straight above into a map folder, its take-off point

@@ -36,10 +36,8 @@ void VehicleIndex::build(const sim::VoxelWorld& w) {
     auto key = [&](int x, int y, int z) { return (long long)z * nx_ * ny_ + (long long)y * nx_ + x; };
     struct Comp { int x0, y0, z0, x1, y1, z1; double sx = 0, sy = 0, sz = 0; long n = 0; };
     std::vector<Comp> comps;
-    for (int z = 0; z < w.nz(); ++z)
-        for (int y = 0; y < w.ny(); ++y)
-            for (int x = 0; x < w.nx(); ++x) {
-                if (!w.solid(x, y, z) || !isVehicleMat(w.matAt(x, y, z)) || id_.count(key(x, y, z))) continue;
+    auto visit = [&](int x, int y, int z) {
+                if (!w.solid(x, y, z) || !isVehicleMat(w.matAt(x, y, z)) || id_.count(key(x, y, z))) return;
                 // A new piece: flood it.
                 const int id = int(comps.size()) + 1;
                 Comp c{x, y, z, x, y, z};
@@ -64,7 +62,26 @@ void VehicleIndex::build(const sim::VoxelWorld& w) {
                             }
                 }
                 comps.push_back(c);
-            }
+    };
+    if (!w.sparse()) {
+        for (int z = 0; z < w.nz(); ++z)
+            for (int y = 0; y < w.ny(); ++y)
+                for (int x = 0; x < w.nx(); ++x) visit(x, y, z);
+    } else {
+        // A sparse world (a kilometre of country) is mostly empty bricks or
+        // bricks of ground: skipped whole.
+        const int B = sim::VoxelWorld::BRICK;
+        for (int bz = 0; bz * B < w.nz(); ++bz)
+            for (int by = 0; by * B < w.ny(); ++by)
+                for (int bx = 0; bx * B < w.nx(); ++bx) {
+                    bool bv; float bt; uint8_t bm;
+                    const int st = w.brickState(bx, by, bz, bv, bt, bm);
+                    if (st == 0 || (st == 1 && !isVehicleMat(bm))) continue;
+                    for (int z = bz * B; z < std::min(w.nz(), bz * B + B); ++z)
+                        for (int y = by * B; y < std::min(w.ny(), by * B + B); ++y)
+                            for (int x = bx * B; x < std::min(w.nx(), bx * B + B); ++x) visit(x, y, z);
+                }
+    }
     // ONE VEHICLE, SEVERAL PIECES: a car's roof sits on a band of glass,
     // which is not car paint, so the flood finds the body and the cabin
     // apart. Pieces whose footprints overlap (2 cells of slack) and that are

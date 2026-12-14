@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
@@ -25,6 +26,7 @@ bool buildWorld(const std::string& name, unsigned seed, sim::VoxelWorld& w, doub
     sim::WorldSpawn sp;
     if (name == "town") { sim::TownParams p; p.seed = seed; sim::genTown(w, p, &sp); }
     else if (name == "woodland") { sim::WoodlandParams p; p.seed = seed; sim::genWoodland(w, p, &sp); }
+    else if (name == "region") { sim::RegionParams p; p.seed = seed; sim::genRegion(w, p, &sp); }
     else return false;
     if (spawnX) *spawnX = sp.sx;
     if (spawnY) *spawnY = sp.sy;
@@ -34,13 +36,26 @@ bool buildWorld(const std::string& name, unsigned seed, sim::VoxelWorld& w, doub
 
 bool writeFlightMap(const std::string& name, unsigned seed, bool dock, const std::string& dir, Placed& at,
                     std::string& why) {
-    sim::VoxelWorld w;
+    // The region is the one this process already built for the flight (or
+    // builds it once, for both); the small worlds are built here.
+    std::shared_ptr<sim::VoxelWorld> shared;
+    sim::VoxelWorld local;
     double sx = 0, sy = 0, gz = 0;
-    if (!buildWorld(name, seed, w, &sx, &sy, &gz)) { why = "no world called '" + name + "'"; return false; }
-    if (dock) sim::carveDock(w, float(sx), float(sy), float(gz));
+    if (name == "region") {
+        sim::WorldSpawn sp;
+        sim::RegionParams rp;
+        rp.seed = seed;
+        shared = sim::regionShared(rp, &sp);
+        sx = sp.sx; sy = sp.sy; gz = sp.sGround;
+    } else if (!buildWorld(name, seed, local, &sx, &sy, &gz)) {
+        why = "no world called '" + name + "'";
+        return false;
+    }
+    sim::VoxelWorld& w = shared ? *shared : local;
+    if (dock) sim::carveDock(w, float(sx), float(sy), float(gz));   // the same box the flight carves
     at.cxM = sx; at.cyM = sy;              // placed at at.lat / at.lon: SITL's home
-    const std::string label = "gen" + std::string(name == "town" ? "Town" : "Woodland") + " seed " +
-                              std::to_string(seed) + (dock ? ", with the dock" : "") + " (kestrel sitl's world)";
+    const std::string label = "gen" + std::string(name == "town" ? "Town" : name == "region" ? "Region" : "Woodland") +
+                              " seed " + std::to_string(seed) + (dock ? ", with the dock" : "") + " (kestrel sitl's world)";
     return writeMap(w, at, dir, 15, 20, label, why);
 }
 

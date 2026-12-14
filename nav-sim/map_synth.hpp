@@ -27,7 +27,7 @@ struct Placed {
     double cxM = 0, cyM = 0;                 // the world point placed there (world metres)
 };
 
-// The world to build: "town" or "woodland", with `seed`. False on an unknown name.
+// The world to build: "town", "woodland" or "region", with `seed`. False on an unknown name.
 // `spawnX/Y/Z`, if given, receive where the flights start (the dock's place).
 bool buildWorld(const std::string& name, unsigned seed, sim::VoxelWorld& w, double* spawnX = nullptr,
                 double* spawnY = nullptr, double* groundZ = nullptr);

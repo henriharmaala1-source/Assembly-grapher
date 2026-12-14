@@ -3,7 +3,7 @@
 //
 //   kestrel mission check   FILE.kms             errors with line:col, then the listing
 //   kestrel mission compile FILE.kms [-o OUT.kmb] the file the Pi loads (--script)
-//   kestrel mission sim     FILE.kms|.kmb [--world gallery|hall|town|woodland] [--seed N]
+//   kestrel mission sim     FILE.kms|.kmb [--world gallery|hall|town|woodland|region] [--seed N]
 //                           [--seconds S] [--lowres] [--shot PREFIX]
 //   kestrel mission editor  [--print]            the visual editor, in the browser
 //   kestrel mission playground [--print]         the 3D crosshair-and-throttle playground
@@ -52,7 +52,7 @@ int usage() {
     std::fprintf(stderr,
         "kestrel mission check   FILE.kms\n"
         "kestrel mission compile FILE.kms [-o OUT.kmb]\n"
-        "kestrel mission sim     FILE.kms|FILE.kmb [--world gallery|hall|town|woodland] [--seed N]\n"
+        "kestrel mission sim     FILE.kms|FILE.kmb [--world gallery|hall|town|woodland|region] [--seed N]\n"
         "                        [--seconds S] [--lowres] [--shot PREFIX]\n"
         "kestrel mission scenarios FILE.kms [--runs N] [--seed S] [--target KIND] [--out DIR]\n"
         "                        [--no-video] [--show] [--tilt DEG] [--hfov DEG] [--det-hz HZ]\n"
@@ -116,8 +116,9 @@ int sim(const std::vector<std::string>& a) {
         else if (a[i] == "--lowres") { fp.camW = 424; fp.camH = 240; }
         else { std::fprintf(stderr, "[mission] unknown argument: %s\n", a[i].c_str()); return usage(); }
     }
-    if (fp.world != "gallery" && fp.world != "hall" && fp.world != "town" && fp.world != "woodland") {
-        std::fprintf(stderr, "[mission] --world takes gallery, hall, town or woodland (got '%s')\n",
+    if (fp.world != "gallery" && fp.world != "hall" && fp.world != "town" && fp.world != "woodland" &&
+        fp.world != "region") {
+        std::fprintf(stderr, "[mission] --world takes gallery, hall, town, woodland or region (got '%s')\n",
                      fp.world.c_str());
         return 2;
     }
@@ -226,7 +227,11 @@ int run(const std::vector<std::string>& args, const std::string& exeDir) {
     const std::vector<std::string> rest(args.begin() + 1, args.end());
     if (sub == "check") return check(rest);
     if (sub == "compile") return compile(rest);
-    if (sub == "sim") return sim(rest);
+    if (sub == "sim") {
+        const int rc = sim(rest);
+        sim::regionSharedRelease();              // a region the flight built, let go
+        return rc;
+    }
     // Randomised encounters on the aircraft's own SCRIPT mode, as FPV video.
     if (sub == "scenarios") return kscen::run(rest);
     if (sub == "editor") return openPage(rest, exeDir, "mission_editor.html", "the visual editor");

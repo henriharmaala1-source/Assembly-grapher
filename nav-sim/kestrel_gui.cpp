@@ -357,7 +357,8 @@ void refreshTlogs(const std::string& dir) {
 std::vector<std::string> g_mapDirs, g_tifs, g_parms;
 // AERIAL DETECTORS for `gcs --detector`: .onnx files beside the exe or in models/.
 std::vector<std::string> g_aerial;
-const char* SYNTH_WORLD[] = {"town", "woodland"};
+const char* SYNTH_WORLD[] = {"town", "woodland", "region"};
+const int NSYNTH_WORLD = int(sizeof SYNTH_WORLD / sizeof *SYNTH_WORLD);
 const char* SYNTH_SEED[] = {"101", "3", "7", "11"};   // 101: the town kestrel sitl flies
 std::string detectorName(int i) {
     return i > 0 && i <= int(g_aerial.size()) ? g_aerial[size_t(i - 1)] : std::string("classic");
@@ -801,7 +802,8 @@ const char* SCEN_DROP[]    = {"0", "0.1", "0.3"};
 const char* SCEN_LAT[]     = {"0", "2", "4"};
 // Actions that open a page in the browser and take no mission file.
 bool missionOpensPage(int a) { return a == 3 || a == 4; }
-const char* MISSION_WORLD[] = {"gallery", "hall", "town", "woodland"};
+// "region": a kilometre of country (genRegion), built in about a minute and a half.
+const char* MISSION_WORLD[] = {"gallery", "hall", "town", "woodland", "region"};
 const int NMISSION_WORLD = int(sizeof MISSION_WORLD / sizeof *MISSION_WORLD);
 // `kestrel sitl` presets. SERIAL0 of a plain arducopter is tcp:5760; MAVProxy
 // and Mission Planner's simulator hand out udp:14550 / tcp:5762 instead.
@@ -2863,7 +2865,7 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_G_SQUARES) { c.gSquares = (c.gSquares + 1) % 3; return; }
     if (id == ID_G_TOL)     { c.gTol = (c.gTol + 1) % 3; return; }
     if (id == ID_G_DEFAULTS) { c.gScoreDefaults = !c.gScoreDefaults; return; }
-    if (id == ID_G_SYNTHW)  { c.gSynthWorld = (c.gSynthWorld + 1) % 2; return; }
+    if (id == ID_G_SYNTHW)  { c.gSynthWorld = (c.gSynthWorld + 1) % NSYNTH_WORLD; return; }
     if (id == ID_G_SYNTHSEED) { c.gSynthSeed = (c.gSynthSeed + 1) % 4; return; }
     if (id == ID_G_DETSHOT) { c.gDetShot = !c.gDetShot; return; }
     if (id == ID_G_CONN)   { c.gConn = (c.gConn + 1) % NGCS_CONN; return; }

@@ -1485,4 +1485,33 @@ void genRegion(VoxelWorld& w, const RegionParams& p, WorldSpawn* spawn, RegionLa
     if (layoutOut) *layoutOut = L;
 }
 
+// One region per process (regionShared).
+namespace {
+std::mutex g_regionMu;
+std::shared_ptr<VoxelWorld> g_region;
+RegionParams g_regionP;
+WorldSpawn g_regionSpawn;
+RegionLayout g_regionLayout;
+}  // namespace
+
+std::shared_ptr<VoxelWorld> regionShared(const RegionParams& p, WorldSpawn* spawn, RegionLayout* layout) {
+    std::lock_guard<std::mutex> lk(g_regionMu);
+    if (!g_region || g_regionP.seed != p.seed || g_regionP.sizeM != p.sizeM || g_regionP.cell != p.cell ||
+        g_regionP.heightM != p.heightM || g_regionP.townM != p.townM || g_regionP.stemsPerHa != p.stemsPerHa) {
+        g_region.reset();                         // the old one's memory first
+        auto w = std::make_shared<VoxelWorld>();
+        genRegion(*w, p, &g_regionSpawn, &g_regionLayout);
+        g_region = w;
+        g_regionP = p;
+    }
+    if (spawn) *spawn = g_regionSpawn;
+    if (layout) *layout = g_regionLayout;
+    return g_region;
+}
+
+void regionSharedRelease() {
+    std::lock_guard<std::mutex> lk(g_regionMu);
+    g_region.reset();
+}
+
 }  // namespace sim

@@ -1777,7 +1777,7 @@ const char* usageText() {
            "  saved to DIR/objects/objects.geojson; --shot draws the result. Exit 0 done,\n"
            "  2 usage, 3 it could not start.\n"
            "\n"
-           "kestrel gcs --synth-map DIR [--world town|woodland] [--seed N] [--place spawn|centre] [--dock]\n"
+           "kestrel gcs --synth-map DIR [--world town|woodland|region] [--seed N] [--place spawn|centre] [--dock]\n"
            "  A SYNTHETIC map folder: a simulated world rendered from straight above into\n"
            "  the tiles a fetch writes, placed at ArduPilot SITL's home -- to try the GPS\n"
            "  map, DETECT and OBJECTS with no internet. Not a place on earth. --place spawn\n"
@@ -2032,7 +2032,7 @@ int runSynthMap(const std::vector<std::string>& args) {
         else { std::fprintf(stderr, "kestrel gcs --synth-map: bad argument '%s'\n%s", a.c_str(), usageText()); return 2; }
     }
     if (dir.empty() || (place != "spawn" && place != "centre")) {
-        std::fprintf(stderr, "kestrel gcs --synth-map DIR [--world town|woodland] [--seed N] [--place spawn|centre] [--dock]\n");
+        std::fprintf(stderr, "kestrel gcs --synth-map DIR [--world town|woodland|region] [--seed N] [--place spawn|centre] [--dock]\n");
         return 2;
     }
     std::string why;

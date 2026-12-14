@@ -1,6 +1,6 @@
 // `kestrel sitl` -- the aircraft's own autonomy, flying ArduPilot.
 //
-//   kestrel sitl [--connect tcp:127.0.0.1:5760] [--world gallery|hall|town|woodland]
+//   kestrel sitl [--connect tcp:127.0.0.1:5760] [--world gallery|hall|town|woodland|region]
 //                [--seed N] [--seconds S] [--alt M] [--script FILE.kms|.kmb]
 //                [--lowres] [--keep-going] [--speedup X] [--realtime]
 //                [--vio | --slam [--slam-socket PATH]] [--oa [--oa-leg M]]
@@ -187,8 +187,9 @@ bool parse(const std::vector<std::string>& a, Options& o) {
         }
         else { std::fprintf(stderr, "[sitl] unknown argument: %s\n", a[i].c_str()); return false; }
     }
-    if (o.fp.world != "gallery" && o.fp.world != "hall" && o.fp.world != "town" && o.fp.world != "woodland") {
-        std::fprintf(stderr, "[sitl] --world takes gallery, hall, town or woodland (got '%s')\n",
+    if (o.fp.world != "gallery" && o.fp.world != "hall" && o.fp.world != "town" && o.fp.world != "woodland" &&
+        o.fp.world != "region") {
+        std::fprintf(stderr, "[sitl] --world takes gallery, hall, town, woodland or region (got '%s')\n",
                      o.fp.world.c_str());
         return false;
     }
@@ -356,7 +357,7 @@ bool planArduPilot(const Options& o, const std::string& exeDir, ArduPilotRun& r,
 
 const char* usageText() {
     return
-        "kestrel sitl [--connect SPEC] [--world gallery|hall|town|woodland] [--seed N] [--seconds S]\n"
+        "kestrel sitl [--connect SPEC] [--world gallery|hall|town|woodland|region] [--seed N] [--seconds S]\n"
         "             [--alt M] [--script FILE.kms|.kmb] [--lowres] [--keep-going]\n"
         "             [--speedup X] [--realtime] [--vio | --slam | --slam-inertial]\n"
         "             [--slam-socket P] [--oa [--oa-leg M]] [--prx-hold]\n"
@@ -441,7 +442,20 @@ const char* usageText() {
         "        6 a --fault the aircraft did not come through safely\n";
 }
 
+namespace {
+int runFlight(const std::vector<std::string>& args, const std::string& exeDir);
+}
+
+// The flight, then the region it shared with its planner and its map let go
+// (the window can run several in one process).
 int run(const std::vector<std::string>& args, const std::string& exeDir) {
+    const int rc = runFlight(args, exeDir);
+    sim::regionSharedRelease();
+    return rc;
+}
+
+namespace {
+int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
     // A run lasts minutes and is mostly read from a log (CI, a pipe): line by
     // line, not in 4 KB blocks at the end.
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -520,7 +534,7 @@ int run(const std::vector<std::string>& args, const std::string& exeDir) {
         if (!homeArg(o, homeStr, homeLat, homeLon, why)) { std::fprintf(stderr, "[sitl] %s\n", why.c_str()); return 2; }
     }
     if (!o.gcsMap.empty()) {
-        if (o.fp.world != "town" && o.fp.world != "woodland") {
+        if (o.fp.world != "town" && o.fp.world != "woodland" && o.fp.world != "region") {
             std::fprintf(stderr, "[sitl] --gcs-map needs --world town or woodland (a map from above of an indoor world is a floor plan)\n");
             return 2;
         }
@@ -1389,5 +1403,6 @@ int run(const std::vector<std::string>& args, const std::string& exeDir) {
     if (dockRc) return dockRc;
     return crashed ? 1 : 0;
 }
+}  // namespace
 
 }  // namespace ksitl

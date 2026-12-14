@@ -81,7 +81,7 @@ FlightShow::FlightShow(const FlightParams& p)
     g.cell = 0.25f; g.seed = p.seed; g.sizeM = 160.f;
     float worldSizeM = g.sizeM;
     float sx = 0, sy = 0, gx = 0, gy = 0;
-    if (p.world == "town" || p.world == "woodland") {
+    if (p.world == "town" || p.world == "woodland" || p.world == "region") {
         // THE HIGH-DEFINITION WORLDS (navcore/voxel_world_hd.cpp), at their
         // own 0.125 m and with materials, so the chase view reads as a
         // street or a wood. The floor is the ground under the spawn: the
@@ -92,6 +92,12 @@ FlightShow::FlightShow(const FlightParams& p)
             sim::TownParams t; t.seed = p.seed;
             sim::genTown(*world_, t, &sp);
             worldSizeM = t.sizeM;
+        } else if (p.world == "region") {
+            // A KILOMETRE OF COUNTRY (genRegion): town, forest, lake, fields,
+            // roads; sparse storage, built in about a minute and a half.
+            sim::RegionParams r; r.seed = p.seed;
+            world_ = sim::regionShared(r, &sp);       // built once per process
+            worldSizeM = r.sizeM;
         } else {
             sim::WoodlandParams wd; wd.seed = p.seed;
             sim::genWoodland(*world_, wd, &sp);

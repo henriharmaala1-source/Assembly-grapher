@@ -196,4 +196,14 @@ What these numbers say:
   against the IMU's propagation), not accept-or-refuse. ArduPilot's EKF does
   that already with the ODOMETRY it is sent.
 
-Not yet measured in SITL with the fused default: the films above flew plane.
+**In SITL with fused depth** (seed 1, 40 m, the default trip; ArduPilot
+navigating on the VIO alone):
+
+| take | VIO back at the spot | VIO losses | found from 40 m / 15 m | touchdown | square |
+|---|---|---|---|---|---|
+| fused, no heading hold | 4.72 m after 396 m | 0 | 0.63 / 0.55 m | 0.01 m | 38°: pushers jam |
+| fused, the dock's heading held (the film) | **4.75 m after 325 m (1.4 %)** | 0 | 1.00 / **0.14 m** | **0.03 m** | 20°: **docked** |
+
+The plane-model takes of the same trip came back 5.5–32 m off, with two VIO
+losses in the worst. One SITL take per arm is not a measurement; the bench
+above is.

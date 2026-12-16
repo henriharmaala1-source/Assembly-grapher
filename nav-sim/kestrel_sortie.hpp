@@ -44,7 +44,7 @@ namespace ksitl {
 // LEARNED THERE. GNSS-DENIED from the start (kestrel_vio.parm: no GPS at
 // all): ArduPilot's only horizontal position is the downward camera's VIO,
 // sent as ODOMETRY -- started on the dock's marker, then odometry, drifting.
-// The aircraft takes off out of the dock to --alt (25 m), and over the dock
+// The aircraft takes off out of the dock to --alt (40 m), and over the dock
 // the downward camera LEARNS the ground below into a place memory
 // (navcore/geo_memory.hpp) at the VIO's position. Then a trip (kestrel sends
 // ArduPilot position targets, which it flies on its own drifting estimate),

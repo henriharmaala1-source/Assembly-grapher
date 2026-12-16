@@ -492,7 +492,7 @@ const char* usageText() {
         "  --photos DIR  where the photos go (default photos)\n"
         "  --revisit   FIND THE SAME SPOT AGAIN BY CAMERA, GNSS-DENIED (implies --dock):\n"
         "              no GPS at all; ArduPilot's position is the downward camera's\n"
-        "              VIO (ODOMETRY). Out of the dock to --alt (default 25 m), learn\n"
+        "              VIO (ODOMETRY). Out of the dock to --alt (default 40 m), learn\n"
         "              the ground below into a place memory, fly --trip on ArduPilot\n"
         "              position targets, come back to where the VIO says the spot\n"
         "              is, match the camera against what it learned and fly the\n"
@@ -551,8 +551,10 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
             o.seconds = std::max(o.seconds, 900.f);     // SITL's boot, the planning, the mission
             if (o.gcsMap.empty()) o.gcsMap = "gcs_mission_map";
         } else if (o.revisit) {
-            // "Flying higher": --alt is the learning height, 25 m unless given.
-            if (o.fp.altM <= 3.f) o.fp.altM = 25.f;
+            // "Flying higher": --alt is the learning height, 40 m unless given --
+            // twice the forest round the dock, whose canopy 5 m under a 25 m
+            // aircraft moved too fast for the downward VIO to keep.
+            if (o.fp.altM <= 3.f) o.fp.altM = 40.f;
             o.sitl.takeoffM = o.fp.altM;
             o.seconds = std::max(o.seconds, 900.f);
         } else if (o.script.empty()) {

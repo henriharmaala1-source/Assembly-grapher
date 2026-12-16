@@ -717,7 +717,9 @@ double DownVio::rangeDown(const sim::CamPose& a, const sim::VoxelWorld& w) {
     // reported as the VERTICAL height it implies.
     const geo::CamPose cp = geo::CamPose::fromAttitude(a.e, a.n, 1.f, a.rollDeg, a.pitchDeg, a.yawDeg);
     const float dx = cp.R[2], dy = cp.R[5], dz = cp.R[8];
-    const float r = w.raycast(a.e, a.n, a.u - 0.08f, dx, dy, dz, 40.f);
+    // 100 m, a lidar-class rangefinder: --revisit flies at 40 m (low down the
+    // reading is the same).
+    const float r = w.raycast(a.e, a.n, a.u - 0.08f, dx, dy, dz, 100.f);
     std::mt19937 rng(noise_ * 2246822519u + 7u);
     std::normal_distribution<double> N(0.0, 0.01);
     return double(r) * (1.0 + N(rng)) * -double(dz);

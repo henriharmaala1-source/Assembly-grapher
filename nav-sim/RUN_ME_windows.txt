@@ -284,7 +284,7 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         --revisit: FIND THE SAME SPOT AGAIN BY CAMERA, WITH NO GPS AT ALL
         (start SITL with kestrel_vio.parm too; --ardupilot auto does).
         ArduPilot's position is the downward camera's VIO, started on the
-        dock's marker. Out of the dock to --alt (default 25 m), the ground below
+        dock's marker. Out of the dock to --alt (default 40 m), the ground below
         is learned into a place memory; a trip (--trip, N,E metres from the
         spot; kestrel sends ArduPilot position targets and it flies them on its
         drifting estimate); back to where the VIO says the spot is; the camera

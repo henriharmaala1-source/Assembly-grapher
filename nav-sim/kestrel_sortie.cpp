@@ -682,7 +682,11 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
     double ekfD0 = 0, holdD = 0;
     bool ekfD0Set = false;
     bool markerOdo = false;               // the marker is the odometry (the landing)
+    bool holdingAtt = false;              // VIO lost: ALT_HOLD until it tracks again
+    double vioBadSince = -1, vioGoodSince = -1;
+    int vioLosses = 0;
     double mkOffE = 0, mkOffN = 0;        // ... offset to where the VIO left off
+    double lastOdoE = 0, lastOdoN = 0, dvAtE = 0, dvAtN = 0;   // the last marker-based position, the VIO then
     double spotE = 0, spotN = 0, spotTrueE = 0, spotTrueN = 0;   // the spot: in the VIO's frame, and (score) truly
     int learnN = 0;
     size_t leg = 0;
@@ -693,6 +697,8 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
     std::string findWhy;
     double lastCorr = -1;
     std::vector<cv::Point2d> fixBuf;      // close in: fine fixes since the last move (E, N corrections)
+    bool findLow = false;                 // the second look, from 15 m
+    double errHigh = -1;                  // truly off the spot when found from high up
     cv::Mat learnImg;
     geo::Fix lastFix;
     double tdE = 0, tdN = 0, tdYaw = 0, flownM = 0, minRimClear = 1e9;
@@ -747,7 +753,10 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                 std::snprintf(b, sizeof b, "back on the VIO alone: %.2f m off the spot", errReturn);
                 line(b, 120, 0.55, cv::Scalar(80, 160, 255));
             }
-            if (errFound >= 0) {
+            if (errHigh >= 0 && errFound < 0) {
+                std::snprintf(b, sizeof b, "found from %.0f m: %.2f m off; now from 15 m", double(a.altM), errHigh);
+                line(b, 146, 0.55, cv::Scalar(120, 255, 140), 2);
+            } else if (errFound >= 0) {
                 std::snprintf(b, sizeof b, "after the camera found it: %.2f m off the spot", errFound);
                 line(b, 146, 0.55, cv::Scalar(120, 255, 140), 2);
             } else if (ph == FIND) {
@@ -889,7 +898,6 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                 // position sent moves exactly as the aircraft moves over the pad
                 // (its fix, at the rangefinder's height), OFFSET to where the VIO
                 // left off: continuous, so the EKF sees no jump, only true motion.
-                // Without a fix nothing is sent for that frame.
                 double mkE = 0, mkN = 0;
                 const bool marker = (ph == DESCEND || ph == LAND) && down.haveFix() &&
                                     down.aircraftFromPad(tp, float(std::max(0.3, dvio.rangefinder())), mkE, mkN);
@@ -901,8 +909,18 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                                 simT - simStart);
                 }
                 if (markerOdo) {
-                    send = marker;
-                    v.e = float(mkE + mkOffE); v.n = float(mkN + mkOffN); v.u = float(ekfH);
+                    // Between fixes (the marker reads in only some frames from 8 m
+                    // down -- sending nothing then starved the EKF into failsafe and
+                    // the landing drifted 0.77 m onto the rim): the last sent
+                    // position, carried on by the VIO's motion since it.
+                    if (marker) {
+                        lastOdoE = mkE + mkOffE; lastOdoN = mkN + mkOffN;
+                        dvAtE = dvio.e(); dvAtN = dvio.n();
+                        v.e = float(lastOdoE); v.n = float(lastOdoN);
+                    } else {
+                        v.e = float(lastOdoE + (dvio.e() - dvAtE)); v.n = float(lastOdoN + (dvio.n() - dvAtN));
+                    }
+                    v.u = float(ekfH);
                 } else if (dvio.started() && ph != DOWN) {
                     if (!dvio.valid() && !anchored) send = false;
                     v.e = float(dvio.e() - f.spawnE()); v.n = float(dvio.n() - f.spawnN()); v.u = float(ekfH);
@@ -934,7 +952,20 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                 return geo::CamPose::fromAttitude(dvio.e(), dvio.n(), float(std::max(1.0, dvio.rangefinder())),
                                                   tel.rollDeg, tel.pitchDeg, tel.yawDeg);
             };
+            if (ph == CLIMB && h > 8.f && simT - lastLearnT >= 1.0 && dvio.started()) {
+                // ON THE WAY UP, every second: the spot at every height, so the
+                // memory has it fine enough to finish on from 15 m.
+                lastLearnT = simT;
+                const geo::CamPose pose = prior();
+                const int l0 = geo::levelFor(float(pose.agl) / down.cam().fx);
+                for (int L = l0; L >= 0 && L <= l0 + 1 && L < geo::kLevels; ++L)
+                    mem.learn(geo::orthorectify(down.grey(), down.cam(), pose, L), 1, float(simT - simStart));
+            }
             if (ph == CLIMB && flying && tel.localValid) {
+                // The speed again, now ArduPilot is surely up: sent at the start
+                // it was lost, and the first trips flew 10 m/s.
+                plant.fc().setParam("WP_SPD", 5.f);
+                plant.fc().setParam("WPNAV_SPEED", 500.f);
                 holdD = ekfD0 - a.altM;                 // the learning height, over the take-off point
                 target(fcN, fcE, holdD);
                 setPh(LEARN, simT);
@@ -975,9 +1006,9 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                 std::printf("[sitl] t=%.1f s  BACK where the VIO says the spot is: truly %.2f m off it (VIO error %.2f m "
                             "after %.0f m)\n", simT - simStart, errReturn, vioErrReturn, flownM);
                 setPh(FIND, simT);
-            } else if (ph == FIND && simT - phT > 60.0) {
+            } else if (ph == FIND && simT - phT > 150.0) {
                 // Never matched (or never settled): say so, and go down on the VIO.
-                std::printf("[sitl] t=%.1f s  THE CAMERA DID NOT FIND THE SPOT in 60 s (%d of %d matches; %s): "
+                std::printf("[sitl] t=%.1f s  THE CAMERA DID NOT FIND THE SPOT in 150 s (%d of %d matches; %s): "
                             "down on the VIO alone\n", simT - simStart, findOk, finds, findWhy.c_str());
                 target(fcN, fcE, ekfD0 - 8.0);
                 setPh(DESCEND, simT);
@@ -1003,7 +1034,9 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                     std::printf("[sitl] t=%.1f s  FOUND: the camera says %.2f m off the spot (%d inliers, level %d); "
                                 "truly %.2f m\n", simT - simStart, lastCorr, fx.inliers, fx.level,
                                 std::hypot(tp.e - spotTrueE, tp.n - spotTrueN));
-                    const bool fine = fx.level <= 2 && fx.inliers >= 25;
+                    // FINE: from the finest level this height supports, or the next.
+                    const int lh = geo::levelFor(float(std::max(1.0, dvio.rangefinder())) / down.cam().fx);
+                    const bool fine = fx.level <= lh + 1 && fx.inliers >= 25;
                     auto fly = [&](double dN, double dE) {
                         // The FC's frame is the VIO's: the same offset in it is the way to the spot.
                         target(fcN + dN, fcE + dE, holdD);
@@ -1020,12 +1053,29 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                             std::sort(es.begin(), es.end());
                             std::sort(ns.begin(), ns.end());
                             const double mE = es[es.size() / 2], mN = ns[ns.size() / 2];
-                            if (std::hypot(mE, mN) < 0.6 || corrSteps >= 10) {
-                                errFound = std::hypot(tp.e - spotTrueE, tp.n - spotTrueN);
-                                std::printf("[sitl] t=%.1f s  OVER THE SPOT by the camera (median of 3: %.2f m): truly %.2f m "
-                                            "off it (was %.2f m)\n", simT - simStart, std::hypot(mE, mN), errFound, errReturn);
-                                target(fcN, fcE, ekfD0 - 8.0);   // 8 m over the take-off height
-                                setPh(DESCEND, simT);
+                            const double tol = findLow ? 0.4 : 1.5;
+                            if (std::hypot(mE, mN) < tol || corrSteps >= 12) {
+                                const double now = std::hypot(tp.e - spotTrueE, tp.n - spotTrueN);
+                                if (!findLow) {
+                                    // FOUND FROM HIGH UP: down to 15 m over it and again, finer.
+                                    errHigh = now;
+                                    std::printf("[sitl] t=%.1f s  FOUND IT FROM %.0f m (median of 3: %.2f m): truly %.2f m off "
+                                                "(was %.2f m); down to 15 m to look closer\n", simT - simStart,
+                                                double(a.altM), std::hypot(mE, mN), now, errReturn);
+                                    findLow = true;
+                                    holdD = ekfD0 - 15.0;
+                                    target(fcN, fcE, holdD);
+                                    slowSince = -1;
+                                    fixBuf.clear();
+                                    corrSteps = 0;
+                                } else {
+                                    errFound = now;
+                                    std::printf("[sitl] t=%.1f s  OVER THE SPOT by the camera (median of 3: %.2f m): truly "
+                                                "%.2f m off it (was %.2f m)\n", simT - simStart, std::hypot(mE, mN), errFound,
+                                                errReturn);
+                                    target(fcN, fcE, ekfD0 - 8.0);   // 8 m over the take-off height
+                                    setPh(DESCEND, simT);
+                                }
                             } else {
                                 fly(mN, mE);
                             }
@@ -1043,7 +1093,31 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                 plant.fc().setMode(FcMode::LAND);
                 phT = simT;
             }
-            if (haveTgt && flying && ph >= LEARN && ph <= DESCEND && simT - lastSendT >= 0.5) {
+            // VIO LOST IN FLIGHT: the EKF then has only the IMU, its velocity
+            // walks off, and ArduPilot -- still in GUIDED -- flies faster and
+            // faster while believing it holds; the VIO's jump gate then rejects
+            // every frame and never re-acquires (the first --revisit at 40 m
+            // flew off at 10 m/s, 178 m wrong). So after 1 s without a valid
+            // frame: ALT_HOLD, level, neutral sticks -- no position needed --
+            // until it has tracked for 1 s, then GUIDED and the target again.
+            if (flying && ph >= LEARN && ph <= DESCEND && !markerOdo) {
+                if (dvio.valid()) { vioBadSince = -1; if (vioGoodSince < 0) vioGoodSince = simT; }
+                else { vioGoodSince = -1; if (vioBadSince < 0) vioBadSince = simT; }
+                if (!holdingAtt && vioBadSince >= 0 && simT - vioBadSince > 1.0) {
+                    holdingAtt = true;
+                    ++vioLosses;
+                    plant.fc().setMode(FcMode::ALT_HOLD);
+                    std::printf("[sitl] t=%.1f s  VIO LOST: ALT_HOLD, level, until it tracks again\n", simT - simStart);
+                }
+                if (holdingAtt && vioGoodSince >= 0 && simT - vioGoodSince > 1.0) {
+                    holdingAtt = false;
+                    plant.fc().setMode(FcMode::OFFBOARD);
+                    lastSendT = -1e9;
+                    std::printf("[sitl] t=%.1f s  VIO TRACKING AGAIN: GUIDED\n", simT - simStart);
+                }
+                if (holdingAtt) { ControlCmd c; c.valid = true; plant.fc().sendControl(c); }
+            }
+            if (haveTgt && flying && !holdingAtt && ph >= LEARN && ph <= DESCEND && simT - lastSendT >= 0.5) {
                 plant.fc().sendPositionLocal(float(tgtN), float(tgtE), float(tgtD));
                 lastSendT = simT;
             }
@@ -1108,9 +1182,9 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
     if (rc == 0) {
         const double A = fp.dockHalfM, off = std::hypot(tdE, tdN);
         const double sq = std::fabs(std::remainder(tdYaw, 90.0));
-        std::printf("[sitl] REVISIT: back on the VIO alone %.2f m off the spot (VIO error %.2f m after %.0f m); after the "
-                    "camera found it %.2f m; %d of %d matches\n",
-                    errReturn, vioErrReturn, flownM, errFound, findOk, finds);
+        std::printf("[sitl] REVISIT: back on the VIO alone %.2f m off the spot (VIO error %.2f m after %.0f m); the camera "
+                    "found it from %.0f m to %.2f m, from 15 m to %.2f m; %d of %d matches\n",
+                    errReturn, vioErrReturn, flownM, double(a.altM), errHigh, errFound, findOk, finds);
         if (errFound < 0) v = "NEVER FOUND THE SPOT";
         else if (errFound > 1.0) v = "FOUND IT ONLY ROUGHLY";
         else if (rimContact) v = "FOUND THE SPOT, HIT THE RIM";

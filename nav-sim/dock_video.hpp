@@ -85,6 +85,7 @@ struct DockMarks {
     double trueE = 0, trueN = 0;
     bool camOk = false;  double camE = 0, camN = 0;
     bool gnssOk = false; double gnssE = 0, gnssN = 0;
+    std::string fcLabel = "GNSS says";   // the FC's own position: from GNSS, or (no GPS) the VIO
     float rotorR = 0.33f, halfM = 0.8f, wallM = 0.125f;
     float height = 0.f;
     std::string status;

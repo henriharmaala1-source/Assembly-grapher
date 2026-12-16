@@ -318,7 +318,7 @@ cv::Mat dockPanel(int S, const DockMarks& m) {
     if (m.camOk) std::snprintf(b, sizeof b, "camera fix: %.2f m E, %.2f m N", m.camE, m.camN);
     else std::snprintf(b, sizeof b, "camera fix: no marker in view");
     txt(b, S - 30, cv::Scalar(255, 60, 255));
-    if (m.gnssOk) std::snprintf(b, sizeof b, "GNSS says: %.2f m from centre", std::hypot(m.gnssE, m.gnssN));
+    if (m.gnssOk) std::snprintf(b, sizeof b, "%s: %.2f m from centre", m.fcLabel.c_str(), std::hypot(m.gnssE, m.gnssN));
     else std::snprintf(b, sizeof b, "GNSS: -");
     txt(b, S - 12, cv::Scalar(0, 150, 255));
     if (!m.status.empty()) txt(m.status, 38, cv::Scalar(120, 255, 120));

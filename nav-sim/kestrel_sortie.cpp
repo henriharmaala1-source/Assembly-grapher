@@ -829,7 +829,8 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
             double ce, cn;
             if (down.aircraftFromPad(tp, std::max(0.1f, dm.height + 0.07f), ce, cn)) { dm.camOk = true; dm.camE = ce; dm.camN = cn; }
             if (tel.localValid) { dm.gnssOk = true; dm.gnssE = tel.localE; dm.gnssN = tel.localN; }
-            dm.status = ph == LAND ? "precision landing: camera -> PLND" : "the FC's position here: VIO";
+            dm.status = ph == LAND ? "precision landing: camera -> PLND" : "no GPS: the FC's position is the VIO";
+            dm.fcLabel = "FC (VIO) says";
             put(kvid::dockPanel(320, dm), 1280 + 160, 740);
         }
         return fr;

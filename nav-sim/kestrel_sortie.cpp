@@ -705,6 +705,7 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
     double ekfD0 = 0, holdD = 0;
     bool ekfD0Set = false;
     bool markerOdo = false;               // the marker is the odometry (the landing)
+    double padYawRad = 0;                 // the heading it stood at in the dock, held throughout
     bool holdingAtt = false;              // VIO lost: ALT_HOLD until it tracks again
     double vioBadSince = -1, vioGoodSince = -1;
     int vioLosses = 0;
@@ -876,7 +877,14 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
             const float h = tp.u - f.floorZ() - 0.15f;
             FcTelemetry tel;
             plant.fc().poll(tel);
-            if (tel.armed && !armedSeen) { armedSeen = true; ekfD0 = tel.localValid ? tel.localD : 0.0; ekfD0Set = true; }
+            if (tel.armed && !armedSeen) {
+                armedSeen = true; ekfD0 = tel.localValid ? tel.localD : 0.0; ekfD0Set = true;
+                // THE DOCK'S HEADING: as it stood on the pad. Held the whole
+                // sortie -- the downward view does not turn under it, and it
+                // comes down nose-on: the first fused film touched down 0.01 m
+                // from the pad's centre but 38 deg off square (pushers jam).
+                padYawRad = tel.yawDeg * kPi / 180.0;
+            }
             if (armedSeen && h > 0.5f) liftedOff = true;
             if (liftedOff && haveLastTrue) flownM += std::hypot(tp.e - lastTrue.x, tp.n - lastTrue.y);
             lastTrue = {tp.e, tp.n};
@@ -1144,7 +1152,7 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                 if (holdingAtt) { ControlCmd c; c.valid = true; plant.fc().sendControl(c); }
             }
             if (haveTgt && flying && !holdingAtt && ph >= LEARN && ph <= DESCEND && simT - lastSendT >= 0.5) {
-                plant.fc().sendPositionLocal(float(tgtN), float(tgtE), float(tgtD));
+                plant.fc().sendPositionLocal(float(tgtN), float(tgtE), float(tgtD), float(padYawRad));
                 lastSendT = simT;
             }
             // THE BOX, on the truth.

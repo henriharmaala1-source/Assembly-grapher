@@ -228,6 +228,7 @@ public:
         float beamRadiusM = 15.f;
         float gateMps = 1.2f;        // a frame's velocity this far from the IMU's: rejected
         float coastMaxS = 1.5f;      // longer without an accepted frame: not valid
+        bool coastOnStep = true;     // coast on the IMU while a surface step is unconfirmed
     };
     void setFused(const FusedParams& p) { fp_ = p; }
     const FusedParams& fused() const { return fp_; }
@@ -238,6 +239,7 @@ public:
     bool surfacePending() const { return pendN_ > 0; }
     int imuRejects() const { return imuRejects_; }
     int coasts() const { return coasts_; }
+    int resyncs() const { return resyncs_; }
     int surfaceSteps() const { return steps_; }
     size_t beamCells() const { return beamCount_; }
 
@@ -272,7 +274,7 @@ private:
     double accE_ = 0, accN_ = 0, accT_ = -1; int accK_ = 0;   // IMU since the last frame
     bool haveImu_ = false;
     double lastGoodT_ = -1e9;
-    int imuRejects_ = 0, coasts_ = 0;
+    int imuRejects_ = 0, coasts_ = 0, refusedRun_ = 0, resyncs_ = 0;
     std::deque<cv::Point3d> rfHist_;    // (t, rangefinder, ground prediction)
     int inliers_ = 0, tracked_ = 0, lost_ = 0;
     unsigned noise_ = 1;

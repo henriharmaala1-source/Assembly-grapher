@@ -4,10 +4,13 @@
 //
 //   plane         the flat-plane model the films flew (rangefinder gated
 //                 against the baro, the canopy rule on)
-//   fused         the surface filter + the beam's remembered track + the IMU
-//                 gate (DownVio::FusedParams)
-//   fused-noimu   ... without the IMU gate
-//   fused-nobeam  ... without the beam's track
+//   fused-noimu   the surface filter + the beam's remembered track
+//                 (DownVio::FusedParams), no IMU gate
+//   fused-nobeam  the surface filter alone
+//   fused-g2.5    + the IMU gate at 2.5 m/s
+//   fused-g4      + the IMU gate at 4 m/s
+//   fused-nocoast the surface filter + the beam's track, no IMU gate, and no
+//                 coasting while a surface step is unconfirmed
 //
 // The flight is not ArduPilot's but shaped like it: the revisit trip's legs
 // (N,E metres from the dock) at --alt, turning on the spot at 45 deg/s,
@@ -82,8 +85,8 @@ int main(int argc, char** argv) {
     }
     std::FILE* out = csv.empty() ? nullptr : std::fopen(csv.c_str(), "a");
     if (out) std::fprintf(out, "seed,arm,alt_m,flown_m,end_err_m,max_err_m,mean_err_m,coasts,imu_rejects,surface_steps,lost\n");
-    const char* names[] = {"plane", "fused", "fused-noimu", "fused-nobeam"};
-    const int nArms = 4;
+    const char* names[] = {"plane", "fused-noimu", "fused-nobeam", "fused-g2.5", "fused-g4", "fused-nocoast"};
+    const int nArms = 6;
     std::vector<std::vector<double>> endErr(nArms), meanErr(nArms);
     for (int seed = s0; seed <= s1; ++seed) {
         sim::RegionParams rp;
@@ -102,8 +105,10 @@ int main(int argc, char** argv) {
             arms[k].v->init(cam);
             if (k >= 1) {
                 arms[k].fp.on = true;
-                arms[k].fp.imuGate = k != 2;
-                arms[k].fp.beamMap = k != 3;
+                arms[k].fp.imuGate = k >= 3;
+                arms[k].fp.beamMap = k != 2;
+                arms[k].fp.gateMps = k == 3 ? 2.5f : 4.f;
+                if (k == 5) { arms[k].fp.imuGate = false; arms[k].fp.coastOnStep = false; }
                 arms[k].surfaceAware = false;
             }
             arms[k].v->setFused(arms[k].fp);

@@ -160,7 +160,7 @@ text menu rather than dying. A build without OpenCV highgui does the same.
                [--fault-limit S] [--fault-when moving|still]
                [--dock [--tour [--intruder]]] [--gps-error M] [--video FILE]
                [--gcs-mission STEPS|default [--photos DIR]]
-               [--revisit [--trip N,E;N,E...]]
+               [--revisit [--trip N,E;N,E...] [--vio-depth plane|fused]]
                [--gcs-map DIR] [--csv FILE] [--shot PREFIX]
         THE SAME AUTONOMY FLYING ARDUPILOT. Everything `mission sim` flies --
         onboard's voxel module, MissionController, SCRIPT mode -- but the
@@ -292,6 +292,12 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         that is flown until it says "here"; then down and into the box. It
         prints how far off the spot it came back on the VIO alone, and how far
         after the camera found it (both on the truth, which nothing else uses).
+        --vio-depth (the window: "VIO depth", in the GNSS button's place):
+        fused (default) takes each pixel's depth from the surface under the
+        rangefinder (baro minus rangefinder, filtered) and from the surface the
+        beam has already measured along the track; plane is the old single flat
+        plane at the rangefinder's height. nav-sim\test\downvio_bench compares
+        them on the same frames (nav-sim\docs\sorties.md).
         Every run reports how well the aircraft HOLDS STILL while the mission
         commands zero velocity (THINK/SCAN): the true speed's RMS. --csv
         appends one row per run; --shot writes PREFIX_mission.png, _chase.png,

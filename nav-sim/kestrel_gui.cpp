@@ -747,6 +747,7 @@ struct Cfg {
     // cars), 2 --revisit (GNSS-denied, find the learned spot by camera).
     int   sSortie = 0;
     int   sTrip = 0;                     // --trip: SITL_TRIP (0: the command's own)
+    bool  sVioPlane = false;             // --vio-depth plane (the revisit's old depth model)
     // geoloc: GNSS-denied flight home on the ground's appearance. Indices into
     // the GEO_* presets; index 0 is kestrel's own default and emits nothing.
     int   loSeed = 1, loSeeds = 0, loMemory = 0, loTeach = 1, loSeason = 0, loSatSeason = 0;
@@ -1071,6 +1072,7 @@ std::vector<std::string> buildArgs(const Cfg& c,
             }
             if (c.sSortie == 2) a.push_back("--revisit");
             if (c.sSortie == 2 && c.sTrip) { a.push_back("--trip"); a.push_back(SITL_TRIP[c.sTrip]); }
+            if (c.sSortie == 2 && c.sVioPlane) { a.push_back("--vio-depth"); a.push_back("plane"); }
             if (c.sGps) { a.push_back("--gps-error"); a.push_back(SITL_GPS[c.sGps]); }
             if (c.sVideo) { a.push_back("--video"); a.push_back("sitl.mp4"); }
             if (c.sGcsMap) { a.push_back("--gcs-map"); a.push_back("sitl_map"); }
@@ -1374,7 +1376,7 @@ enum {
     ID_M_ALT = 950, ID_M_DIST, ID_M_WIND, ID_M_DROP, ID_M_LAT,
     ID_S_CONN = 1000, ID_S_WORLD, ID_S_SEED_M, ID_S_SEED_P, ID_S_SECS, ID_S_ALT,
     ID_S_SPEED, ID_S_SCRIPT, ID_S_LOWRES, ID_S_KEEP, ID_S_CSV, ID_S_SHOT, ID_S_VIO, ID_S_RT, ID_S_OA, ID_S_PRX, ID_S_FAULT, ID_S_FLIMIT, ID_S_FWHEN, ID_S_DOCK, ID_S_VIDEO, ID_S_GPS, ID_S_GCSMAP,
-    ID_S_AP, ID_S_HOME, ID_S_GETAP, ID_S_SORTIE, ID_S_TRIP,
+    ID_S_AP, ID_S_HOME, ID_S_GETAP, ID_S_SORTIE, ID_S_TRIP, ID_S_VIODEPTH,
     ID_L_SEED_M = 1300, ID_L_SEED_P, ID_L_SEEDS, ID_L_MEMORY, ID_L_TEACH, ID_L_SEASON, ID_L_SATSEASON,
     ID_L_YEARS, ID_L_SUN, ID_L_ALT, ID_L_CSV, ID_L_SHOT,
     ID_L_TSEASON, ID_L_SIZE, ID_L_OUT, ID_L_EVERY, ID_L_QUIET, ID_L_MAP, ID_L_MAPLAYER, ID_L_CAMLAYER,
@@ -1984,6 +1986,7 @@ const FlagBtn FLAG_BTNS[] = {
     {SITL,  ID_S_GPS,       "--gps-error"},
     {SITL,  ID_S_GCSMAP,    "--gcs-map"},
     {SITL,  ID_S_TRIP,      "--trip"},
+    {SITL,  ID_S_VIODEPTH,  "--vio-depth"},
     {SITL,  ID_S_AP,        "--ardupilot"},
     {SITL,  ID_S_HOME,      "--home-map"},
     {DOCK,  ID_K_OUT,       "--out"},
@@ -2298,9 +2301,13 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
                       ID_S_HOME, h});
     }
     bs.push_back({cv::Rect(x, 492, 200, 36), DOCKS[c.sDock], ID_S_DOCK, c.sDock != 0});
-    bs.push_back({cv::Rect(x + 210, 492, 180, 36),
-                  c.sGps ? std::string("GNSS drift ") + SITL_GPS[c.sGps] + " m" : std::string("GNSS drift: default"),
-                  ID_S_GPS, c.sGps != 0});
+    if (c.sSortie == 2)            // the revisit has no GNSS at all: its VIO's depth model goes here instead
+        bs.push_back({cv::Rect(x + 210, 492, 180, 36), c.sVioPlane ? "VIO depth: plane" : "VIO depth: fused",
+                      ID_S_VIODEPTH, c.sVioPlane});
+    else
+        bs.push_back({cv::Rect(x + 210, 492, 180, 36),
+                      c.sGps ? std::string("GNSS drift ") + SITL_GPS[c.sGps] + " m" : std::string("GNSS drift: default"),
+                      ID_S_GPS, c.sGps != 0});
     bs.push_back({cv::Rect(x + 400, 492, 190, 36), c.sVideo ? "record sitl.mp4" : "no video", ID_S_VIDEO,
                   c.sVideo});
     // THE FLIGHT'S MAP for the ground station (--gcs-map): the world from above
@@ -2849,6 +2856,7 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_S_GCSMAP) { c.sGcsMap = !c.sGcsMap; return; }
     if (id == ID_S_SORTIE) { c.sSortie = (c.sSortie + 1) % 3; return; }
     if (id == ID_S_TRIP)   { c.sTrip = (c.sTrip + 1) % 3; return; }
+    if (id == ID_S_VIODEPTH) { c.sVioPlane = !c.sVioPlane; return; }
     if (id == ID_S_AP)     { c.sAp = !c.sAp; return; }
     if (id == ID_S_HOME)   { c.sHome = c.sHome + 1 >= int(g_mapDirs.size()) ? -1 : c.sHome + 1; return; }
     if (id == ID_S_GPS)    { c.sGps = (c.sGps + 1) % 4; return; }

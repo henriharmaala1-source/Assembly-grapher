@@ -734,6 +734,7 @@ void DownVio::reset(const sim::CamPose& a, double ekfHeightM, const sim::VoxelWo
     prevVE_ = a.e; prevVN_ = a.n; prevT_ = -1; prevValid_ = false; warm_ = 0;
     sInit_ = false; pendN_ = 0;
     lastGoodT_ = -1e9;
+    refusedRun_ = 0;
     hist_.clear();
     rf_ = rangeDown(a, w);
     offset_ = rf_ - ekfHeightM;       // the ground under the start, against the EKF's zero
@@ -843,15 +844,25 @@ bool DownVio::stepFused(const DownCam& dc, const sim::CamPose& a, double ekfH, c
     if (r.valid && prevValid_ && dt > 1e-3) {
         const double vmE = (r.pose.e - prevVE_) / dt, vmN = (r.pose.n - prevVN_) / dt;
         const bool warm = warm_ < 5;                      // the first frames set the velocity
-        const bool agrees = !fp_.imuGate || !haveImu_ || warm || std::hypot(vmE - vfE_, vmN - vfN_) < fp_.gateMps;
-        if (agrees && pendN_ == 0) {
+        // A JUMP is one frame or two that the IMU did not feel. A disagreement
+        // that LASTS is the IMU's integrated velocity having drifted (its bias),
+        // not the camera: after 4 in a row the camera is believed and the
+        // velocity re-synced -- without that, one refusal fed the next and the
+        // first bench run coasted 974 frames to 486 m.
+        const bool resync = refusedRun_ >= 4;
+        const bool agrees = !fp_.imuGate || !haveImu_ || warm || resync ||
+                            std::hypot(vmE - vfE_, vmN - vfN_) < fp_.gateMps;
+        if (agrees && (pendN_ == 0 || !fp_.coastOnStep)) {
             accept = true;
             outE_ += vmE * dt; outN_ += vmN * dt;
-            const double k = (warm || !haveImu_) ? 1.0 : 0.5;
+            const double k = (warm || !haveImu_ || resync) ? 1.0 : 0.3;
             vfE_ += k * (vmE - vfE_); vfN_ += k * (vmN - vfN_);
             ++warm_;
+            if (resync) ++resyncs_;
+            refusedRun_ = 0;
         } else if (!agrees) {
             ++imuRejects_;
+            ++refusedRun_;
         }
     }
     if (!accept) {                                        // COAST on the IMU's velocity

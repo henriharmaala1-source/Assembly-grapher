@@ -730,14 +730,146 @@ void DownVio::reset(const sim::CamPose& a, double ekfHeightM, const sim::VoxelWo
     static_cast<sim::DepthVio*>(vio_)->reset(downPose(a, a.rollDeg, a.pitchDeg));
     started_ = true; valid_ = false;
     e_ = a.e; n_ = a.n; ve_ = vn_ = 0;
+    outE_ = a.e; outN_ = a.n; vfE_ = vfN_ = 0;
+    prevVE_ = a.e; prevVN_ = a.n; prevT_ = -1; prevValid_ = false; warm_ = 0;
+    sInit_ = false; pendN_ = 0;
+    lastGoodT_ = -1e9;
     hist_.clear();
     rf_ = rangeDown(a, w);
     offset_ = rf_ - ekfHeightM;       // the ground under the start, against the EKF's zero
     hUsed_ = rf_;
 }
 
+void DownVio::imuAccel(double aE, double aN, double t) {
+    accE_ += aE; accN_ += aN; ++accK_; accT_ = t;
+    haveImu_ = true;
+}
+
+void DownVio::beamPut(double e, double n, float elev) {
+    const int cx = int(std::floor(e)), cy = int(std::floor(n));
+    for (int dy = -2; dy <= 2; ++dy)
+        for (int dx = -2; dx <= 2; ++dx) {
+            if (dx * dx + dy * dy > 4) continue;
+            const int x = cx + dx, y = cy + dy;
+            BeamCell& c = beam_[size_t(((x & 255) << 8) | (y & 255))];
+            const bool same = c.cx == x && c.cy == y;
+            const uint8_t kind = (dx == 0 && dy == 0) ? 2 : 1;        // 2 measured, 1 near one
+            if (!same) { c.cx = x; c.cy = y; c.sum = 0.f; c.n = 0; c.kind = 0; ++beamCount_; }
+            if (kind < c.kind) continue;                                // a measured cell keeps its own
+            if (kind > c.kind) { c.sum = 0.f; c.n = 0; c.kind = kind; }
+            if (c.n < 60000) { c.sum += elev; ++c.n; }
+        }
+}
+
+bool DownVio::beamGet(double e, double n, float& elev) const {
+    const int x = int(std::floor(e)), y = int(std::floor(n));
+    const BeamCell& c = beam_[size_t(((x & 255) << 8) | (y & 255))];
+    if (c.cx != x || c.cy != y || c.n == 0) return false;
+    elev = c.sum / float(c.n);
+    return true;
+}
+
+bool DownVio::stepFused(const DownCam& dc, const sim::CamPose& a, double ekfH, const sim::VoxelWorld& world, double t) {
+    auto* vio = static_cast<sim::DepthVio*>(vio_);
+    const sim::DepthCamera& cam = *static_cast<sim::DepthCamera*>(cam_);
+    // The IMU's attitude: the truth with 0.2 deg of tilt noise.
+    std::mt19937 rng(noise_++ * 2654435761u);
+    std::normal_distribution<float> N(0.f, 0.2f);
+    const float rollI = a.rollDeg + N(rng), pitchI = a.pitchDeg + N(rng);
+    const sim::CamPose imu = downPose(a, rollI, pitchI);
+    // 1. THE SURFACE UNDER THE BEAM.
+    rf_ = rangeDown(a, world);                       // vertical height over what the beam hit
+    const double sMeas = ekfH - rf_;                 // that surface's elevation, EKF frame
+    if (!sInit_) { S_ = sMeas; sInit_ = true; }
+    const double tol = std::max(0.5, 0.02 * rf_);
+    if (std::fabs(sMeas - S_) < tol) {
+        S_ += 0.3 * (sMeas - S_);
+        pendN_ = 0;
+    } else {
+        if (pendN_ > 0 && std::fabs(sMeas - pendS_) < std::max(1.0, 0.03 * rf_)) {
+            pendS_ = 0.5 * (pendS_ + sMeas);
+            ++pendN_;
+        } else {
+            pendS_ = sMeas;
+            pendN_ = 1;
+        }
+        if (pendN_ >= 3) { S_ = pendS_; pendN_ = 0; ++steps_; }
+    }
+    gated_ = pendN_ > 0;
+    onSurface_ = std::fabs(S_) > 2.0;                // over something 2 m off the take-off level
+    hUsed_ = std::max(0.3, ekfH - S_);
+    // 2. THE BEAM'S TRACK: where it hit, from the fused position and the tilt.
+    const geo::CamPose bp = geo::CamPose::fromAttitude(outE_, outN_, 1.f, rollI, pitchI, a.yawDeg);
+    const double bdz = std::min(-0.05, double(bp.R[8]));
+    const double slant = rf_ / -bdz;
+    const double hitE = outE_ + slant * bp.R[2], hitN = outN_ + slant * bp.R[5];
+    if (fp_.beamMap) beamPut(hitE, hitN, float(sMeas));
+    // The depth image: on an 8-pixel grid (the depth varies slowly; ~2700 rays
+    // a frame, not 172 800), each ray against the remembered surface where it
+    // lands, else the current surface's plane, else nothing.
+    constexpr int G = 8;
+    const int w = dc.grey().cols, h = dc.grey().rows;
+    cv::Mat depth(h, w, CV_32F, cv::Scalar(0));
+    const bool mask = fp_.beamMap && beamCount_ >= 30;
+    for (int v = G / 2; v < h + G / 2; v += G) {
+        for (int u = G / 2; u < w + G / 2; u += G) {
+            float dx, dy, dz;
+            cam.rayFor(imu, float(u), float(v), dx, dy, dz);
+            if (dz > -0.05f) continue;
+            // The ray's direction in the fused frame: rayFor gives it in the
+            // camera pose's world frame, whose horizontal axes are the same.
+            double tr = (ekfH - S_) / -dz;
+            const double ge = outE_ + tr * dx, gn = outN_ + tr * dy;
+            float elev;
+            float d = 0.f;
+            if (fp_.beamMap && beamGet(ge, gn, elev)) {
+                tr = std::max(0.3, (ekfH - elev) / -dz);
+                d = float(tr);
+            } else if (!mask || std::hypot(ge - hitE, gn - hitN) < fp_.beamRadiusM) {
+                d = float(std::max(0.3, tr));
+            }
+            if (d <= 0.f) continue;
+            depth(cv::Rect(u - G / 2, v - G / 2, G, G) & cv::Rect(0, 0, w, h)).setTo(d);
+        }
+    }
+    const sim::VioResult r = vio->step(dc.grey(), depth, imu);
+    inliers_ = r.inliers; tracked_ = r.tracked;
+    if (!r.valid) ++lost_;
+    // 3. THE IMU'S WORD.
+    const double dt = prevT_ >= 0 ? t - prevT_ : 0.1;
+    if (accK_ > 0) { vfE_ += accE_ / accK_ * dt; vfN_ += accN_ / accK_ * dt; }
+    accE_ = accN_ = 0; accK_ = 0;
+    bool accept = false;
+    if (r.valid && prevValid_ && dt > 1e-3) {
+        const double vmE = (r.pose.e - prevVE_) / dt, vmN = (r.pose.n - prevVN_) / dt;
+        const bool warm = warm_ < 5;                      // the first frames set the velocity
+        const bool agrees = !fp_.imuGate || !haveImu_ || warm || std::hypot(vmE - vfE_, vmN - vfN_) < fp_.gateMps;
+        if (agrees && pendN_ == 0) {
+            accept = true;
+            outE_ += vmE * dt; outN_ += vmN * dt;
+            const double k = (warm || !haveImu_) ? 1.0 : 0.5;
+            vfE_ += k * (vmE - vfE_); vfN_ += k * (vmN - vfN_);
+            ++warm_;
+        } else if (!agrees) {
+            ++imuRejects_;
+        }
+    }
+    if (!accept) {                                        // COAST on the IMU's velocity
+        outE_ += vfE_ * dt; outN_ += vfN_ * dt;
+        ++coasts_;
+    } else {
+        lastGoodT_ = t;
+    }
+    prevVE_ = r.pose.e; prevVN_ = r.pose.n; prevValid_ = r.valid; prevT_ = t;
+    valid_ = accept || (t - lastGoodT_ < fp_.coastMaxS && lastGoodT_ > -1e8);
+    e_ = outE_; n_ = outN_;
+    ve_ = vfE_; vn_ = vfN_;
+    return valid_;
+}
+
 bool DownVio::step(const DownCam& dc, const sim::CamPose& a, double ekfHeightM, const sim::VoxelWorld& world, double t) {
     if (!started_ || dc.grey().empty()) return false;
+    if (fp_.on) return stepFused(dc, a, ekfHeightM, world, t);
     auto* vio = static_cast<sim::DepthVio*>(vio_);
     const sim::DepthCamera& cam = *static_cast<sim::DepthCamera*>(cam_);
     // THE HEIGHT: the rangefinder where it agrees with the EKF (+ the ground

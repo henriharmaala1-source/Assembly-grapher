@@ -1,0 +1,234 @@
+// downvio_bench -- the downward VIO (kvid::DownVio) over the revisit trip, arm
+// against arm, on the SAME frames: each frame of the downward camera is
+// rendered once and stepped through every arm.
+//
+//   plane         the flat-plane model the films flew (rangefinder gated
+//                 against the baro, the canopy rule on)
+//   fused         the surface filter + the beam's remembered track + the IMU
+//                 gate (DownVio::FusedParams)
+//   fused-noimu   ... without the IMU gate
+//   fused-nobeam  ... without the beam's track
+//
+// The flight is not ArduPilot's but shaped like it: the revisit trip's legs
+// (N,E metres from the dock) at --alt, turning on the spot at 45 deg/s,
+// accelerating at 1 m/s^2 to 5 m/s and stopping at each corner; the lean
+// ArduPilot's quad held in SITL (~10 deg at 4.7 m/s: drag, plus what the
+// acceleration needs) and a sway. The sensors are the aircraft's: a baro with
+// drift and noise, an IMU (horizontal acceleration, noise and bias), the
+// downward rangefinder (DownVio's own, raycast). The truth is only the score.
+//
+//   downvio_bench [--seeds A-B] [--alt M] [--trip "N,E;N,E"] [--csv FILE] [--size M]
+//
+// Output: per seed and arm, the error at the end (back at the spot), the
+// largest, frames coasted and frames the IMU refused; then each arm's mean
+// over the seeds and the paired difference against plane.
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <random>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "dock_video.hpp"
+#include "voxel_world.hpp"
+
+namespace katr {
+const unsigned char* atrModelBytes() { return nullptr; }
+size_t atrModelSize() { return 0; }
+const unsigned char* atrAerialModelBytes() { return nullptr; }
+size_t atrAerialModelSize() { return 0; }
+}  // namespace katr
+
+namespace {
+constexpr double kPi = 3.14159265358979323846;
+
+struct Arm {
+    std::string name;
+    kvid::DownVio::FusedParams fp;
+    bool surfaceAware = true;
+    std::unique_ptr<kvid::DownVio> v;
+    double maxErr = 0, sumErr = 0, endErr = 0, ms = 0;
+    long n = 0;
+};
+}  // namespace
+
+int main(int argc, char** argv) {
+    int s0 = 1, s1 = 4;
+    float alt = 40.f, sizeM = 1024.f;
+    std::string trip = "0,-100;-60,-100;-60,0", csv;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        const bool more = i + 1 < argc;
+        if (a == "--seeds" && more) std::sscanf(argv[++i], "%d-%d", &s0, &s1);
+        else if (a == "--alt" && more) alt = float(std::atof(argv[++i]));
+        else if (a == "--trip" && more) trip = argv[++i];
+        else if (a == "--csv" && more) csv = argv[++i];
+        else if (a == "--size" && more) sizeM = float(std::atof(argv[++i]));
+        else { std::fprintf(stderr, "usage: downvio_bench [--seeds A-B] [--alt M] [--trip \"N,E;...\"] [--csv F] [--size M]\n"); return 2; }
+    }
+    std::vector<std::pair<double, double>> legs;           // (N, E)
+    {
+        std::stringstream ss(trip);
+        std::string part;
+        while (std::getline(ss, part, ';')) {
+            double nn, ee;
+            if (std::sscanf(part.c_str(), "%lf,%lf", &nn, &ee) == 2) legs.push_back({nn, ee});
+        }
+        legs.push_back({0, 0});                              // and back to the spot
+    }
+    std::FILE* out = csv.empty() ? nullptr : std::fopen(csv.c_str(), "a");
+    if (out) std::fprintf(out, "seed,arm,alt_m,flown_m,end_err_m,max_err_m,mean_err_m,coasts,imu_rejects,surface_steps,lost\n");
+    const char* names[] = {"plane", "fused", "fused-noimu", "fused-nobeam"};
+    const int nArms = 4;
+    std::vector<std::vector<double>> endErr(nArms), meanErr(nArms);
+    for (int seed = s0; seed <= s1; ++seed) {
+        sim::RegionParams rp;
+        rp.seed = unsigned(seed);
+        rp.sizeM = sizeM;
+        rp.verbose = false;
+        sim::VoxelWorld w;
+        sim::WorldSpawn sp;
+        sim::genRegion(w, rp, &sp, nullptr);
+        const float floorZ = sp.sGround;
+        kvid::DownCam cam;
+        std::vector<Arm> arms(nArms);
+        for (int k = 0; k < nArms; ++k) {
+            arms[k].name = names[k];
+            arms[k].v.reset(new kvid::DownVio);
+            arms[k].v->init(cam);
+            if (k >= 1) {
+                arms[k].fp.on = true;
+                arms[k].fp.imuGate = k != 2;
+                arms[k].fp.beamMap = k != 3;
+                arms[k].surfaceAware = false;
+            }
+            arms[k].v->setFused(arms[k].fp);
+            arms[k].v->setSurfaceAware(arms[k].surfaceAware);
+        }
+        std::mt19937 rng(unsigned(seed) * 7919u + 13u);
+        std::normal_distribution<double> N(0.0, 1.0);
+        // The flight: position, velocity, heading, at 100 Hz.
+        double e = sp.sx, n = sp.sy, yaw = 0, ve = 0, vn = 0;
+        double baroDrift = 0, swayR = 0, swayP = 0, flown = 0;
+        const double biasE = 0.03, biasN = -0.02;
+        const double dt = 0.01;
+        double t = 0, nextFrame = 0;
+        auto pose = [&](double rollDeg, double pitchDeg) {
+            sim::CamPose a;
+            a.e = float(e); a.n = float(n); a.u = floorZ + alt; a.yawDeg = float(yaw);
+            a.rollDeg = float(rollDeg); a.pitchDeg = float(pitchDeg);
+            return a;
+        };
+        {
+            const sim::CamPose a0 = pose(0, 0);
+            cam.render(w, a0, floorZ, sp.sx, sp.sy, 1);
+            for (Arm& A : arms) A.v->reset(a0, alt, w);
+        }
+        long frame = 0;
+        double fwdAcc = 0, latAcc = 0;
+        auto tick = [&](double ae, double an) {
+            // physics
+            const double ve0 = ve, vn0 = vn;
+            ve += ae * dt; vn += an * dt;
+            e += ve * dt; n += vn * dt;
+            flown += std::hypot(ve, vn) * dt;
+            const double ax = (ve - ve0) / dt, ay = (vn - vn0) / dt;
+            // the lean: drag along the velocity, plus the acceleration, in the body frame
+            const double cy = std::cos(yaw * kPi / 180), sy = std::sin(yaw * kPi / 180);
+            const double vF = ve * sy + vn * cy, vR = ve * cy - vn * sy;
+            fwdAcc = ax * sy + ay * cy; latAcc = ax * cy - ay * sy;
+            swayR += (-swayR * 0.8 + 1.2 * N(rng)) * dt;
+            swayP += (-swayP * 0.8 + 1.2 * N(rng)) * dt;
+            const double pitch = -std::atan((fwdAcc + 0.37 * vF) / 9.81) * 180 / kPi + swayP;
+            const double roll = std::atan((latAcc + 0.37 * vR) / 9.81) * 180 / kPi + swayR;
+            baroDrift += 0.02 * std::sqrt(dt) * N(rng);
+            // the IMU, every tick: the true horizontal acceleration, noise, bias
+            for (Arm& A : arms) A.v->imuAccel(ax + biasE + 0.05 * N(rng), ay + biasN + 0.05 * N(rng), t);
+            t += dt;
+            if (t >= nextFrame) {
+                nextFrame += 0.1;
+                const sim::CamPose a = pose(roll, pitch);
+                cam.render(w, a, floorZ, sp.sx, sp.sy, unsigned(frame + 2));
+                const double ekfH = alt + baroDrift + 0.05 * N(rng);
+                for (Arm& A : arms) {
+                    const auto c0 = std::chrono::steady_clock::now();
+                    A.v->step(cam, a, ekfH, w, t);
+                    A.ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
+                    const double err = std::hypot(A.v->e() - e, A.v->n() - n);
+                    A.maxErr = std::max(A.maxErr, err);
+                    A.sumErr += err; ++A.n;
+                    A.endErr = err;
+                }
+                ++frame;
+            }
+        };
+        // Hover 2 s, then each leg: turn, accelerate, cruise, stop.
+        for (int k = 0; k < 200; ++k) tick(0, 0);
+        double tE = sp.sx, tN = sp.sy;
+        for (const auto& L : legs) {
+            const double gE = sp.sx + L.second, gN = sp.sy + L.first;
+            const double brg = std::atan2(gE - tE, gN - tN) * 180 / kPi;
+            // turn on the spot
+            double dy = std::remainder(brg - yaw, 360.0);
+            while (std::fabs(dy) > 0.5) {
+                const double st = std::copysign(std::min(std::fabs(dy), 45.0 * dt), dy);
+                yaw += st; dy -= st;
+                tick(0, 0);
+            }
+            // fly the leg
+            const double ux = std::sin(brg * kPi / 180), uy = std::cos(brg * kPi / 180);
+            for (int guard = 0; guard < 100000; ++guard) {
+                const double rem = (gE - e) * ux + (gN - n) * uy;
+                const double v = ve * ux + vn * uy;
+                if (rem < 0.05 && std::fabs(v) < 0.05) break;
+                const double vWant = std::min(5.0, std::sqrt(std::max(0.0, 2.0 * 1.0 * rem)));
+                const double a = std::max(-1.0, std::min(1.0, (vWant - v) / 0.5));
+                // cross-track: hold the line
+                const double ct = (e - tE) * uy - (n - tN) * ux;
+                const double vc = ve * uy - vn * ux;
+                const double ac = std::max(-1.0, std::min(1.0, -0.5 * ct - 1.0 * vc));
+                tick(a * ux + ac * uy, a * uy - ac * ux);
+            }
+            ve = vn = 0;
+            tE = gE; tN = gN;
+        }
+        for (int k = 0; k < 200; ++k) tick(0, 0);
+        std::printf("seed %d: %.0f m flown at %.0f m (dock at %.0f, %.0f)\n", seed, flown, double(alt), double(sp.sx),
+                    double(sp.sy));
+        for (int k = 0; k < nArms; ++k) {
+            const Arm& A = arms[k];
+            std::printf("  %-13s end %6.2f m   max %6.2f m   mean %6.2f m   coasted %4d  IMU refused %4d  steps %3d  lost %d"
+                        "   %.1f ms/frame\n",
+                        A.name.c_str(), A.endErr, A.maxErr, A.sumErr / std::max(1L, A.n), A.v->coasts(),
+                        A.v->imuRejects(), A.v->surfaceSteps(), A.v->lost(), A.ms / std::max(1L, A.n));
+            endErr[k].push_back(A.endErr);
+            meanErr[k].push_back(A.sumErr / std::max(1L, A.n));
+            if (out)
+                std::fprintf(out, "%d,%s,%.0f,%.1f,%.3f,%.3f,%.3f,%d,%d,%d,%d\n", seed, A.name.c_str(), double(alt), flown,
+                             A.endErr, A.maxErr, A.sumErr / std::max(1L, A.n), A.v->coasts(), A.v->imuRejects(),
+                             A.v->surfaceSteps(), A.v->lost());
+        }
+        std::fflush(stdout);
+        if (out) std::fflush(out);
+    }
+    // Summary: means, and each arm against plane, paired by seed.
+    const size_t S = endErr[0].size();
+    std::printf("\n%zu seeds. Error back at the spot (m), and the mean over the trip:\n", S);
+    for (int k = 0; k < nArms; ++k) {
+        double m = 0, mm = 0;
+        for (size_t i = 0; i < S; ++i) { m += endErr[k][i]; mm += meanErr[k][i]; }
+        m /= double(S); mm /= double(S);
+        double d = 0, d2 = 0;
+        for (size_t i = 0; i < S; ++i) { const double x = endErr[k][i] - endErr[0][i]; d += x; d2 += x * x; }
+        d /= double(S);
+        const double sd = S > 1 ? std::sqrt(std::max(0.0, (d2 - double(S) * d * d) / double(S - 1))) : 0.0;
+        std::printf("  %-13s end %6.2f   mean %6.2f   vs plane %+6.2f +/- %.2f (se, paired)\n", names[k], m, mm, d,
+                    sd / std::sqrt(double(std::max<size_t>(1, S))));
+    }
+    if (out) std::fclose(out);
+    return 0;
+}

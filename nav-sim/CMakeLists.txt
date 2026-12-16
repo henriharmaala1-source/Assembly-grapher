@@ -596,6 +596,16 @@ if(BUILD_TESTS)
   target_link_libraries(revisit_check PRIVATE navcore ${OpenCV_LIBS})
   target_compile_definitions(revisit_check PRIVATE KESTREL_HAVE_OBJDETECT=1)
   add_test(NAME revisit_check COMMAND revisit_check)
+  # The downward VIO's depth models, arm against arm on the same frames, over
+  # the revisit trip (docs/sorties.md). A bench, not a test: minutes a seed.
+  add_executable(downvio_bench test/downvio_bench.cpp dock_video.cpp geo_world.cpp atr.cpp flight_show.cpp
+                 flight_view.cpp ${KESTREL_AUTONOMY_SRC}
+                 ../onboard/src/lock_tracker_fused.cpp ../onboard/src/crop_filters.cpp
+                 ../onboard/src/gray_frame.cpp ../onboard/src/optical_flow.cpp)
+  target_include_directories(downvio_bench PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../onboard/include ${OpenCV_INCLUDE_DIRS})
+  target_link_libraries(downvio_bench PRIVATE navcore ${OpenCV_LIBS})
+  target_compile_definitions(downvio_bench PRIVATE KESTREL_HAVE_OBJDETECT=1)
   set_tests_properties(revisit_check PROPERTIES TIMEOUT 300)
   set_tests_properties(flight_show_check PROPERTIES ENVIRONMENT "FLIGHT_LOWRES=1")
 endif()

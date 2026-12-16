@@ -19,6 +19,7 @@
 // ---------------------------------------------------------------------------
 
 #include <deque>
+#include <unordered_map>
 #include <string>
 #include <vector>
 
@@ -203,6 +204,43 @@ public:
     void setSurfaceAware(bool on) { surfaceAware_ = on; }
     bool onSurface() const { return onSurface_; }
 
+    // FUSED DEPTH AND MOTION (kestrel sitl --vio-depth fused; measured by
+    // test/downvio_bench against the plane model above). Three things:
+    //  1. THE SURFACE UNDER THE BEAM, filtered: the baro's height minus the
+    //     rangefinder's is the surface's elevation; small changes are tracked,
+    //     a STEP (a canopy's or a roof's edge) is believed only once three
+    //     readings in a row agree on it -- and until then the VIO's scale is in
+    //     doubt, so the motion COASTS ON THE IMU ("wait for the rangefinder").
+    //  2. THE BEAM'S TRACK, remembered: every reading is a measured elevation
+    //     where the beam hit (1 m cells). A pixel's depth is its ray cut against
+    //     that remembered surface where there is one near, else the current
+    //     surface's plane -- but only within beamRadiusM of where the beam is
+    //     now: farther, the depth is a guess, and the pixel is not anchored.
+    //  3. THE IMU'S WORD on every frame: the velocity the frame implies against
+    //     the one the accelerometer predicts. A jump it did not feel is a
+    //     glitch (a scale slip, a bad track), and that frame coasts on the IMU.
+    // The output position is this fusion's, not the VIO's own: a rejected
+    // frame's displacement never enters it.
+    struct FusedParams {
+        bool on = false;
+        bool beamMap = true;
+        bool imuGate = true;
+        float beamRadiusM = 15.f;
+        float gateMps = 1.2f;        // a frame's velocity this far from the IMU's: rejected
+        float coastMaxS = 1.5f;      // longer without an accepted frame: not valid
+    };
+    void setFused(const FusedParams& p) { fp_ = p; }
+    const FusedParams& fused() const { return fp_; }
+    // The IMU: the horizontal acceleration, world frame (E, N), m/s^2, at t.
+    // Without it the gate is off and coasting holds the last velocity.
+    void imuAccel(double aE, double aN, double t);
+    double surface() const { return S_; }
+    bool surfacePending() const { return pendN_ > 0; }
+    int imuRejects() const { return imuRejects_; }
+    int coasts() const { return coasts_; }
+    int surfaceSteps() const { return steps_; }
+    size_t beamCells() const { return beamCount_; }
+
 private:
     double rangeDown(const sim::CamPose& a, const sim::VoxelWorld& w);
     void* vio_ = nullptr;           // sim::DepthVio (vio.hpp), kept out of the header
@@ -211,6 +249,30 @@ private:
     double e_ = 0, n_ = 0, ve_ = 0, vn_ = 0;
     double offset_ = 0, hUsed_ = 0, rf_ = 0;
     bool surfaceAware_ = false, onSurface_ = false;
+    // fused
+    bool stepFused(const DownCam& dc, const sim::CamPose& a, double ekfHeightM, const sim::VoxelWorld& w, double t);
+    FusedParams fp_;
+    double S_ = 0, pendS_ = 0;               // the surface's elevation (EKF frame), a step pending
+    int pendN_ = 0, steps_ = 0;
+    bool sInit_ = false;
+    // THE BEAM'S TRACK, in a fixed 256 x 256 grid of 1 m cells that wraps
+    // round as the aircraft flies (~0.8 MB, bounded): a cell is valid only if
+    // its tag is the world cell asked for. A hit writes its cell (MEASURED) and
+    // fills its empty neighbours within 2 m (NEAR), so a lookup is one read.
+    struct BeamCell { int32_t cx = INT32_MIN, cy = INT32_MIN; float sum = 0.f; uint16_t n = 0; uint8_t kind = 0; };
+    std::vector<BeamCell> beam_ = std::vector<BeamCell>(256 * 256);
+    size_t beamCount_ = 0;
+    void beamPut(double e, double n, float elev);
+    bool beamGet(double e, double n, float& elev) const;
+    double outE_ = 0, outN_ = 0;             // the fused position
+    double vfE_ = 0, vfN_ = 0;               // the fused velocity
+    double prevVE_ = 0, prevVN_ = 0, prevT_ = -1;   // the VIO's own position last frame
+    bool prevValid_ = false;
+    int warm_ = 0;
+    double accE_ = 0, accN_ = 0, accT_ = -1; int accK_ = 0;   // IMU since the last frame
+    bool haveImu_ = false;
+    double lastGoodT_ = -1e9;
+    int imuRejects_ = 0, coasts_ = 0;
     std::deque<cv::Point3d> rfHist_;    // (t, rangefinder, ground prediction)
     int inliers_ = 0, tracked_ = 0, lost_ = 0;
     unsigned noise_ = 1;

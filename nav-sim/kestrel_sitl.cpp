@@ -371,8 +371,11 @@ bool planArduPilot(const Options& o, const std::string& exeDir, ArduPilotRun& r,
     std::string defaults;
     for (const std::string& w : want) {
         std::string f = findIn(dirs, w);
-        // kestrel's own, if none is about: written from the copy compiled in.
-        if (f.empty() && w.rfind("kestrel_", 0) == 0) {
+        // KESTREL'S OWN are always written from the copy compiled in, beside
+        // SITL: a copy an older kestrel left there would otherwise be found
+        // first and win (the gentle-flight limits added to kestrel_dock.parm
+        // never reached an ardupilot\ folder that already had one).
+        if (w.rfind("kestrel_", 0) == 0) {
             const std::string k = w.substr(8, w.size() - 8 - 5);
             const unsigned char* b = k == "sitl" ? parm_sitlBytes() : k == "dock" ? parm_dockBytes()
                                    : k == "vio" ? parm_vioBytes() : parm_oaBytes();

@@ -26,3 +26,13 @@ LAND_SPEED 40
 # declares one (for `kestrel sitl`'s forward depth camera), and ArduPilot will
 # not arm a declared proximity sensor that sends nothing ("PRX1: No Data").
 PRX1_TYPE 0
+# A CAMERA PLATFORM FLIES GENTLY. The downward camera (VIO, the pad's marker,
+# the place memory) and the gimbal hang under the airframe, and they look where
+# it leans: on ArduPilot's defaults a 5 m/s leg leaned 20-25 deg in roll and
+# pitch (measured: SITL's truth and the FC's ATTITUDE agreed), so the downward
+# camera looked 25 deg off straight down. At most 15 deg, accelerating 1 m/s^2.
+# 4.7 names, then the older ones (whichever this firmware has is taken).
+ATC_ANGLE_MAX 15
+WP_ACC 1.0
+ANGLE_MAX 1500
+WPNAV_ACCEL 100

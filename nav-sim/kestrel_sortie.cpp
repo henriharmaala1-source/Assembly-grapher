@@ -695,6 +695,8 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
     bool holdingAtt = false;              // VIO lost: ALT_HOLD until it tracks again
     double vioBadSince = -1, vioGoodSince = -1;
     int vioLosses = 0;
+    double attMax[4] = {0, 0, 0, 0};      // largest |roll|, |pitch|: truth, then the FC's ATTITUDE
+    double attSum = 0; long attN = 0, attOver10 = 0;
     double mkOffE = 0, mkOffN = 0;        // ... offset to where the VIO left off
     double lastOdoE = 0, lastOdoN = 0, dvAtE = 0, dvAtN = 0;   // the last marker-based position, the VIO then
     double spotE = 0, spotN = 0, spotTrueE = 0, spotTrueN = 0;   // the spot: in the VIO's frame, and (score) truly
@@ -1155,7 +1157,19 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                     setPh(DOWN, simT);
                 }
             }
+            attSum += std::hypot(double(tp.rollDeg), double(tp.pitchDeg)); ++attN;
+            if (std::hypot(double(tp.rollDeg), double(tp.pitchDeg)) > 10.0) ++attOver10;
+            attMax[0] = std::max(attMax[0], std::fabs(double(tp.rollDeg)));
+            attMax[1] = std::max(attMax[1], std::fabs(double(tp.pitchDeg)));
+            attMax[2] = std::max(attMax[2], std::fabs(double(tel.rollDeg)));
+            attMax[3] = std::max(attMax[3], std::fabs(double(tel.pitchDeg)));
             if (simT - lastPrint >= 10.0) {
+                std::printf("[sitl]          tilt in 10 s: mean %.1f deg, over 10 deg %.0f %% of the time | largest: truth "
+                            "roll %.1f pitch %.1f deg, FC ATTITUDE roll %.1f pitch %.1f deg\n",
+                            attN ? attSum / attN : 0.0, attN ? 100.0 * attOver10 / attN : 0.0, attMax[0], attMax[1],
+                            attMax[2], attMax[3]);
+                attMax[0] = attMax[1] = attMax[2] = attMax[3] = 0;
+                attSum = 0; attN = 0; attOver10 = 0;
                 lastPrint = simT;
                 std::printf("[sitl] t=%5.1f s  %-28s up %5.1f m  flown %5.0f m  VIO err %.2f m  ODOMETRY %ld  FC %s\n",
                             simT - simStart, kPh[ph], double(h), flownM,

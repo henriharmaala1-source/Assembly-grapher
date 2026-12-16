@@ -1,0 +1,148 @@
+# Sorties ArduPilot flies: a mission from the station, and finding a spot again
+
+Two `kestrel sitl` sorties where **ArduPilot flies** and kestrel rides along as the
+companion. Nothing in them is planned on the true world. The truth (SITL's own
+state, and the voxel world) is used for two things only:
+
+- the **score**: the dock's verdict, whether a photo shows a vehicle, how far the
+  aircraft is from the spot;
+- the **pictures** in the film.
+
+Both fly `--world region`, a kilometre of country, and both start and end in
+the dock.
+
+## 1. `--gcs-mission`: the mission comes from the ground station
+
+```
+kestrel sitl --ardupilot auto --world region --seed 1 --gcs-map gcs_map \
+             --video gcs_mission.mp4 --photos photos --gcs-mission default
+```
+
+**The ground station.** This is the one `kestrel gcs` runs, connected to SITL's
+GCS port (tcp:5762). A scripted operator works it (`kestrel gcs --operator`):
+the cursor glides and clicks, through the same code a person's clicks take.
+
+1. GPS tab, then PLAN.
+2. Four waypoints over the town, clicked on the map.
+3. Height 20 m, speed 6 m/s.
+4. END: LAND AT HOME.
+5. UPLOAD. This is the MAVLink mission protocol: TAKEOFF, the speed, the
+   waypoints, CONDITION_YAW to the heading it stood at, a waypoint over home at
+   8 m, and NAV_LAND.
+6. START, two clicks: GUIDED, arm, MISSION_START.
+
+**ArduPilot** flies it all in AUTO, including its own precision landing into the
+box.
+
+**kestrel never steers** (`SitlParams::passenger`):
+
+- **The gimbal camera, 45° down, and the aerial vehicle ATR.** The ATR is HOG
+  with a linear SVM, trained from 17–23 m up (`atr_train --height 17-23 --dist
+  12-28`). On a town it never saw, at threshold 1.0, it scores precision 0.78
+  and recall 0.40.
+- **A photo** is taken of anything seen five times over 20 m of the aircraft's
+  travel at one spot on the ground: every sighting within 2.0 m of the mean,
+  at least once with a score of 1.0 or more.
+  - Where the thing is comes from the companion's own knowledge: the FC's
+    position and heading, its height over the take-off point, the gimbal angle,
+    and flat ground.
+  - The frame is saved, and CAMERA_IMAGE_CAPTURED goes to the FC. ArduPilot
+    passes it to the station, which marks it on its map.
+- **LANDING_TARGET** from the downward camera's fix on the pad's marker, on the
+  way down.
+
+**Why the photo rule is what it is.** The first take photographed house windows:
+a bright pane in a dark frame looks car-shaped from 45° up. Seen from H up,
+something z up lands z/(H − z) of the camera's distance beyond itself on flat
+ground: 18 % for a window 3 m up, seen from 20 m. Over 10 m of travel that moved
+its ground spot only 1.8 m; over 20 m it moves 3.5 m. A 1.0 m limit then
+refused every car too (take 2: no photos), because the box jitters on partial
+detections and the town's ground is not exactly the take-off height. Every
+candidate is now printed beside the truth. Measured in take 3:
+
+- real cars photographed at spreads of 0.51–1.81 m;
+- false alarms let through at 0.94–1.47 m;
+- real cars refused at 2.9–3.1 m, after only 2–7 m of travel.
+
+**The spread is a filter, not a separator: a better detector is what is
+missing.**
+
+**Why the mission ends that way.** RETURN TO LAUNCH from 20 m never acquires
+the marker: 1.2 m across is about 12 px in the downward camera from there.
+Ending over home at 8 m with NAV_LAND does acquire it.
+
+The first take touched down 0.02 m from the pad's centre but 43° off square,
+because AUTO lands facing its last leg. That is why CONDITION_YAW is in the
+mission.
+
+Measured (region seed 1, the `default` operator: four waypoints over the town,
+20 m up, 6 m/s):
+
+| take | photos | of a vehicle (on the truth) | geotag error | touchdown | square |
+|---|---|---|---|---|---|
+| 1: 3-frame rule, END: LAND, no yaw | 8 | 2 | 1.6 m | 0.02 m | 43°: **pushers jam** |
+| 2: 1.0 m spread, CONDITION_YAW | 0 | 0 | -- | 0.02 m | 6°: **docked** |
+| 3: 2.0 m spread (the film) | 5 | **3** | 1.4 m | **0.01 m** | 6°: **docked** |
+
+Each take took 99 LANDING_TARGET messages or so, from 8 m down. Geotags use
+flat ground at the take-off height.
+
+## 2. `--revisit`: find the same spot again by camera, with no GPS at all
+
+```
+kestrel sitl --ardupilot auto --world region --seed 1 --revisit --video revisit.mp4
+```
+
+- **No GPS.** `kestrel_vio.parm`: `GPS1_TYPE 0`, and ExternalNav is the EKF's
+  source. ArduPilot's only horizontal position is the downward camera's VIO,
+  sent as ODOMETRY. The VIO starts on the pad's marker.
+- **Learn.** Out of the dock to 40 m. The ground is learned into the place
+  memory (`navcore/geo_memory.hpp`) every second of the climb, and over the dock
+  at the top.
+- **Trip.** `--trip` gives the legs, N,E metres from the spot. kestrel sends
+  ArduPilot position targets, which it flies on its own drifting estimate. Then
+  back to where the estimate says the spot is.
+- **Find.** The camera's frame is matched against the memory; the match says
+  how far off it really is, and that difference is flown.
+  - Far off (more than 5 m), each fix is flown at once.
+  - Close in, the median of three fine fixes is flown.
+  - First from 40 m, then again from 15 m at the finer level.
+- **Land.** Down to 8 m and LAND, on ArduPilot's precision landing. Once the
+  marker is in view it is the odometry: offset to stay continuous, and carried
+  on the VIO's motion between fixes.
+
+Measured (seed 1, the default trip, 40 m):
+
+| | take A | take B (the film) |
+|---|---|---|
+| trip flown | 368 m | 501 m |
+| VIO lost and recovered (ALT_HOLD) | 0 | 2 |
+| back on the VIO alone, off the spot | 5.49 m | **32.40 m** |
+| found from 40 m | 0.68 m | 0.25 m |
+| found from 15 m | **0.09 m** | **0.12 m** |
+| camera fixes (ok / tried) | 10 / 10 | 15 / 114 |
+| touchdown from the pad's centre | 0.77 m: **hit the rim** (before the gap fix) | **0.04 m, docked** |
+
+Take B made many more attempts because, 32 m off, most frames do not overlap
+enough of what was learned. The matcher then refuses ("ambiguous"); it does not
+guess. Its first two fixes from 32 m had the right direction but the wrong size
+(11.5 m and 21 m), and the aircraft closed in on them: 32 → 27 → 11 → 2 m.
+
+**What the downward VIO cannot do, and what that cost.** The VIO takes depth
+from one camera plus a rangefinder, as a single plane.
+
+- **The forest.** The region round the dock is forest about 20 m tall. At 25 m
+  up, the canopy 5 m below moved too fast and too unevenly for it, and it lost
+  16 m in 10 s. Hence 40 m.
+- **The canopy rule.** Even at 40 m, mixed canopy and ground breaks the single
+  plane. The rangefinder's surface is now used after 2 s of sustained
+  disagreement (`DownVio::setSurfaceAware`, off for the dock films).
+- **Losing track.** Where it does lose track, the companion switches ArduPilot
+  to ALT_HOLD with neutral sticks until it tracks again. Before that, an
+  IMU-only EKF ran away at 10 m/s, 178 m wrong.
+- **Between takes,** the VIO's error over the same trip ranged from 5.5 m to
+  32 m. The camera's finding is what makes the sortie come home either way.
+
+`test/revisit_check` covers the finding on its own: learn the dock from 25 m,
+then find it from 3–14 m off (and turned up to 180°). Measured: 5 of 6 found,
+0.28–0.78 m out, no wrong fix.

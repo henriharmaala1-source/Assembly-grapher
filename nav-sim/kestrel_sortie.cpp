@@ -403,22 +403,32 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                                   2, cv::LINE_AA);
                 }
                 // A PHOTO: seen on 5 frames, over 20 m of the aircraft's travel, at
-                // one spot on the ground (every sighting within 1.0 m of the mean),
-                // at least once strongly -- and not near one already taken.
-                // WHY 20 m: what fooled the first films was a house's WINDOW (a
-                // bright pane in a dark frame, car-shaped from 45 deg up). Seen
-                // from H up, a thing z up lands z / (H - z) of the camera's
-                // distance beyond itself on the flat ground -- 18 % for a window
-                // 3 m up from 20 m -- so 10 m of travel moved it 1.8 m and passed
-                // it; 20 m moves it 3.5 m. A car on the ground stays within the
-                // box's own jitter, and stays in view for ~35 m of travel.
+                // one spot on the ground (every sighting within 2.0 m of the mean),
+                // at least once at 1.0 -- and not near one already taken.
+                // WHY: what fooled the first film was a house's WINDOW (a bright
+                // pane in a dark frame, car-shaped from 45 deg up). Seen from H up,
+                // a thing z up lands z / (H - z) of the camera's distance beyond
+                // itself on the flat ground -- 18 % for a window 3 m up from 20 m:
+                // over 10 m of travel it moved 1.8 m, over 20 m 3.5 m. A car stays
+                // put but for the box's jitter and the town's ground not being
+                // exactly the take-off height: at 1.0 m (the second film) every
+                // car was refused too. Each candidate is printed with the truth
+                // beside it, so the rule can be measured, not guessed.
                 for (Track& t : tracks) {
-                    if (t.photographed || t.hits < 5 || t.bestScore < 1.2f) continue;
+                    if (t.photographed || t.hits < 5 || t.bestScore < 1.0f) continue;
                     double base = 0, spread = 0;
                     for (const cv::Point2d& q : t.from) base = std::max(base, std::hypot(q.x - t.from[0].x, q.y - t.from[0].y));
                     for (const cv::Point2d& q : t.pts) spread = std::max(spread, std::hypot(q.x - t.e, q.y - t.n));
-                    if (spread > 1.0) { t.photographed = true; continue; }    // it moves with the viewpoint: not on the ground
-                    if (base < 20.0) continue;                                // not yet seen from far enough apart
+                    if (base < 20.0 && spread <= 2.0) continue;               // not yet seen from far enough apart
+                    {
+                        double vd = 1e9;                                       // the truth, for the record only
+                        for (const cv::Point3f& vc : vindex.centres())
+                            vd = std::min(vd, std::hypot(vc.x - (f.spawnE() + t.e), vc.y - (f.spawnN() + t.n)));
+                        std::printf("[sitl]   candidate at %.1f E %.1f N: %d sightings over %.1f m, spread %.2f m, best %.2f "
+                                    "-> %s (truth: nearest vehicle %.1f m)\n", t.e, t.n, t.hits, base, spread,
+                                    double(t.bestScore), spread > 2.0 ? "moves with the viewpoint" : "PHOTO", vd);
+                    }
+                    if (spread > 2.0) { t.photographed = true; continue; }    // it moves with the viewpoint: not on the ground
                     bool near = false;
                     for (const Photo& p : photos) near = near || std::hypot(p.estE - t.e, p.estN - t.n) < 8.0;
                     t.photographed = true;

@@ -742,6 +742,11 @@ struct Cfg {
     bool  sAp = true;
     int   sHome = -1;
     int   sGps = 0;                      // --gps-error: SITL_GPS (0: the command's own)
+    // SORTIES ARDUPILOT FLIES (kestrel_sortie.hpp): 0 none, 1 --gcs-mission
+    // default --photos photos (the mission from the ground station, photos of
+    // cars), 2 --revisit (GNSS-denied, find the learned spot by camera).
+    int   sSortie = 0;
+    int   sTrip = 0;                     // --trip: SITL_TRIP (0: the command's own)
     // geoloc: GNSS-denied flight home on the ground's appearance. Indices into
     // the GEO_* presets; index 0 is kestrel's own default and emits nothing.
     int   loSeed = 1, loSeeds = 0, loMemory = 0, loTeach = 1, loSeason = 0, loSatSeason = 0;
@@ -820,6 +825,9 @@ constexpr int NSITL_FAULT = 8;
 const char* SITL_FLIMIT[] = {"5", "10", "15"};
 const char* SITL_FWHEN[] = {"", "moving", "still"};
 const char* SITL_GPS[] = {"", "0", "1", "2.5"};
+const char* SITL_SORTIE[] = {"no sortie", "GCS mission + photos", "revisit: find the spot"};
+const char* SITL_TRIP[] = {"", "0,-60;-40,-60;-40,0", "0,-160;-100,-160;-100,0"};
+const char* SITL_TRIP_NAME[] = {"trip: 320 m", "trip: 200 m", "trip: 520 m"};
 // `kestrel geoloc` presets (kestrel_geoloc.cpp). The first of each is its default.
 const char* GEO_SEEDS[] = {"1", "4"};
 const char* GEO_MEMORY[] = {"both", "sat", "flight"};
@@ -1057,6 +1065,12 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.sDock) a.push_back("--dock");
             if (c.sDock >= 2) a.push_back("--tour");
             if (c.sDock == 3) a.push_back("--intruder");
+            if (c.sSortie == 1) {
+                a.push_back("--gcs-mission"); a.push_back("default");
+                a.push_back("--photos"); a.push_back("photos");
+            }
+            if (c.sSortie == 2) a.push_back("--revisit");
+            if (c.sSortie == 2 && c.sTrip) { a.push_back("--trip"); a.push_back(SITL_TRIP[c.sTrip]); }
             if (c.sGps) { a.push_back("--gps-error"); a.push_back(SITL_GPS[c.sGps]); }
             if (c.sVideo) { a.push_back("--video"); a.push_back("sitl.mp4"); }
             if (c.sGcsMap) { a.push_back("--gcs-map"); a.push_back("sitl_map"); }
@@ -1273,6 +1287,12 @@ std::string blocker(const Cfg& c, const std::vector<TrackInput>& inputs,
         return "learned only needs a teach flight to learn from";
     if (c.mode == SITL && c.sFault == 4 && c.sEst == 0)
         return "vio-lost needs no GPS: pick the VIO (or SLAM) estimator";
+    if (c.mode == SITL && c.sSortie && std::string(MISSION_WORLD[c.sWorld]) != "region")
+        return std::string(SITL_SORTIE[c.sSortie]) + " flies the kilometre of country: pick world: region";
+    if (c.mode == SITL && c.sSortie &&
+        (c.sDock >= 2 || c.sEst || c.sOa || c.sFault || (c.sScript >= 0 && c.sScript < int(g_missions.size()))))
+        return std::string(SITL_SORTIE[c.sSortie]) +
+               " is ArduPilot's own sortie: no tour, script, VIO/SLAM, 'ArduPilot flies legs' or fault";
     if (c.mode == GCS && c.gSrc == 3 && c.gObjAct != 1 && !(c.gMapDir >= 0 && c.gMapDir < int(g_mapDirs.size())))
         return c.gObjAct == 0 ? "detect needs a map folder: fetch one, or make a synthetic one here first"
                               : "pick a map folder: one fetched (with its mapped roads) or synthetic";
@@ -1354,7 +1374,7 @@ enum {
     ID_M_ALT = 950, ID_M_DIST, ID_M_WIND, ID_M_DROP, ID_M_LAT,
     ID_S_CONN = 1000, ID_S_WORLD, ID_S_SEED_M, ID_S_SEED_P, ID_S_SECS, ID_S_ALT,
     ID_S_SPEED, ID_S_SCRIPT, ID_S_LOWRES, ID_S_KEEP, ID_S_CSV, ID_S_SHOT, ID_S_VIO, ID_S_RT, ID_S_OA, ID_S_PRX, ID_S_FAULT, ID_S_FLIMIT, ID_S_FWHEN, ID_S_DOCK, ID_S_VIDEO, ID_S_GPS, ID_S_GCSMAP,
-    ID_S_AP, ID_S_HOME, ID_S_GETAP,
+    ID_S_AP, ID_S_HOME, ID_S_GETAP, ID_S_SORTIE, ID_S_TRIP,
     ID_L_SEED_M = 1300, ID_L_SEED_P, ID_L_SEEDS, ID_L_MEMORY, ID_L_TEACH, ID_L_SEASON, ID_L_SATSEASON,
     ID_L_YEARS, ID_L_SUN, ID_L_ALT, ID_L_CSV, ID_L_SHOT,
     ID_L_TSEASON, ID_L_SIZE, ID_L_OUT, ID_L_EVERY, ID_L_QUIET, ID_L_MAP, ID_L_MAPLAYER, ID_L_CAMLAYER,
@@ -1963,6 +1983,7 @@ const FlagBtn FLAG_BTNS[] = {
     {SITL,  ID_S_VIDEO,     "--video"},
     {SITL,  ID_S_GPS,       "--gps-error"},
     {SITL,  ID_S_GCSMAP,    "--gcs-map"},
+    {SITL,  ID_S_TRIP,      "--trip"},
     {SITL,  ID_S_AP,        "--ardupilot"},
     {SITL,  ID_S_HOME,      "--home-map"},
     {DOCK,  ID_K_OUT,       "--out"},
@@ -2248,6 +2269,13 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
                       c.sFaultWhen == 2 ? "strikes while it hovers" : c.sFaultWhen == 1 ? "strikes mid-leg"
                                                                         : "strikes when the fault says",
                       ID_S_FWHEN, c.sFaultWhen != 0});
+    } else {
+        // SORTIES ARDUPILOT FLIES (kestrel_sortie.hpp), in the fault's place --
+        // a fault is not part of either: the mission from the ground station
+        // (photos of cars), or GNSS-denied, find the learned spot by camera.
+        bs.push_back({cv::Rect(x + 270, 446, 180, 36), SITL_SORTIE[c.sSortie], ID_S_SORTIE, c.sSortie != 0});
+        if (c.sSortie == 2)
+            bs.push_back({cv::Rect(x + 455, 446, 120, 36), SITL_TRIP_NAME[c.sTrip], ID_S_TRIP, c.sTrip != 0});
     }
     // DRONE IN A BOX (--dock; start SITL with kestrel_dock.parm too) and the
     // whole sortie filmed (--video).
@@ -2819,6 +2847,8 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_S_DOCK)   { c.sDock = (c.sDock + 1) % 4; return; }
     if (id == ID_S_VIDEO)  { c.sVideo = !c.sVideo; return; }
     if (id == ID_S_GCSMAP) { c.sGcsMap = !c.sGcsMap; return; }
+    if (id == ID_S_SORTIE) { c.sSortie = (c.sSortie + 1) % 3; return; }
+    if (id == ID_S_TRIP)   { c.sTrip = (c.sTrip + 1) % 3; return; }
     if (id == ID_S_AP)     { c.sAp = !c.sAp; return; }
     if (id == ID_S_HOME)   { c.sHome = c.sHome + 1 >= int(g_mapDirs.size()) ? -1 : c.sHome + 1; return; }
     if (id == ID_S_GPS)    { c.sGps = (c.sGps + 1) % 4; return; }

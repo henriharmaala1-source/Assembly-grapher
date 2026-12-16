@@ -170,28 +170,38 @@ bool VehicleAtr::loadFile(const std::string& path, std::string& note) {
 #endif
 }
 
-bool VehicleAtr::loadBuiltin(std::string& note) {
+bool VehicleAtr::loadBytes(const unsigned char* bytes, size_t size, const char* what, std::string& note) {
 #if KESTREL_HAVE_OBJDETECT
-    if (atrModelSize() == 0) { note = "this build has no ATR model compiled in"; return false; }
+    if (size == 0) { note = std::string("this build has no ") + what + " compiled in"; return false; }
     // HOGDescriptor reads only from a FileNode; a memory FileStorage gives one.
-    cv::FileStorage fs(std::string(reinterpret_cast<const char*>(atrModelBytes()), atrModelSize()),
+    cv::FileStorage fs(std::string(reinterpret_cast<const char*>(bytes), size),
                        cv::FileStorage::READ | cv::FileStorage::MEMORY);
     auto* h = new cv::HOGDescriptor;
     cv::FileNode node = fs.isOpened() ? fs.getFirstTopLevelNode() : cv::FileNode();
     if (!fs.isOpened() || !h->read(node) || h->svmDetector.empty()) {
         delete h;
-        note = "the compiled-in ATR model does not read";
+        note = std::string("the compiled-in ") + what + " does not read";
         return false;
     }
     delete static_cast<cv::HOGDescriptor*>(hog_);
     hog_ = h;
     ready_ = true;
-    note = "vehicle ATR: HOG+SVM trained on simulated towns";
+    note = what;
     return true;
 #else
+    (void)bytes; (void)size; (void)what;
     note = "this build has no OpenCV objdetect: no ATR";
     return false;
 #endif
+}
+
+bool VehicleAtr::loadBuiltin(std::string& note) {
+    return loadBytes(atrModelBytes(), atrModelSize(), "vehicle ATR: HOG+SVM trained on simulated towns", note);
+}
+
+bool VehicleAtr::loadBuiltinAerial(std::string& note) {
+    return loadBytes(atrAerialModelBytes(), atrAerialModelSize(),
+                     "aerial vehicle ATR: HOG+SVM trained on simulated towns from 17-23 m up, 45 deg down", note);
 }
 
 std::vector<Detection> VehicleAtr::detect(const cv::Mat& bgr, float hitThreshold, float upscale) const {

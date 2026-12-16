@@ -290,6 +290,88 @@ inline bool decode(const Msg& m, Vibration& o) {
     return true;
 }
 
+// ---------------------------------------------------------- the mission protocol
+// A ground station UPLOADS a mission: MISSION_COUNT n -> the autopilot asks
+// for each item (MISSION_REQUEST_INT seq, or the older MISSION_REQUEST) ->
+// MISSION_ITEM_INT -> ... -> MISSION_ACK. Item 0 is the home position
+// (ArduPilot overwrites it); the rest are flown in order in AUTO.
+enum : uint8_t { MAV_FRAME_GLOBAL = 0, MAV_FRAME_MISSION = 2, MAV_FRAME_GLOBAL_RELATIVE_ALT = 3,
+                 MAV_FRAME_GLOBAL_RELATIVE_ALT_INT = 6 };
+enum : uint8_t { MAV_MISSION_ACCEPTED = 0, MAV_MISSION_ERROR = 1, MAV_MISSION_TYPE_MISSION = 0 };
+
+// MISSION_REQUEST (40) and MISSION_REQUEST_INT (51): the same layout.
+struct MissionRequest { uint16_t seq = 0; uint8_t targetSys = 0, targetComp = 0, missionType = 0; bool isInt = false; };
+inline bool decode(const Msg& m, MissionRequest& o) {
+    if (m.id != MSG_MISSION_REQUEST && m.id != MSG_MISSION_REQUEST_INT) return false;
+    o.seq = m.u16(0); o.targetSys = m.u8(2); o.targetComp = m.u8(3); o.missionType = m.u8(4);
+    o.isInt = m.id == MSG_MISSION_REQUEST_INT;
+    return true;
+}
+struct MissionCount { uint16_t count = 0; uint8_t targetSys = 0, targetComp = 0, missionType = 0; };
+inline bool decode(const Msg& m, MissionCount& o) {
+    if (m.id != MSG_MISSION_COUNT) return false;
+    o.count = m.u16(0); o.targetSys = m.u8(2); o.targetComp = m.u8(3); o.missionType = m.u8(4);
+    return true;
+}
+struct MissionAck { uint8_t targetSys = 0, targetComp = 0, type = 0, missionType = 0; };
+inline bool decode(const Msg& m, MissionAck& o) {
+    if (m.id != MSG_MISSION_ACK) return false;
+    o.targetSys = m.u8(0); o.targetComp = m.u8(1); o.type = m.u8(2); o.missionType = m.u8(3);
+    return true;
+}
+// MISSION_CURRENT: the item AUTO is flying; MISSION_ITEM_REACHED: one done.
+struct MissionCurrent { uint16_t seq = 0, total = 0; };
+inline bool decode(const Msg& m, MissionCurrent& o) {
+    if (m.id != MSG_MISSION_CURRENT) return false;
+    o.seq = m.u16(0); o.total = m.u16(2);
+    return true;
+}
+struct MissionItemReached { uint16_t seq = 0; };
+inline bool decode(const Msg& m, MissionItemReached& o) {
+    if (m.id != MSG_MISSION_ITEM_REACHED) return false;
+    o.seq = m.u16(0);
+    return true;
+}
+struct MissionItemInt {
+    float p1 = 0, p2 = 0, p3 = 0, p4 = 0;
+    int32_t x = 0, y = 0;          // lat, lon 1e-7 deg (global frames)
+    float z = 0;                   // altitude, m (relative to home in the _RELATIVE_ALT frames)
+    uint16_t seq = 0, command = 0;
+    uint8_t targetSys = 0, targetComp = 0, frame = MAV_FRAME_GLOBAL_RELATIVE_ALT_INT, current = 0, autocontinue = 1,
+            missionType = 0;
+};
+inline bool decode(const Msg& m, MissionItemInt& o) {
+    if (m.id != MSG_MISSION_ITEM_INT) return false;
+    o.p1 = m.f32(0); o.p2 = m.f32(4); o.p3 = m.f32(8); o.p4 = m.f32(12);
+    o.x = m.i32(16); o.y = m.i32(20); o.z = m.f32(24);
+    o.seq = m.u16(28); o.command = m.u16(30);
+    o.targetSys = m.u8(32); o.targetComp = m.u8(33); o.frame = m.u8(34); o.current = m.u8(35);
+    o.autocontinue = m.u8(36); o.missionType = m.u8(37);
+    return true;
+}
+
+// CAMERA_IMAGE_CAPTURED: a photo was taken -- where (the aircraft's estimate
+// of the photographed point, 1e-7 deg / mm), its number and where the file is.
+struct CameraImageCaptured {
+    uint64_t timeUtcUs = 0;
+    uint32_t timeBootMs = 0;
+    int32_t latE7 = 0, lonE7 = 0, altMm = 0, relAltMm = 0;
+    float q[4] = {1, 0, 0, 0};
+    int32_t imageIndex = 0;
+    uint8_t cameraId = 0;
+    int8_t captureResult = 1;
+    std::string fileUrl;
+};
+inline bool decode(const Msg& m, CameraImageCaptured& o) {
+    if (m.id != MSG_CAMERA_IMAGE_CAPTURED) return false;
+    o.timeUtcUs = m.u64(0); o.timeBootMs = m.u32(8);
+    o.latE7 = m.i32(12); o.lonE7 = m.i32(16); o.altMm = m.i32(20); o.relAltMm = m.i32(24);
+    for (int i = 0; i < 4; ++i) o.q[i] = m.f32(28 + 4 * i);
+    o.imageIndex = m.i32(44); o.cameraId = m.u8(48); o.captureResult = m.i8(49);
+    o.fileUrl = fixedStr(m, 50, 205);
+    return true;
+}
+
 // ----------------------------------------------------------------- encoders
 
 inline Payload heartbeatPayload(uint8_t type, uint8_t autopilot, uint8_t baseMode,
@@ -342,6 +424,47 @@ inline Payload commandLongPayload(uint8_t tgtSys, uint8_t tgtComp, uint16_t comm
     Payload p;
     p.f32(p1); p.f32(p2); p.f32(p3); p.f32(p4); p.f32(p5); p.f32(p6); p.f32(p7);
     p.u16(command); p.u8(tgtSys); p.u8(tgtComp); p.u8(confirmation);
+    return p;
+}
+
+// THE MISSION PROTOCOL, the ground station's half.
+inline Payload missionCountPayload(uint8_t tgtSys, uint8_t tgtComp, uint16_t count) {
+    Payload p;
+    p.u16(count); p.u8(tgtSys); p.u8(tgtComp); p.u8(MAV_MISSION_TYPE_MISSION);
+    return p;
+}
+inline Payload missionItemIntPayload(const MissionItemInt& o) {
+    Payload p;
+    p.f32(o.p1); p.f32(o.p2); p.f32(o.p3); p.f32(o.p4);
+    p.i32(o.x); p.i32(o.y); p.f32(o.z);
+    p.u16(o.seq); p.u16(o.command);
+    p.u8(o.targetSys); p.u8(o.targetComp); p.u8(o.frame); p.u8(o.current); p.u8(o.autocontinue);
+    p.u8(o.missionType);
+    return p;
+}
+inline Payload missionRequestListPayload(uint8_t tgtSys, uint8_t tgtComp) {
+    Payload p;
+    p.u8(tgtSys); p.u8(tgtComp); p.u8(MAV_MISSION_TYPE_MISSION);
+    return p;
+}
+inline Payload missionRequestIntPayload(uint8_t tgtSys, uint8_t tgtComp, uint16_t seq) {
+    Payload p;
+    p.u16(seq); p.u8(tgtSys); p.u8(tgtComp); p.u8(MAV_MISSION_TYPE_MISSION);
+    return p;
+}
+inline Payload missionAckPayload(uint8_t tgtSys, uint8_t tgtComp, uint8_t type) {
+    Payload p;
+    p.u8(tgtSys); p.u8(tgtComp); p.u8(type); p.u8(MAV_MISSION_TYPE_MISSION);
+    return p;
+}
+// The companion's photo report.
+inline Payload cameraImageCapturedPayload(const CameraImageCaptured& o) {
+    Payload p;
+    p.u64(o.timeUtcUs); p.u32(o.timeBootMs);
+    p.i32(o.latE7); p.i32(o.lonE7); p.i32(o.altMm); p.i32(o.relAltMm);
+    for (int i = 0; i < 4; ++i) p.f32(o.q[i]);
+    p.i32(o.imageIndex); p.u8(o.cameraId); p.i8(o.captureResult);
+    for (int i = 0; i < 205; ++i) p.u8(i < int(o.fileUrl.size()) ? uint8_t(o.fileUrl[size_t(i)]) : 0);
     return p;
 }
 

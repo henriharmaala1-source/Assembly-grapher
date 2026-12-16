@@ -140,6 +140,7 @@ enum HotId {
     H_LAND, H_FORCE, H_TAB_LOCAL, H_TAB_GPS, H_TAB_3D, H_ZOOM_IN, H_ZOOM_OUT, H_TURN_L, H_TURN_R,
     H_TAB_PARAMS, H_P_CHECK, H_P_REFETCH, H_P_EDIT, H_P_SET, H_P_CANCEL,
     H_DETECT, H_OBJECTS, H_SCAN, H_BOX_CANCEL, H_STYLE, H_CENTRE, H_MAPPED, H_START_SITL,
+    H_PLAN, H_WP_ALT_M, H_WP_ALT_P, H_WP_SPD_M, H_WP_SPD_P, H_WP_UNDO, H_WP_CLEAR, H_UPLOAD, H_MSTART, H_PHOTOS, H_WP_END,
     H_P_ROW0 = 1000                  // + the visible row
 };
 struct Hot { cv::Rect r; int id; };
@@ -198,6 +199,32 @@ struct Ui {
     double detectMsgUntil = 0;
     std::shared_ptr<kdet::ScanJob> job;
     kdet::ObjectStore objects;
+    // PLAN: A MISSION drawn on the GPS map -- a click puts a waypoint, a drag
+    // still pans -- at one height and speed, then UPLOAD (the MAVLink mission
+    // protocol: TAKEOFF, the waypoints, RETURN TO LAUNCH) and START, two clicks:
+    // GUIDED, arm, MISSION_START -- ArduPilot then flies it in AUTO.
+    bool planOn = false;
+    struct Wp { double lat = 0, lon = 0; };
+    std::vector<Wp> wps;
+    float wpAlt = 20.f, wpSpeed = 6.f;
+    // How it ends: RETURN TO LAUNCH, or LAND AT HOME -- back over home at 8 m,
+    // then NAV_LAND, which ArduPilot flies on its precision landing when it has
+    // one (a dock's marker cannot be read from mission height).
+    bool endLand = false;
+    bool planPending = false;            // a left press on the map, not yet a drag
+    cv::Point planDown;
+    MissionUpload mission;               // the link's upload, refreshed each frame
+    std::vector<mav::MissionItemInt> missionItems;
+    bool startReq = false;               // START confirmed: the sequence runs
+    int startStage = 0;                  // 0 idle, 1 GUIDED, 2 arm, 3 MISSION_START, 4 sent
+    int startCmd = 0;
+    double startStageT = 0;
+    std::string startStatus;
+    // PHOTOS: the companion's CAMERA_IMAGE_CAPTURED, on the map and as
+    // thumbnails (the file, when this station can read it).
+    bool photosOn = true;
+    std::map<int, cv::Mat> thumbs;
+    std::map<int, bool> thumbTried;
 };
 
 double wallS() {
@@ -1259,6 +1286,142 @@ void drawDetect(cv::Mat& im, const cv::Rect& area, const kmap::View& view, Ui& u
                                            : "DETECT needs a map folder: --tiles DIR");
 }
 
+
+// THE MISSION on the GPS map: home -> the waypoints -> home (dashed: RETURN
+// TO LAUNCH), each numbered; the item AUTO is flying, ringed. Then the
+// photos the companion reported, and in PLAN the toolbar along the bottom.
+void drawPlan(cv::Mat& im, const cv::Rect& area, const kmap::View& view, const Vehicle& v, double now, Ui& ui,
+              const kmap::Overlay& o, std::vector<std::string>& legend) {
+    cv::Mat a = im(area);
+    const cv::Size sz = a.size();
+    auto px = [&](double lat, double lon) { return cv::Point(kdet::toScreen(view, sz, lat, lon)); };
+    const bool haveHome = o.haveHome;
+    // The waypoints shown: the plan being drawn, else what was uploaded.
+    std::vector<Ui::Wp> wps = ui.wps;
+    if (wps.empty() && ui.mission.state == MissionUpload::ACCEPTED)
+        for (const mav::MissionItemInt& it : ui.missionItems)
+            if (it.command == mav::CMD_NAV_WAYPOINT && it.seq > 0) wps.push_back({it.x * 1e-7, it.y * 1e-7});
+    // Which waypoint AUTO is on (MISSION_CURRENT's item, in this list).
+    int curWp = -1;
+    if (v.missionCurT >= 0 && v.mode == 3 && ui.mission.state == MissionUpload::ACCEPTED) {
+        int k = 0;
+        for (const mav::MissionItemInt& it : ui.missionItems) {
+            if (it.seq == 0 || it.command != mav::CMD_NAV_WAYPOINT) continue;
+            if (it.seq == v.missionCur.seq) curWp = k;
+            ++k;
+        }
+    }
+    if (!wps.empty()) {
+        std::vector<cv::Point> pts;
+        if (haveHome) pts.push_back(px(o.homeLat, o.homeLon));
+        for (const Ui::Wp& w : wps) pts.push_back(px(w.lat, w.lon));
+        cv::polylines(a, pts, false, cv::Scalar(20, 20, 20), 5, cv::LINE_AA);
+        cv::polylines(a, pts, false, cv::Scalar(255, 200, 60), 2, cv::LINE_AA);
+        if (haveHome) {                    // the way home: dashed
+            const cv::Point p0 = pts.back(), p1 = pts.front();
+            const double L = std::hypot(p1.x - p0.x, p1.y - p0.y);
+            for (double d = 0; d < L; d += 14) {
+                const double e = std::min(L, d + 7);
+                cv::line(a, p0 + cv::Point(int((p1.x - p0.x) * d / L), int((p1.y - p0.y) * d / L)),
+                         p0 + cv::Point(int((p1.x - p0.x) * e / L), int((p1.y - p0.y) * e / L)), cv::Scalar(255, 200, 60),
+                         2, cv::LINE_AA);
+            }
+        }
+        for (size_t i = 0; i < wps.size(); ++i) {
+            const cv::Point c = px(wps[i].lat, wps[i].lon);
+            const bool cur = int(i) == curWp;
+            cv::circle(a, c, cur ? 13 : 10, cv::Scalar(20, 20, 20), cv::FILLED, cv::LINE_AA);
+            cv::circle(a, c, cur ? 13 : 10, cur ? cv::Scalar(80, 255, 120) : cv::Scalar(255, 200, 60), 2, cv::LINE_AA);
+            T(a, std::to_string(i + 1), c.x, c.y + 5, 12, INK, SANS_BOLD, kui::CENTER);
+        }
+    }
+    // PHOTOS: a camera mark where each was taken of, numbered.
+    if (ui.photosOn)
+        for (const Vehicle::Photo& ph : v.photos) {
+            const cv::Point c = px(ph.c.latE7 * 1e-7, ph.c.lonE7 * 1e-7);
+            if (!cv::Rect(0, 0, sz.width, sz.height).contains(c)) continue;
+            const cv::Rect r(c.x - 9, c.y - 7, 18, 14);
+            cv::rectangle(a, r, cv::Scalar(20, 20, 20), cv::FILLED);
+            cv::rectangle(a, r, cv::Scalar(255, 120, 255), 2);
+            cv::circle(a, c, 3, cv::Scalar(255, 120, 255), cv::FILLED, cv::LINE_AA);
+            T(a, std::to_string(ph.c.imageIndex), c.x + 12, c.y - 8, 11, cv::Scalar(255, 120, 255), SANS_BOLD);
+        }
+    // The newest photos, as thumbnails along the bottom (above the toolbar).
+    if (ui.photosOn && !v.photos.empty()) {
+        const int tw = 112, th = 63, n = std::min<int>(4, int(v.photos.size()));
+        const int y0 = sz.height - th - (ui.planOn ? 90 : 12);
+        for (int k = 0; k < n; ++k) {
+            const Vehicle::Photo& ph = v.photos[v.photos.size() - size_t(n - k)];
+            const int idx = ph.c.imageIndex;
+            if (!ui.thumbTried[idx]) {
+                ui.thumbTried[idx] = true;
+                std::string f = ph.c.fileUrl;
+                if (f.rfind("file://", 0) == 0) f = f.substr(7);
+                const cv::Mat img = f.empty() ? cv::Mat() : cv::imread(f, cv::IMREAD_COLOR);
+                if (!img.empty()) cv::resize(img, ui.thumbs[idx], {tw, th}, 0, 0, cv::INTER_AREA);
+            }
+            const cv::Rect r(10 + k * (tw + 6), y0, tw, th);
+            if (ui.thumbs.count(idx)) ui.thumbs[idx].copyTo(a(r));
+            else {
+                a(r).setTo(cv::Scalar(30, 30, 30));
+                T(a, "no file here", r.x + tw / 2, r.y + th / 2 + 4, 11, DIM, SANS, kui::CENTER);
+            }
+            cv::rectangle(a, r, cv::Scalar(255, 120, 255), 1);
+            T(a, "#" + std::to_string(idx), r.x + 4, r.y + 13, 11, INK, SANS_BOLD);
+        }
+        legend.push_back(std::to_string(v.photos.size()) + " photo" + (v.photos.size() == 1 ? "" : "s") +
+                         " from the companion (CAMERA_IMAGE_CAPTURED)");
+    }
+    // The upload and the start, in words.
+    if (ui.mission.state != MissionUpload::IDLE) {
+        std::string m = "mission " + std::string(missionStateName(ui.mission.state));
+        if (ui.mission.state == MissionUpload::SENDING)
+            m += ": item " + std::to_string(ui.mission.highest + 1) + " of " + std::to_string(ui.mission.count);
+        else if (ui.mission.state == MissionUpload::ACCEPTED)
+            m += " by the autopilot: " + std::to_string(ui.mission.count) + " items";
+        else if (!ui.mission.why.empty()) m += ": " + ui.mission.why;
+        legend.push_back(m);
+    }
+    if (!ui.startStatus.empty()) legend.push_back(ui.startStatus);
+    if (v.missionCurT >= 0 && v.mode == 3 && ui.mission.state == MissionUpload::ACCEPTED) {
+        const int tot = int(ui.missionItems.size());
+        legend.push_back("AUTO: flying item " + std::to_string(v.missionCur.seq) + " of " + std::to_string(tot - 1) +
+                         (curWp >= 0 ? "  (waypoint " + std::to_string(curWp + 1) + ")" : ""));
+    }
+    if (!ui.planOn) return;
+    // THE TOOLBAR, two rows on a band of their own (the map's scale is under
+    // it): how high, how fast, how it ends; then the plan and the aircraft.
+    const int y1 = area.y + area.height - 76, y2 = area.y + area.height - 40, h = 28;
+    {
+        cv::Mat band = im(cv::Rect(area.x, y1 - 6, area.width, area.y + area.height - (y1 - 6)));
+        band.convertTo(band, -1, 0.35, 0);
+    }
+    int x = area.x + 10, y = y1;
+    const bool en = ui.commands && !ui.replay && v.locked() && v.linkUp(now);
+    auto btn = [&](const std::string& l, int id, int w, bool enabled, bool danger = false) {
+        button(im, {x, y, w, h}, l, id, enabled, false, danger, ui, now);
+        x += w + 4;
+    };
+    btn("-", H_WP_ALT_M, 22, true);
+    T(im, fmt("%.0f m", ui.wpAlt), x + 26, y + 19, 12, INK, SANS_BOLD, kui::CENTER);
+    x += 52;
+    btn("+", H_WP_ALT_P, 22, true);
+    x += 10;
+    btn("-", H_WP_SPD_M, 22, true);
+    T(im, fmt("%.0f m/s", ui.wpSpeed), x + 30, y + 19, 12, INK, SANS_BOLD, kui::CENTER);
+    x += 60;
+    btn("+", H_WP_SPD_P, 22, true);
+    x += 10;
+    btn(ui.endLand ? "END: LAND AT HOME" : "END: RETURN TO LAUNCH", H_WP_END, 190, true);
+    x = area.x + 10; y = y2;
+    btn("UNDO", H_WP_UNDO, 60, !ui.wps.empty());
+    btn("CLEAR", H_WP_CLEAR, 64, !ui.wps.empty());
+    btn("UPLOAD " + std::to_string(ui.wps.size()) + " WAYPOINTS", H_UPLOAD, 170, en && !ui.wps.empty() && !v.armed);
+    btn("START", H_MSTART, 90, en && ui.mission.state == MissionUpload::ACCEPTED && !v.armed && !ui.startReq);
+    if (ui.wps.empty() && ui.mission.state == MissionUpload::IDLE)
+        legend.push_back("PLAN: click the map to put waypoints; drag pans; then UPLOAD and START");
+}
+
 void drawMapPanel(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now, Ui& ui) {
     panel(im, R, ui.mapMode == 3 ? "PARAMETERS" : "MAP");
     // Tabs and controls on the title row.
@@ -1287,6 +1450,7 @@ void drawMapPanel(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now, 
     if (ui.mapMode == 1) {
         small("OBJECTS", H_OBJECTS, ui.objectsOn, 62);
         small("DETECT", H_DETECT, ui.detectOn, 56);
+        small("PLAN", H_PLAN, ui.planOn, 44);
         x -= 10;
     }
     for (int k = 3; k >= 0; --k)
@@ -1322,6 +1486,7 @@ void drawMapPanel(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now, 
             if (ui.mappedOn && ui.haveKnown) kknown::draw(a, view, ui.known, legend);
             if (ui.objectsOn) kdet::drawObjects(a, view, ui.objects, legend);
             if (ui.detectOn) drawDetect(im, area, view, ui, legend);
+            else drawPlan(im, area, view, v, now, ui, o, legend);
             // Top right, under the title row: the map's style, and CENTRE
             // once it has been dragged off the aircraft.
             const int rx = area.x + area.width - 12;
@@ -1416,6 +1581,19 @@ bool numArg(const std::vector<std::string>& a, size_t& i, double& out) {
 
 // A click: a two-step command arms its confirmation; the second click within
 // 3 s sends it. Everything else acts at once.
+// Home, as the vehicle reported it.
+bool haveHomeFor(GcsLink& g) {
+    double t = 0;
+    const Vehicle v = g.snapshot(t);
+    return v.homeT >= 0 && (v.home.latE7 || v.home.lonE7);
+}
+void homeOf(GcsLink& g, double& lat, double& lon) {
+    double t = 0;
+    const Vehicle v = g.snapshot(t);
+    lat = v.home.latE7 * 1e-7;
+    lon = v.home.lonE7 * 1e-7;
+}
+
 void click(int id, Ui& ui, GcsLink& g, double now) {
     for (const CmdDef& c : CMDS) {
         if (c.id != id) continue;
@@ -1430,6 +1608,18 @@ void click(int id, Ui& ui, GcsLink& g, double now) {
         else if (id == H_FORCE) g.arm(false, true);
         else if (id == H_TAKEOFF) g.takeoff(ui.takeoffAlt);
         else if (c.mode) g.setMode(c.mode);
+        return;
+    }
+    if (id == H_MSTART) {
+        // Two clicks, as ARM is: this is the one that flies the aircraft.
+        if (!(ui.confirmId == id && now < ui.confirmUntil)) {
+            ui.confirmId = id;
+            ui.confirmUntil = now + 3.0;
+            return;
+        }
+        ui.confirmId = H_NONE;
+        ui.startReq = true;
+        ui.startStage = 0;
         return;
     }
     if (id == H_P_SET) {
@@ -1458,11 +1648,67 @@ void click(int id, Ui& ui, GcsLink& g, double now) {
             ui.detectMsgUntil = wallS() + 8.0;
         } else {
             ui.detectOn = true;
+            ui.planOn = false;
             ui.frozenView = ui.lastView;
             ui.frozenBias = ui.zoomBias;
         }
         return;
     }
+    if (id == H_PLAN) {
+        ui.planOn = !ui.planOn;
+        if (ui.planOn && ui.detectOn) { if (ui.job) ui.job->cancel(); ui.detectOn = ui.dragging = ui.haveBox = false; }
+        return;
+    }
+    if (id == H_UPLOAD) {
+        // TAKEOFF to the height, the speed, every waypoint at it, home.
+        std::vector<mav::MissionItemInt> items;
+        mav::MissionItemInt home;              // item 0: ArduPilot puts its home here
+        home.frame = mav::MAV_FRAME_GLOBAL; home.command = mav::CMD_NAV_WAYPOINT;
+        items.push_back(home);
+        mav::MissionItemInt to;
+        to.command = mav::CMD_NAV_TAKEOFF; to.z = ui.wpAlt;
+        items.push_back(to);
+        mav::MissionItemInt sp;
+        sp.command = mav::CMD_DO_CHANGE_SPEED; sp.frame = mav::MAV_FRAME_MISSION;
+        sp.p1 = 1; sp.p2 = ui.wpSpeed; sp.p3 = -1;   // ground speed, m/s, throttle unchanged
+        items.push_back(sp);
+        for (const Ui::Wp& w : ui.wps) {
+            mav::MissionItemInt it;
+            it.command = mav::CMD_NAV_WAYPOINT;
+            it.x = int32_t(std::lround(w.lat * 1e7)); it.y = int32_t(std::lround(w.lon * 1e7)); it.z = ui.wpAlt;
+            items.push_back(it);
+        }
+        if (ui.endLand && haveHomeFor(g)) {
+            double hl = 0, ho = 0;
+            homeOf(g, hl, ho);
+            mav::MissionItemInt over;
+            over.command = mav::CMD_NAV_WAYPOINT;
+            over.x = int32_t(std::lround(hl * 1e7)); over.y = int32_t(std::lround(ho * 1e7));
+            over.z = std::min(8.f, ui.wpAlt);
+            items.push_back(over);
+            mav::MissionItemInt land = over;
+            land.command = mav::CMD_NAV_LAND;
+            land.z = 0;
+            items.push_back(land);
+        } else {
+            mav::MissionItemInt rtl;
+            rtl.command = mav::CMD_NAV_RETURN_TO_LAUNCH;
+            items.push_back(rtl);
+        }
+        std::string why;
+        if (!g.uploadMission(items, why)) { ui.startStatus = "UPLOAD not sent: " + why; return; }
+        ui.missionItems = items;
+        ui.startStatus.clear();
+        return;
+    }
+    if (id == H_WP_ALT_P) { ui.wpAlt = std::min(120.f, ui.wpAlt + 5.f); return; }
+    if (id == H_WP_ALT_M) { ui.wpAlt = std::max(5.f, ui.wpAlt - 5.f); return; }
+    if (id == H_WP_SPD_P) { ui.wpSpeed = std::min(15.f, ui.wpSpeed + 1.f); return; }
+    if (id == H_WP_SPD_M) { ui.wpSpeed = std::max(1.f, ui.wpSpeed - 1.f); return; }
+    if (id == H_WP_UNDO) { if (!ui.wps.empty()) ui.wps.pop_back(); return; }
+    if (id == H_WP_END) { ui.endLand = !ui.endLand; return; }
+    if (id == H_WP_CLEAR) { ui.wps.clear(); return; }
+    if (id == H_PHOTOS) { ui.photosOn = !ui.photosOn; return; }
     if (id == H_OBJECTS) {
         ui.objectsOn = !ui.objectsOn;
         if (ui.objectsOn && ui.store.isOpen()) ui.objects.load(ui.store.dir());
@@ -1661,6 +1907,26 @@ void panMouse(MouseState& ms, Ui& ui) {
     kmap::worldToLatLon({c.x - d.x, c.y - d.y}, ui.lastView.zoom, ui.freeLat, ui.freeLon);
 }
 
+// PLAN's mouse: a left press and release in the same place (a click, not a
+// drag) on the map puts a waypoint there. Drags still pan (panMouse).
+void planMouse(MouseState& ms, Ui& ui) {
+    if (!ui.planOn || ui.mapMode != 1 || ui.detectOn) { ui.planPending = false; return; }
+    for (const cv::Point& p : ms.clicks) {
+        bool onHot = false;
+        for (const Hot& h : ui.hots) onHot = onHot || h.r.contains(p);
+        if (!onHot && ui.mapArea.contains(p)) { ui.planPending = true; ui.planDown = p; }
+    }
+    if (ui.planPending && !ms.releases.empty()) {
+        const cv::Point up = ms.releases.back();
+        ui.planPending = false;
+        if (std::abs(up.x - ui.planDown.x) <= 4 && std::abs(up.y - ui.planDown.y) <= 4 && ui.lastView.zoom > 2.0) {
+            Ui::Wp w;
+            kdet::toEarth(ui.lastView, ui.mapArea.size(), cv::Point2f(up - ui.mapArea.tl()), w.lat, w.lon);
+            ui.wps.push_back(w);
+        }
+    }
+}
+
 // DETECT's mouse: a left-drag on the map draws the box; release plans it.
 void detectMouse(MouseState& ms, Ui& ui) {
     const cv::Rect& A = ui.mapArea;
@@ -1701,7 +1967,7 @@ const char* usageText() {
     return "usage: kestrel gcs [--connect SPEC] [--baud N] [--sysid N] [--tlog FILE]\n"
            "                   [--replay FILE] [--speed X] [--headless SECONDS] [--shot FILE] [--video FILE]\n"
            "                   [--map local|gps|3d] [--tiles DIR] [--drift-pct N]\n"
-           "                   [--allow-commands] [--do \"STEPS\"]\n"
+           "                   [--allow-commands] [--do \"STEPS\"] [--operator \"STEPS\"]\n"
            "                   [--params-save FILE] [--params-load FILE] [--check-gnss-denied]\n"
            "                   [--objects] [--detector classic|FILE.onnx] [--labels FILE]\n"
            "  A MAVLink ground station for ArduPilot (onboard/docs/GCS_PLAN.md): a primary\n"
@@ -1738,6 +2004,24 @@ const char* usageText() {
            "                params [S]; param NAME VALUE\n"
            "              e.g. \"wait-link; wait-ready; mode GUIDED; arm; takeoff 5;\n"
            "                    wait alt>4; mode LAND; wait disarmed\"\n"
+           "  A MISSION (the GPS tab, with --allow-commands): PLAN, click the map to put\n"
+           "  waypoints (a drag still pans), set the height and speed, UPLOAD -- the MAVLink\n"
+           "  mission protocol: TAKEOFF, the speed, the waypoints, then RETURN TO LAUNCH or\n"
+           "  (END: LAND) back over home at 8 m and LAND on its precision landing -- and\n"
+           "  START (two clicks): GUIDED, arm, MISSION_START; ArduPilot flies it in AUTO.\n"
+           "  The companion's photos (CAMERA_IMAGE_CAPTURED) are drawn where they were\n"
+           "  taken of, with thumbnails when the file can be read from here.\n"
+           "  --operator STEPS  a scripted operator at the window (implies\n"
+           "              --allow-commands): the cursor moves and clicks what a person\n"
+           "              would, through the same code. Steps, `;`-separated:\n"
+           "                click GPS|PLAN|UPLOAD|START|ALT+|ALT-|SPD+|SPD-|UNDO|CLEAR|\n"
+           "                ZOOM+|ZOOM-|CENTRE|STREETS|MAPPED|RTL|LAND|END; wp E N (a click on\n"
+           "                the map E, N metres from home); alt M; speed V; pause FRAMES;\n"
+           "                wait-link|wait-home (home set, by GNSS, where the aircraft\n"
+           "                is)|wait-mission|wait-armed|wait-auto|\n"
+           "                wait-disarmed [S]. Exit 6 on a step that cannot be done\n"
+           "              e.g. \"wait-home; click GPS; click PLAN; wp 60 40; wp 60 -40;\n"
+           "                    alt 20; click UPLOAD; wait-mission; click START; click START\"\n"
            "  PARAMETERS. The whole list is fetched at every link-up, missing indices\n"
            "  asked for again; there is no cache. A set counts only when the autopilot\n"
            "  echoes it back with the value asked for. Window: the PARAMS tab (type to\n"
@@ -2087,12 +2371,225 @@ struct Station::Impl {
     }
     ParamJobs jobs;
     DoRunner runner;
+    // --operator "STEPS": A SCRIPTED OPERATOR at the window. Every step is
+    // mouse events on the station's own pixels -- the cursor glides to the
+    // button (or the map point) and clicks -- through exactly the code a
+    // person's clicks go through. For a film, and for a check of the UI.
+    struct OpStep { std::string verb; std::vector<std::string> a; std::string text; };
+    std::vector<OpStep> op;
+    size_t opI = 0;
+    int opPhase = 0, opFrame = 0, opWait = 0;
+    cv::Point opFrom{640, 380}, opTo;
+    double opT0 = -1;
+    std::string opFail, opNow;
+    bool opDone = false;
+    bool parseOperator(const std::string& text, std::string& err) {
+        std::stringstream ss(text);
+        std::string part;
+        while (std::getline(ss, part, ';')) {
+            std::stringstream ps(part);
+            OpStep st;
+            ps >> st.verb;
+            if (st.verb.empty()) continue;
+            std::string w;
+            while (ps >> w) st.a.push_back(w);
+            st.text = part;
+            while (!st.text.empty() && st.text.front() == ' ') st.text.erase(st.text.begin());
+            static const char* known[] = {"wait-link", "wait-home", "wait-mission", "wait-armed", "wait-auto",
+                                          "wait-disarmed", "pause", "click", "wp", "alt", "speed"};
+            bool ok = false;
+            for (const char* k : known) ok = ok || st.verb == k;
+            if (!ok) { err = "unknown step '" + st.verb + "'"; return false; }
+            if ((st.verb == "wp" && st.a.size() != 2) || ((st.verb == "click" || st.verb == "alt" ||
+                                                             st.verb == "speed" || st.verb == "pause") && st.a.empty())) {
+                err = "'" + st.text + "' is missing its argument";
+                return false;
+            }
+            op.push_back(st);
+        }
+        return true;
+    }
+    static int hotByName(const std::string& n) {
+        static const std::pair<const char*, int> k[] = {
+            {"GPS", H_TAB_GPS}, {"LOCAL", H_TAB_LOCAL}, {"PLAN", H_PLAN}, {"UPLOAD", H_UPLOAD}, {"START", H_MSTART},
+            {"ALT+", H_WP_ALT_P}, {"ALT-", H_WP_ALT_M}, {"SPD+", H_WP_SPD_P}, {"SPD-", H_WP_SPD_M},
+            {"UNDO", H_WP_UNDO}, {"CLEAR", H_WP_CLEAR}, {"ZOOM+", H_ZOOM_IN}, {"ZOOM-", H_ZOOM_OUT},
+            {"CENTRE", H_CENTRE}, {"STREETS", H_STYLE}, {"MAPPED", H_MAPPED}, {"RTL", H_RTL}, {"LAND", H_LAND},
+            {"END", H_WP_END}};
+        for (const auto& e : k) if (n == e.first) return e.second;
+        return H_NONE;
+    }
+    // One frame of the operator: at most one mouse event.
+    void stepOperator(const Vehicle& v) {
+        if (op.empty() || opDone) return;
+        if (opI >= op.size()) { opDone = true; opNow = "done"; std::printf("[gcs] operator: done\n"); return; }
+        const OpStep& st = op[opI];
+        if (opT0 < 0) {
+            opT0 = now;
+            opPhase = 0; opFrame = 0;
+            std::printf("[gcs] operator: %s\n", st.text.c_str());
+            std::fflush(stdout);
+        }
+        opNow = st.text;
+        const double limit = (st.verb.rfind("wait-", 0) == 0 && !st.a.empty()) ? std::atof(st.a[0].c_str()) : 900.0;
+        auto next = [&] { ++opI; opT0 = -1; };
+        auto fail = [&](const std::string& why) {
+            opFail = "'" + st.text + "': " + why;
+            opDone = true;
+            std::printf("[gcs] operator FAILED %s\n", opFail.c_str());
+        };
+        if (st.verb.rfind("wait-", 0) == 0) {
+            bool okNow = false;
+            if (st.verb == "wait-link") okNow = v.locked() && v.linkUp(now);
+            else if (st.verb == "wait-home") {
+                // HOME WHERE THE AIRCRAFT IS: ArduPilot reports a home before its
+                // GNSS fix (the last one it had) and moves it at the fix -- a
+                // waypoint measured from the first lands somewhere else.
+                const bool fix = v.gpsT >= 0 && v.gps.fixType >= 3 && v.globalT >= 0;
+                const double hl = v.home.latE7 * 1e-7, ho = v.home.lonE7 * 1e-7;
+                const double dn = (v.global.latE7 * 1e-7 - hl) * 111320.0,
+                             de = (v.global.lonE7 * 1e-7 - ho) * 111320.0 * std::cos(hl * kPi / 180.0);
+                okNow = v.homeT >= 0 && (v.home.latE7 || v.home.lonE7) && fix && std::hypot(dn, de) < 5.0;
+            }
+            else if (st.verb == "wait-armed") okNow = v.armed;
+            else if (st.verb == "wait-auto") okNow = v.mode == 3 && v.armed;
+            else if (st.verb == "wait-disarmed") okNow = !v.armed && v.hbCount > 0;
+            else if (st.verb == "wait-mission") {
+                if (ui.mission.state == MissionUpload::ACCEPTED) okNow = true;
+                else if (ui.mission.done()) { fail(std::string("the upload ended ") + missionStateName(ui.mission.state)); return; }
+            }
+            if (okNow) next();
+            else if (now - opT0 > limit)
+                fail("not after " + std::to_string(int(limit)) + " s (the aircraft: " + modeName(v.mavType, v.mode) +
+                     (v.armed ? ", armed)" : ", disarmed)"));
+            return;
+        }
+        if (st.verb == "pause") {
+            if (++opFrame >= std::atoi(st.a[0].c_str())) next();
+            return;
+        }
+        // alt / speed: click + or - until the value is right.
+        std::string name;
+        if (st.verb == "alt" || st.verb == "speed") {
+            const float want = float(std::atof(st.a[0].c_str()));
+            const float have = st.verb == "alt" ? ui.wpAlt : ui.wpSpeed;
+            if (opPhase == 0 && std::fabs(want - have) < 0.5f) { next(); return; }
+            name = st.verb == "alt" ? (want > have ? "ALT+" : "ALT-") : (want > have ? "SPD+" : "SPD-");
+        } else if (st.verb == "click") name = st.a[0];
+        // Where to click: found once, before the cursor moves. (A button can go
+        // dark the moment it is clicked -- START does -- and the step must
+        // still finish.)
+        if (opPhase == 0) {
+            cv::Point target(-1, -1);
+            if (st.verb == "wp") {
+                if (!(v.homeT >= 0) || ui.lastView.zoom <= 2.0) { if (now - opT0 > 60) fail("no home to measure from"); return; }
+                const double hl = v.home.latE7 * 1e-7, ho = v.home.lonE7 * 1e-7;
+                const double e = std::atof(st.a[0].c_str()), n = std::atof(st.a[1].c_str());
+                const double lat = hl + n / 111320.0, lon = ho + e / (111320.0 * std::cos(hl * kPi / 180.0));
+                const cv::Point2f p = kdet::toScreen(ui.lastView, ui.mapArea.size(), lat, lon);
+                target = cv::Point(p) + ui.mapArea.tl();
+                if (!ui.mapArea.contains(target)) { fail("that point is off the map: zoom out first"); return; }
+            } else {
+                const int id = hotByName(name);
+                if (id == H_NONE) { fail("no button '" + name + "'"); return; }
+                for (const Hot& h : ui.hots) if (h.id == id) target = (h.r.tl() + h.r.br()) / 2;
+                if (target.x < 0) {                    // not there (yet): a button lights when it can be used
+                    if (now - opT0 > limit) fail(name + " was never there to click");
+                    return;
+                }
+            }
+            opTo = target;
+            opFrom = ms.pos.x >= 0 ? ms.pos : opFrom;
+            opPhase = 1; opFrame = 0;
+        }
+        // Glide (8 frames), press, release, settle.
+        if (opPhase == 1) {
+            ++opFrame;
+            const double k = std::min(1.0, opFrame / 8.0), e = k * k * (3 - 2 * k);
+            const cv::Point p(int(opFrom.x + (opTo.x - opFrom.x) * e), int(opFrom.y + (opTo.y - opFrom.y) * e));
+            mouseEvent(ms, EV_MOVE, p.x, p.y, 0);
+            if (opFrame >= 8) { opPhase = 2; opFrame = 0; }
+            return;
+        }
+        if (opPhase == 2) { mouseEvent(ms, EV_LDOWN, opTo.x, opTo.y, FLAG_LBUTTON); opPhase = 3; return; }
+        if (opPhase == 3) { mouseEvent(ms, EV_LUP, opTo.x, opTo.y, 0); opPhase = 4; opFrame = 0; return; }
+        if (opPhase == 4 && ++opFrame >= 3) {
+            if (st.verb == "alt" || st.verb == "speed") { opPhase = 0; opT0 = now; return; }   // again, till right
+            next();
+        }
+    }
+    // The cursor, drawn on the picture (the operator's, or a person's in a film).
+    void drawCursor(cv::Mat& im) const {
+        if (op.empty() || ms.pos.x < 0) return;
+        const cv::Point p = ms.pos;
+        std::vector<cv::Point> arrow = {p, p + cv::Point(0, 20), p + cv::Point(5, 15), p + cv::Point(9, 23),
+                                        p + cv::Point(12, 21), p + cv::Point(8, 13), p + cv::Point(14, 13)};
+        if (opPhase == 3 || opPhase == 4)
+            cv::circle(im, p, 14, cv::Scalar(0, 220, 255), 2, cv::LINE_AA);
+        cv::fillPoly(im, std::vector<std::vector<cv::Point>>{arrow}, cv::Scalar(255, 255, 255), cv::LINE_AA);
+        cv::polylines(im, arrow, true, cv::Scalar(0, 0, 0), 1, cv::LINE_AA);
+        if (!opNow.empty()) {
+            const std::string t = opFail.empty() ? "OPERATOR  " + opNow : "OPERATOR FAILED  " + opFail;
+            const int w = TW(t, 13) + 16;
+            cv::Mat band = im(cv::Rect(W - w - 12, H - 30, w, 22));
+            band.convertTo(band, -1, 0.25, 0);
+            T(im, t, W - w - 4, H - 14, 13, opFail.empty() ? cv::Scalar(0, 220, 255) : RED, SANS_BOLD);
+        }
+    }
+    // START, once confirmed: GUIDED, then arm, then MISSION_START -- each
+    // waiting for the aircraft to show the last took. ArduPilot then flies the
+    // uploaded mission in AUTO (MISSION_START also lets AUTO take off without
+    // a throttle stick).
+    void stepStart(const Vehicle& v) {
+        if (!ui.startReq) return;
+        auto result = [&](int id) -> const CommandResult* {
+            for (const CommandResult& r : ui.results) if (r.id == id) return &r;
+            return nullptr;
+        };
+        auto failed = [&](const char* what) {
+            const CommandResult* r = result(ui.startCmd);
+            if (!r || !r->done() || r->ok()) return false;
+            ui.startStatus = std::string("START stopped at ") + what + ": " + stateName(r->state) +
+                             (r->why.empty() ? "" : " -- " + r->why);
+            ui.startReq = false;
+            return true;
+        };
+        switch (ui.startStage) {
+        case 0:
+            ui.startCmd = g.setMode("GUIDED");
+            ui.startStage = 1; ui.startStageT = now;
+            ui.startStatus = "START: GUIDED ...";
+            break;
+        case 1:
+            if (v.mode == 4) {
+                ui.startCmd = g.arm(true);
+                ui.startStage = 2; ui.startStageT = now;
+                ui.startStatus = "START: GUIDED, arming ...";
+            } else failed("GUIDED");
+            break;
+        case 2:
+            if (v.armed) {
+                ui.startCmd = g.command(mav::CMD_MISSION_START, {0, 0, 0, 0, 0, 0, 0}, "mission start");
+                ui.startStage = 3; ui.startStageT = now;
+                ui.startStatus = "START: armed, MISSION_START ...";
+            } else failed("arm");
+            break;
+        case 3:
+            if (v.mode == 3) {
+                ui.startStatus = "START: flying the mission in AUTO";
+                ui.startReq = false;
+                ui.startStage = 4;
+            } else failed("MISSION_START");
+            break;
+        default: break;
+        }
+    }
     Ui ui;
     GcsLink g;
     MouseState ms;
     cv::Mat last;
     double now = 0;
-    bool everLocked = false, replay = false, started = false;
+    bool everLocked = false, replay = false, started = false, vclock = false;
 
     // The arguments. 0, or 2 (a bad line) / 3 (a map folder that will not
     // open) with `why` -- the same words and codes `kestrel gcs` gives.
@@ -2115,6 +2612,11 @@ struct Station::Impl {
             else if (a == "--drift-pct" && numArg(args, i, x) && x >= 0) ui.driftPct = x;
             else if (a == "--allow-commands") o.allowCommands = true;
             else if (a == "--do" && i + 1 < args.size()) script = args[++i];
+            else if (a == "--operator" && i + 1 < args.size()) {
+                std::string err;
+                if (!parseOperator(args[++i], err)) { why = "--operator: " + err; return 2; }
+                o.allowCommands = true;           // a scripted operator at the controls is the decision
+            }
             else if (a == "--params-save" && i + 1 < args.size()) jobs.save = args[++i];
             else if (a == "--params-load" && i + 1 < args.size()) jobs.load = args[++i];
             else if (a == "--check-gnss-denied") jobs.check = true;
@@ -2128,7 +2630,8 @@ struct Station::Impl {
             }
             else { why = "bad argument '" + a + "'"; return 2; }
         }
-        if (!o.replay.empty() && (connectGiven || !o.tlog.empty() || !script.empty() || o.allowCommands || jobs.any())) {
+        if (!o.replay.empty() && (connectGiven || !o.tlog.empty() || !script.empty() || o.allowCommands || jobs.any() ||
+                                  !op.empty())) {
             why = "--replay reads a log instead of a link; it takes no --connect, writes no --tlog, sends no "
                   "commands, and holds no parameter list";
             return 2;
@@ -2172,6 +2675,7 @@ struct Station::Impl {
     }
 
     bool begin(std::string& why) {
+        g.setVehicleClock(vclock);
         if (!g.start(o, why)) return false;
         std::printf("[gcs] %s %s as sysid %u/%u%s%s\n", replay ? "replaying" : "listening on",
                     replay ? o.replay.c_str() : o.connect.c_str(), unsigned(o.sysid), unsigned(o.compid),
@@ -2187,6 +2691,7 @@ struct Station::Impl {
 
     void refresh() {
         ui.results = g.commandResults();
+        ui.mission = g.missionStatus();
         ui.haveOwn = g.lastOwnMode(ui.ownMode, ui.ownT);
         ui.replayDone = g.replayDone();
         if (ui.mapMode == 3) ui.par = g.paramState();
@@ -2208,6 +2713,7 @@ struct Station::Impl {
         everLocked = everLocked || v.locked();
         refresh();
         last = render(v, g.stats(), now, ui);
+        drawCursor(last);
         return v;
     }
 
@@ -2236,12 +2742,14 @@ struct Station::Impl {
             ui.startSitlClicked = false;
             if (startSitl) { ui.startMsg = startSitl(); ui.startMsgUntil = wallS() + 30.0; }
         }
-        draw();
+        const Vehicle v = draw();
         stepScript();
+        if (started) { stepStart(v); stepOperator(v); }
         for (const cv::Point& p : ms.clicks)
             for (const Hot& h : ui.hots)
                 if (h.r.contains(p)) { click(h.id, ui, g, now); break; }
         panMouse(ms, ui);
+        planMouse(ms, ui);
         detectMouse(ms, ui);
         ms.clicks.clear();
         ms.releases.clear();
@@ -2290,7 +2798,9 @@ Station::~Station() { stop(); }
 
 bool Station::start(const std::vector<std::string>& args, std::string& why) {
     stop();
+    const bool vc = d_ && d_->vclock;
     d_.reset(new Impl);
+    d_->vclock = vc;
     for (const std::string& a : args)
         if (a == "--fetch-map" || a == "--detect-map" || a == "--synth-map" || a == "--score-map" ||
             a == "--tune-map" || a == "--headless") {
@@ -2302,6 +2812,7 @@ bool Station::start(const std::vector<std::string>& args, std::string& why) {
 }
 
 void Station::stop() { if (d_) d_->finish(); }
+void Station::setVehicleClock(bool on) { if (d_) d_->vclock = on; }
 bool Station::started() const { return d_ && d_->started; }
 
 const cv::Mat& Station::frame() {
@@ -2319,6 +2830,12 @@ void Station::mouse(int event, int x, int y, int flags) { mouseEvent(d_->ms, eve
 void Station::setStartSitl(std::function<std::string()> start) { d_->startSitl = std::move(start); }
 bool Station::key(int code) { return d_->key(code); }
 cv::Size Station::size() { return {W, H}; }
+std::string Station::operatorStep() const {
+    if (!d_ || d_->op.empty()) return "";
+    return d_->opI < d_->op.size() ? d_->op[d_->opI].text : "done";
+}
+bool Station::operatorDone() const { return d_ && !d_->op.empty() && d_->opDone; }
+std::string Station::operatorFailure() const { return d_ ? d_->opFail : ""; }
 
 std::string Station::status() const {
     if (!d_->started) return "not connected";
@@ -2396,12 +2913,22 @@ int run(const std::vector<std::string>& args, const Host& host) {
         for (;;) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
             const double el = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-            const Vehicle v = g.snapshot(now);
-            st.everLocked = st.everLocked || v.locked();
-            st.stepScript();
+            Vehicle v;
+            if (!st.op.empty()) {
+                // A scripted operator works the window itself: every frame is drawn.
+                st.tick();
+                v = g.snapshot(now);
+                st.everLocked = st.everLocked || v.locked();
+                st.record(el);
+            } else {
+                v = g.snapshot(now);
+                st.everLocked = st.everLocked || v.locked();
+                st.stepScript();
+                if (!st.videoPath.empty() && el - st.lastFrameT >= 0.2) { st.draw(); st.record(el); }
+            }
             if (el - lastPrint >= 5.0) { std::printf("%s\n", summary(v, g.stats(), now).c_str()); lastPrint = el; }
-            if (!st.videoPath.empty() && el - st.lastFrameT >= 0.2) { st.draw(); st.record(el); }
             if (g_stop) break;
+            if (st.headless == 0 && !st.op.empty() && st.opDone) break;
             if (st.headless == 0 && (st.jobs.any() || !st.script.empty()) && (!st.jobs.any() || st.jobs.finished()) &&
                 (st.script.empty() || st.runner.finished()))
                 break;
@@ -2437,7 +2964,12 @@ int run(const std::vector<std::string>& args, const Host& host) {
 #endif
     }
     const bool everLocked = st.everLocked;
+    const std::string opFail = st.opFail;
     st.finish();
+    if (!opFail.empty()) {
+        std::fprintf(stderr, "kestrel gcs: --operator stopped at %s\n", opFail.c_str());
+        return 6;
+    }
     if (!everLocked) {
         std::fprintf(stderr, "kestrel gcs: no autopilot heard on %s\n", st.replay ? st.o.replay.c_str() : st.o.connect.c_str());
         return 3;

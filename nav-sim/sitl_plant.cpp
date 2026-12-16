@@ -65,6 +65,7 @@ const char* SitlPlant::stageName() const {
     case Stage::TAKEOFF: return "taking off";
     case Stage::FLYING:  return "flying";
     case Stage::FAILED:  return "failed";
+    case Stage::PASSENGER: return "passenger: the FC flies";
     }
     return "?";
 }
@@ -103,7 +104,8 @@ void SitlPlant::truthToPose(sim::CamPose& out) const {
 
 bool SitlPlant::ready(sim::CamPose& truth) {
     service();
-    if (stage_ == Stage::FLYING) { truthToPose(truth); return true; }
+    if (stage_ == Stage::FLYING) { truthToPose(truth); return !p_.handsOff; }
+    if (stage_ == Stage::PASSENGER) { truthToPose(truth); return false; }
     if (stage_ == Stage::FAILED) return false;
 
     // ON SITL'S CLOCK once it is known. Under soft lockstep SITL can run at
@@ -139,7 +141,8 @@ bool SitlPlant::ready(sim::CamPose& truth) {
             // in: give it where SITL says it is, as fc.origin_* does aboard.
             if (p_.vio) fc_.setEkfOrigin(lat0_, lon0_, alt0_);
             if (p_.verbose) std::printf("%s", fc_.paramReport().c_str());
-            next(Stage::GUIDED);
+            next(p_.passenger ? Stage::PASSENGER : Stage::GUIDED);
+            if (p_.passenger) { truthToPose(truth); return false; }
         } else if (t - stageT_ > 10.0 && !st.valid && fc_.linkUp() && ask) {
             lastAskS_ = t;
             std::printf("[sitl] no SIM_STATE yet: is this ArduPilot SITL? (a real FC never sends it)\n");
@@ -162,7 +165,10 @@ bool SitlPlant::ready(sim::CamPose& truth) {
         FcTelemetry tel;
         fc_.poll(tel);
         if (!tel.armed) next(Stage::ARM);                    // disarmed on the ground
-        else if (up > 0.85f * p_.takeoffM) next(Stage::FLYING);
+        else if (up > 0.85f * p_.takeoffM) {
+            next(Stage::FLYING);
+            if (p_.handsOff) { truthToPose(truth); return false; }
+        }
         else if (t - lastAskS_ > 4.0 && up < 0.1f) { lastAskS_ = t; fc_.takeoff(p_.takeoffM); }
         break;
     }

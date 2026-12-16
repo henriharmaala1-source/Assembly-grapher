@@ -73,6 +73,10 @@ public:
     // The model: an OpenCV HOGDescriptor saved with its SVM detector (YAML).
     // load() from the built-in copy (the bytes compiled into kestrel) or a file.
     bool loadBuiltin(std::string& note);
+    // THE AERIAL MODEL: trained on a gimbal camera's view from 17-23 m up,
+    // 12-28 m off (atr_train --height 17-23 --dist 12-28), for a mission
+    // flown above the roofs (`kestrel sitl --gcs-mission`).
+    bool loadBuiltinAerial(std::string& note);
     bool loadFile(const std::string& path, std::string& note);
     bool ready() const { return ready_; }
     // Boxes in `bgr` (kCamW x kCamH expected; any size works). `upscale`
@@ -80,6 +84,7 @@ public:
     std::vector<Detection> detect(const cv::Mat& bgr, float hitThreshold = 0.4f, float upscale = 1.4f) const;
 
 private:
+    bool loadBytes(const unsigned char* bytes, size_t size, const char* what, std::string& note);
     bool ready_ = false;
     void* hog_ = nullptr;   // cv::HOGDescriptor (objdetect), kept out of the header
 public:
@@ -89,6 +94,8 @@ public:
 // The model's bytes as compiled in (embedded_atr.cpp); size 0 when none.
 const unsigned char* atrModelBytes();
 size_t               atrModelSize();
+const unsigned char* atrAerialModelBytes();
+size_t               atrAerialModelSize();
 
 double iou(const cv::Rect& a, const cv::Rect& b);
 

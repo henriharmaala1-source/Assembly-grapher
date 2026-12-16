@@ -976,6 +976,12 @@ bool MavlinkBackend::sendLandingTarget(float angleXRad, float angleYRad, float d
     return true;
 }
 
+bool MavlinkBackend::sendCameraImageCaptured(const mav::CameraImageCaptured& c) {
+    if (!link_.isOpen()) return false;
+    send(mav::MSG_CAMERA_IMAGE_CAPTURED, mav::cameraImageCapturedPayload(c));
+    return true;
+}
+
 bool MavlinkBackend::sendVisionOdometry(const VisionOdom& v) {
     if (!link_.isOpen()) return false;
     constexpr float kD2R = float(kPi / 180.0);

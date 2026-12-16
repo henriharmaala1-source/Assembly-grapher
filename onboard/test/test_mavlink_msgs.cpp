@@ -232,6 +232,55 @@ int main() {
         check(got && m.id == MSG_EXTENDED_SYS_STATE, "a frame right after a signed one is not swallowed");
     }
 
+
+    // THE MISSION PROTOCOL and the photo report.
+    {
+        auto enc = [](uint8_t sys, uint8_t comp, uint32_t id, const Payload& p) {
+            Codec c(sys, comp);
+            uint8_t o[300];
+            Payload d;
+            for (int i = 0; i < 7; ++i) c.frame(MSG_HEARTBEAT, d, o);   // seq 7
+            const int n = c.frame(id, p, o);
+            return hex(o, n);
+        };
+        MissionItemInt it;
+        it.targetSys = 1; it.targetComp = 1; it.seq = 3; it.command = CMD_NAV_WAYPOINT; it.p1 = 2.5f;
+        it.x = 614123456; it.y = 238765432; it.z = 25.f;
+        const char* itemHex = "fd25000007ffbe49000000002040000000000000000000000000c0c79a2478453b0e0000c8410300100001010600018c1e";
+        check(enc(255, 190, MSG_MISSION_ITEM_INT, missionItemIntPayload(it)) == itemHex, "MISSION_ITEM_INT encodes");
+        Msg m; MissionItemInt back;
+        check(decodeHex(itemHex, m) && decode(m, back) && back.seq == 3 && back.command == 16 && back.x == 614123456 &&
+              back.z == 25.f && back.frame == MAV_FRAME_GLOBAL_RELATIVE_ALT_INT && back.autocontinue == 1,
+              "  and decodes");
+        check(enc(255, 190, MSG_MISSION_COUNT, missionCountPayload(1, 1, 6)) == "fd04000007ffbe2c000006000101b5ca",
+              "MISSION_COUNT encodes");
+        check(enc(255, 190, MSG_MISSION_REQUEST_LIST, missionRequestListPayload(1, 1)) == "fd02000007ffbe2b000001014a79",
+              "MISSION_REQUEST_LIST encodes");
+        MissionRequest rq;
+        check(decodeHex("fd0400000701013300000400ffbefdc8", m) && decode(m, rq) && rq.seq == 4 && rq.isInt &&
+              rq.targetSys == 255 && rq.targetComp == 190, "MISSION_REQUEST_INT decodes");
+        check(decodeHex("fd0400000701012800000200ffbe610d", m) && decode(m, rq) && rq.seq == 2 && !rq.isInt,
+              "MISSION_REQUEST (the older one) decodes");
+        MissionAck ack;
+        check(decodeHex("fd0200000701012f0000ffbe3ebd", m) && decode(m, ack) && ack.type == MAV_MISSION_ACCEPTED &&
+              ack.targetComp == 190, "MISSION_ACK decodes (accepted)");
+        MissionCurrent cur;
+        check(decodeHex("fd0300000701012a0000050008fac6", m) && decode(m, cur) && cur.seq == 5 && cur.total == 8,
+              "MISSION_CURRENT decodes");
+        MissionItemReached rc;
+        check(decodeHex("fd0100000701012e000004d07a", m) && decode(m, rc) && rc.seq == 4, "MISSION_ITEM_REACHED decodes");
+        CameraImageCaptured cam;
+        cam.timeBootMs = 123456; cam.latE7 = 614123456; cam.lonE7 = 238765432; cam.altMm = 152300; cam.relAltMm = 20500;
+        cam.imageIndex = 3; cam.cameraId = 1; cam.captureResult = 1; cam.fileUrl = "photos/IMG_0003.jpg";
+        const char* camHex = "fd4500000701bf070100000000000000000040e20100c0c79a2478453b0eec520200145000000000803f0000"
+                             "0000000000000000000003000000010170686f746f732f494d475f303030332e6a7067d47e";
+        check(enc(1, 191, MSG_CAMERA_IMAGE_CAPTURED, cameraImageCapturedPayload(cam)) == camHex,
+              "CAMERA_IMAGE_CAPTURED encodes");
+        CameraImageCaptured cb;
+        check(decodeHex(camHex, m) && decode(m, cb) && cb.imageIndex == 3 && cb.fileUrl == "photos/IMG_0003.jpg" &&
+              cb.relAltMm == 20500 && cb.q[0] == 1.f, "  and decodes (file url, index, altitude)");
+    }
+
     if (failures) { std::printf("%d FAILURE(S)\n", failures); return 1; }
     std::printf("all passed\n");
     return 0;

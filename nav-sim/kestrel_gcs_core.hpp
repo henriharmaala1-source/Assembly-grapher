@@ -106,6 +106,17 @@ public:
     std::string kLine; double kLineT = -1; uint8_t kSys = 0, kComp = 0;
     std::map<std::string, NamedEntry> named;
 
+    // --- the mission: which item AUTO is flying, the last one reached.
+    mav::MissionCurrent missionCur;  double missionCurT = -1;
+    int reachedSeq = -1;             double reachedT = -1;
+
+    // --- PHOTOS: the companion's CAMERA_IMAGE_CAPTURED reports (forwarded by
+    // the autopilot, under the companion's ids), one per image index, oldest
+    // first. Where the photographed thing is, and the file.
+    struct Photo { double t = 0; mav::CameraImageCaptured c; uint8_t sysid = 0, compid = 0; };
+    std::vector<Photo> photos;
+    static constexpr size_t kMaxPhotos = 500;
+
     // --- the local track (NED metres from the EKF origin), at most 10 Hz.
     std::vector<TrackPoint> track;
     static constexpr size_t kMaxTrack = 20000;
@@ -241,6 +252,47 @@ private:
     uint32_t ownMode_ = 0;
     double ownModeT_ = -1;
     std::vector<int> awaitingReason_;     // refused, still listening for why
+};
+
+// ------------------------------------------------------------------ missions
+// THE MISSION PROTOCOL, the uploading half: MISSION_COUNT, then each item the
+// autopilot asks for (MISSION_REQUEST_INT, or the older MISSION_REQUEST),
+// until its MISSION_ACK. The COUNT is re-sent until the first request comes
+// (kTries); after that the autopilot drives, and silence for kQuietS is
+// "no reply". The items are the caller's, item 0 the home placeholder that
+// ArduPilot overwrites. Pure state, like CommandService: test/gcs_check.cpp.
+struct MissionUpload {
+    enum State { IDLE, SENDING, ACCEPTED, REJECTED, NO_REPLY };
+    State state = IDLE;
+    int count = 0, highest = -1;          // items, and the highest asked for
+    double t0 = 0, tDone = -1;
+    std::string why;
+    bool done() const { return state == ACCEPTED || state == REJECTED || state == NO_REPLY; }
+};
+const char* missionStateName(MissionUpload::State s);
+// MAV_MISSION_RESULT in words.
+std::string missionResultName(uint8_t type);
+
+class MissionService {
+public:
+    static constexpr double kRetryS = 1.5;
+    static constexpr int kTries = 4;
+    static constexpr double kQuietS = 5.0;
+    void upload(const std::vector<mav::MissionItemInt>& items, double now);
+    void onRequest(const mav::MissionRequest& r, uint8_t ourSys, uint8_t ourComp, double now);
+    void onAck(const mav::MissionAck& a, uint8_t ourSys, uint8_t ourComp, double now);
+    // What is due now: (message id, payload), the targets filled in.
+    void tick(double now, uint8_t ts, uint8_t tc, std::vector<std::pair<uint32_t, mav::Payload>>& out);
+    const MissionUpload& status() const { return st_; }
+    const std::vector<mav::MissionItemInt>& items() const { return items_; }
+
+private:
+    MissionUpload st_;
+    std::vector<mav::MissionItemInt> items_;
+    std::deque<uint16_t> asked_;
+    bool countDue_ = false, anyRequest_ = false;
+    int countTries_ = 0;
+    double lastCount_ = -1e9, lastActivity_ = 0;
 };
 
 // Was this mode change this station's doing? (Within 3 s of our accepted
@@ -403,6 +455,12 @@ public:
     std::deque<CommandResult> commandResults() const;
     bool lastOwnMode(uint32_t& mode, double& t) const;
 
+    // --- the mission (M4): upload these items (item 0: home, overwritten by
+    // ArduPilot). Refused, and said so, when commands are off.
+    bool uploadMission(const std::vector<mav::MissionItemInt>& items, std::string& why);
+    MissionUpload missionStatus() const;
+    std::vector<mav::MissionItemInt> missionItems() const;
+
     // --- parameters (M3): fetched at link-up, every time.
     struct ParamState {
         std::map<std::string, Param> params;
@@ -415,10 +473,19 @@ public:
     int setParam(const std::string& name, float value);
     void refetchParams();
     bool commandsAllowed() const { return opt_.allowCommands && !replay_; }
+    // THE VEHICLE'S CLOCK instead of the wall's: "now" is the autopilot's
+    // own time_boot_ms (its ATTITUDE), so ages, link-up and every retry run
+    // on SIMULATED time. For a SITL slowed to what a renderer keeps up with
+    // (kestrel sitl's lockstep: 1 Hz heartbeats 5 wall-seconds apart read as
+    // a lost link). Set before start().
+    void setVehicleClock(bool on) { vclock_ = on; }
 
 private:
     void runLive();
     void runReplay();
+    double clockNow() const;
+    std::atomic<bool> vclock_{false};
+    std::atomic<double> vnow_{0.0};
     void send(uint32_t msgid, const mav::Payload& p);
     void requestStreams(double now, bool all);
     static void onRaw(void* self, const uint8_t* f, int n, mav::Codec::RawKind k);
@@ -432,6 +499,7 @@ private:
     Vehicle veh_;
     CommandService cmd_;
     ParamService par_;
+    MissionService mis_;
     double now_ = 0;
     LinkStats st_;
 

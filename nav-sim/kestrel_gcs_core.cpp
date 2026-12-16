@@ -86,6 +86,17 @@ void Vehicle::onMsg(const mav::Msg& m, double t) {
         e.value = v.value; e.t = t; e.sysid = m.sysid; e.compid = m.compid;
         return;
     }
+    case mav::MSG_CAMERA_IMAGE_CAPTURED: {   // the companion's, forwarded
+        Photo ph;
+        mav::decode(m, ph.c);
+        ph.t = t; ph.sysid = m.sysid; ph.compid = m.compid;
+        bool seen = false;
+        for (Photo& q : photos)
+            if (q.c.imageIndex == ph.c.imageIndex && q.sysid == ph.sysid && q.compid == ph.compid) { q = ph; seen = true; }
+        if (!seen) photos.push_back(ph);
+        while (photos.size() > kMaxPhotos) photos.erase(photos.begin());
+        return;
+    }
     case mav::MSG_RADIO_STATUS:          // a SiK radio reports under its own ids
         mav::decode(m, radio); radioT = t;
         return;
@@ -120,6 +131,13 @@ void Vehicle::onMsg(const mav::Msg& m, double t) {
     case mav::MSG_VIBRATION:          mav::decode(m, vib); vibT = t; break;
     case mav::MSG_RC_CHANNELS:        mav::decode(m, rc); rcT = t; break;
     case mav::MSG_COMMAND_ACK:        mav::decode(m, lastAck); ackT = t; break;
+    case mav::MSG_MISSION_CURRENT:    mav::decode(m, missionCur); missionCurT = t; break;
+    case mav::MSG_MISSION_ITEM_REACHED: {
+        mav::MissionItemReached r;
+        mav::decode(m, r);
+        reachedSeq = r.seq; reachedT = t;
+        break;
+    }
     case mav::MSG_AUTOPILOT_VERSION: {
         mav::AutopilotVersion v;
         mav::decode(m, v);
@@ -310,7 +328,7 @@ void GcsLink::stop() {
 
 Vehicle GcsLink::snapshot(double& now) const {
     std::lock_guard<std::mutex> lk(mx_);
-    now = replay_ ? now_ : steadyS() - t0_;
+    now = clockNow();
     return veh_;
 }
 
@@ -368,13 +386,14 @@ void GcsLink::runLive() {
     uint8_t buf[4096];
     double lastOpenTry = -10;                    // a tcp: link opens on the first pass
     while (run_) {
-        const double now = steadyS() - t0_;
+        const double wall = steadyS() - t0_;
+        const double now = vclock_ ? vnow_.load() : wall;
         int n = 0;
         if (link_.isOpen()) {
             n = link_.read(buf, sizeof buf);
-        } else if (now - lastOpenTry > 2.0) {
+        } else if (wall - lastOpenTry > 2.0) {
             // A TCP peer that went away (SITL restarted): try again, quietly.
-            lastOpenTry = now;
+            lastOpenTry = wall;
             link_.open(opt_.connect, opt_.baud);
         }
         if (n > 0) {
@@ -383,6 +402,10 @@ void GcsLink::runLive() {
             rawNow_ = now;
             for (int i = 0; i < n; ++i)
                 if (codec_.feed(buf[i], m)) {
+                    // THE VEHICLE'S CLOCK (setVehicleClock): its ATTITUDE's time.
+                    if (vclock_ && m.id == mav::MSG_ATTITUDE && veh_.locked() && m.sysid == veh_.sysid &&
+                        m.compid == veh_.compid)
+                        vnow_ = m.u32(0) * 1e-3;
                     veh_.onMsg(m, now);
                     mav::CommandAck a;
                     if (mav::decode(m, a) && veh_.locked() && m.sysid == veh_.sysid)
@@ -393,6 +416,12 @@ void GcsLink::runLive() {
                     mav::ParamValue pv;
                     if (mav::decode(m, pv) && veh_.locked() && m.sysid == veh_.sysid && m.compid == veh_.compid)
                         par_.onValue(pv, now);
+                    mav::MissionRequest mr;
+                    if (mav::decode(m, mr) && veh_.locked() && m.sysid == veh_.sysid)
+                        mis_.onRequest(mr, opt_.sysid, opt_.compid, now);
+                    mav::MissionAck ma;
+                    if (mav::decode(m, ma) && veh_.locked() && m.sysid == veh_.sysid)
+                        mis_.onAck(ma, opt_.sysid, opt_.compid, now);
                 }
             st_.bytesRx += n;
             st_.framesRx = codec_.framesRx();
@@ -402,11 +431,11 @@ void GcsLink::runLive() {
             st_.tlogRecords = tlog_.records();
             rateBytes_ += n;
         }
-        if (now - rateT_ >= 2.0) {
+        if (wall - rateT_ >= 2.0) {
             std::lock_guard<std::mutex> lk(mx_);
-            st_.rxBytesPerS = double(rateBytes_) / (now - rateT_);
+            st_.rxBytesPerS = double(rateBytes_) / (wall - rateT_);
             rateBytes_ = 0;
-            rateT_ = now;
+            rateT_ = wall;
         }
         {
             // Commands due now (first sends and retries), framed outside the
@@ -417,6 +446,7 @@ void GcsLink::runLive() {
                 std::lock_guard<std::mutex> lk(mx_);
                 cmd_.tick(now, due);
                 if (veh_.locked()) par_.tick(now, uint8_t(veh_.sysid), uint8_t(veh_.compid), pdue);
+                if (veh_.locked()) mis_.tick(now, uint8_t(veh_.sysid), uint8_t(veh_.compid), pdue);
             }
             for (const mav::Payload& p : due) send(mav::MSG_COMMAND_LONG, p);
             for (const auto& q : pdue) send(q.first, q.second);
@@ -472,6 +502,90 @@ void GcsLink::runReplay() {
         st_.signedFrames = c.signedRx();
     }
     replayDone_ = true;
+}
+
+// ------------------------------------------------------------------ missions
+const char* missionStateName(MissionUpload::State s) {
+    switch (s) {
+    case MissionUpload::IDLE:     return "NONE";
+    case MissionUpload::SENDING:  return "SENDING";
+    case MissionUpload::ACCEPTED: return "ACCEPTED";
+    case MissionUpload::REJECTED: return "REJECTED";
+    case MissionUpload::NO_REPLY: return "NO REPLY";
+    }
+    return "?";
+}
+
+std::string missionResultName(uint8_t type) {
+    static const char* k[] = {"accepted", "error", "unsupported frame", "unsupported command", "no space",
+                               "invalid", "invalid param1", "invalid param2", "invalid param3", "invalid param4",
+                               "invalid x", "invalid y", "invalid z", "out of sequence", "denied",
+                               "operation cancelled"};
+    return type < sizeof k / sizeof k[0] ? k[type] : "result " + std::to_string(type);
+}
+
+void MissionService::upload(const std::vector<mav::MissionItemInt>& items, double now) {
+    items_ = items;
+    for (size_t i = 0; i < items_.size(); ++i) items_[i].seq = uint16_t(i);
+    st_ = MissionUpload{};
+    st_.state = items_.empty() ? MissionUpload::REJECTED : MissionUpload::SENDING;
+    st_.count = int(items_.size());
+    st_.t0 = now;
+    if (items_.empty()) { st_.why = "no items"; st_.tDone = now; return; }
+    asked_.clear();
+    countDue_ = true; anyRequest_ = false; countTries_ = 0;
+    lastCount_ = -1e9; lastActivity_ = now;
+}
+
+void MissionService::onRequest(const mav::MissionRequest& r, uint8_t ourSys, uint8_t ourComp, double now) {
+    if (st_.state != MissionUpload::SENDING) return;
+    if (r.targetSys != ourSys || (r.targetComp != ourComp && r.targetComp != 0)) return;
+    if (r.missionType != mav::MAV_MISSION_TYPE_MISSION) return;
+    if (int(r.seq) >= st_.count) return;
+    anyRequest_ = true; countDue_ = false;
+    lastActivity_ = now;
+    st_.highest = std::max(st_.highest, int(r.seq));
+    asked_.push_back(r.seq);
+}
+
+void MissionService::onAck(const mav::MissionAck& a, uint8_t ourSys, uint8_t ourComp, double now) {
+    if (st_.state != MissionUpload::SENDING) return;
+    if (a.targetSys != ourSys || (a.targetComp != ourComp && a.targetComp != 0)) return;
+    if (a.missionType != mav::MAV_MISSION_TYPE_MISSION) return;
+    // An ACCEPTED before the last item was asked for is not this upload's.
+    if (a.type == mav::MAV_MISSION_ACCEPTED && st_.highest < st_.count - 1) return;
+    st_.state = a.type == mav::MAV_MISSION_ACCEPTED ? MissionUpload::ACCEPTED : MissionUpload::REJECTED;
+    if (a.type != mav::MAV_MISSION_ACCEPTED) st_.why = missionResultName(a.type);
+    st_.tDone = now;
+    asked_.clear();
+}
+
+void MissionService::tick(double now, uint8_t ts, uint8_t tc, std::vector<std::pair<uint32_t, mav::Payload>>& out) {
+    if (st_.state != MissionUpload::SENDING) return;
+    if (!anyRequest_ && (countDue_ || now - lastCount_ >= kRetryS)) {
+        if (countTries_ >= kTries) {
+            st_.state = MissionUpload::NO_REPLY;
+            st_.why = "the autopilot never asked for an item";
+            st_.tDone = now;
+            return;
+        }
+        out.push_back({mav::MSG_MISSION_COUNT, mav::missionCountPayload(ts, tc, uint16_t(st_.count))});
+        ++countTries_;
+        countDue_ = false;
+        lastCount_ = now;
+        return;
+    }
+    while (!asked_.empty()) {
+        mav::MissionItemInt it = items_[asked_.front()];
+        asked_.pop_front();
+        it.targetSys = ts; it.targetComp = tc;
+        out.push_back({mav::MSG_MISSION_ITEM_INT, mav::missionItemIntPayload(it)});
+    }
+    if (anyRequest_ && now - lastActivity_ > kQuietS) {
+        st_.state = MissionUpload::NO_REPLY;
+        st_.why = "the autopilot stopped asking at item " + std::to_string(st_.highest);
+        st_.tDone = now;
+    }
 }
 
 // ------------------------------------------------------------------ commands
@@ -619,6 +733,9 @@ void CommandService::onAck(const mav::CommandAck& a, uint8_t ourSys, uint8_t our
             } else if (a.command == mav::CMD_DO_SET_MODE) {
                 ownMode_ = it->mode;
                 ownModeT_ = now;
+            } else if (a.command == mav::CMD_MISSION_START && isCopterType(v.mavType)) {
+                ownMode_ = 3;                         // MISSION_START puts a copter in AUTO
+                ownModeT_ = now;
             }
         }
         pend_.erase(it);
@@ -667,13 +784,39 @@ bool ownModeChange(const ModeChange& m, const CommandService& c) {
 }
 
 int GcsLink::command(uint16_t cmd, const std::array<float, 7>& p, const std::string& label, uint32_t mode) {
-    const double now = replay_ ? now_ : steadyS() - t0_;
+    const double now = clockNow();
     std::lock_guard<std::mutex> lk(mx_);
     if (replay_) return cmd_.note(label, CommandResult::NOT_SENT, "this is a replay", now);
     if (!opt_.allowCommands)
         return cmd_.note(label, CommandResult::NOT_SENT, "read-only: start with --allow-commands", now);
     if (!veh_.locked()) return cmd_.note(label, CommandResult::NOT_SENT, "no autopilot heard yet", now);
     return cmd_.submit(uint8_t(veh_.sysid), uint8_t(veh_.compid), cmd, p, label, now, mode);
+}
+
+double GcsLink::clockNow() const {
+    if (replay_) return now_;
+    return vclock_ ? vnow_.load() : steadyS() - t0_;
+}
+
+bool GcsLink::uploadMission(const std::vector<mav::MissionItemInt>& items, std::string& why) {
+    const double now = clockNow();
+    std::lock_guard<std::mutex> lk(mx_);
+    if (replay_) { why = "this is a replay"; return false; }
+    if (!opt_.allowCommands) { why = "read-only: start with --allow-commands"; return false; }
+    if (!veh_.locked()) { why = "no autopilot heard yet"; return false; }
+    if (items.size() < 2) { why = "a mission needs at least one item after home"; return false; }
+    mis_.upload(items, now);
+    return true;
+}
+
+MissionUpload GcsLink::missionStatus() const {
+    std::lock_guard<std::mutex> lk(mx_);
+    return mis_.status();
+}
+
+std::vector<mav::MissionItemInt> GcsLink::missionItems() const {
+    std::lock_guard<std::mutex> lk(mx_);
+    return mis_.items();
 }
 
 int GcsLink::setMode(const std::string& name) {
@@ -685,7 +828,7 @@ int GcsLink::setMode(const std::string& name) {
     }
     if (!modeNumber(type, name, m)) {
         std::lock_guard<std::mutex> lk(mx_);
-        return cmd_.note("mode " + name, CommandResult::NOT_SENT, "no such mode", replay_ ? now_ : steadyS() - t0_);
+        return cmd_.note("mode " + name, CommandResult::NOT_SENT, "no such mode", clockNow());
     }
     // MAV_CMD_DO_SET_MODE: base mode "custom mode enabled", then the mode.
     return command(mav::CMD_DO_SET_MODE, {float(mav::MODE_FLAG_CUSTOM_MODE_ENABLED), float(m), 0, 0, 0, 0, 0},
@@ -710,7 +853,7 @@ int GcsLink::sendOrigin(double lat, double lon, double alt) {
     int id;
     uint8_t ts = 0, tc = 0;
     {
-        const double now = replay_ ? now_ : steadyS() - t0_;
+        const double now = clockNow();
         std::lock_guard<std::mutex> lk(mx_);
         if (replay_ || !opt_.allowCommands || !veh_.locked())
             return cmd_.note(b, CommandResult::NOT_SENT,
@@ -1164,7 +1307,7 @@ GcsLink::ParamState GcsLink::paramState(bool withTable) const {
 }
 
 int GcsLink::setParam(const std::string& name, float value) {
-    const double now = replay_ ? now_ : steadyS() - t0_;
+    const double now = clockNow();
     std::lock_guard<std::mutex> lk(mx_);
     if (replay_) return par_.note(name, value, "this is a replay", now);
     if (!opt_.allowCommands) return par_.note(name, value, "read-only: start with --allow-commands", now);
@@ -1173,7 +1316,7 @@ int GcsLink::setParam(const std::string& name, float value) {
 }
 
 void GcsLink::refetchParams() {
-    const double now = steadyS() - t0_;
+    const double now = clockNow();
     std::lock_guard<std::mutex> lk(mx_);
     if (!replay_) par_.startFetch(now);
 }

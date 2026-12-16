@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "flight_controller.hpp"
+#include "mavlink_msgs.hpp"
 #include "mavlink_v2.hpp"
 #include "vio_frame_align.hpp"
 #include "byte_link.hpp"
@@ -204,6 +205,10 @@ public:
     // target's angular size, radians (informational).
     bool sendLandingTarget(float angleXRad, float angleYRad, float distM, float sizeXRad = 0.f,
                            float sizeYRad = 0.f);
+    // A PHOTO TAKEN (CAMERA_IMAGE_CAPTURED): where the photographed point is,
+    // its number and its file. Broadcast, so ArduPilot passes it on to the
+    // ground station's link -- which is how a photo appears on its map.
+    bool sendCameraImageCaptured(const mav::CameraImageCaptured& c);
     // The FC will be asked to fuse vision: the parameter report then flags
     // VISO_TYPE / EK3 source settings and a missing EKF origin as problems.
     void setExpectVision(bool on) { expectVision_ = on; }

@@ -346,6 +346,12 @@ if(OpenCV_objdetect_FOUND OR TARGET opencv_objdetect)
   add_test(NAME atr_check COMMAND atr_train --eval ${CMAKE_CURRENT_SOURCE_DIR}/models/atr_vehicle_hog.yml
                                             --test-views 60 --assert 0.5 0.85 0.35)
   set_tests_properties(atr_check PROPERTIES TIMEOUT 300)
+  # The AERIAL model (kestrel sitl --gcs-mission's gimbal camera, 17-23 m up),
+  # on the same unseen town from its own height. Trained: P 0.78 R 0.40 at 1.0
+  # on 100 views; the film confirms a car on 3 frames before photographing it.
+  add_test(NAME atr_aerial_check COMMAND atr_train --eval ${CMAKE_CURRENT_SOURCE_DIR}/models/atr_vehicle_aerial_hog.yml
+                                                   --height 17-23 --dist 12-28 --test-views 60 --assert 1.0 0.6 0.3)
+  set_tests_properties(atr_aerial_check PROPERTIES TIMEOUT 300)
 endif()
 target_include_directories(flow_velocity_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(flow_velocity_check PRIVATE ${OpenCV_LIBS})
@@ -478,6 +484,7 @@ add_executable(kestrel
   # `kestrel sitl`: the same flight with ArduPilot SITL as the airframe, over
   # onboard's own MAVLink backend (serial or tcp:/udp:, byte_link.hpp).
   kestrel_sitl.cpp
+  kestrel_sortie.cpp
   sitl_plant.cpp
   child_proc.cpp
   # `kestrel geoloc`: GNSS-denied flight home on the ground's appearance
@@ -589,7 +596,17 @@ add_custom_command(OUTPUT ${ATR_CPP}
           -DSYM=atrModel -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_file.cmake
   DEPENDS ${ATR_MODEL} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_file.cmake
   COMMENT "Embedding the vehicle ATR into kestrel")
-target_sources(kestrel PRIVATE atr.cpp ${ATR_CPP})
+# ...and the AERIAL one: the same detector trained on the gimbal camera's view
+# from 17-23 m up (atr_train --height 17-23 --dist 12-28), for
+# `kestrel sitl --gcs-mission`'s photographs.
+set(ATR_AERIAL_MODEL ${CMAKE_CURRENT_SOURCE_DIR}/models/atr_vehicle_aerial_hog.yml)
+set(ATR_AERIAL_CPP ${CMAKE_CURRENT_BINARY_DIR}/embedded_atr_aerial.cpp)
+add_custom_command(OUTPUT ${ATR_AERIAL_CPP}
+  COMMAND ${CMAKE_COMMAND} -DIN=${ATR_AERIAL_MODEL} -DOUT=${ATR_AERIAL_CPP} -DNS=katr
+          -DSYM=atrAerialModel -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_file.cmake
+  DEPENDS ${ATR_AERIAL_MODEL} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_file.cmake
+  COMMENT "Embedding the aerial vehicle ATR into kestrel")
+target_sources(kestrel PRIVATE atr.cpp ${ATR_CPP} ${ATR_AERIAL_CPP})
 # kestrel's own SITL parameter files (sitl/kestrel_*.parm), compiled in:
 # `kestrel sitl --ardupilot` writes them beside an ArduPilot SITL that has
 # none (the one --get-ardupilot fetches), so the exe alone is enough.

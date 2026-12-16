@@ -44,6 +44,17 @@ constexpr Row kMsgs[] = {
     { MSG_OBSTACLE_DISTANCE,              23, 167 },
     { MSG_ODOMETRY,                       91, 233 },
     { MSG_STATUSTEXT,                     83,  54 },
+    { MSG_SET_MODE,                       89,   6 },
+    { MSG_MISSION_REQUEST,               230,   5 },
+    { MSG_MISSION_CURRENT,                28,   6 },
+    { MSG_MISSION_REQUEST_LIST,          132,   3 },
+    { MSG_MISSION_COUNT,                 221,   5 },
+    { MSG_MISSION_CLEAR_ALL,             232,   3 },
+    { MSG_MISSION_ITEM_REACHED,           11,   2 },
+    { MSG_MISSION_ACK,                   153,   4 },
+    { MSG_MISSION_REQUEST_INT,           196,   5 },
+    { MSG_MISSION_ITEM_INT,               38,  38 },
+    { MSG_CAMERA_IMAGE_CAPTURED,         133, 255 },
 };
 const Row* find(uint32_t id) {
     for (const Row& r : kMsgs) if (r.id == id) return &r;

@@ -266,7 +266,9 @@ void FlightShow::tick() {
         // and a GNSS-denied FC arms only on the VIO. Not before the plant's
         // clock is known, though: frames stamped on the tick count and then
         // on SITL's time JUMP, and a stereo-inertial SLAM resets on a jump.
-        if (p_.plant->timeS() >= 0.0) { telemetry(); mod_->run(cv::Mat(), wm_); feedVision(); }
+        if (p_.plant->timeS() >= 0.0 && p_.plant->moduleWhileIdle()) {
+            telemetry(); mod_->run(cv::Mat(), wm_); feedVision();
+        }
         return;
     }
     telemetry();

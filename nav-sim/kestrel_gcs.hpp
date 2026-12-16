@@ -39,6 +39,9 @@ public:
     // and not --headless. False, and why, on a bad line or a link that
     // cannot open.
     bool start(const std::vector<std::string>& args, std::string& why);
+    // ON THE AUTOPILOT'S CLOCK (GcsLink::setVehicleClock), for a SITL slowed
+    // by a renderer's lockstep. Before start().
+    void setVehicleClock(bool on);
     // Closes the link (and the .tlog); writes --shot if one was asked for.
     void stop();
     bool started() const;
@@ -57,6 +60,11 @@ public:
     // heard: `start` runs when it is clicked and returns what to say (shown as
     // an advisory). Empty: no button.
     void setStartSitl(std::function<std::string()> start);
+    // --operator: the step it is on ("" when there is no operator), whether it
+    // has finished, and why it stopped if a step could not be done.
+    std::string operatorStep() const;
+    bool operatorDone() const;
+    std::string operatorFailure() const;
     static cv::Size size();          // what frame() draws: 1280 x 760
     struct Impl;
 private:

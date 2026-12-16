@@ -2,6 +2,7 @@
 // and measure it on one it never saw.
 //
 //   atr_train [--seeds A-B] [--test-seed S] [--views N] [--out FILE.yml] [--dump DIR]
+//             [--height LO-HI] [--dist LO-HI]   (the camera's height and range)
 //
 // For each training seed: a town (genTown), every vehicle in it found as a
 // connected set of car voxels (katr::VehicleIndex), and N forward views from
@@ -54,9 +55,16 @@ bool freeAt(const sim::VoxelWorld& w, float e, float n, float u) {
     return w.inBounds(x, y, z);
 }
 
+// The camera's height over the street and its distance to the vehicle it is
+// aimed at. Default: the forward camera at 2.5-4 m, 4-16 m off. --height /
+// --dist give the GIMBAL camera of a mission flown higher (kestrel sitl
+// --gcs-mission): 12-25 m up, 10-40 m off, looking down at it.
+float gH0 = 2.5f, gH1 = 4.f, gD0 = 4.f, gD1 = 16.f;
+
 std::vector<View> makeViews(unsigned seed, int nViews, std::mt19937& rng) {
     sim::VoxelWorld w;
     sim::TownParams tp; tp.seed = seed;
+    tp.heightM = std::max(tp.heightM, gH1 + 4.f);       // room above the roofs for the gimbal's views
     sim::WorldSpawn sp;
     sim::genTown(w, tp, &sp);
     katr::VehicleIndex vi;
@@ -68,16 +76,19 @@ std::vector<View> makeViews(unsigned seed, int nViews, std::mt19937& rng) {
     int tries = 0;
     while (int(out.size()) < nViews && tries++ < nViews * 40) {
         sim::CamPose cam;
-        cam.u = sp.sGround + u(2.5f, 4.f);
+        cam.u = sp.sGround + u(gH0, gH1);
         if (U(rng) < 0.7f && vi.count() > 0) {
             const cv::Point3f c = vi.centres()[size_t(rng() % vi.centres().size())];
-            const float d = u(4.f, 16.f), b = u(0.f, 6.2832f);
+            const float d = u(gD0, gD1), b = u(0.f, 6.2832f);
             cam.e = c.x + d * std::sin(b); cam.n = c.y + d * std::cos(b);
             cam.yawDeg = float(std::atan2(c.x - cam.e, c.y - cam.n) * 180 / 3.14159265) + u(-20.f, 20.f);
             cam.pitchDeg = -float(std::atan2(cam.u - c.z, d) * 180 / 3.14159265) + u(-5.f, 5.f);
         } else {
             cam.e = u(4.f, size - 4.f); cam.n = u(4.f, size - 4.f);
-            cam.yawDeg = u(0.f, 360.f); cam.pitchDeg = u(-20.f, -5.f);
+            cam.yawDeg = u(0.f, 360.f);
+            // Aimed nowhere in particular, at the same depression as an aimed view.
+            const float dep = float(std::atan2(0.5f * (gH0 + gH1), 0.5f * (gD0 + gD1)) * 180 / 3.14159265);
+            cam.pitchDeg = gH1 <= 4.f ? u(-20.f, -5.f) : -dep + u(-10.f, 10.f);   // the forward model's, unchanged
         }
         if (!freeAt(w, cam.e, cam.n, cam.u)) continue;
         const cv::Mat bgr = sim::renderFootage(w, cam, katr::kCamW, katr::kCamH, katr::kCamHfov, 60.f,
@@ -211,6 +222,8 @@ int main(int argc, char** argv) {
         else if (a == "--eval" && more) evalOnly = argv[++i];
         else if (a == "--upscale" && more) upscale = float(std::atof(argv[++i]));
         else if (a == "--show" && more) show = argv[++i];
+        else if (a == "--height" && more) std::sscanf(argv[++i], "%f-%f", &gH0, &gH1);
+        else if (a == "--dist" && more) std::sscanf(argv[++i], "%f-%f", &gD0, &gD1);
         else if (a == "--assert" && i + 3 < argc) {
             assertThr = std::atof(argv[++i]); assertP = std::atof(argv[++i]); assertR = std::atof(argv[++i]);
         }
@@ -359,4 +372,6 @@ int main(int argc, char** argv) {
 namespace katr {
 const unsigned char* atrModelBytes() { return nullptr; }
 size_t atrModelSize() { return 0; }
+const unsigned char* atrAerialModelBytes() { return nullptr; }
+size_t atrAerialModelSize() { return 0; }
 }  // namespace katr

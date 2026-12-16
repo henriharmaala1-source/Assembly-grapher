@@ -86,6 +86,12 @@ public:
     virtual bool fcEkf(float& velVar, float& posVar, uint16_t& flags) const {
         (void)velVar; (void)posVar; (void)flags; return false;
     }
+    // Whether the aircraft's module (the depth camera, the map, the VIO) runs
+    // while the plant is not flyable -- aboard it does, for the FC's pre-arm
+    // proximity and a GNSS-denied FC's position. A plant whose flight is the
+    // FC's own (kestrel sitl --gcs-mission, --revisit) says no: nothing of it
+    // is sent, and it is most of the cost of a tick.
+    virtual bool moduleWhileIdle() const { return true; }
     // The FC's GNSS fix type (0 none, 3 3D), as GPS_RAW_INT reports it; < 0
     // where there is no FC to ask (the kinematic plant).
     virtual int gnssFix() const { return -1; }

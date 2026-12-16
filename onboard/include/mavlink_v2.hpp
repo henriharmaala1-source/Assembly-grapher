@@ -83,11 +83,29 @@ enum : uint32_t {
     MSG_OBSTACLE_DISTANCE             = 330,
     MSG_ODOMETRY                      = 331,
     MSG_STATUSTEXT                    = 253,
+    // THE MISSION PROTOCOL (a ground station uploading waypoints) and the
+    // camera's capture report (the companion's photos, to the ground station).
+    MSG_SET_MODE                      = 11,
+    MSG_MISSION_REQUEST               = 40,
+    MSG_MISSION_CURRENT               = 42,
+    MSG_MISSION_REQUEST_LIST          = 43,
+    MSG_MISSION_COUNT                 = 44,
+    MSG_MISSION_CLEAR_ALL             = 45,
+    MSG_MISSION_ITEM_REACHED          = 46,
+    MSG_MISSION_ACK                   = 47,
+    MSG_MISSION_REQUEST_INT           = 51,
+    MSG_MISSION_ITEM_INT              = 73,
+    MSG_CAMERA_IMAGE_CAPTURED         = 263,
 };
 
 // MAV_CMD values used with COMMAND_LONG.
 enum : uint16_t {
+    CMD_NAV_WAYPOINT         = 16,
+    CMD_NAV_RETURN_TO_LAUNCH = 20,
+    CMD_NAV_LAND             = 21,
     CMD_NAV_TAKEOFF          = 22,
+    CMD_DO_CHANGE_SPEED      = 178,
+    CMD_MISSION_START        = 300,
     CMD_DO_SET_MODE          = 176,
     CMD_COMPONENT_ARM_DISARM = 400,
     CMD_SET_MESSAGE_INTERVAL = 511,

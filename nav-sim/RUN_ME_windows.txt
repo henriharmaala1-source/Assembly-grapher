@@ -159,6 +159,8 @@ text menu rather than dying. A build without OpenCV highgui does the same.
                [--oa [--oa-leg M]] [--prx-hold] [--fault KIND[@T[:D]]]
                [--fault-limit S] [--fault-when moving|still]
                [--dock [--tour [--intruder]]] [--gps-error M] [--video FILE]
+               [--gcs-mission STEPS|default [--photos DIR]]
+               [--revisit [--trip N,E;N,E...]]
                [--gcs-map DIR] [--csv FILE] [--shot PREFIX]
         THE SAME AUTONOMY FLYING ARDUPILOT. Everything `mission sim` flies --
         onboard's voxel module, MissionController, SCRIPT mode -- but the
@@ -261,6 +263,35 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         this flight's map folder for the ground station (see THE GCS ON THE
         SIMULATOR, under kestrel gcs). Rendering every frame on the CPU slows
         SITL to ~0.1x: a 3-minute tour takes ~30-40 minutes to film.
+        SORTIES ARDUPILOT FLIES ITSELF (the window: the "sortie" button, in
+        the fault's place; both fly --world region unless told otherwise):
+        --gcs-mission STEPS: THE MISSION FROM THE GROUND STATION. A ground
+        station (the one kestrel gcs runs) on SITL's tcp:5762 is worked by a
+        scripted operator -- `kestrel gcs --operator`'s steps; the cursor
+        clicks PLAN, waypoints on the map, height, speed, UPLOAD and START --
+        and from there ArduPilot flies the mission in AUTO: out of the dock,
+        the waypoints, RETURN TO LAUNCH, and its own precision landing into
+        the box. kestrel never steers: it runs the gimbal camera (45 deg down)
+        with the AERIAL vehicle ATR (trained from 17-23 m up), photographs each
+        car it sees on 3 frames at one place (saved in --photos DIR, and
+        reported with CAMERA_IMAGE_CAPTURED, which the station marks on its
+        map), and sends LANDING_TARGET from the downward camera for the
+        landing. Each photo is checked on the true world and said: a vehicle
+        or not, and how far off its geotag (flat ground at the take-off height
+        is assumed). `default` (the window's): a loop over the region's town,
+        west of its dock, at 20 m. The film opens on the ground station while
+        the mission is planned and sent, then cuts to the aircraft.
+        --revisit: FIND THE SAME SPOT AGAIN BY CAMERA, WITH NO GPS AT ALL
+        (start SITL with kestrel_vio.parm too; --ardupilot auto does).
+        ArduPilot's position is the downward camera's VIO, started on the
+        dock's marker. Out of the dock to --alt (default 25 m), the ground below
+        is learned into a place memory; a trip (--trip, N,E metres from the
+        spot; kestrel sends ArduPilot position targets and it flies them on its
+        drifting estimate); back to where the VIO says the spot is; the camera
+        matched against what it learned says how far off it really is, and
+        that is flown until it says "here"; then down and into the box. It
+        prints how far off the spot it came back on the VIO alone, and how far
+        after the camera found it (both on the truth, which nothing else uses).
         Every run reports how well the aircraft HOLDS STILL while the mission
         commands zero velocity (THINK/SCAN): the true speed's RMS. --csv
         appends one row per run; --shot writes PREFIX_mission.png, _chase.png,
@@ -436,6 +467,17 @@ text menu rather than dying. A build without OpenCV highgui does the same.
                       nothing is sent anywhere. Paste its output back if you
                       want it looked at. In the window: GCS -> map objects ->
                       "score against the map" / "tune to this folder".
+        A MISSION FROM THE STATION (GPS tab, commands on): PLAN, then click
+        the map to put waypoints (dragging still pans), - / + for the height
+        and the speed, UPLOAD (the MAVLink mission protocol: TAKEOFF, the
+        speed, the waypoints, RETURN TO LAUNCH; the map says when ArduPilot
+        has ACCEPTED it) and START (two clicks: GUIDED, arm, MISSION_START --
+        ArduPilot flies it in AUTO). Photos the companion reports
+        (CAMERA_IMAGE_CAPTURED) are marked where they were taken of, with
+        thumbnails when the file is readable from this computer.
+        --operator "STEPS": a scripted operator works the window -- the cursor
+        moves and clicks, exactly as yours would (kestrel gcs --help lists the
+        steps); exit 6 if a step cannot be done.
         OBJECTS FROM THE SATELLITE VIEW (nav-sim\docs\map_detect.md): on
         the GPS tab click DETECT, drag a box over what to scan (right-drag
         pans, the wheel zooms), and SCAN. The box is cut into squares of

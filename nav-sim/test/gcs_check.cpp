@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <thread>
 #include <vector>
@@ -330,7 +331,78 @@ static void tcpNobodyTest() {
     CHECK(tried < ByteLink::kConnectMs / 1000.0 + 0.5);
 }
 
+
+// THE MISSION UPLOAD (MissionService): COUNT re-sent until the first request,
+// each item asked for answered with its own seq and our targets, ACCEPTED only
+// after the last item was asked for, and silence turned into "no reply".
+static void missionTests() {
+    using P = std::vector<std::pair<uint32_t, mav::Payload>>;
+    std::vector<mav::MissionItemInt> items(4);
+    items[1].command = mav::CMD_NAV_TAKEOFF; items[1].z = 20;
+    items[2].command = mav::CMD_NAV_WAYPOINT; items[2].x = 614000000; items[2].y = 238000000; items[2].z = 20;
+    items[3].command = mav::CMD_NAV_RETURN_TO_LAUNCH;
+    MissionService ms;
+    ms.upload(items, 0.0);
+    CHECK(ms.status().state == MissionUpload::SENDING && ms.status().count == 4);
+    P out;
+    ms.tick(0.0, 1, 1, out);
+    CHECK(out.size() == 1 && out[0].first == mav::MSG_MISSION_COUNT);
+    out.clear(); ms.tick(1.0, 1, 1, out);
+    CHECK(out.empty());                                   // not yet: kRetryS
+    out.clear(); ms.tick(1.6, 1, 1, out);
+    CHECK(out.size() == 1 && out[0].first == mav::MSG_MISSION_COUNT);   // re-sent
+    auto req = [&](uint16_t seq, double t) {
+        mav::MissionRequest r; r.seq = seq; r.targetSys = 255; r.targetComp = 190; r.isInt = true;
+        ms.onRequest(r, 255, 190, t);
+    };
+    for (uint16_t k = 0; k < 4; ++k) {
+        req(k, 2.0 + k);
+        out.clear(); ms.tick(2.0 + k, 1, 1, out);
+        CHECK(out.size() == 1 && out[0].first == mav::MSG_MISSION_ITEM_INT);
+        mav::Msg m;
+        m.id = mav::MSG_MISSION_ITEM_INT;
+        std::memcpy(m.pay, out[0].second.b, size_t(out[0].second.n));
+        m.len = 38;
+        mav::MissionItemInt back;
+        CHECK(mav::decode(m, back) && back.seq == k && back.targetSys == 1 && back.targetComp == 1);
+        if (k == 2) CHECK(back.command == mav::CMD_NAV_WAYPOINT && back.x == 614000000);
+        if (k == 2) {                                     // an early ACCEPTED is not this upload's
+            mav::MissionAck a; a.targetSys = 255; a.targetComp = 190; a.type = mav::MAV_MISSION_ACCEPTED;
+            ms.onAck(a, 255, 190, 4.5);
+            CHECK(ms.status().state == MissionUpload::SENDING);
+        }
+    }
+    mav::MissionAck ok; ok.targetSys = 255; ok.targetComp = 190; ok.type = mav::MAV_MISSION_ACCEPTED;
+    ms.onAck(ok, 255, 190, 6.0);
+    CHECK(ms.status().state == MissionUpload::ACCEPTED && ms.status().highest == 3);
+    // A refusal, in words.
+    ms.upload(items, 10.0);
+    req(0, 10.5);
+    mav::MissionAck bad = ok; bad.type = 4;               // MAV_MISSION_NO_SPACE
+    ms.onAck(bad, 255, 190, 11.0);
+    CHECK(ms.status().state == MissionUpload::REJECTED && ms.status().why == "no space");
+    // Nobody there: four COUNTs, then NO REPLY.
+    MissionService quiet;
+    quiet.upload(items, 0.0);
+    for (double t = 0; t < 10.0; t += 0.25) { out.clear(); quiet.tick(t, 1, 1, out); }
+    CHECK(quiet.status().state == MissionUpload::NO_REPLY);
+    // The photos: one per image index, the companion's ids kept.
+    Vehicle v;
+    mav::CameraImageCaptured c;
+    c.imageIndex = 3; c.latE7 = 614000123; c.fileUrl = "file:///tmp/IMG_0003.jpg";
+    mav::Codec tx(1, 191);
+    uint8_t fr[300];
+    const int n = tx.frame(mav::MSG_CAMERA_IMAGE_CAPTURED, mav::cameraImageCapturedPayload(c), fr);
+    mav::Codec rx(255, 190);
+    mav::Msg m;
+    for (int i = 0; i < n; ++i)
+        if (rx.feed(fr[i], m)) { v.onMsg(m, 1.0); v.onMsg(m, 2.0); }
+    CHECK(v.photos.size() == 1 && v.photos[0].c.imageIndex == 3 && v.photos[0].compid == 191 &&
+          v.photos[0].c.fileUrl == "file:///tmp/IMG_0003.jpg" && v.photos[0].t == 2.0);
+}
+
 int main() {
+    missionTests();
     vehicleTests();
     lossTest();
     tlogTests();

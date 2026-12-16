@@ -64,6 +64,16 @@ struct SitlParams {
     // (onboard/include/prox_ground_hold.hpp) -- the aircraft's FcLink rule.
     bool prxHold = false;
     float prxHoldAltM = 1.0f;
+    // A PASSENGER (`kestrel sitl --gcs-mission`): the ground station gives the
+    // mission and ArduPilot flies it in AUTO. This plant then never asks for a
+    // mode, never arms, never takes off and sends no setpoint: it connects,
+    // reads SITL's truth (the cameras are rendered from it) and is never
+    // "flyable" -- FlightShow's own autonomy does not run.
+    bool passenger = false;
+    // HANDS OFF AFTER THE TAKE-OFF (`kestrel sitl --revisit`): GUIDED, armed
+    // and up to takeoffM as usual, then no setpoint from FlightShow and its
+    // autonomy idle -- the caller sends ArduPilot position targets itself.
+    bool handsOff = false;
     bool verbose = true;
 };
 
@@ -92,6 +102,7 @@ public:
     bool fcEkf(float& velVar, float& posVar, uint16_t& flags) const override;
     int gnssFix() const override;
     long proximitySent() const { return proxSent_; }
+    bool moduleWhileIdle() const override { return !p_.passenger && !p_.handsOff; }
     long proximityHeld() const { return proxHeld_; }
     // SITL's simulated clock (ATTITUDE time_boot_ms), -1 before it is known.
     double timeS() const override;
@@ -107,7 +118,7 @@ public:
     // timeout). For the end of a run.
     void land(double timeoutS = 30.0);
 
-    enum class Stage { LINK, GUIDED, ARM, TAKEOFF, FLYING, FAILED };
+    enum class Stage { LINK, GUIDED, ARM, TAKEOFF, FLYING, FAILED, PASSENGER };
     Stage stage() const { return stage_; }
     const char* stageName() const;
     const std::string& failure() const { return failure_; }

@@ -55,6 +55,7 @@
 #include "footage.hpp"
 #include "flight_view.hpp"
 #include "kestrel_mission.hpp"
+#include "kestrel_sortie.hpp"
 #include "map_synth.hpp"
 #include "mission_compile.hpp"
 #include "mission_program.hpp"
@@ -110,6 +111,13 @@ struct Options {
     // (kmapsynth::writeFlightMap: its world and seed, the dock, the spawn at
     // SITL's home), so `kestrel gcs --tiles DIR` draws the street it flies in.
     std::string gcsMap;
+    // --gcs-mission: the ground station's operator script; the mission is
+    // theirs and ArduPilot flies it (kestrel_sortie.hpp). --photos: where the
+    // companion saves what it photographs.
+    std::string gcsMission, photos = "photos";
+    // --revisit: GNSS-denied, learn the spot over the dock, a trip, find it.
+    bool revisit = false;
+    std::string trip = "0,-100;-60,-100;-60,0";
     // The whole sortie as a video: every sensor at once (dock_video.hpp).
     std::string video;
     // ARDUPILOT ITSELF: "auto" starts the ArduCopter SITL kestrel carries
@@ -173,6 +181,21 @@ bool parse(const std::vector<std::string>& a, Options& o) {
         else if (a[i] == "--tour") o.tour = o.dock = true;
         else if (a[i] == "--intruder") o.intruder = true;
         else if (a[i] == "--gcs-map" && more) o.gcsMap = a[++i];
+        else if (a[i] == "--gcs-mission" && more) {
+            o.gcsMission = a[++i];
+            o.dock = true; o.sitl.passenger = true;
+            // THE DEFAULT OPERATOR, for --world region: the town lies west of
+            // the dock (genRegion puts the dock 55 m beyond its east edge). A
+            // loop over it at 20 m, 6 m/s, and home: over the dock at 8 m (its
+            // marker is unreadable from 20) and LAND, on the precision landing.
+            if (o.gcsMission == "default")
+                o.gcsMission = "wait-home 900; click GPS; click ZOOM-; click PLAN; wp -100 40; wp -230 40; "
+                               "wp -230 -90; wp -100 -90; alt 20; speed 6; click END; click UPLOAD; wait-mission 120; "
+                               "click START; click START; wait-auto 300; wait-disarmed 3000";
+        }
+        else if (a[i] == "--photos" && more) o.photos = a[++i];
+        else if (a[i] == "--revisit") { o.revisit = true; o.dock = true; o.sitl.vio = true; o.sitl.handsOff = true; }
+        else if (a[i] == "--trip" && more) o.trip = a[++i];
         else if (a[i] == "--gps-error" && more) o.gpsError = float(std::atof(a[++i].c_str()));
         else if (a[i] == "--video" && more) o.video = a[++i];
         else if (a[i] == "--ardupilot" && more) o.ardupilot = a[++i];
@@ -186,6 +209,13 @@ bool parse(const std::vector<std::string>& a, Options& o) {
             }
         }
         else { std::fprintf(stderr, "[sitl] unknown argument: %s\n", a[i].c_str()); return false; }
+    }
+    {
+        // The sorties ArduPilot flies are made for the kilometre of country:
+        // without --world they fly it, not the gallery.
+        bool worldGiven = false;
+        for (const std::string& x : a) worldGiven = worldGiven || x == "--world";
+        if ((!o.gcsMission.empty() || o.revisit) && !worldGiven) o.fp.world = "region";
     }
     if (o.fp.world != "gallery" && o.fp.world != "hall" && o.fp.world != "town" && o.fp.world != "woodland" &&
         o.fp.world != "region") {
@@ -203,6 +233,18 @@ bool parse(const std::vector<std::string>& a, Options& o) {
     }
     if (o.sitl.oa && !o.script.empty()) {
         std::fprintf(stderr, "[sitl] --oa flies AUTONOMY's legs; a script commands its own moves\n");
+        return false;
+    }
+    if (!o.gcsMission.empty() && (o.tour || !o.script.empty() || o.fp.vio || o.fp.slam || o.sitl.oa ||
+                                  !o.fault.empty())) {
+        std::fprintf(stderr, "[sitl] --gcs-mission: the ground station gives the mission and ArduPilot flies it; "
+                             "it takes no --tour, --script, --vio, --slam, --oa or --fault\n");
+        return false;
+    }
+    if (o.revisit && (!o.gcsMission.empty() || o.tour || !o.script.empty() || o.fp.vio || o.fp.slam || o.sitl.oa ||
+                      !o.fault.empty())) {
+        std::fprintf(stderr, "[sitl] --revisit flies its own sortie on the downward VIO; it takes no --gcs-mission, "
+                             "--tour, --script, --vio, --slam, --oa or --fault\n");
         return false;
     }
     if (o.intruder && !o.tour) {
@@ -323,7 +365,7 @@ bool planArduPilot(const Options& o, const std::string& exeDir, ArduPilotRun& r,
                                            binDir + "/../../../Tools/autotest/default_params"};
     std::vector<std::string> want = {"copter.parm", "kestrel_sitl.parm"};
     if (o.dock) want.push_back("kestrel_dock.parm");
-    if (o.fp.vio || o.fp.slam) want.push_back("kestrel_vio.parm");
+    if (o.fp.vio || o.fp.slam || o.sitl.vio) want.push_back("kestrel_vio.parm");
     if (o.sitl.oa) want.push_back("kestrel_oa.parm");
     r.cwd = binDir;
     std::string defaults;
@@ -436,6 +478,28 @@ const char* usageText() {
         "              against the truth and the FC's GNSS, the forward RGB camera with\n"
         "              the vehicle ATR's boxes and the landmark learned at the dock,\n"
         "              the dock's positioning. .mp4 needs ffmpeg, else .avi\n"
+        "  --gcs-mission STEPS  THE MISSION FROM THE GROUND STATION (implies --dock):\n"
+        "              a ground station on SITL's tcp:5762, worked by a scripted\n"
+        "              operator (`kestrel gcs --operator`'s STEPS: the cursor clicks\n"
+        "              PLAN, waypoints, UPLOAD, START), sends the mission; ArduPilot\n"
+        "              flies it in AUTO out of the dock and home, and lands in the\n"
+        "              box on its precision landing. kestrel is the companion only:\n"
+        "              the gimbal camera's aerial ATR, a PHOTO of each vehicle seen\n"
+        "              3 times (saved, and CAMERA_IMAGE_CAPTURED to the station's\n"
+        "              map), LANDING_TARGET from the downward camera. Each photo is\n"
+        "              checked on the true world. Start SITL with kestrel_dock.parm.\n"
+        "              `default`: a loop over --world region's town (west of its dock)\n"
+        "  --photos DIR  where the photos go (default photos)\n"
+        "  --revisit   FIND THE SAME SPOT AGAIN BY CAMERA, GNSS-DENIED (implies --dock):\n"
+        "              no GPS at all; ArduPilot's position is the downward camera's\n"
+        "              VIO (ODOMETRY). Out of the dock to --alt (default 25 m), learn\n"
+        "              the ground below into a place memory, fly --trip on ArduPilot\n"
+        "              position targets, come back to where the VIO says the spot\n"
+        "              is, match the camera against what it learned and fly the\n"
+        "              difference, then land in the box. The truth only scores it.\n"
+        "              Start SITL with kestrel_vio.parm and kestrel_dock.parm\n"
+        "  --trip      the trip's legs, N,E metres from the spot, ';'-separated\n"
+        "              (default 0,-100;-60,-100;-60,0)\n"
         "  --csv       append one row of the result to FILE\n"
         "  --shot      write PREFIX_mission.png, _chase.png and _depth.png at the end\n"
         "  exit: 0 flown clean, 1 contact, 2 usage, 3 SITL not reached or not airborne,\n"
@@ -483,7 +547,15 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
         o.fp.persistMap = true;
         if (o.gpsError < 0.f) o.gpsError = 1.f;
         o.seconds = std::max(o.seconds, 480.f);
-        if (o.script.empty()) {
+        if (!o.gcsMission.empty()) {
+            o.seconds = std::max(o.seconds, 900.f);     // SITL's boot, the planning, the mission
+            if (o.gcsMap.empty()) o.gcsMap = "gcs_mission_map";
+        } else if (o.revisit) {
+            // "Flying higher": --alt is the learning height, 25 m unless given.
+            if (o.fp.altM <= 3.f) o.fp.altM = 25.f;
+            o.sitl.takeoffM = o.fp.altM;
+            o.seconds = std::max(o.seconds, 900.f);
+        } else if (o.script.empty()) {
             // THE PATROL, from the world's own free space round the dock: a
             // throwaway flight of the same world (no plant) to read it.
             kshow::FlightParams fp0 = o.fp;
@@ -590,6 +662,27 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
     }
     o.fp.plant = plant;
     kshow::FlightShow f(o.fp);
+    if (!o.gcsMission.empty()) {
+        SortieArgs sa;
+        sa.operatorSteps = o.gcsMission;
+        sa.video = o.video;
+        sa.gcsMap = o.gcsMap;
+        sa.photoDir = o.photos;
+        sa.seconds = o.seconds;
+        sa.speedup = o.speedup;
+        sa.realtime = o.realtime;
+        return runGcsMission(sa, *plant, f, o.fp);
+    }
+    if (o.revisit) {
+        SortieArgs sa;
+        sa.video = o.video;
+        sa.seconds = o.seconds;
+        sa.speedup = o.speedup;
+        sa.realtime = o.realtime;
+        sa.trip = o.trip;
+        sa.altM = o.fp.altM;
+        return runRevisit(sa, *plant, f, o.fp);
+    }
     if (!o.script.empty() && !f.script()) return 1;
     std::printf("[sitl] %s (seed %u), %dx%d stereo depth, %s, up to %.0f s after takeoff\n",
                 o.fp.world.c_str(), o.fp.seed, o.fp.camW, o.fp.camH,

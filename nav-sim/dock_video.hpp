@@ -224,11 +224,11 @@ public:
     struct FusedParams {
         bool on = false;
         bool beamMap = true;
-        bool imuGate = true;
+        bool imuGate = false;        // measured worse (docs/sorties.md): off unless asked for
         float beamRadiusM = 15.f;
         float gateMps = 1.2f;        // a frame's velocity this far from the IMU's: rejected
         float coastMaxS = 1.5f;      // longer without an accepted frame: not valid
-        bool coastOnStep = true;     // coast on the IMU while a surface step is unconfirmed
+        bool coastOnStep = false;    // coast while a surface step is unconfirmed: measured worse, off
     };
     void setFused(const FusedParams& p) { fp_ = p; }
     const FusedParams& fused() const { return fp_; }

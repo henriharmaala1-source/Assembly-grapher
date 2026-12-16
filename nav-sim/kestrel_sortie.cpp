@@ -660,11 +660,13 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
     dvio.setSurfaceAware(true);          // 25 m over a forest: the canopy is what it sees
     {
         // --vio-depth fused: the surface filter and the beam's remembered track
-        // (test/downvio_bench: the trip's mean error halved over 4 seeds). The
-        // IMU gate stays off: it made the bench's drift 2-5x worse.
+        // (test/downvio_bench, 4 seeds, paired against plane: the trip's mean
+        // error 5.90 -> 2.28 m, -3.63 +/- 0.65). The IMU gate and coasting on an
+        // unconfirmed step stay off: both measured worse.
         kvid::DownVio::FusedParams fp;
         fp.on = a.vioDepth == "fused";
         fp.imuGate = false;
+        fp.coastOnStep = false;
         dvio.setFused(fp);
         std::printf("[sitl] downward VIO depth: %s\n", fp.on ? "fused (surface filter + the beam's track)"
                                                           : "plane (the rangefinder's height, gated)");

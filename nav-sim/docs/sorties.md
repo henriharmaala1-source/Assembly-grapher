@@ -146,3 +146,54 @@ from one camera plus a rangefinder, as a single plane.
 `test/revisit_check` covers the finding on its own: learn the dock from 25 m,
 then find it from 3–14 m off (and turned up to 180°). Measured: 5 of 6 found,
 0.28–0.78 m out, no wrong fix.
+
+## The downward VIO's depth: what was tried, measured
+
+`test/downvio_bench` flies the downward VIO over the revisit trip (329 m at
+40 m, region seeds 1–4). The flight is shaped like ArduPilot's: 1 m/s² legs at
+5 m/s, the ~10° lean SITL's quad holds, and sway. The sensors are a baro with
+drift, an IMU with noise and bias, and the raycast rangefinder. Every frame is
+rendered once and stepped through every version, so the comparisons are
+paired. Raw data: `downvio_bench_40m.csv`.
+
+**Why depth at all.** The VIO solves each frame's motion from tracked corners
+whose 3D position it knows. One camera cannot see depth, so it is inferred.
+
+- **plane** (the films): one flat plane at the rangefinder's height. Readings
+  more than 0.3 m from the baro's prediction are rejected as "a car passing
+  underneath". Over a 20 m forest that rejects the canopy and scales motion as
+  if the ground were 40 m below.
+- **fused**:
+  - The surface under the beam is the baro minus the rangefinder, filtered. A
+    step is believed after three agreeing readings.
+  - The beam's measured track is remembered: a 256 × 256 grid of 1 m cells
+    that wraps round, each hit filling 2 m around it.
+  - A pixel's ray uses the remembered surface where it lands; otherwise the
+    current surface, within 15 m of the beam; otherwise it gets no depth.
+  - Depth is computed on an 8-pixel grid.
+
+| version | end error | mean over the trip | vs plane, mean (paired, se) | ms/frame |
+|---|---|---|---|---|
+| plane | 7.61 m | 5.90 m | — | 8.1–9.4 |
+| **fused** (the default) | **3.20 m** | **2.28 m** | **−3.63 ± 0.65** | 3.5–4.0 |
+| fused, coasting on the IMU while a step is unconfirmed | 4.63 m | 2.94 m | −2.96 ± 0.96 | 3.8–4.3 |
+| the surface filter alone, no remembered track | 13.10 m | 6.00 m | worse | 4.2–4.8 |
+| + an IMU gate at 4 m/s (refuse frames the accelerometer did not feel) | 19.15 m | 13.51 m | worse | 3.5–4.0 |
+| + the IMU gate at 2.5 m/s | 31.26 m | 18.57 m | worse | 3.5–4.0 |
+
+What these numbers say:
+
+- **The remembered track is what works.** The surface filter alone is no better
+  than the plane.
+- **Fused is also cheaper than plane:** about 2,700 rays a frame against
+  172,800.
+- **Coasting on an unconfirmed step loses** against not coasting: end error
+  −1.43 ± 0.22 m, better on every seed.
+- **The IMU gate loses badly.** The frames it refused were the VIO's
+  frame-to-frame noise, which averages out; coasting on the IMU's integrated
+  velocity drifts. A jump the accelerometer did not feel is a good idea in
+  principle, but it needs a proper filter (the camera's velocity measured
+  against the IMU's propagation), not accept-or-refuse. ArduPilot's EKF does
+  that already with the ODOMETRY it is sent.
+
+Not yet measured in SITL with the fused default: the films above flew plane.

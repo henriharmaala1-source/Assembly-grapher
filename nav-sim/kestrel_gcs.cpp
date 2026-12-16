@@ -1681,6 +1681,18 @@ void click(int id, Ui& ui, GcsLink& g, double now) {
         if (ui.endLand && haveHomeFor(g)) {
             double hl = 0, ho = 0;
             homeOf(g, hl, ho);
+            // FACING THE WAY IT STOOD: a dock's box squares only an aircraft
+            // that comes down nose-on, and AUTO lands facing its last leg. The
+            // heading now (it is on the pad: UPLOAD is refused while armed),
+            // held from the leg home on -- CONDITION_YAW runs alongside the
+            // next nav command, so it goes before the waypoint over home.
+            double tt = 0;
+            const Vehicle vv = g.snapshot(tt);
+            mav::MissionItemInt yaw;
+            yaw.command = mav::CMD_CONDITION_YAW; yaw.frame = mav::MAV_FRAME_MISSION;
+            yaw.p1 = float(std::fmod(vv.att.yaw * 180.0 / kPi + 360.0, 360.0));
+            yaw.p2 = 0; yaw.p3 = 0; yaw.p4 = 0;            // default rate, the shorter way, absolute
+            items.push_back(yaw);
             mav::MissionItemInt over;
             over.command = mav::CMD_NAV_WAYPOINT;
             over.x = int32_t(std::lround(hl * 1e7)); over.y = int32_t(std::lround(ho * 1e7));
@@ -2007,7 +2019,8 @@ const char* usageText() {
            "  A MISSION (the GPS tab, with --allow-commands): PLAN, click the map to put\n"
            "  waypoints (a drag still pans), set the height and speed, UPLOAD -- the MAVLink\n"
            "  mission protocol: TAKEOFF, the speed, the waypoints, then RETURN TO LAUNCH or\n"
-           "  (END: LAND) back over home at 8 m and LAND on its precision landing -- and\n"
+           "  (END: LAND) facing the way it stood, back over home at 8 m, and LAND on its\n"
+           "  precision landing -- and\n"
            "  START (two clicks): GUIDED, arm, MISSION_START; ArduPilot flies it in AUTO.\n"
            "  The companion's photos (CAMERA_IMAGE_CAPTURED) are drawn where they were\n"
            "  taken of, with thumbnails when the file can be read from here.\n"

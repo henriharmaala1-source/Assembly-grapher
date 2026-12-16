@@ -29,7 +29,7 @@
 // The film: the ground station full-screen while the mission is planned,
 // uploaded and started; then, from the lift, the aircraft -- the chase view,
 // the gimbal camera with the ATR's boxes, the downward camera, the photos,
-// the dock -- with the ground station's live map in a corner.
+// the dock, height and speed -- the drone's views only.
 // ---------------------------------------------------------------------------
 
 #include <memory>

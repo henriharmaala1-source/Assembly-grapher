@@ -190,6 +190,17 @@ public:
     double heightUsed() const { return hUsed_; }
     double rangefinder() const { return rf_; }
     bool rangefinderGated() const { return gated_; }
+    // WHAT THE CAMERA IS LOOKING AT, from high up (kestrel sitl --revisit).
+    // The gate above is right at 3 m over a street -- a car passing under is
+    // not the ground -- and wrong at 25 m over a FOREST: everything the camera
+    // sees is canopy 5 m below it, and scaling it as ground 25 m below makes
+    // every metre of motion five (the first --revisit lost 16 m in 10 s
+    // crossing the trees round the dock). On, the rangefinder's own surface is
+    // used when it has disagreed with the ground for most of the last 2 s by
+    // more than a fifth of the height: its median then. Off (the dock films):
+    // unchanged.
+    void setSurfaceAware(bool on) { surfaceAware_ = on; }
+    bool onSurface() const { return onSurface_; }
 
 private:
     double rangeDown(const sim::CamPose& a, const sim::VoxelWorld& w);
@@ -198,6 +209,8 @@ private:
     bool started_ = false, valid_ = false, gated_ = false;
     double e_ = 0, n_ = 0, ve_ = 0, vn_ = 0;
     double offset_ = 0, hUsed_ = 0, rf_ = 0;
+    bool surfaceAware_ = false, onSurface_ = false;
+    std::deque<cv::Point3d> rfHist_;    // (t, rangefinder, ground prediction)
     int inliers_ = 0, tracked_ = 0, lost_ = 0;
     unsigned noise_ = 1;
     std::deque<cv::Point3d> hist_;  // (t, e, n)

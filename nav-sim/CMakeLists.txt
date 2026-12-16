@@ -585,6 +585,18 @@ if(BUILD_TESTS)
   # 30 s per world at 424x240 in CI: the default 848x480 x 45 s timed out at
   # 90 s on the Windows runner. Full resolution is for sweeps, by hand.
   add_test(NAME flight_show_check COMMAND flight_show_check 30)
+  # kestrel sitl --revisit's camera half: learn the dock from 25 m, find it
+  # again from up to 15 m off (dock_video's DownCam, navcore's place memory).
+  add_executable(revisit_check test/revisit_check.cpp dock_video.cpp geo_world.cpp atr.cpp flight_show.cpp
+                 flight_view.cpp ${KESTREL_AUTONOMY_SRC}
+                 ../onboard/src/lock_tracker_fused.cpp ../onboard/src/crop_filters.cpp
+                 ../onboard/src/gray_frame.cpp ../onboard/src/optical_flow.cpp)
+  target_include_directories(revisit_check PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../onboard/include ${OpenCV_INCLUDE_DIRS})
+  target_link_libraries(revisit_check PRIVATE navcore ${OpenCV_LIBS})
+  target_compile_definitions(revisit_check PRIVATE KESTREL_HAVE_OBJDETECT=1)
+  add_test(NAME revisit_check COMMAND revisit_check)
+  set_tests_properties(revisit_check PROPERTIES TIMEOUT 300)
   set_tests_properties(flight_show_check PROPERTIES ENVIRONMENT "FLIGHT_LOWRES=1")
 endif()
 # THE VEHICLE ATR's model (atr.hpp; trained by test/atr_train on simulated

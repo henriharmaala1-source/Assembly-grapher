@@ -164,8 +164,10 @@ void DownCam::render(const sim::VoxelWorld& world, const sim::CamPose& a, float 
             const float l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
             for (float& k : d) k /= l;
             float tex = 0.f;
-            const float t = world.raycast(ox, oy, oz, d[0], d[1], d[2], 40.f, &tex);
-            if (t >= 40.f) { row[u] = 0.7f; continue; }
+            // 80 m: from 25 m up (--revisit) a 100 deg lens's corners are 44 m
+            // away. Low down every ray hits well inside 40, as before.
+            const float t = world.raycast(ox, oy, oz, d[0], d[1], d[2], 80.f, &tex);
+            if (t >= 80.f) { row[u] = 0.7f; continue; }
             const float qx = ox + t * d[0], qy = oy + t * d[1], qz = oz + t * d[2];
             int cx, cy, cz;
             world.worldToCell(qx + 0.02f * d[0], qy + 0.02f * d[1], qz + 0.02f * d[2], cx, cy, cz);
@@ -693,11 +695,15 @@ void DownVio::init(const DownCam& dc) {
     cp.width = pin.w; cp.height = pin.h;
     cp.fxPx = pin.fx; cp.fyPx = pin.fy; cp.ppxPx = pin.cx; cp.ppyPx = pin.cy;
     cp.hfovDeg = float(2.0 * std::atan(0.5 * pin.w / pin.fx) * 180 / kPi);
-    cp.maxRangeM = 40.f;
+    cp.maxRangeM = 80.f;
     delete static_cast<sim::DepthCamera*>(cam_);
     cam_ = new sim::DepthCamera(cp);
     sim::VioParams vp;
-    vp.maxDepthM = 15.f;            // a downward lens sees the ground obliquely
+    // A downward lens sees the ground obliquely: 15 m was plenty at the dock
+    // films' 3 m, and threw away every corner from 25 m up (kestrel sitl
+    // --revisit: the VIO lost 27 m in its first 30). Low down nothing is that
+    // far, so they are unchanged.
+    vp.maxDepthM = 60.f;
     vp.maxJumpM = 1.0f;             // 10 Hz: up to ~4 m/s a frame
     delete static_cast<sim::DepthVio*>(vio_);
     auto* v = new sim::DepthVio;
@@ -739,6 +745,22 @@ bool DownVio::step(const DownCam& dc, const sim::CamPose& a, double ekfHeightM, 
     gated_ = std::fabs(rf_ - pred) > 0.3;
     if (!gated_) offset_ += 0.3 * (rf_ - pred);
     hUsed_ = gated_ ? pred : rf_;
+    onSurface_ = false;
+    if (surfaceAware_) {
+        rfHist_.push_back({t, rf_, pred});
+        while (!rfHist_.empty() && rfHist_.front().x < t - 2.0) rfHist_.pop_front();
+        int off = 0;
+        std::vector<double> v;
+        for (const cv::Point3d& q : rfHist_) {
+            v.push_back(q.y);
+            off += std::fabs(q.y - q.z) > std::max(1.5, 0.2 * q.z);
+        }
+        if (rfHist_.size() >= 10 && off >= int(0.7 * double(rfHist_.size()))) {
+            std::nth_element(v.begin(), v.begin() + long(v.size() / 2), v.end());
+            hUsed_ = v[v.size() / 2];
+            onSurface_ = true;
+        }
+    }
     const float heightM = float(std::max(0.3, hUsed_));
     // The IMU's attitude: the truth with 0.2 deg of tilt noise.
     std::mt19937 rng(noise_++ * 2654435761u);

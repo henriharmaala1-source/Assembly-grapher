@@ -104,6 +104,7 @@ enum : uint16_t {
     CMD_NAV_RETURN_TO_LAUNCH = 20,
     CMD_NAV_LAND             = 21,
     CMD_NAV_TAKEOFF          = 22,
+    CMD_CONDITION_YAW        = 115,
     CMD_DO_CHANGE_SPEED      = 178,
     CMD_MISSION_START        = 300,
     CMD_DO_SET_MODE          = 176,

@@ -828,6 +828,7 @@ void DownVio::reset(const sim::CamPose& a, double ekfHeightM, const sim::VoxelWo
     outE_ = a.e; outN_ = a.n; vfE_ = vfN_ = 0;
     plE_ = a.e; plN_ = a.n;
     hdgInit_ = false; hdgF_ = 0; hdgT_ = -1;
+    cvE_ = cvN_ = 0; cT_ = -1; cvInit_ = false; badRun_ = 0;
     prevVE_ = a.e; prevVN_ = a.n; prevT_ = -1; prevValid_ = false; warm_ = 0;
     sInit_ = false; pendN_ = 0;
     pxHist_.clear();
@@ -1282,11 +1283,36 @@ bool DownVio::step(const DownCam& dc, const sim::CamPose& a, double ekfHeightM, 
     valid_ = r.valid;
     inliers_ = r.inliers; tracked_ = r.tracked;
     if (!r.valid) ++lost_;
-    if (hdgOn_) {
+    if (hdgOn_ || coast_.mode != 0) {
         // The VIO's motion this frame, turned onto the compass's heading.
-        if (r.valid) headingUpdate(imu, r.pose, t);
+        if (hdgOn_ && r.valid) headingUpdate(imu, r.pose, t);
         double dE = r.pose.e - plE_, dN = r.pose.n - plN_;
         turn(dE, dN);
+        if (coast_.mode == 1) {
+            // THE LAST SPEED, AS THE IMU SAYS IT CHANGED.
+            const double dt = cT_ >= 0 ? std::max(1e-3, t - cT_) : 0.1;
+            double pE = cvE_, pN = cvN_;                  // predicted: the last velocity + the IMU's change
+            if (accK_ > 0) { pE += accE_ / accK_ * dt; pN += accN_ / accK_ * dt; }
+            accE_ = accN_ = 0; accK_ = 0;
+            const double vmE = dE / dt, vmN = dN / dt;
+            bool bad = !r.valid;
+            if (!bad && coast_.minInliers > 0 && r.inliers < coast_.minInliers) bad = true;
+            if (!bad && coast_.gateMps > 0.f && cvInit_ && badRun_ < coast_.resyncAfter &&
+                std::hypot(vmE - pE, vmN - pN) > coast_.gateMps)
+                bad = true;
+            if (bad && cvInit_) {
+                ++badFrames_; ++badRun_;
+                dE = pE * dt; dN = pN * dt;
+                cvE_ = pE; cvN_ = pN;
+            } else {
+                badRun_ = 0;
+                // The velocity: the camera's, smoothed with the IMU's prediction.
+                const double k = cvInit_ ? 0.5 : 1.0;
+                cvE_ = pE + k * (vmE - pE); cvN_ = pN + k * (vmN - pN);
+                cvInit_ = cvInit_ || r.valid;
+            }
+            cT_ = t;
+        }
         outE_ += dE; outN_ += dN;
         plE_ = r.pose.e; plN_ = r.pose.n;
         e_ = outE_; n_ = outN_;

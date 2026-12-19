@@ -260,6 +260,18 @@ public:
     // What ArduPilot's EKF does to an ODOMETRY yaw with a compass.
     void setCompassHeading(bool on, float tauS = 10.f) { hdgOn_ = on; hdgTau_ = tauS; }
     double headingCorrection() const { return hdgF_; }
+    // WHEN THE VIO'S FRAME IS BAD, HOLD THE LAST SPEED AND LET THE IMU CHANGE
+    // IT (the plane model; fused depth coasts this way already). Off (mode 0),
+    // a lost frame is the VIO's own coast: its last velocity decaying 15 % a
+    // frame, as if stopping. mode 1: the last good velocity, plus what the
+    // accelerometer says changed since. "Bad" is a lost frame, and also, when
+    // set, one with fewer than minInliers, or one whose velocity is more than
+    // gateMps from the last velocity plus the IMU's change (a jump the IMU did
+    // not feel; after resyncAfter such frames in a row the camera is believed
+    // again: a long disagreement is the IMU's drift, not the camera's).
+    struct CoastParams { int mode = 0; int minInliers = 0; float gateMps = 0.f; int resyncAfter = 4; };
+    void setCoast(const CoastParams& c) { coast_ = c; }
+    int badFrames() const { return badFrames_; }
     bool onSurface() const { return onSurface_; }
 
     // FUSED DEPTH AND MOTION (kestrel sitl --vio-depth fused; measured by
@@ -378,6 +390,10 @@ private:
     float hdgTau_ = 10.f;
     double hdgF_ = 0, hdgT_ = -1;            // the filtered heading correction (deg), its time
     double plE_ = 0, plN_ = 0;               // plane mode with the compass: the VIO's last position
+    CoastParams coast_;
+    int badFrames_ = 0, badRun_ = 0;
+    double cvE_ = 0, cvN_ = 0, cT_ = -1;     // the coast's velocity (ENU m/s) and its time
+    bool cvInit_ = false;
     void headingUpdate(const sim::CamPose& imu, const sim::CamPose& vio, double t);
     void turn(double& dE, double& dN) const;
     double vfE_ = 0, vfN_ = 0;               // the fused velocity

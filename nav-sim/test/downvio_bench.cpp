@@ -18,6 +18,10 @@
 //   fused-pxmed   parallax, and beam cells by their median
 //   plane-hdg     plane, heading from the compass (DownVio::setCompassHeading)
 //   fused-hdg     fused-nocoast, heading from the compass
+//   plane-hdg-imu  plane-hdg; a LOST frame holds the last speed, changed by the IMU
+//                 (DownVio::CoastParams), not the VIO's own decaying coast
+//   plane-hdg-imuq ... and a frame with fewer than 40 inliers counts as bad too
+//   plane-hdg-imug ... and one 2.5 m/s off the last speed + the IMU's change
 //
 // --arms picks which (plane is always run: every arm is compared to it).
 //
@@ -74,6 +78,7 @@ struct Arm {
     kvid::DownVio::FusedParams fp;
     bool surfaceAware = true;
     bool compass = false;
+    kvid::DownVio::CoastParams coast;
     std::unique_ptr<kvid::DownVio> v;
     double maxErr = 0, sumErr = 0, endErr = 0, ms = 0;
     long n = 0;
@@ -122,9 +127,19 @@ bool armConfig(const std::string& name, Arm* A) {
     else if (name == "fused-pxq") { fp.parallax = true; fp.beamStat = 2; }
     else if (name == "fused-pxmed") { fp.parallax = true; fp.beamStat = 1; }
     else if (name == "plane-hdg") { fp.on = false; sa = true; }
+    else if (name == "plane-hdg-imu") { fp.on = false; sa = true; }
+    else if (name == "plane-hdg-imuq") { fp.on = false; sa = true; }
+    else if (name == "plane-hdg-imug") { fp.on = false; sa = true; }
     else if (name == "fused-hdg") {}
     else return false;
-    if (A) { A->fp = fp; A->surfaceAware = sa; A->compass = name.size() > 4 && name.compare(name.size() - 4, 4, "-hdg") == 0; }
+    if (A) {
+        A->fp = fp; A->surfaceAware = sa;
+        A->compass = name.find("-hdg") != std::string::npos;
+        // a bad frame holds the last speed, changed by the IMU
+        if (name.rfind("plane-hdg-imu", 0) == 0) A->coast.mode = 1;
+        if (name == "plane-hdg-imuq") A->coast.minInliers = 40;
+        if (name == "plane-hdg-imug") { A->coast.minInliers = 40; A->coast.gateMps = 2.5f; }
+    }
     return true;
 }
 }  // namespace
@@ -202,6 +217,7 @@ int main(int argc, char** argv) {
             arms[k].v->setFused(arms[k].fp);
             arms[k].v->setSurfaceAware(arms[k].surfaceAware);
             arms[k].v->setCompassHeading(arms[k].compass);
+            arms[k].v->setCoast(arms[k].coast);
             kvid::DownVio::Sensors sn;
             sn.on = realSens;
             arms[k].v->setSensors(sn);
@@ -356,7 +372,7 @@ int main(int argc, char** argv) {
             std::printf("  %-13s end %6.2f m   max %6.2f m   mean %6.2f m   coasted %4d  IMU refused %4d  steps %3d  lost %d"
                         "   px %d/%ld   %.1f ms/frame\n",
                         A.name.c_str(), A.endErr, A.maxErr, A.sumErr / std::max(1L, A.n), A.v->coasts(),
-                        A.v->imuRejects(), A.v->surfaceSteps(), A.v->lost(), A.v->parallaxSolves(), A.v->parallaxPoints(),
+                        A.v->imuRejects() + A.v->badFrames(), A.v->surfaceSteps(), A.v->lost(), A.v->parallaxSolves(), A.v->parallaxPoints(),
                         A.ms / std::max(1L, A.n));
             {
                 std::string legsS;

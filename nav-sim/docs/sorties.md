@@ -207,3 +207,34 @@ navigating on the VIO alone):
 The plane-model takes of the same trip came back 5.5–32 m off, with two VIO
 losses in the worst. One SITL take per arm is not a measurement; the bench
 above is.
+
+### AND WITH REAL SENSORS, THE WIN MOSTLY GOES
+
+The same bench with `--real --wind 5`:
+
+- **The camera:** rolling shutter over a 20 ms readout, motion blur, and the
+  canopy swaying with the wind.
+- **The rangefinder:** a 1.5° cone, with no return off water or glass.
+- **The IMU and compass:** a tilt bias of 0.3°, a compass bias of 1.5° that
+  wanders 0.5°/min, 20 ms of latency, and 3 ms of frame jitter.
+- **Wind:** 5 m/s from 240°, gusting. The lean is drag on the airspeed.
+
+Raw data: `downvio_bench_40m_real_wind5.csv`.
+
+| version | end error | mean over the trip | vs plane, paired (se) |
+|---|---|---|---|
+| plane | 9.84 m | 8.91 m | — |
+| fused | 13.71 m | 7.95 m | mean −0.96 ± 0.67; **end +3.87 ± 1.74**; max +1.52 ± 0.61 |
+| the surface filter alone | 10.50 m | 8.27 m | mean −0.64 ± 0.57; end +0.66 ± 1.60; max −1.48 ± 0.31 |
+| + IMU gate at 4 m/s | 23.21 m | 14.73 m | much worse |
+
+**The ideal bench's result was mostly the simulator being too clean.** With
+the rangefinder as a cone, a reading over a canopy lands on a crown or in a
+gap. The remembered track fills with that scatter, and depths built on it
+inherit it. The fused model's mean error is no better than the plane's, and
+it ends 3.9 m worse, so the revisit's default is back to `plane`.
+
+Next for the depth model, measured on this realistic bench and not the ideal
+one: make the remembered track robust to the cone (a per-cell median, cells
+whose readings scatter ignored). Better still, triangulate each corner's
+depth from its parallax between frames, which is what full VIO systems do.

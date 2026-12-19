@@ -118,7 +118,7 @@ struct Options {
     // --revisit: GNSS-denied, learn the spot over the dock, a trip, find it.
     bool revisit = false;
     std::string trip = "0,-100;-60,-100;-60,0";
-    std::string vioDepth = "fused";
+    std::string vioDepth = "plane";
     bool realSensors = true;
     float windMps = 0.f;
     // The whole sortie as a video: every sensor at once (dock_video.hpp).
@@ -524,10 +524,11 @@ const char* usageText() {
         "              rangefinder's cone and dropouts, IMU and compass biases,\n"
         "              latency and frame jitter; ideal: none of them\n"
         "  --wind M/S  (--gcs-mission, --revisit) SITL's own wind, from 240 deg, gusting\n"
-        "  --vio-depth plane|fused  the downward VIO's depth (--revisit): fused (default)\n"
-        "              is the baro-and-rangefinder surface plus the rangefinder's\n"
-        "              remembered track; plane, one flat plane at the rangefinder's\n"
-        "              height (docs/sorties.md has the bench)\n"
+        "  --vio-depth plane|fused  the downward VIO's depth (--revisit): plane (default)\n"
+        "              is one flat plane at the rangefinder's height; fused, the\n"
+        "              baro-and-rangefinder surface plus the rangefinder's remembered\n"
+        "              track -- better with ideal sensors, not with real ones\n"
+        "              (docs/sorties.md has both benches)\n"
         "  --csv       append one row of the result to FILE\n"
         "  --shot      write PREFIX_mission.png, _chase.png and _depth.png at the end\n"
         "  exit: 0 flown clean, 1 contact, 2 usage, 3 SITL not reached or not airborne,\n"

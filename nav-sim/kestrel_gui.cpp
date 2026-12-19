@@ -747,7 +747,7 @@ struct Cfg {
     // cars), 2 --revisit (GNSS-denied, find the learned spot by camera).
     int   sSortie = 0;
     int   sTrip = 0;                     // --trip: SITL_TRIP (0: the command's own)
-    bool  sVioPlane = false;             // --vio-depth plane (the revisit's old depth model)
+    bool  sVioFused = false;             // --vio-depth fused (the revisit: plane is the default)
     bool  sIdeal = false;                // --sensors ideal (the sorties: no camera/sensor realism)
     int   sWind = 0;                     // --wind: SITL_WIND (the sorties)
     // geoloc: GNSS-denied flight home on the ground's appearance. Indices into
@@ -1075,7 +1075,7 @@ std::vector<std::string> buildArgs(const Cfg& c,
             }
             if (c.sSortie == 2) a.push_back("--revisit");
             if (c.sSortie == 2 && c.sTrip) { a.push_back("--trip"); a.push_back(SITL_TRIP[c.sTrip]); }
-            if (c.sSortie == 2 && c.sVioPlane) { a.push_back("--vio-depth"); a.push_back("plane"); }
+            if (c.sSortie == 2 && c.sVioFused) { a.push_back("--vio-depth"); a.push_back("fused"); }
             if (c.sSortie && c.sIdeal) { a.push_back("--sensors"); a.push_back("ideal"); }
             if (c.sSortie && c.sWind) { a.push_back("--wind"); a.push_back(SITL_WIND[c.sWind]); }
             if (c.sGps) { a.push_back("--gps-error"); a.push_back(SITL_GPS[c.sGps]); }
@@ -2317,8 +2317,8 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
     }
     bs.push_back({cv::Rect(x, 492, 200, 36), DOCKS[c.sDock], ID_S_DOCK, c.sDock != 0});
     if (c.sSortie == 2)            // the revisit has no GNSS at all: its VIO's depth model goes here instead
-        bs.push_back({cv::Rect(x + 210, 492, 180, 36), c.sVioPlane ? "VIO depth: plane" : "VIO depth: fused",
-                      ID_S_VIODEPTH, c.sVioPlane});
+        bs.push_back({cv::Rect(x + 210, 492, 180, 36), c.sVioFused ? "VIO depth: fused" : "VIO depth: plane",
+                      ID_S_VIODEPTH, c.sVioFused});
     else
         bs.push_back({cv::Rect(x + 210, 492, 180, 36),
                       c.sGps ? std::string("GNSS drift ") + SITL_GPS[c.sGps] + " m" : std::string("GNSS drift: default"),
@@ -2871,7 +2871,7 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_S_GCSMAP) { c.sGcsMap = !c.sGcsMap; return; }
     if (id == ID_S_SORTIE) { c.sSortie = (c.sSortie + 1) % 3; return; }
     if (id == ID_S_TRIP)   { c.sTrip = (c.sTrip + 1) % 3; return; }
-    if (id == ID_S_VIODEPTH) { c.sVioPlane = !c.sVioPlane; return; }
+    if (id == ID_S_VIODEPTH) { c.sVioFused = !c.sVioFused; return; }
     if (id == ID_S_SENSORS) { c.sIdeal = !c.sIdeal; return; }
     if (id == ID_S_WIND)    { c.sWind = (c.sWind + 1) % 3; return; }
     if (id == ID_S_AP)     { c.sAp = !c.sAp; return; }

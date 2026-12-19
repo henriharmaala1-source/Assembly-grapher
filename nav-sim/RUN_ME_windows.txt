@@ -294,10 +294,11 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         prints how far off the spot it came back on the VIO alone, and how far
         after the camera found it (both on the truth, which nothing else uses).
         --vio-depth (the window: "VIO depth", in the GNSS button's place):
-        fused (default) takes each pixel's depth from the surface under the
-        rangefinder (baro minus rangefinder, filtered) and from the surface the
-        beam has already measured along the track; plane is the old single flat
-        plane at the rangefinder's height. nav-sim\test\downvio_bench compares
+        plane (default) is a single flat plane at the rangefinder's height;
+        fused takes each pixel's depth from the surface under the rangefinder
+        (baro minus rangefinder, filtered) and from the surface the beam has
+        already measured along the track. Fused won with ideal sensors and lost
+        at the end of the trip with real ones, so plane is the default. nav-sim\test\downvio_bench compares
         them on the same frames (nav-sim\docs\sorties.md).
         --sensors (the window: "sensors", beside the fault button) real is the
         default for both sorties: the downward camera's rolling shutter and

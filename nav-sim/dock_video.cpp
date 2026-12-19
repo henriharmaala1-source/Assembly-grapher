@@ -870,6 +870,8 @@ void DownVio::reset(const sim::CamPose& a, double ekfHeightM, const sim::VoxelWo
 
 void DownVio::imuAccel(double aE, double aN, double t) {
     accE_ += aE; accN_ += aN; ++accK_; accT_ = t;
+    if (imuLastT_ >= 0 && t > imuLastT_) { imuIntE_ += aE * (t - imuLastT_); imuIntN_ += aN * (t - imuLastT_); }
+    imuLastT_ = t;
     haveImu_ = true;
 }
 
@@ -1316,11 +1318,21 @@ bool DownVio::step(const DownCam& dc, const sim::CamPose& a, double ekfHeightM, 
         if (hdgOn_ && r.valid) headingUpdate(imu, r.pose, t);
         double dE = r.pose.e - plE_, dN = r.pose.n - plN_;
         turn(dE, dN);
-        if (coast_.mode == 1 || coast_.mode == 2) {
+        if (coast_.mode >= 1 && coast_.mode <= 4) {
             // THE LAST SPEED, AS THE IMU SAYS IT CHANGED.
             const double dt = cT_ >= 0 ? std::max(1e-3, t - cT_) : 0.1;
             double pE = cvE_, pN = cvN_;                  // predicted: the last velocity + the IMU's change
             if (coast_.mode == 1 && accK_ > 0) { pE += accE_ / accK_ * dt; pN += accN_ / accK_ * dt; }
+            const double hdg = noseHeading(imu) * kPi / 180.0;
+            const double fE = std::sin(hdg), fN = std::cos(hdg), rE = std::cos(hdg), rN = -std::sin(hdg);
+            if ((coast_.mode == 3 || coast_.mode == 4) && accK_ > 0) {
+                // The IMU less its measured offset; a deadband for the noise.
+                double oE = off_[0], oN = off_[1];
+                if (coast_.mode == 3) { oE = off_[0] * fE + off_[1] * rE; oN = off_[0] * fN + off_[1] * rN; }
+                double aE = accE_ / accK_ - (offN_ ? oE : 0.0), aN = accN_ / accK_ - (offN_ ? oN : 0.0);
+                if (std::hypot(aE, aN) < coast_.deadbandMps2) aE = aN = 0;
+                pE += aE * dt; pN += aN * dt;
+            }
             accE_ = accN_ = 0; accK_ = 0;
             const double vmE = dE / dt, vmN = dN / dt;
             bool bad = !r.valid;
@@ -1328,6 +1340,35 @@ bool DownVio::step(const DownCam& dc, const sim::CamPose& a, double ekfHeightM, 
             if (!bad && coast_.gateMps > 0.f && cvInit_ && badRun_ < coast_.resyncAfter &&
                 std::hypot(vmE - pE, vmN - pN) > coast_.gateMps)
                 bad = true;
+            if ((coast_.mode == 3 || coast_.mode == 4) && !bad && r.valid) {
+                // THE OFFSET, from the camera: over the last ~3 s, the velocity
+                // change the IMU integrated against the one the camera saw.
+                camE_ += dE; camN_ += dN;
+                calib_.push_back({t, camE_, camN_, imuIntE_, imuIntN_, hdg});
+                while (!calib_.empty() && calib_.front().t < t - 4.0) calib_.pop_front();
+                auto at = [&](double tt) -> const Calib* {
+                    const Calib* best = nullptr;
+                    for (const Calib& c : calib_) if (!best || std::fabs(c.t - tt) < std::fabs(best->t - tt)) best = &c;
+                    return best && std::fabs(best->t - tt) < 0.15 ? best : nullptr;
+                };
+                const Calib *n1 = &calib_.back(), *n0 = at(t - 0.5), *o1 = at(t - 3.0), *o0 = at(t - 3.5);
+                if (n0 && o1 && o0) {
+                    const double turned = std::fabs(std::remainder((n1->hdg - o0->hdg) * 180.0 / kPi, 360.0));
+                    if (turned < 15.0) {
+                        const double vnE = (n1->camE - n0->camE) / (n1->t - n0->t), vnN = (n1->camN - n0->camN) / (n1->t - n0->t);
+                        const double voE = (o1->camE - o0->camE) / (o1->t - o0->t), voN = (o1->camN - o0->camN) / (o1->t - o0->t);
+                        const double T = 0.5 * (n1->t + n0->t) - 0.5 * (o1->t + o0->t);
+                        const double iE = 0.5 * (n1->iE + n0->iE) - 0.5 * (o1->iE + o0->iE);
+                        const double iN = 0.5 * (n1->iN + n0->iN) - 0.5 * (o1->iN + o0->iN);
+                        const double wE = (iE - (vnE - voE)) / T, wN = (iN - (vnN - voN)) / T;   // the offset, north/east
+                        double a = wE, b = wN;
+                        if (coast_.mode == 3) { a = wE * fE + wN * fN; b = wE * rE + wN * rN; }   // forward, right
+                        const double k = offN_ < 20 ? 1.0 / (offN_ + 1) : 0.01;
+                        off_[0] += k * (a - off_[0]); off_[1] += k * (b - off_[1]);
+                        ++offN_;
+                    }
+                }
+            }
             if (bad && cvInit_) {
                 ++badFrames_; ++badRun_;
                 dE = pE * dt; dN = pN * dt;

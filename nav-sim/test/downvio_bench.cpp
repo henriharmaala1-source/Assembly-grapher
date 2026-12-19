@@ -24,6 +24,15 @@
 //   plane-hdg-imug ... and one 2.5 m/s off the last speed + the IMU's change
 //   plane-hdg-hold plane-hdg; a lost frame holds the last speed, the IMU not asked
 //
+//   plane-hdg-imub plane-hdg; a lost frame: the last speed + the IMU less its
+//                 offset, measured while the camera works, kept in the
+//                 airframe's frame; a deadband (CoastParams mode 3)
+//   plane-hdg-imuw ... the offset kept in north/east (mode 4)
+//
+// --fly-through: no stop at the corners -- a banked curve at 5 m/s into the
+// next leg, the nose along the travel; only the spot is stopped at.
+// --imu-real: the IMU's offset fixed to the airframe (~0.08 m/s^2, wandering),
+// turning with the heading -- not a small fixed north/east bias.
 // --blackout S [--blackout-every P]: the camera blind (DownCam::blind) for S
 // seconds of every P (25), from 20 s on: the error each arm piles up while
 // it cannot see, printed per arm.
@@ -140,6 +149,8 @@ bool armConfig(const std::string& name, Arm* A) {
     else if (name == "plane-hdg") { fp.on = false; sa = true; }
     else if (name == "plane-hdg-imu") { fp.on = false; sa = true; }
     else if (name == "plane-hdg-hold") { fp.on = false; sa = true; }
+    else if (name == "plane-hdg-imub") { fp.on = false; sa = true; }
+    else if (name == "plane-hdg-imuw") { fp.on = false; sa = true; }
     else if (name == "plane-hdg-imuq") { fp.on = false; sa = true; }
     else if (name == "plane-hdg-imug") { fp.on = false; sa = true; }
     else if (name == "fused-hdg") {}
@@ -150,6 +161,8 @@ bool armConfig(const std::string& name, Arm* A) {
         // a bad frame holds the last speed, changed by the IMU
         if (name.rfind("plane-hdg-imu", 0) == 0) A->coast.mode = 1;
         if (name == "plane-hdg-hold") A->coast.mode = 2;
+        if (name == "plane-hdg-imub") A->coast.mode = 3;
+        if (name == "plane-hdg-imuw") A->coast.mode = 4;
         if (name == "plane-hdg-imuq") A->coast.minInliers = 40;
         if (name == "plane-hdg-imug") { A->coast.minInliers = 40; A->coast.gateMps = 2.5f; }
     }
@@ -165,6 +178,7 @@ int main(int argc, char** argv) {
     std::string armList = "plane,fused-noimu,fused-nobeam,fused-g2.5,fused-g4,fused-nocoast";
     float windMps = 0.f, snow = 0.f;
     double blackoutS = 0, blackoutEvery = 25;
+    bool imuReal = false, flyThrough = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         const bool more = i + 1 < argc;
@@ -180,6 +194,8 @@ int main(int argc, char** argv) {
         else if (a == "--wind" && more) windMps = float(std::atof(argv[++i]));
         else if (a == "--snow" && more) snow = float(std::atof(argv[++i]));
         else if (a == "--blackout" && more) blackoutS = std::atof(argv[++i]);
+        else if (a == "--imu-real") imuReal = true;
+        else if (a == "--fly-through") flyThrough = true;
         else if (a == "--blackout-every" && more) blackoutEvery = std::atof(argv[++i]);
         else { std::fprintf(stderr, "usage: downvio_bench [--seeds A-B] [--alt M] [--trip \"N,E;...\"] [--csv F] [--size M]\n"
                                  "                     [--real | --real-cam | --real-sensors] [--wind M/S] [--arms a,b,...]\n"); return 2; }
@@ -280,6 +296,13 @@ int main(int argc, char** argv) {
         }
         long frame = 0;
         bool wasBlind = false;
+        double bF = 0, bR = 0;
+        {
+            std::mt19937 br(unsigned(seed) * 31u + 5u);
+            std::uniform_real_distribution<double> U(0.0, 2 * kPi);
+            const double th = U(br);
+            bF = 0.08 * std::cos(th); bR = 0.08 * std::sin(th);
+        }
         auto markLegs = [&]() {
             for (Arm& A : arms) A.legMarks.push_back({e, n, A.v->e(), A.v->n()});
         };
@@ -308,7 +331,19 @@ int main(int argc, char** argv) {
             // ONE IMU, the same samples to every arm. (Drawn per arm, as it once
             // was, the noise each arm saw depended on the arm list: seed 1's
             // fused+parallax ended 0.51 m off in one run and 6.77 m in another.)
-            const double imuE = ax + biasE + 0.05 * N(rng), imuN = ay + biasN + 0.05 * N(rng);
+            // --imu-real: the offset is the AIRFRAME's (an accelerometer bias
+            // and gravity leaking through a 0.3 deg tilt error, ~0.08 m/s^2 in
+            // a direction of its own per seed), wandering, turned into
+            // north/east by the heading -- it follows the drone round a turn.
+            double imuE, imuN;
+            if (imuReal) {
+                bF += 0.002 * std::sqrt(dt) * N(rng); bR += 0.002 * std::sqrt(dt) * N(rng);
+                const double hy = yaw * kPi / 180;
+                imuE = ax + bF * std::sin(hy) + bR * std::cos(hy) + 0.05 * N(rng);
+                imuN = ay + bF * std::cos(hy) - bR * std::sin(hy) + 0.05 * N(rng);
+            } else {
+                imuE = ax + biasE + 0.05 * N(rng); imuN = ay + biasN + 0.05 * N(rng);
+            }
             for (Arm& A : arms) A.v->imuAccel(imuE, imuN, t);
             t += dt;
             if (t >= nextFrame) {
@@ -368,7 +403,42 @@ int main(int argc, char** argv) {
         for (int k = 0; k < 200; ++k) tick(0, 0);
         double tE = sp.sx, tN = sp.sy;
         markLegs();
-        for (const auto& L : runLegs) {
+        if (flyThrough) {
+            // FLY THROUGH THE CORNERS: at 5 m/s toward each corner, turning for
+            // the next ~15 m before it (a banked curve, ~1.5 m/s^2 sideways),
+            // the nose along the travel; slowing only for the last, the spot.
+            {
+                const double gE = sp.sx + runLegs[0].second, gN = sp.sy + runLegs[0].first;
+                const double brg = std::atan2(gE - e, gN - n) * 180 / kPi;
+                double dy = std::remainder(brg - yaw, 360.0);
+                while (std::fabs(dy) > 0.5) {
+                    const double st = std::copysign(std::min(std::fabs(dy), 45.0 * dt), dy);
+                    yaw += st; dy -= st;
+                    tick(0, 0);
+                }
+            }
+            size_t wi = 0;
+            for (int guard = 0; guard < 400000 && wi < runLegs.size(); ++guard) {
+                const double gE = sp.sx + runLegs[wi].second, gN = sp.sy + runLegs[wi].first;
+                const double dE = gE - e, dN = gN - n, dist = std::hypot(dE, dN);
+                const bool last = wi + 1 == runLegs.size();
+                if (!last && dist < 15.0) { ++wi; markLegs(); continue; }
+                const double sp0 = std::hypot(ve, vn);
+                if (last && dist < 0.05 && sp0 < 0.05) { ++wi; markLegs(); break; }
+                const double vWant = last ? std::min(5.0, std::sqrt(2.0 * 1.0 * dist)) : 5.0;
+                const double vdE = dist > 1e-6 ? vWant * dE / dist : 0.0, vdN = dist > 1e-6 ? vWant * dN / dist : 0.0;
+                double aE = (vdE - ve) / 1.0, aN = (vdN - vn) / 1.0;
+                const double am = std::hypot(aE, aN);
+                if (am > 1.5) { aE *= 1.5 / am; aN *= 1.5 / am; }
+                if (sp0 > 0.5) {
+                    double dy = std::remainder(std::atan2(ve, vn) * 180 / kPi - yaw, 360.0);
+                    yaw += std::copysign(std::min(std::fabs(dy), 45.0 * dt), dy);
+                }
+                tick(aE, aN);
+            }
+            ve = vn = 0;
+        }
+        for (const auto& L : (flyThrough ? std::vector<std::pair<double, double>>{} : runLegs)) {
             const double gE = sp.sx + L.second, gN = sp.sy + L.first;
             const double brg = std::atan2(gE - tE, gN - tN) * 180 / kPi;
             // turn on the spot

@@ -282,7 +282,20 @@ public:
     // again: a long disagreement is the IMU's drift, not the camera's).
     // mode 2: the last good velocity HELD, the IMU not asked (to tell the
     // IMU's part of mode 1 from the holding's).
-    struct CoastParams { int mode = 0; int minInliers = 0; float gateMps = 0.f; int resyncAfter = 4; };
+    // mode 3: the IMU's OFFSET measured while the camera works -- the
+    // accelerometer's velocity change against the camera's over 3 s windows
+    // (none across a turn), kept in the AIRFRAME's frame (forward, right) and
+    // turned into north/east by the heading now: a bias fixed to the airframe
+    // follows it round a turn. On a bad frame the IMU less that offset, and
+    // under deadbandMps2 nothing at all: in steady flight, the speed held.
+    // mode 4: the same, the offset kept in north/east (wrong after a turn).
+    struct CoastParams {
+        int mode = 0; int minInliers = 0; float gateMps = 0.f; int resyncAfter = 4;
+        float deadbandMps2 = 0.15f;
+    };
+    // The offset measured (modes 3, 4), m/s^2: forward/right (3) or east/north (4).
+    double offsetA() const { return off_[0]; }
+    double offsetB() const { return off_[1]; }
     void setCoast(const CoastParams& c) { coast_ = c; }
     int badFrames() const { return badFrames_; }
     bool onSurface() const { return onSurface_; }
@@ -407,6 +420,13 @@ private:
     int badFrames_ = 0, badRun_ = 0;
     double cvE_ = 0, cvN_ = 0, cT_ = -1;     // the coast's velocity (ENU m/s) and its time
     bool cvInit_ = false;
+    // the IMU's offset (modes 3, 4)
+    double imuIntE_ = 0, imuIntN_ = 0, imuLastT_ = -1;   // the raw accelerometer, integrated (world)
+    double camE_ = 0, camN_ = 0;                          // the camera's own track (good frames)
+    struct Calib { double t, camE, camN, iE, iN, hdg; };
+    std::deque<Calib> calib_;
+    double off_[2] = {0, 0};
+    int offN_ = 0;
     void headingUpdate(const sim::CamPose& imu, const sim::CamPose& vio, double t);
     void turn(double& dE, double& dN) const;
     double vfE_ = 0, vfN_ = 0;               // the fused velocity

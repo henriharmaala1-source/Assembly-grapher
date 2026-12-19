@@ -72,6 +72,12 @@ public:
         float windDirDeg = 240.f;
     };
     void setRealism(const Realism& r) { real_ = r; }
+    // SNOW (0..1): every upward face that is not foliage -- fields, meadows,
+    // roads, roofs, a frozen lake -- turns this much toward fresh snow:
+    // near-white, its surface detail all but gone. Trees, walls and their
+    // shadows still show, as they do in winter. What a downward VIO meets
+    // over an open field in January: next to nothing to track.
+    void setSnow(float s) { snow_ = s; }
     const Realism& realism() const { return real_; }
     // The airframe's motion at the render's instant (ENU m/s, deg/s) and the
     // time (s), for the shutter, the blur and the sway.
@@ -99,6 +105,7 @@ private:
     float mv_[3] = {0, 0, 0}, mr_[3] = {0, 0, 0};
     double mt_ = 0;
     fid::PadLayout pad_ = fid::defaultPad();
+    float snow_ = 0.f;
     cv::Mat grey_, prev_;
     struct Track { std::deque<cv::Point2f> pts; };
     std::vector<Track> tracks_;

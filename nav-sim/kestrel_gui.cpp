@@ -774,7 +774,7 @@ struct Cfg {
     // vWorld 0 region (seed vSeed), 1 place (g_mapDirs[vPlace]); vSet: the
     // dataset scored, g_vioSets.
     int   vAction = 0, vWorld = 0, vPlace = -1, vSeed = 1, vAlt = 0, vSpeed = 0, vWind = 0, vFrames = 0;
-    bool  vReal = false, vStereo = false, vBase = true, vPlot = true;
+    bool  vReal = false, vStereo = false, vBase = true, vPlot = true, vSnow = false;
     int   vSet = -1, vAlign = 0;
     int   mPlace = -1;                  // mission sim's place folder
     int   gOsmOnly = -1;                // fetch: -1 a whole new folder, else OSM only into g_mapDirs[i]
@@ -1264,6 +1264,7 @@ std::vector<std::string> buildArgs(const Cfg& c,
                 if (c.vReal) a.push_back("--real");
                 if (c.vWind) { a.push_back("--wind"); a.push_back(VIO_WIND[c.vWind]); }
                 if (c.vStereo) a.push_back("--stereo");
+                if (c.vSnow) a.push_back("--snow");
                 if (c.vFrames) { a.push_back("--frames"); a.push_back(VIO_FRAMES[c.vFrames]); }
                 if (!c.vBase) a.push_back("--no-baseline");
             } else {
@@ -1491,7 +1492,7 @@ enum {
     ID_L_TSEASON, ID_L_SIZE, ID_L_OUT, ID_L_EVERY, ID_L_QUIET, ID_L_MAP, ID_L_MAPLAYER, ID_L_CAMLAYER,
     ID_V_ACT = 1500,      // +0..1: export, eval
     ID_V_WORLD = 1510, ID_V_PLACE, ID_V_ALT, ID_V_SPEED, ID_V_REAL, ID_V_WIND,
-    ID_V_STEREO, ID_V_FRAMES, ID_V_BASE, ID_V_SET, ID_V_ALIGN, ID_V_PLOT, ID_M_PLACE, ID_G_OSMONLY, ID_S_PLACE, ID_S_VIOHDG,
+    ID_V_STEREO, ID_V_FRAMES, ID_V_BASE, ID_V_SET, ID_V_ALIGN, ID_V_PLOT, ID_M_PLACE, ID_G_OSMONLY, ID_S_PLACE, ID_S_VIOHDG, ID_V_SNOW,
     // apart from the world button: the check's "move a neighbour first" must
     // not turn the stepper into the place button.
     ID_V_SEED_M = 1540, ID_V_SEED_P,
@@ -2127,6 +2128,7 @@ const FlagBtn FLAG_BTNS[] = {
     {VIO,   ID_V_REAL,      "--real"},
     {VIO,   ID_V_WIND,      "--wind"},
     {VIO,   ID_V_STEREO,    "--stereo"},
+    {VIO,   ID_V_SNOW,      "--snow"},
     {VIO,   ID_V_FRAMES,    "--frames"},
     {VIO,   ID_V_BASE,      "--no-baseline"},   // lit = no baseline run
     {VIO,   ID_V_ALIGN,     "--align"},
@@ -2643,12 +2645,13 @@ void panelVio(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
                       ID_V_FRAMES, c.vFrames != 0});
         bs.push_back({cv::Rect(x + 420, 362, 240, 36), c.vBase ? "with our VIO's run" : "no baseline run",
                       ID_V_BASE, !c.vBase});
+        bs.push_back({cv::Rect(x, 412, 200, 36), c.vSnow ? "snow on the ground" : "summer", ID_V_SNOW, c.vSnow});
         txt(im, "Into " + vioOut(c) + "/: mav0/cam0 (20 Hz), imu0 (200 Hz, EuRoC's noise), the truth,",
-            x, 432, 0.42, DIM);
+            x, 482, 0.42, DIM);
         txt(im, "configs/ and README.txt with each system's command line. 12 s of wiggle first, so a VIO",
-            x, 450, 0.42, DIM);
+            x, 500, 0.42, DIM);
         txt(im, "can initialise. Stereo for Basalt. The flight is the revisit trip: out and back to the spot.",
-            x, 468, 0.42, DIM);
+            x, 518, 0.42, DIM);
     } else {
         const bool h = c.vSet >= 0 && c.vSet < int(g_vioSets.size());
         bs.push_back({cv::Rect(x, 262, 494, 36),
@@ -3064,6 +3067,7 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_V_SET)    { c.vSet = c.vSet + 1 >= int(g_vioSets.size()) ? (g_vioSets.empty() ? -1 : 0) : c.vSet + 1; return; }
     if (id == ID_V_ALIGN)  { c.vAlign = (c.vAlign + 1) % 3; return; }
     if (id == ID_V_PLOT)   { c.vPlot = !c.vPlot; return; }
+    if (id == ID_V_SNOW)   { c.vSnow = !c.vSnow; return; }
     if (id == ID_M_PLACE)  { c.mPlace = c.mPlace + 1 >= int(g_mapDirs.size()) ? -1 : c.mPlace + 1; return; }
     if (id == ID_G_OSMONLY) { c.gOsmOnly = c.gOsmOnly + 1 >= int(g_mapDirs.size()) ? -1 : c.gOsmOnly + 1; return; }
     if (id == ID_M_RUNS_M) { c.mRuns = std::max(1, c.mRuns - 1); return; }
@@ -3701,7 +3705,7 @@ int check() {
             c.vPlace = variant == 2 ? 1 : -1;
             c.vSet = variant == 1 ? 1 : -1;
             c.vAlt = c.vSpeed = c.vWind = c.vFrames = c.vAlign = variant == 2 || variant == 1 ? 1 : 0;
-            c.vReal = c.vStereo = variant == 2;
+            c.vReal = c.vStereo = c.vSnow = variant == 2;
             c.vBase = variant != 2;
             if (variant == 2) { c.sWorld = 5; c.sHome = 1; c.mWorld = 5; c.mPlace = 1; }
             // The revisit sortie, with every one of its own options set: its

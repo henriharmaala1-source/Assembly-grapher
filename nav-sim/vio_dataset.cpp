@@ -82,7 +82,7 @@ struct Sample { double t, e, n, u, ve, vn, vu; float roll, pitch, yaw; };
 struct Opts {
     std::string out, world = "region", placeDir, trip = "0,-100;-60,-100;-60,0";
     unsigned seed = 1;
-    float alt = 40.f, speed = 5.f, wind = 0.f, hfov = 100.f;
+    float alt = 40.f, speed = 5.f, wind = 0.f, hfov = 100.f, snow = 0.f;
     int camHz = 20, imuHz = 200, w = 480, h = 360, maxFrames = 0;
     bool real = false, stereo = false, own = true;
     float baselineM = 0.12f;
@@ -464,6 +464,7 @@ int runExport(const std::vector<std::string>& a) {
         else if (s == "--real") o.real = true;
         else if (s == "--wind" && more) o.wind = float(std::atof(a[++i].c_str()));
         else if (s == "--stereo") o.stereo = true;
+        else if (s == "--snow") o.snow = 1.f;
         else if (s == "--frames" && more) o.maxFrames = std::atoi(a[++i].c_str());
         else if (s == "--no-baseline") o.own = false;
         else { std::fprintf(stderr, "kestrel vio export: bad argument '%s'\n%s", s.c_str(), usageText()); return 2; }
@@ -572,6 +573,8 @@ int runExport(const std::vector<std::string>& a) {
         r.windMps = std::max(1.f, o.wind);
         cam.setRealism(r);
         cam1.setRealism(r);
+        cam.setSnow(o.snow);
+        cam1.setSnow(o.snow);
     }
     writeConfigs(o.out, o, cam.cam());
     struct Own { std::string name; std::unique_ptr<kvid::DownVio> v; std::ofstream f; };
@@ -921,13 +924,14 @@ const char* usageText() {
     return "kestrel vio export --out DIR [--world region|town|woodland [--seed N] | --place MAPDIR] [--alt M]\n"
            "                   [--speed M/S]\n"
            "                   [--trip \"N,E;N,E...\"] [--cam-hz HZ] [--imu-hz HZ] [--size WxH] [--hfov DEG]\n"
-           "                   [--real] [--wind M/S] [--stereo] [--frames N] [--no-baseline]\n"
+           "                   [--real] [--wind M/S] [--snow] [--stereo] [--frames N] [--no-baseline]\n"
            "  A flight of the downward camera as a EuRoC MAV dataset -- the folder layout\n"
            "  OpenVINS, VINS-Mono/Fusion, ORB-SLAM3, Basalt, OKVIS and Kimera read -- with\n"
            "  configs for them written from the same calibration (DIR/configs, DIR/README.txt),\n"
            "  the truth, and this tree's own downward VIO on the same frames (est_kestrel_*.tum).\n"
            "  Defaults: the revisit trip at 40 m, 5 m/s, 20 Hz 480x360 100 deg, IMU 200 Hz with\n"
-           "  EuRoC's noise; 12 s of wiggle first, so a VIO can initialise.\n"
+           "  EuRoC's noise; 12 s of wiggle first, so a VIO can initialise. --snow: fresh snow\n"
+           "  on every open surface -- the fields go blank, the trees and walls still show.\n"
            "kestrel vio eval --truth DIR|FILE --est FILE [--est FILE ...] [--align posyaw|sim3|se3|none]\n"
            "                 [--plot FILE.png] [--first S]\n"
            "  Each estimate (TUM or EuRoC CSV; seconds or ns) scored against the truth: ATE after\n"

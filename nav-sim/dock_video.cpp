@@ -156,6 +156,12 @@ void DownCam::render(const sim::VoxelWorld& world, const sim::CamPose& a, float 
     const bool real = real_.on;
     const float wdir = real_.windDirDeg * float(kPi) / 180.f;
     auto foliage = [](uint8_t m) { return m == sim::M_LEAF || m == sim::M_LEAF2 || m == sim::M_CONIFER || m == sim::M_HEDGE; };
+    // What snow buries whole: the ground and what lies low on it.
+    auto snowGround = [](uint8_t m) {
+        return m == sim::M_GRASS || m == sim::M_DIRT || m == sim::M_LITTER || m == sim::M_MOSS || m == sim::M_GRAVEL ||
+               m == sim::M_ROCK || m == sim::M_WATER || m == sim::M_ASPHALT || m == sim::M_PAINT ||
+               m == sim::M_CONCRETE || m == sim::M_KERB;
+    };
     // One ray's radiance, from (ox, oy, oz) along d.
     auto shade = [&](float ox, float oy, float oz, const float* d) -> float {
         float tex = 0.f;
@@ -190,6 +196,7 @@ void DownCam::render(const sim::VoxelWorld& world, const sim::CamPose& a, float 
             }
         }
         float alb = albedoOf(mat);
+        bool buried = false;
         // Which face: the coordinate nearest a cell boundary.
         const float fx = std::fabs(std::remainder((qx - world.ox()) / c, 1.f));
         const float fy = std::fabs(std::remainder((qy - world.oy()) / c, 1.f));
@@ -207,11 +214,23 @@ void DownCam::render(const sim::VoxelWorld& world, const sim::CamPose& a, float 
             const float b1 = nrm[2] > 0.5f ? qy : qz;
             const float detail = 0.6f * vnoise(a1 / 0.03, b1 / 0.03, seed % 7u + 3u) + 0.4f * vnoise(a1 / 0.15, b1 / 0.15, 11u);
             alb *= 0.65f + (0.4f + 0.6f * tex) * 0.7f * detail;
+            if (snow_ > 0.f && (snowGround(mat) || (nrm[2] > 0.5f && !foliage(mat)))) {
+                // Fresh snow: 0.9, and only a 3 % ripple of what was underneath.
+                // The ground's own clutter (tufts, stones, kerbs) is buried, on
+                // every face: what is left showing is trees, walls and roofs' edges.
+                const float snowAlb = 0.9f * (0.985f + 0.03f * detail);
+                alb += snow_ * (snowAlb - alb);
+                buried = snowGround(mat);
+                // Snow lies smooth over the ground's 12.5 cm steps: lit as level.
+                if (buried) { nrm[0] = nrm[1] = 0.f; nrm[2] = 1.f; }
+            }
         }
         // Sun and shadow.
         const float cosI = std::max(0.f, nrm[0] * sun[0] + nrm[1] * sun[1] + nrm[2] * sun[2]);
-        const float sh = world.raycast(qx + nrm[0] * 0.03f, qy + nrm[1] * 0.03f, qz + nrm[2] * 0.03f, sun[0], sun[1],
-                                       sun[2], 15.f) < 15.f;
+        // Under snow the clutter casts no shadow: the ray starts above it.
+        const float lift = buried ? 0.6f : 0.f;
+        const float sh = world.raycast(qx + nrm[0] * 0.03f, qy + nrm[1] * 0.03f, qz + nrm[2] * 0.03f + lift, sun[0],
+                                       sun[1], sun[2], 15.f) < 15.f;
         return alb * (0.35f * (0.6f + 0.4f * nrm[2]) + (sh ? 0.f : 0.75f * cosI));
     };
     // Where the lens is, and how it is turned, dt after the render's instant.

@@ -39,6 +39,8 @@
 // --real: what real hardware adds (DownCam::Realism: rolling shutter, motion
 // blur, the canopy swaying; DownVio::Sensors: the rangefinder's cone and
 // dropouts, the IMU's and the compass's biases, latency, frame jitter).
+// --snow F: fresh snow over every upward non-foliage face (DownCam::setSnow):
+// the open fields go blank and the VIO loses them -- the case for coasting.
 // --wind: a wind from 240 deg with gusts -- the lean the aircraft needs against
 // it (drag on the AIRSPEED), and the sway it puts in the trees.
 //
@@ -150,7 +152,7 @@ int main(int argc, char** argv) {
     std::string trip = "0,-100;-60,-100;-60,0", csv;
     bool realCam = false, realSens = false;
     std::string armList = "plane,fused-noimu,fused-nobeam,fused-g2.5,fused-g4,fused-nocoast";
-    float windMps = 0.f;
+    float windMps = 0.f, snow = 0.f;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         const bool more = i + 1 < argc;
@@ -164,6 +166,7 @@ int main(int argc, char** argv) {
         else if (a == "--real-sensors") realSens = true;
         else if (a == "--arms" && more) armList = argv[++i];
         else if (a == "--wind" && more) windMps = float(std::atof(argv[++i]));
+        else if (a == "--snow" && more) snow = float(std::atof(argv[++i]));
         else { std::fprintf(stderr, "usage: downvio_bench [--seeds A-B] [--alt M] [--trip \"N,E;...\"] [--csv F] [--size M]\n"
                                  "                     [--real | --real-cam | --real-sensors] [--wind M/S] [--arms a,b,...]\n"); return 2; }
     }
@@ -207,6 +210,7 @@ int main(int argc, char** argv) {
             r.on = realCam;
             r.windMps = std::max(1.f, windMps);
             cam.setRealism(r);
+            cam.setSnow(snow);
         }
         std::vector<Arm> arms(nArms);
         for (int k = 0; k < nArms; ++k) {
@@ -409,7 +413,8 @@ int main(int argc, char** argv) {
                 : realCam           ? ", REAL camera, ideal sensors"
                 : realSens          ? ", ideal camera, REAL sensors"
                                     : ", ideal camera and sensors",
-                windMps > 0.f ? (", wind " + std::to_string(int(windMps)) + " m/s").c_str() : "");
+                (std::string(windMps > 0.f ? ", wind " + std::to_string(int(windMps)) + " m/s" : "") +
+                 (snow > 0.f ? ", SNOW" : "")).c_str());
     for (int k = 0; k < nArms; ++k) {
         double m = 0, mm = 0;
         for (size_t i = 0; i < S; ++i) { m += endErr[k][i]; mm += meanErr[k][i]; }

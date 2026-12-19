@@ -238,3 +238,11 @@ Next for the depth model, measured on this realistic bench and not the ideal
 one: make the remembered track robust to the cone (a per-cell median, cells
 whose readings scatter ignored). Better still, triangulate each corner's
 depth from its parallax between frames, which is what full VIO systems do.
+
+### THE TWO FIXES, MEASURED: NEITHER WORKS
+
+A per-cell median or upper quartile, and depth from parallax (even used
+only as a verifier of the plane), were both tried on this bench, four seeds,
+ideal and real. Neither beats plain fused depth, and the plane still ends
+closest with real sensors. Tables and reasons: `place_and_vio.md`, section 4.
+

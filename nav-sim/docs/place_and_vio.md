@@ -294,3 +294,37 @@ against that default. Raw: `downvio_bench_40m_real_wind5_coast.csv`.
 - **Where the rule should matter is a field of snow,** where tracking goes for
   seconds at a time. `--snow` buries the open ground (`snow_40m.png`); that
   bench follows.
+
+### The thesis tested directly: blind the camera
+
+`downvio_bench --blackout S` blanks the camera (`DownCam::blind`: mid grey,
+the sensor's noise; what fresh snow, open water, fog or a covered lens
+gives) for S seconds of every 25, from 20 s on. It measures the error each
+version adds between going blind and seeing again. Four seeds, real sensors
+and wind, the same frames for every version. Raw:
+`downvio_bench_40m_real_wind5_blackout.csv`.
+
+| on a lost frame | added per 8 s blackout | 8 s: mean vs default | added per 3 s blackout | 3 s: mean vs default |
+|---|---|---|---|---|
+| the VIO's own coast, decaying 15%/frame (was the default) | 19.97 m | -- | 8.05 m | -- |
+| the last speed, held | 18.97 m (-0.99 +/- 0.37) | +2.55 +/- 0.54 | 3.89 m (-4.16 +/- 0.09) | -0.64 +/- 0.22 |
+| **the last speed + the IMU's change** | **5.29 m (-14.68 +/- 0.22)** | **-11.19 +/- 0.50** | **2.23 m (-5.82 +/- 0.05)** | **-2.40 +/- 0.27** |
+
+**Confirmed, on every seed, at both lengths:**
+
+- **The old default loses ~half of what is flown blind.** Its decaying
+  speed has the aircraft stopping.
+- **Holding the speed is enough for a short, straight blackout,** but not a
+  long one. Over 8 s the aircraft slows, stops and turns at the corners, and
+  a held speed overshoots; at the spot it ended worse than the default.
+- **The accelerometer sees those changes.** That is what brings an 8 s
+  blackout from 20 m down to 5.3 m.
+
+**It is now the revisit's behaviour on a lost frame**
+(`DownVio::CoastParams` mode 1, set in `kestrel_sortie.cpp`).
+
+The other "bad frame" rules stay off:
+
+- **Fewer than 40 inliers** never fires.
+- **A velocity jump the IMU did not feel** refuses good frames: the frame
+  velocity's own noise is 1-3 m/s from 40 m.

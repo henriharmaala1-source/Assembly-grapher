@@ -694,6 +694,17 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
     // and wind: back at the spot 11.25 -> 4.35 m, -6.90 +/- 0.71, every seed).
     // ArduPilot yaw-aligns ODOMETRY once; the VIO's drift after that was ours.
     dvio.setCompassHeading(a.vioCompass);
+    // A LOST FRAME HOLDS THE LAST SPEED, AND THE IMU CHANGES IT (not the VIO's
+    // own coast, which decays as if stopping). test/downvio_bench --blackout,
+    // 4 seeds, real sensors and wind: the error an 8 s blackout adds 19.97 ->
+    // 5.29 m, a 3 s one 8.05 -> 2.23 m; holding the speed WITHOUT the IMU
+    // barely helped over 8 s (18.97 m) -- the stops and turns are the IMU's.
+    // In summer, with few frames lost: mean -0.21 +/- 0.04 m, every seed.
+    {
+        kvid::DownVio::CoastParams cp;
+        cp.mode = 1;
+        dvio.setCoast(cp);
+    }
     std::printf("[sitl] downward VIO heading: %s\n", a.vioCompass ? "the compass's (10 s low-pass)" : "its own");
     {
         // --vio-depth fused: the surface filter and the beam's remembered track.

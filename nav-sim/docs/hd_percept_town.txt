@@ -1,0 +1,29 @@
+map: cell 0.10 m, marks occupied out to 2.24 m, carves free out to 25.0 m
+TRUE SOLID VOXELS the map has an opinion on: 28; with their centre in a FREE map cell: 28 (100.00%)
+    frame         19 of      19 (100.0%)
+    metal          2 of       2 (100.0%)
+    leaves         5 of       5 (100.0%)
+    leaves         1 of       1 (100.0%)
+    hedge          1 of       1 (100.0%)
+town seed 3, 848x480, 864 frames: map FREE cells 874001 (2226 truly solid = 0.255%), OCCUPIED 5 (0 truly empty = 0.0%)
+  material     pixels  matched   abs err    over   under    map occ map FREE
+  none         100659    85.1%    0.173m   0.40%   0.02%          0        0
+  grass       2242920    99.6%    0.253m   0.34%   0.04%          0        0
+  asphalt     1933830    46.9%    0.256m   0.35%   0.05%          0        0
+  paint        197910     0.6%    0.226m   0.18%   0.00%          0        0
+  concrete    1327050    83.1%    0.245m   0.34%   0.04%          0        0
+  kerb         155538    99.6%    0.246m   0.33%   0.04%          0        0
+  brick       2013366    99.0%    0.202m   0.36%   0.03%          0       33
+  plaster     3143907     1.0%    0.188m   0.35%   0.04%          0        0
+  roof           4068   100.0%    0.237m   0.12%   0.02%          0        0
+  glass        810909     1.0%    0.217m   0.43%   0.06%          0       37
+  frame       1026486     9.3%    0.186m   0.32%   0.03%          0     1299
+  door         111003    65.8%    0.238m   0.34%   0.05%          0        0
+  wood         547956    82.1%    0.139m   0.36%   0.03%          0      112
+  metal             0     0.0%    0.000m   0.00%   0.00%          0        3
+  car           67572     1.8%    0.330m   0.50%   0.08%          0      142
+  tyre           3615    32.7%    0.259m   0.51%   0.00%          0        0
+  bark         933222    98.7%    0.132m   0.36%   0.02%          5      233
+  leaves       307698    99.6%    0.222m   0.35%   0.04%          0       81
+  leaves       371892    99.7%    0.228m   0.35%   0.03%          0       71
+  hedge        839910    98.7%    0.142m   0.36%   0.03%          0      215

@@ -1,0 +1,187 @@
+baselines through VoxelEnv -- the same harness a learned policy uses
+4 episodes at a time (one per hardware thread)
+corefrac 0.00   truth depth   3000 steps
+policy   world    seed  outcome                  travel      net  cells   loops    minClr
+random   town     101   COLLIDED(unknown:grass)      38.1     24.8     39    1.5x      0.59
+random   town     102   COLLIDED(unknown:grass)      29.7     19.9     35    1.5x      0.59
+random   town     103   COLLIDED(unknown:grass)      72.3     23.1     74    3.1x      0.59
+random   town     104   COLLIDED(unknown:grass)      60.6     26.9     62    2.3x      0.59
+random   town     105   COLLIDED(unknown:grass)      39.8     30.8     45    1.3x      0.59
+random   town     106   COLLIDED(unknown:grass)     118.4     23.9    128    5.0x      0.57
+random   town     107   COLLIDED(unknown:grass)      69.3     29.4     74    2.4x      0.59
+random   town     108   flew the whole budget     192.5     86.1    197    2.2x      0.61
+random   town     109   COLLIDED(unknown:asphalt)      35.7      2.9     41   12.3x      0.59
+random   town     110   COLLIDED(unknown:grass)     114.5     64.3    113    1.8x      0.59
+random   town     111   COLLIDED(unknown:grass)      88.3     39.5     95    2.2x      0.59
+random   town     112   COLLIDED(unknown:asphalt)      14.8     10.9     16    1.4x      0.60
+random   woodland 101   COLLIDED(unknown:leaves)      10.6      8.9     12    1.2x      0.59
+random   woodland 102   flew the whole budget     160.6     29.0    105    5.5x      0.61
+random   woodland 103   flew the whole budget      25.3     15.7     26    1.6x      0.72
+random   woodland 104   flew the whole budget     137.5     13.2     38   10.4x      0.72
+random   woodland 105   flew the whole budget     133.2     16.2     22    8.2x      0.72
+random   woodland 106   COLLIDED(unknown:leaves)      26.2     15.2     26    1.7x      0.60
+random   woodland 107   flew the whole budget      66.5     44.0     64    1.5x      0.67
+random   woodland 108   flew the whole budget     136.7     12.5     24   10.9x      0.70
+random   woodland 109   flew the whole budget      15.3      7.5     13    2.0x      0.60
+random   woodland 110   flew the whole budget      13.2      8.7     12    1.5x      0.69
+random   woodland 111   COLLIDED(unknown:hedge)      71.2     15.9     73    4.5x      0.59
+random   woodland 112   flew the whole budget      28.6     15.8     22    1.8x      0.62
+  -> random   runs 24  collisions 14 (14 into unknown)  mean travel 70.8 m  net 24.4 m  cells 56  loops 2.9x
+
+freeM    town     101   flew the whole budget     276.6     53.8    304    5.1x      0.73
+freeM    town     102   flew the whole budget     269.6     61.6    304    4.4x      0.74
+freeM    town     103   flew the whole budget     272.4     56.8    219    4.8x      0.60
+freeM    town     104   flew the whole budget     275.9     23.3    293   11.9x      0.61
+freeM    town     105   flew the whole budget     273.0     70.1    269    3.9x      0.71
+freeM    town     106   COLLIDED(unknown:leaves)     251.8     17.1    275   14.8x      0.59
+freeM    town     107   flew the whole budget     237.8     24.6    248    9.7x      0.72
+freeM    town     108   flew the whole budget     212.2     50.3    192    4.2x      0.68
+freeM    town     109   flew the whole budget     257.1     56.6    266    4.5x      0.75
+freeM    town     110   flew the whole budget     278.3     33.5    309    8.3x      0.66
+freeM    town     111   flew the whole budget     277.8     39.2    306    7.1x      0.81
+freeM    town     112   flew the whole budget     273.5     50.0    302    5.5x      0.64
+freeM    woodland 101   COLLIDED(unknown:leaves)      99.6     38.2    107    2.6x      0.56
+freeM    woodland 102   COLLIDED(unknown:conifer)      94.0     63.9     90    1.5x      0.60
+freeM    woodland 103   flew the whole budget     154.6     19.9     29    7.8x      0.61
+freeM    woodland 104   flew the whole budget     152.6     68.7    171    2.2x      0.70
+freeM    woodland 105   flew the whole budget      39.3      4.7     41    8.3x      0.68
+freeM    woodland 106   flew the whole budget     224.0     73.0    184    3.1x      0.73
+freeM    woodland 107   COLLIDED(unknown:conifer)      59.7     52.3     64    1.1x      0.60
+freeM    woodland 108   flew the whole budget     174.1     73.2    122    2.4x      0.68
+freeM    woodland 109   COLLIDED(unknown:conifer)     196.5     57.4    217    3.4x      0.60
+freeM    woodland 110   flew the whole budget     146.3     23.3     38    6.3x      0.73
+freeM    woodland 111   flew the whole budget     168.5     31.6     98    5.3x      0.61
+freeM    woodland 112   flew the whole budget     254.1     16.9    247   15.0x      0.64
+  -> freeM    runs 24  collisions 5 (5 into unknown)  mean travel 205.0 m  net 44.2 m  cells 196  loops 4.6x
+
+goal     town     101   flew the whole budget     113.7     97.9    135    1.2x      0.76
+goal     town     102   COLLIDED(unknown:plaster)      29.7     26.6     37    1.1x      0.58
+goal     town     103   flew the whole budget     119.0     88.4    118    1.3x      0.62
+goal     town     104   COLLIDED(unknown:plaster)      18.9     18.5     24    1.0x      0.59
+goal     town     105   flew the whole budget     110.2     83.7    114    1.3x      0.67
+goal     town     106   flew the whole budget     116.5     77.8    104    1.5x      0.68
+goal     town     107   flew the whole budget     106.9     56.0     80    1.9x      0.60
+goal     town     108   flew the whole budget     124.0     26.8     39    4.6x      0.67
+goal     town     109   flew the whole budget     107.3     62.7     89    1.7x      0.80
+goal     town     110   flew the whole budget     123.2     82.4    109    1.5x      0.62
+goal     town     111   COLLIDED(unknown:plaster)      20.7     19.2     25    1.1x      0.57
+goal     town     112   COLLIDED(unknown:brick)      23.5     22.9     32    1.0x      0.57
+goal     woodland 101   COLLIDED(unknown:bark)      10.0      9.9     12    1.0x      0.60
+goal     woodland 102   flew the whole budget      91.7     28.9     31    3.2x      0.65
+goal     woodland 103   flew the whole budget      87.2      8.2      9   10.6x      0.74
+goal     woodland 104   flew the whole budget      96.3     27.8     32    3.5x      0.64
+goal     woodland 105   COLLIDED(unknown:leaves)      22.5     20.6     25    1.1x      0.58
+goal     woodland 106   COLLIDED(unknown:conifer)       7.1      6.8      8    1.0x      0.59
+goal     woodland 107   COLLIDED(unknown:hedge)      26.2     25.5     29    1.0x      0.59
+goal     woodland 108   flew the whole budget     129.9     10.1     13   12.9x      0.69
+goal     woodland 109   COLLIDED(unknown:conifer)      28.1     26.6     29    1.1x      0.60
+goal     woodland 110   flew the whole budget      86.4      3.4      4   25.2x      0.82
+goal     woodland 111   COLLIDED(unknown:hedge)      23.2     22.9     25    1.0x      0.60
+goal     woodland 112   flew the whole budget      10.9      9.0     12    1.2x      0.65
+  -> goal     runs 24  collisions 10 (10 into unknown)  mean travel 68.0 m  net 35.9 m  cells 47  loops 1.9x
+
+novelG   town     101   flew the whole budget     223.3     57.2    247    3.9x      0.69
+novelG   town     102   COLLIDED(unknown:leaves)     237.0     57.8    279    4.1x      0.56
+novelG   town     103   flew the whole budget      99.7     19.1     28    5.2x      1.01
+novelG   town     104   flew the whole budget     120.0     25.8     62    4.7x      0.74
+novelG   town     105   flew the whole budget     150.2     77.1    118    1.9x      0.73
+novelG   town     106   flew the whole budget     139.5     19.9     97    7.0x      0.68
+novelG   town     107   flew the whole budget     137.0     64.8     85    2.1x      0.62
+novelG   town     108   flew the whole budget     262.0     11.8    303   22.1x      0.68
+novelG   town     109   flew the whole budget     260.8     52.1    278    5.0x      0.70
+novelG   town     110   flew the whole budget     138.7     73.1     96    1.9x      0.67
+novelG   town     111   flew the whole budget     186.2     48.8    151    3.8x      0.72
+novelG   town     112   flew the whole budget     152.0     89.1    120    1.7x      0.75
+novelG   woodland 101   COLLIDED(unknown:conifer)      76.6     46.5     82    1.6x      0.60
+novelG   woodland 102   flew the whole budget     142.6     71.0    100    2.0x      0.66
+novelG   woodland 103   flew the whole budget     149.1     45.5    109    3.3x      0.63
+novelG   woodland 104   flew the whole budget      77.4     64.6     89    1.2x      0.65
+novelG   woodland 105   flew the whole budget     171.5     48.6     80    3.5x      0.61
+novelG   woodland 106   flew the whole budget     181.2     55.3    162    3.3x      0.64
+novelG   woodland 107   flew the whole budget     117.9     41.8     58    2.8x      0.69
+novelG   woodland 108   flew the whole budget     203.5     22.2    201    9.2x      0.61
+novelG   woodland 109   flew the whole budget     202.9     11.2    185   18.1x      0.68
+novelG   woodland 110   COLLIDED(unknown:leaves)      23.6     17.5     29    1.4x      0.59
+novelG   woodland 111   flew the whole budget     112.2     33.3     49    3.4x      0.73
+novelG   woodland 112   flew the whole budget     123.9     22.9     39    5.4x      0.70
+  -> novelG   runs 24  collisions 3 (3 into unknown)  mean travel 153.7 m  net 44.9 m  cells 127  loops 3.4x
+
+cover    town     101   flew the whole budget     231.0     48.4    232    4.8x      0.81
+cover    town     102   flew the whole budget     188.2     62.1    162    3.0x      0.79
+cover    town     103   flew the whole budget     260.7     16.5    285   15.8x      0.69
+cover    town     104   flew the whole budget     252.0     50.9    293    4.9x      0.69
+cover    town     105   flew the whole budget     151.9     23.0     91    6.6x      0.77
+cover    town     106   flew the whole budget     252.4     49.7    247    5.1x      0.65
+cover    town     107   flew the whole budget     251.2     83.2    291    3.0x      0.61
+cover    town     108   flew the whole budget     153.6     23.5     32    6.5x      0.75
+cover    town     109   flew the whole budget     153.7     72.5    118    2.1x      0.84
+cover    town     110   flew the whole budget     254.0     74.3    286    3.4x      0.65
+cover    town     111   flew the whole budget     223.3     69.2    240    3.2x      0.78
+cover    town     112   flew the whole budget     146.9     67.7     98    2.2x      0.80
+cover    woodland 101   flew the whole budget     124.4     25.4     32    4.9x      0.81
+cover    woodland 102   flew the whole budget     141.4     27.7     68    5.1x      0.80
+cover    woodland 103   COLLIDED(unknown:birch)       8.2      7.6     10    1.1x      0.58
+cover    woodland 104   flew the whole budget     200.1     70.5    181    2.8x      0.67
+cover    woodland 105   flew the whole budget     119.7     17.9     26    6.7x      0.77
+cover    woodland 106   flew the whole budget     105.2     19.2     33    5.5x      0.61
+cover    woodland 107   flew the whole budget     120.9     18.4     44    6.6x      0.62
+cover    woodland 108   COLLIDED(unknown:conifer)      80.4     40.2     69    2.0x      0.58
+cover    woodland 109   flew the whole budget     149.2     32.4     84    4.6x      0.62
+cover    woodland 110   flew the whole budget     139.3      5.6     64   24.9x      0.64
+cover    woodland 111   flew the whole budget     125.2     24.3     38    5.2x      0.67
+cover    woodland 112   COLLIDED(unknown:conifer)      14.0     12.3     17    1.1x      0.59
+  -> cover    runs 24  collisions 3 (3 into unknown)  mean travel 160.3 m  net 39.3 m  cells 127  loops 4.1x
+
+egoM     town     101   flew the whole budget     239.4     87.2    271    2.7x      0.86
+egoM     town     102   COLLIDED(unknown:hedge)      57.3     48.0     68    1.2x      0.60
+egoM     town     103   flew the whole budget     234.0     59.4    260    3.9x      0.66
+egoM     town     104   flew the whole budget     239.9     67.1    289    3.6x      0.68
+egoM     town     105   flew the whole budget     242.1     87.0    288    2.8x      0.73
+egoM     town     106   flew the whole budget     242.0     87.9    292    2.8x      0.66
+egoM     town     107   flew the whole budget     236.3     26.6    268    8.9x      0.86
+egoM     town     108   flew the whole budget     234.4     93.4    258    2.5x      0.78
+egoM     town     109   flew the whole budget     238.0     26.7    275    8.9x      0.69
+egoM     town     110   flew the whole budget     242.7     19.3    290   12.6x      0.68
+egoM     town     111   flew the whole budget     243.3     75.1    297    3.2x      0.61
+egoM     town     112   flew the whole budget     240.9     17.0    284   14.2x      0.76
+egoM     woodland 101   COLLIDED(unknown:deadwood)       2.3      2.3      4    1.0x      0.59
+egoM     woodland 102   COLLIDED(unknown:deadwood)      90.8     23.7     71    3.8x      0.57
+egoM     woodland 103   COLLIDED(unknown:bark)     230.8     27.6    258    8.4x      0.59
+egoM     woodland 104   flew the whole budget      18.4     15.8     23    1.2x      0.68
+egoM     woodland 105   flew the whole budget     164.9     59.6    121    2.8x      0.61
+egoM     woodland 106   COLLIDED(unknown:leaves)      27.6     17.8     35    1.5x      0.60
+egoM     woodland 107   flew the whole budget     135.3     66.8    153    2.0x      0.60
+egoM     woodland 108   COLLIDED(unknown:conifer)      37.2     30.4     44    1.2x      0.60
+egoM     woodland 109   COLLIDED(unknown:leaves)      10.4      9.3     15    1.1x      0.59
+egoM     woodland 110   COLLIDED(unknown:conifer)      31.8     27.8     37    1.1x      0.60
+egoM     woodland 111   COLLIDED(unknown:deadwood)      89.3     18.8     88    4.8x      0.59
+egoM     woodland 112   flew the whole budget     128.1     31.7     52    4.0x      0.66
+  -> egoM     runs 24  collisions 9 (9 into unknown)  mean travel 152.4 m  net 42.8 m  cells 168  loops 3.6x
+
+world difficulty (true world at spawn altitude; AvoidBench-style):
+world    seed    free run m   gap p10 xR   gap med xR
+town     101           26.7         2.41         3.77
+town     102           26.6         2.35         3.77
+town     103           26.2         2.12         3.77
+town     104           25.7         2.24         3.77
+town     105           24.9         1.90         3.60
+town     106           26.5         2.24         3.77
+town     107           23.7         1.85         3.63
+town     108           27.0         2.26         3.77
+town     109           22.3         1.90         3.60
+town     110           25.1         1.84         3.64
+town     111           24.5         1.90         3.77
+town     112           22.7         1.59         3.56
+woodland 101           16.9         1.15         1.67
+woodland 102           16.1         1.28         2.22
+woodland 103           13.2         1.13         1.69
+woodland 104           14.1         1.22         2.23
+woodland 105           10.8         1.14         1.89
+woodland 106           19.2         1.22         2.20
+woodland 107           15.0         1.16         2.00
+woodland 108           16.5         1.22         2.18
+woodland 109           13.5         1.16         1.76
+woodland 110           14.5         1.17         1.87
+woodland 111           14.7         1.08         1.44
+woodland 112           13.5         1.16         1.87
+exit 0

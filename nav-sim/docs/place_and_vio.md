@@ -1,0 +1,211 @@
+# Your own place, the other VIO systems, and a faster simulator
+
+Three additions to the simulator, and what they measured.
+
+## 1. Fly your own place: `kestrel sitl --place DIR`
+
+The world is built from a map folder (`kestrel gcs --fetch-map DIR`), by
+`place_world.cpp` and `sim::genPlace` (navcore/voxel_world_hd.cpp).
+
+| comes from | what |
+|---|---|
+| `DIR/terrain` (AWS Terrain Tiles) | the ground, read bilinearly every 2 m; flat if the folder has none |
+| `DIR/known/known.txt` (OpenStreetMap) | building footprints, with storeys, height and flat roofs where OSM gives them; roads with their width and surface |
+| the same file's `area` lines | land use: forest, water, fields, meadows, gardens, bare ground |
+| the imagery, where OSM is silent | land cover per 2 m from colour and texture: dark textured green is forest, dark smooth is water, smooth green is meadow, brown is a field |
+
+What is **not** real: every tree (genWoodland's, planted where the land use
+says forest), the detail of every house (walls, windows and a roof over the
+real footprint), and the ground's shape between the terrain's posts.
+
+- **Water:** each lake's level is set from the low end of the ground round its
+  edge, and its bed slopes down from the shore. A road across water becomes a
+  bridge deck.
+- **Buildings:** each stands on the lowest ground under it, and the ground is
+  eased up to it over 3 m.
+- **The dock:** on the open, dry, level spot nearest the middle.
+- **SITL's home** is set there, at the terrain's real height. A sortie's
+  ground station shows the folder's own imagery under the aircraft.
+
+**An older folder has no land use.** `fetch_map.py` fetches it since this was
+added: ways, and multipolygons with their member ways stitched into rings.
+Add it to an existing folder without fetching the imagery again:
+
+    kestrel gcs --fetch-map DIR --osm-only
+
+**Checked by `place_check` (ctest).** It builds a folder whose answer is known:
+
+- terrain rising 3 m per 100 m;
+- imagery with a forest to the west and a dark pond;
+- OSM with three buildings (one 2-storey, one flat-roofed 7.5 m), a road, a lake and a field.
+
+It then checks that each thing is where it should be and as tall as it should
+be, and that the dock is on open, dry, level ground. All 17 checks pass.
+
+Not tried here: a real folder. Kämmenniemi's is on your machine, and this
+container cannot reach Overpass or the terrain tiles to fetch one.
+
+## 2. The other VIO systems: `kestrel vio export` / `eval`
+
+`export` flies the downward camera over a world and writes a **EuRoC MAV**
+folder: `mav0/cam0` (and `cam1` with `--stereo`), `imu0`, and
+`state_groundtruth_estimate0`. That is the layout OpenVINS, VINS-Mono/Fusion,
+ORB-SLAM3, Basalt, OKVIS, Kimera and slam-rs (through its `dataforge-convert
+euroc`) read. It also writes:
+
+- `configs/` for ORB-SLAM3, OpenVINS (the Kalibr pair and an estimator config),
+  VINS-Fusion and Basalt, all from one calibration;
+- `make_rosbag.py`, to make a bag for the ROS-based systems;
+- `README.txt`, with each system's command line;
+- `est_kestrel_plane.tum` and `est_kestrel_fused.tum`: this tree's own VIO on
+  the same frames.
+
+**The flight** is the revisit trip: out and back to the spot, at 40 m and
+5 m/s by default. The first 12 s are a slow wiggle (±1.5 m, a little climb
+and yaw). A VIO must see acceleration and rotation to find its scale and
+gravity, and a hover followed by a straight line is the textbook way to fail
+to initialise.
+
+**The IMU** is synthesised from the 1 kHz truth by differentiation: specific
+force in the body frame, and body rates from successive attitudes. It then
+gets EuRoC's ADIS16448 noise densities and bias walks, so each system's EuRoC
+defaults are the right ones here too.
+
+**Checked:** dead-reckoning the exported IMU from the true start stays within
+0.1 m and 0.11° of the truth after 5 s, and 3.2 m and 0.26° after 20 s. That
+is the drift EuRoC-grade noise should give, so the frames and signs are right.
+
+`eval` reads a trajectory (TUM; EuRoC CSV; or any CSV with named columns, such
+as slam-rs's output). It associates it with the truth by timestamp and aligns
+the four degrees of freedom a VIO cannot observe (`posyaw`; `sim3` adds
+scale). It reports ATE, and the error at the **end** with only the first 10 s
+aligned: back at the spot, how far off the system thinks it is.
+
+The `kestrel_vio_export` and `kestrel_vio_eval` ctests run both on the small
+town.
+
+### ORB-SLAM3 on the exported flights
+
+ORB-SLAM3 was run on the exported datasets here: the repo's pinned, headless
+build (`onboard/orbslam/fetch_orbslam3.sh`), driven by
+`kestrel-orbslam-euroc` (`onboard/orbslam/run_euroc.cpp`). That runner feeds
+it the folder and writes the pose it reports frame by frame. The flights are
+region seed 1, the revisit trip (335 m), at 15 m and at 40 m, ideal camera.
+
+| system | 15 m: tracked, ATE | 40 m: tracked, ATE |
+|---|---|---|
+| this tree's VIO, plane depth | all, **5.98 m** | all, **3.05 m** |
+| this tree's VIO, fused depth | all, **3.34 m** | all, **2.65 m** |
+| ORB-SLAM3, monocular, no IMU | 1753 / 2306 frames in 18 maps; 12.8 m after fitting a scale | -- |
+| ORB-SLAM3, mono-inertial | 628 / 2306; **never initialises its IMU** | 633 / 2306; never initialises |
+
+(ATE after aligning the 4 DoF a VIO cannot observe; the vision-only row
+needs a fitted scale as well.)
+
+- **Vision-only ORB-SLAM3 tracks 76% of the frames,** so the images are
+  trackable. It loses tracking often, though, and starts 18 maps.
+- **With the IMU, ORB-SLAM3's rule is harsher:** before its IMU is
+  initialised, a tracking loss resets the map. Every map lost tracking within
+  about 2 s, so the initialisation never ran (287 resets at 15 m).
+- **Doubling its ORB features and lowering FAST's thresholds** did not change
+  that.
+- **The exported IMU itself checks out:** dead reckoning matches the truth,
+  above. So this is ORB-SLAM3's monocular front end on a downward camera at
+  altitude, not a broken dataset. A convention it reads differently from
+  every other system cannot be ruled out without a real EuRoC sequence to
+  compare against, which this container cannot download.
+
+This tree's VIO has the downward rangefinder, and the others do not. That
+sensor is the reason it holds scale here, and it is the fair caveat on the
+comparison.
+
+slam-rs, OpenVINS, VINS-Fusion and Basalt were not run here. Their configs
+are written; slam-rs needs pixi and a GPU, and the ROS-based ones need ROS.
+
+## 3. Faster
+
+There is no GPU in this container, so there is no GPU renderer. One that
+could not be run here would have been one that was never tested.
+
+| what | before | after |
+|---|---|---|
+| building the 1 km region (`kestrel vio export`, `sitl`, the bench) | 155 s every run | **1.2 s** from the world cache, after the first |
+| ray marching (the downward camera's 480x360 rays and shadow rays, 2.07 M rays from 40 m) | 2374 ns a ray | **1838 ns** (1.29x), bit-identical: same hash over every hit |
+
+- **The world cache** (`VoxelWorld::save`/`load`, `sim::worldCache*`) keeps
+  built worlds in `./kestrel_cache` (or `KESTREL_WORLD_CACHE`; `off`
+  disables it). A world is keyed by its generator's own build and its
+  parameters; a place is also keyed by its folder's map and OSM file
+  modification times. Anything stale is rebuilt, never used. A region is
+  1.8 GB on disk and the newest four are kept. It is not compressed: navcore
+  goes to the Pi and the Windows build, and zlib is not a dependency there.
+- **The ray marcher** now walks an all-air brick's cells in a tight loop:
+  the same additions in the same order, so the same answer to the bit,
+  without the bounds, brick and table checks on each step. A coarser skip
+  over whole air bricks would be several times faster again, but no longer
+  bit-identical. It would change every number this tree has measured, so it
+  needs its own A/B first.
+
+## 4. The downward VIO's depth, again
+
+Two fixes were tried for the realistic bench's loss (docs/sorties.md: with a
+cone-shaped rangefinder, fused depth ended 3.9 m worse than the plane):
+
+- **Beam cells by their median or upper quartile** (`FusedParams::beamStat`):
+  the canopy seen from above, not the mean of crowns and gaps.
+- **Depth from parallax** (`FusedParams::parallax`): each frame's corners are
+  tracked back ~2 m of flight and triangulated. The baseline is solved from
+  the corners on cells the beam measured, so the rangefinder still sets the
+  scale. The resulting elevations form a map with a variance per cell.
+
+The bench now also measures **each arm's depth against the true ray
+ranges** (median and 90th-percentile error, and the fraction of rays given a
+depth). That measurement changed the design. Parallax depth turned out ~7%
+off where the plane's is ~1.5% (its 90th percentile is better: 28% against
+34%), so it is now used only as a **verifier**. Where it agrees with the
+surface it confirms the plane and anchors the pixel; only where it clearly
+disagrees (a crown, a roof) does its own depth replace the plane's.
+
+**The same bench, re-run** (four seeds, the revisit trip at 40 m). The
+numbers are error back at the spot and the mean over the trip, paired against
+the plane. Raw: `downvio_bench_40m_v2.csv`, `downvio_bench_40m_real_wind5_v2.csv`.
+
+| arm | ideal: end | ideal: mean vs plane | REAL + wind 5: end | REAL: end vs plane | REAL: mean vs plane | depth error, median / p90 (real) |
+|---|---|---|---|---|---|---|
+| plane | 10.67 m | -- | 10.26 m | -- | -- | 1-3% / 31-36% |
+| fused | 6.67 m | **-2.67 +/- 0.53** | 12.80 m | +2.54 +/- 1.50 | **-1.44 +/- 0.77** | 2-6% / 27-30% |
+| fused, upper-quartile cells | 6.38 m | -2.68 +/- 0.61 | 13.71 m | +3.45 +/- 0.93 | -0.80 +/- 0.68 | 2-5% / 27-31% |
+| fused + parallax | 9.27 m | -1.03 +/- 0.47 | 17.00 m | +6.74 +/- 1.18 | +0.18 +/- 0.59 | 7-11% / 28-30% |
+| fused + parallax + quartile | 9.23 m | -0.85 +/- 0.61 | 16.80 m | +6.54 +/- 1.41 | +0.86 +/- 0.89 | 8-12% / 28-30% |
+
+**Neither fix works, measured honestly:**
+
+- **The quartile ties with the mean.** The canopy's scatter is not what costs
+  the fused model its end error.
+- **Parallax loses, on both benches.** Its depth is too noisy, even as a
+  verifier: its confirmations let a 1.5 m-wrong surface through, and its
+  structure calls are 6-10% off.
+- **What does hold:** fused depth is better over the trip with real sensors
+  (mean -1.44 +/- 0.77), and much better with ideal ones. The plane still
+  ends closest to the spot with real sensors, so the revisit's default stays
+  `plane`.
+
+**A flaw in the bench, found on the way.** Each arm's IMU noise came from one
+shared stream in arm order, so the arm list changed every arm's noise. The
+same configuration on the same seed ended 0.51 m off in one run and 6.77 m
+in another. It is fixed: one IMU stream for every arm. The tables above
+predate the fix. Paired against the plane, they are unbiased but noisier
+than they had to be. A single-seed VIO number here is a draw from a wide
+distribution, which is the case for four seeds per arm made again.
+
+Where next:
+
+- **The end error with real sensors is not depth.** Each arm's median depth
+  error is a few percent, and yet the ends differ by metres. It is the
+  sensors: the ablation, one seed each, hurt the fused model with either the
+  real camera or the real sensors alone.
+- **A proper filter** fusing the VIO's velocity with the IMU's propagation,
+  not accept-or-refuse (ArduPilot's EKF, fed ODOMETRY, is one), would attack
+  that.
+- **Loop closure on the place memory during the trip:** what slam-rs and
+  ORB-SLAM3 have and this VIO lacks.

@@ -1,0 +1,13 @@
+# kestrel sitl --world woodland --lowres --seconds 120, ArduCopter 4.7.2 SITL, kestrel_sitl.parm. 2026-12-07
+# ring live = default; hold = --prx-hold (ProxGroundHold, released at 1.0 m)
+== run_live_101
+[sitl] not airborne after 120 s of SITL time (stuck at: arming; last FC message: "Arm: Proximity 320 deg, 0.45m (want > 0.6m)")
+== run_live_102
+[sitl] not airborne after 120 s of SITL time (stuck at: arming; last FC message: "Arm: Proximity 320 deg, 0.45m (want > 0.6m)")
+== run_hold_101
+[sitl] t=82.3 s  COLLISION after 28.1 m (clearance 0.28 m)
+[sitl] 82 s, flown 28.1 m before the collision, net 4.7 m, 19 cells, 12 legs, closest 0.28 m, collisions 1
+[sitl] proximity ground hold: 363 of 974 rings sent as 'no reading' (on the ground)
+== run_hold_102
+[sitl] 120 s, flown 25.0 m, net 10.6 m, 19 cells, 15 legs, closest 0.52 m, collisions 0
+[sitl] proximity ground hold: 363 of 1237 rings sent as 'no reading' (on the ground)

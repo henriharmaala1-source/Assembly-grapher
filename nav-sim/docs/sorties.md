@@ -1,0 +1,248 @@
+# Sorties ArduPilot flies: a mission from the station, and finding a spot again
+
+Two `kestrel sitl` sorties where **ArduPilot flies** and kestrel rides along as the
+companion. Nothing in them is planned on the true world. The truth (SITL's own
+state, and the voxel world) is used for two things only:
+
+- the **score**: the dock's verdict, whether a photo shows a vehicle, how far the
+  aircraft is from the spot;
+- the **pictures** in the film.
+
+Both fly `--world region`, a kilometre of country, and both start and end in
+the dock.
+
+## 1. `--gcs-mission`: the mission comes from the ground station
+
+```
+kestrel sitl --ardupilot auto --world region --seed 1 --gcs-map gcs_map \
+             --video gcs_mission.mp4 --photos photos --gcs-mission default
+```
+
+**The ground station.** This is the one `kestrel gcs` runs, connected to SITL's
+GCS port (tcp:5762). A scripted operator works it (`kestrel gcs --operator`):
+the cursor glides and clicks, through the same code a person's clicks take.
+
+1. GPS tab, then PLAN.
+2. Four waypoints over the town, clicked on the map.
+3. Height 20 m, speed 6 m/s.
+4. END: LAND AT HOME.
+5. UPLOAD. This is the MAVLink mission protocol: TAKEOFF, the speed, the
+   waypoints, CONDITION_YAW to the heading it stood at, a waypoint over home at
+   8 m, and NAV_LAND.
+6. START, two clicks: GUIDED, arm, MISSION_START.
+
+**ArduPilot** flies it all in AUTO, including its own precision landing into the
+box.
+
+**kestrel never steers** (`SitlParams::passenger`):
+
+- **The gimbal camera, 45° down, and the aerial vehicle ATR.** The ATR is HOG
+  with a linear SVM, trained from 17–23 m up (`atr_train --height 17-23 --dist
+  12-28`). On a town it never saw, at threshold 1.0, it scores precision 0.78
+  and recall 0.40.
+- **A photo** is taken of anything seen five times over 20 m of the aircraft's
+  travel at one spot on the ground: every sighting within 2.0 m of the mean,
+  at least once with a score of 1.0 or more.
+  - Where the thing is comes from the companion's own knowledge: the FC's
+    position and heading, its height over the take-off point, the gimbal angle,
+    and flat ground.
+  - The frame is saved, and CAMERA_IMAGE_CAPTURED goes to the FC. ArduPilot
+    passes it to the station, which marks it on its map.
+- **LANDING_TARGET** from the downward camera's fix on the pad's marker, on the
+  way down.
+
+**Why the photo rule is what it is.** The first take photographed house windows:
+a bright pane in a dark frame looks car-shaped from 45° up. Seen from H up,
+something z up lands z/(H − z) of the camera's distance beyond itself on flat
+ground: 18 % for a window 3 m up, seen from 20 m. Over 10 m of travel that moved
+its ground spot only 1.8 m; over 20 m it moves 3.5 m. A 1.0 m limit then
+refused every car too (take 2: no photos), because the box jitters on partial
+detections and the town's ground is not exactly the take-off height. Every
+candidate is now printed beside the truth. Measured in take 3:
+
+- real cars photographed at spreads of 0.51–1.81 m;
+- false alarms let through at 0.94–1.47 m;
+- real cars refused at 2.9–3.1 m, after only 2–7 m of travel.
+
+**The spread is a filter, not a separator: a better detector is what is
+missing.**
+
+**Why the mission ends that way.** RETURN TO LAUNCH from 20 m never acquires
+the marker: 1.2 m across is about 12 px in the downward camera from there.
+Ending over home at 8 m with NAV_LAND does acquire it.
+
+The first take touched down 0.02 m from the pad's centre but 43° off square,
+because AUTO lands facing its last leg. That is why CONDITION_YAW is in the
+mission.
+
+Measured (region seed 1, the `default` operator: four waypoints over the town,
+20 m up, 6 m/s):
+
+| take | photos | of a vehicle (on the truth) | geotag error | touchdown | square |
+|---|---|---|---|---|---|
+| 1: 3-frame rule, END: LAND, no yaw | 8 | 2 | 1.6 m | 0.02 m | 43°: **pushers jam** |
+| 2: 1.0 m spread, CONDITION_YAW | 0 | 0 | -- | 0.02 m | 6°: **docked** |
+| 3: 2.0 m spread (the film) | 5 | **3** | 1.4 m | **0.01 m** | 6°: **docked** |
+
+Each take took 99 LANDING_TARGET messages or so, from 8 m down. Geotags use
+flat ground at the take-off height.
+
+## 2. `--revisit`: find the same spot again by camera, with no GPS at all
+
+```
+kestrel sitl --ardupilot auto --world region --seed 1 --revisit --video revisit.mp4
+```
+
+- **No GPS.** `kestrel_vio.parm`: `GPS1_TYPE 0`, and ExternalNav is the EKF's
+  source. ArduPilot's only horizontal position is the downward camera's VIO,
+  sent as ODOMETRY. The VIO starts on the pad's marker.
+- **Learn.** Out of the dock to 40 m. The ground is learned into the place
+  memory (`navcore/geo_memory.hpp`) every second of the climb, and over the dock
+  at the top.
+- **Trip.** `--trip` gives the legs, N,E metres from the spot. kestrel sends
+  ArduPilot position targets, which it flies on its own drifting estimate. Then
+  back to where the estimate says the spot is.
+- **Find.** The camera's frame is matched against the memory; the match says
+  how far off it really is, and that difference is flown.
+  - Far off (more than 5 m), each fix is flown at once.
+  - Close in, the median of three fine fixes is flown.
+  - First from 40 m, then again from 15 m at the finer level.
+- **Land.** Down to 8 m and LAND, on ArduPilot's precision landing. Once the
+  marker is in view it is the odometry: offset to stay continuous, and carried
+  on the VIO's motion between fixes.
+
+Measured (seed 1, the default trip, 40 m):
+
+| | take A | take B (the film) |
+|---|---|---|
+| trip flown | 368 m | 501 m |
+| VIO lost and recovered (ALT_HOLD) | 0 | 2 |
+| back on the VIO alone, off the spot | 5.49 m | **32.40 m** |
+| found from 40 m | 0.68 m | 0.25 m |
+| found from 15 m | **0.09 m** | **0.12 m** |
+| camera fixes (ok / tried) | 10 / 10 | 15 / 114 |
+| touchdown from the pad's centre | 0.77 m: **hit the rim** (before the gap fix) | **0.04 m, docked** |
+
+Take B made many more attempts because, 32 m off, most frames do not overlap
+enough of what was learned. The matcher then refuses ("ambiguous"); it does not
+guess. Its first two fixes from 32 m had the right direction but the wrong size
+(11.5 m and 21 m), and the aircraft closed in on them: 32 → 27 → 11 → 2 m.
+
+**What the downward VIO cannot do, and what that cost.** The VIO takes depth
+from one camera plus a rangefinder, as a single plane.
+
+- **The forest.** The region round the dock is forest about 20 m tall. At 25 m
+  up, the canopy 5 m below moved too fast and too unevenly for it, and it lost
+  16 m in 10 s. Hence 40 m.
+- **The canopy rule.** Even at 40 m, mixed canopy and ground breaks the single
+  plane. The rangefinder's surface is now used after 2 s of sustained
+  disagreement (`DownVio::setSurfaceAware`, off for the dock films).
+- **Losing track.** Where it does lose track, the companion switches ArduPilot
+  to ALT_HOLD with neutral sticks until it tracks again. Before that, an
+  IMU-only EKF ran away at 10 m/s, 178 m wrong.
+- **Between takes,** the VIO's error over the same trip ranged from 5.5 m to
+  32 m. The camera's finding is what makes the sortie come home either way.
+
+`test/revisit_check` covers the finding on its own: learn the dock from 25 m,
+then find it from 3–14 m off (and turned up to 180°). Measured: 5 of 6 found,
+0.28–0.78 m out, no wrong fix.
+
+## The downward VIO's depth: what was tried, measured
+
+`test/downvio_bench` flies the downward VIO over the revisit trip (329 m at
+40 m, region seeds 1–4). The flight is shaped like ArduPilot's: 1 m/s² legs at
+5 m/s, the ~10° lean SITL's quad holds, and sway. The sensors are a baro with
+drift, an IMU with noise and bias, and the raycast rangefinder. Every frame is
+rendered once and stepped through every version, so the comparisons are
+paired. Raw data: `downvio_bench_40m.csv`.
+
+**Why depth at all.** The VIO solves each frame's motion from tracked corners
+whose 3D position it knows. One camera cannot see depth, so it is inferred.
+
+- **plane** (the films): one flat plane at the rangefinder's height. Readings
+  more than 0.3 m from the baro's prediction are rejected as "a car passing
+  underneath". Over a 20 m forest that rejects the canopy and scales motion as
+  if the ground were 40 m below.
+- **fused**:
+  - The surface under the beam is the baro minus the rangefinder, filtered. A
+    step is believed after three agreeing readings.
+  - The beam's measured track is remembered: a 256 × 256 grid of 1 m cells
+    that wraps round, each hit filling 2 m around it.
+  - A pixel's ray uses the remembered surface where it lands; otherwise the
+    current surface, within 15 m of the beam; otherwise it gets no depth.
+  - Depth is computed on an 8-pixel grid.
+
+| version | end error | mean over the trip | vs plane, mean (paired, se) | ms/frame |
+|---|---|---|---|---|
+| plane | 7.61 m | 5.90 m | — | 8.1–9.4 |
+| **fused** (the default) | **3.20 m** | **2.28 m** | **−3.63 ± 0.65** | 3.5–4.0 |
+| fused, coasting on the IMU while a step is unconfirmed | 4.63 m | 2.94 m | −2.96 ± 0.96 | 3.8–4.3 |
+| the surface filter alone, no remembered track | 13.10 m | 6.00 m | worse | 4.2–4.8 |
+| + an IMU gate at 4 m/s (refuse frames the accelerometer did not feel) | 19.15 m | 13.51 m | worse | 3.5–4.0 |
+| + the IMU gate at 2.5 m/s | 31.26 m | 18.57 m | worse | 3.5–4.0 |
+
+What these numbers say:
+
+- **The remembered track is what works.** The surface filter alone is no better
+  than the plane.
+- **Fused is also cheaper than plane:** about 2,700 rays a frame against
+  172,800.
+- **Coasting on an unconfirmed step loses** against not coasting: end error
+  −1.43 ± 0.22 m, better on every seed.
+- **The IMU gate loses badly.** The frames it refused were the VIO's
+  frame-to-frame noise, which averages out; coasting on the IMU's integrated
+  velocity drifts. A jump the accelerometer did not feel is a good idea in
+  principle, but it needs a proper filter (the camera's velocity measured
+  against the IMU's propagation), not accept-or-refuse. ArduPilot's EKF does
+  that already with the ODOMETRY it is sent.
+
+**In SITL with fused depth** (seed 1, 40 m, the default trip; ArduPilot
+navigating on the VIO alone):
+
+| take | VIO back at the spot | VIO losses | found from 40 m / 15 m | touchdown | square |
+|---|---|---|---|---|---|
+| fused, no heading hold | 4.72 m after 396 m | 0 | 0.63 / 0.55 m | 0.01 m | 38°: pushers jam |
+| fused, the dock's heading held (the film) | **4.75 m after 325 m (1.4 %)** | 0 | 1.00 / **0.14 m** | **0.03 m** | 20°: **docked** |
+
+The plane-model takes of the same trip came back 5.5–32 m off, with two VIO
+losses in the worst. One SITL take per arm is not a measurement; the bench
+above is.
+
+### AND WITH REAL SENSORS, THE WIN MOSTLY GOES
+
+The same bench with `--real --wind 5`:
+
+- **The camera:** rolling shutter over a 20 ms readout, motion blur, and the
+  canopy swaying with the wind.
+- **The rangefinder:** a 1.5° cone, with no return off water or glass.
+- **The IMU and compass:** a tilt bias of 0.3°, a compass bias of 1.5° that
+  wanders 0.5°/min, 20 ms of latency, and 3 ms of frame jitter.
+- **Wind:** 5 m/s from 240°, gusting. The lean is drag on the airspeed.
+
+Raw data: `downvio_bench_40m_real_wind5.csv`.
+
+| version | end error | mean over the trip | vs plane, paired (se) |
+|---|---|---|---|
+| plane | 9.84 m | 8.91 m | — |
+| fused | 13.71 m | 7.95 m | mean −0.96 ± 0.67; **end +3.87 ± 1.74**; max +1.52 ± 0.61 |
+| the surface filter alone | 10.50 m | 8.27 m | mean −0.64 ± 0.57; end +0.66 ± 1.60; max −1.48 ± 0.31 |
+| + IMU gate at 4 m/s | 23.21 m | 14.73 m | much worse |
+
+**The ideal bench's result was mostly the simulator being too clean.** With
+the rangefinder as a cone, a reading over a canopy lands on a crown or in a
+gap. The remembered track fills with that scatter, and depths built on it
+inherit it. The fused model's mean error is no better than the plane's, and
+it ends 3.9 m worse, so the revisit's default is back to `plane`.
+
+Next for the depth model, measured on this realistic bench and not the ideal
+one: make the remembered track robust to the cone (a per-cell median, cells
+whose readings scatter ignored). Better still, triangulate each corner's
+depth from its parallax between frames, which is what full VIO systems do.
+
+### THE TWO FIXES, MEASURED: NEITHER WORKS
+
+A per-cell median or upper quartile, and depth from parallax (even used
+only as a verifier of the plane), were both tried on this bench, four seeds,
+ideal and real. Neither beats plain fused depth, and the plane still ends
+closest with real sensors. Tables and reasons: `place_and_vio.md`, section 4.
+

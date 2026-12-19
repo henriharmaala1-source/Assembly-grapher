@@ -1,0 +1,63 @@
+# kestrel dock matrix, final code (ae4a519), ArduCopter SITL, seeds 1-4
+# nav-sim/sitl/ci_dock.sh 1 2 3 4, one SITL at a time
+
+## default
+seed 1 cam: [dock] RESULT DOCKED: pushers centred it, contacts made, LID CLOSES
+[dock] touchdown 0.04 m from the pad's centre (box x -0.03, y -0.03), 1 deg off square; closest the rotors came to a wall: 0.42 m
+seed 2 cam: [dock] RESULT DOCKED: pushers centred it, contacts made, LID CLOSES
+[dock] touchdown 0.01 m from the pad's centre (box x -0.01, y +0.00), 2 deg off square; closest the rotors came to a wall: 0.46 m
+seed 3 cam: [dock] RESULT DOCKED: pushers centred it, contacts made, LID CLOSES
+[dock] touchdown 0.01 m from the pad's centre (box x +0.01, y -0.01), 1 deg off square; closest the rotors came to a wall: 0.44 m
+seed 4 cam: [dock] RESULT DOCKED: pushers centred it, contacts made, LID CLOSES
+[dock] touchdown 0.05 m from the pad's centre (box x +0.04, y -0.01), 1 deg off square; closest the rotors came to a wall: 0.41 m
+
+## drift08
+seed 1 cam: [dock] RESULT DOCKED: pushers centred it, contacts made, LID CLOSES
+[dock] touchdown 0.01 m from the pad's centre (box x -0.01, y -0.00), 1 deg off square; closest the rotors came to a wall: 0.45 m
+seed 1 base: [dock] RESULT HIT THE RIM
+[dock] touchdown 0.84 m from the pad's centre (box x -0.31, y -0.78), 1 deg off square; closest the rotors came to a wall: -0.31 m
+seed 2 cam: [dock] RESULT DOCKED: pushers centred it, contacts made, LID CLOSES
+[dock] touchdown 0.01 m from the pad's centre (box x -0.01, y +0.01), 1 deg off square; closest the rotors came to a wall: 0.45 m
+seed 2 base: [dock] RESULT HIT THE RIM
+[dock] touchdown 0.80 m from the pad's centre (box x -0.56, y -0.56), 1 deg off square; closest the rotors came to a wall: -0.09 m
+seed 3 cam: [dock] RESULT DOCKED: pushers centred it, contacts made, LID CLOSES
+[dock] touchdown 0.04 m from the pad's centre (box x +0.04, y +0.01), 0 deg off square; closest the rotors came to a wall: 0.43 m
+seed 3 base: [dock] RESULT HIT THE RIM
+[dock] touchdown 0.86 m from the pad's centre (box x +0.84, y -0.16), 1 deg off square; closest the rotors came to a wall: -0.33 m
+seed 4 cam: [dock] RESULT DOCKED: pushers centred it, contacts made, LID CLOSES
+[dock] touchdown 0.02 m from the pad's centre (box x +0.02, y +0.01), 1 deg off square; closest the rotors came to a wall: 0.45 m
+seed 4 base: [dock] RESULT HIT THE RIM
+[dock] touchdown 0.81 m from the pad's centre (box x +0.19, y -0.79), 1 deg off square; closest the rotors came to a wall: -0.32 m
+
+## wind8
+seed 1 cam: [dock] RESULT DOCKED: pushers centred it, contacts made, LID CLOSES
+[dock] touchdown 0.05 m from the pad's centre (box x -0.05, y -0.02), 1 deg off square; closest the rotors came to a wall: 0.42 m
+seed 2 cam: [dock] RESULT DOCKED: pushers centred it, contacts made, LID CLOSES
+[dock] touchdown 0.05 m from the pad's centre (box x +0.05, y +0.01), 1 deg off square; closest the rotors came to a wall: 0.42 m
+seed 3 cam: [dock] RESULT DOCKED: pushers centred it, contacts made, LID CLOSES
+[dock] touchdown 0.05 m from the pad's centre (box x +0.05, y +0.00), 2 deg off square; closest the rotors came to a wall: 0.42 m
+seed 4 cam: [dock] RESULT DOCKED: pushers centred it, contacts made, LID CLOSES
+[dock] touchdown 0.07 m from the pad's centre (box x +0.07, y +0.02), 0 deg off square; closest the rotors came to a wall: 0.40 m
+
+## lowsun
+seed 1 cam: [dock] RESULT DOCKED: pushers centred it, contacts made, LID CLOSES
+[dock] touchdown 0.01 m from the pad's centre (box x +0.01, y -0.01), 1 deg off square; closest the rotors came to a wall: 0.46 m
+seed 2 cam: [dock] RESULT DOCKED: pushers centred it, contacts made, LID CLOSES
+[dock] touchdown 0.03 m from the pad's centre (box x +0.02, y -0.02), 1 deg off square; closest the rotors came to a wall: 0.43 m
+seed 3 cam: [dock] RESULT DOCKED: pushers centred it, contacts made, LID CLOSES
+[dock] touchdown 0.03 m from the pad's centre (box x +0.02, y +0.02), 0 deg off square; closest the rotors came to a wall: 0.43 m
+seed 4 cam: [dock] RESULT DOCKED: pushers centred it, contacts made, LID CLOSES
+[dock] touchdown 0.01 m from the pad's centre (box x +0.01, y +0.01), 0 deg off square; closest the rotors came to a wall: 0.45 m
+
+## 2.5 m drift, GNSS only (run before squaring; position unaffected)
+seed 1 base: [dock] RESULT MISSED THE BOX
+[dock] touchdown 2.54 m from the pad's centre (box x -0.86, y -2.39), 14 deg off square; closest the rotors came to a wall: 1.14 m
+--
+seed 2 base: [dock] RESULT MISSED THE BOX
+[dock] touchdown 2.47 m from the pad's centre (box x -1.70, y -1.79), 15 deg off square; closest the rotors came to a wall: 0.83 m
+--
+seed 3 base: [dock] RESULT MISSED THE BOX
+[dock] touchdown 2.52 m from the pad's centre (box x +2.48, y -0.43), 9 deg off square; closest the rotors came to a wall: 1.23 m
+--
+seed 4 base: [dock] RESULT MISSED THE BOX
+[dock] touchdown 2.51 m from the pad's centre (box x +0.53, y -2.45), 14 deg off square; closest the rotors came to a wall: 1.20 m

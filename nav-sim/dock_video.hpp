@@ -78,6 +78,10 @@ public:
     // shadows still show, as they do in winter. What a downward VIO meets
     // over an open field in January: next to nothing to track.
     void setSnow(float s) { snow_ = s; }
+    // BLIND: the last render replaced by a featureless frame (mid grey, the
+    // sensor's noise) -- what the VIO sees over fresh snow, open water, in
+    // fog or with a covered lens. For forcing a blackout of known length.
+    void blind(unsigned seed);
     const Realism& realism() const { return real_; }
     // The airframe's motion at the render's instant (ENU m/s, deg/s) and the
     // time (s), for the shutter, the blur and the sway.
@@ -276,6 +280,8 @@ public:
     // gateMps from the last velocity plus the IMU's change (a jump the IMU did
     // not feel; after resyncAfter such frames in a row the camera is believed
     // again: a long disagreement is the IMU's drift, not the camera's).
+    // mode 2: the last good velocity HELD, the IMU not asked (to tell the
+    // IMU's part of mode 1 from the holding's).
     struct CoastParams { int mode = 0; int minInliers = 0; float gateMps = 0.f; int resyncAfter = 4; };
     void setCoast(const CoastParams& c) { coast_ = c; }
     int badFrames() const { return badFrames_; }

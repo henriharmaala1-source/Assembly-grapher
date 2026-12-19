@@ -22,6 +22,11 @@
 //                 (DownVio::CoastParams), not the VIO's own decaying coast
 //   plane-hdg-imuq ... and a frame with fewer than 40 inliers counts as bad too
 //   plane-hdg-imug ... and one 2.5 m/s off the last speed + the IMU's change
+//   plane-hdg-hold plane-hdg; a lost frame holds the last speed, the IMU not asked
+//
+// --blackout S [--blackout-every P]: the camera blind (DownCam::blind) for S
+// seconds of every P (25), from 20 s on: the error each arm piles up while
+// it cannot see, printed per arm.
 //
 // --arms picks which (plane is always run: every arm is compared to it).
 //
@@ -92,6 +97,10 @@ struct Arm {
     // and the estimate -- each leg's scale (estimated over true length) and
     // heading error (the angle between them).
     std::vector<std::array<double, 4>> legMarks;   // (true E, true N, est E, est N)
+    // THE BLACKOUTS (--blackout): the error vector when the camera went blind
+    // and how much it grew by the time it saw again.
+    double boE = 0, boN = 0;
+    std::vector<double> boGrowth;
 };
 
 // The downward camera's TRUE pose (DownVio's own construction, with the true
@@ -130,6 +139,7 @@ bool armConfig(const std::string& name, Arm* A) {
     else if (name == "fused-pxmed") { fp.parallax = true; fp.beamStat = 1; }
     else if (name == "plane-hdg") { fp.on = false; sa = true; }
     else if (name == "plane-hdg-imu") { fp.on = false; sa = true; }
+    else if (name == "plane-hdg-hold") { fp.on = false; sa = true; }
     else if (name == "plane-hdg-imuq") { fp.on = false; sa = true; }
     else if (name == "plane-hdg-imug") { fp.on = false; sa = true; }
     else if (name == "fused-hdg") {}
@@ -139,6 +149,7 @@ bool armConfig(const std::string& name, Arm* A) {
         A->compass = name.find("-hdg") != std::string::npos;
         // a bad frame holds the last speed, changed by the IMU
         if (name.rfind("plane-hdg-imu", 0) == 0) A->coast.mode = 1;
+        if (name == "plane-hdg-hold") A->coast.mode = 2;
         if (name == "plane-hdg-imuq") A->coast.minInliers = 40;
         if (name == "plane-hdg-imug") { A->coast.minInliers = 40; A->coast.gateMps = 2.5f; }
     }
@@ -153,6 +164,7 @@ int main(int argc, char** argv) {
     bool realCam = false, realSens = false;
     std::string armList = "plane,fused-noimu,fused-nobeam,fused-g2.5,fused-g4,fused-nocoast";
     float windMps = 0.f, snow = 0.f;
+    double blackoutS = 0, blackoutEvery = 25;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         const bool more = i + 1 < argc;
@@ -167,6 +179,8 @@ int main(int argc, char** argv) {
         else if (a == "--arms" && more) armList = argv[++i];
         else if (a == "--wind" && more) windMps = float(std::atof(argv[++i]));
         else if (a == "--snow" && more) snow = float(std::atof(argv[++i]));
+        else if (a == "--blackout" && more) blackoutS = std::atof(argv[++i]);
+        else if (a == "--blackout-every" && more) blackoutEvery = std::atof(argv[++i]);
         else { std::fprintf(stderr, "usage: downvio_bench [--seeds A-B] [--alt M] [--trip \"N,E;...\"] [--csv F] [--size M]\n"
                                  "                     [--real | --real-cam | --real-sensors] [--wind M/S] [--arms a,b,...]\n"); return 2; }
     }
@@ -265,6 +279,7 @@ int main(int argc, char** argv) {
             for (Arm& A : arms) A.v->reset(a0, alt, w);
         }
         long frame = 0;
+        bool wasBlind = false;
         auto markLegs = [&]() {
             for (Arm& A : arms) A.legMarks.push_back({e, n, A.v->e(), A.v->n()});
         };
@@ -303,6 +318,11 @@ int main(int argc, char** argv) {
                               float(std::remainder(yaw - lastYaw, 360.0) / 0.1), t);
                 lastRoll = roll; lastPitch = pitch; lastYaw = yaw;
                 cam.render(w, a, floorZ, sp.sx, sp.sy, unsigned(frame + 2));
+                // A BLACKOUT: from 20 s on, blackoutS of every blackoutEvery.
+                const bool blindNow = blackoutS > 0 && t > 20.0 && std::fmod(t - 20.0, blackoutEvery) < blackoutS;
+                if (blindNow) cam.blind(unsigned(frame + 2));
+                const bool boStart = blindNow && !wasBlind, boEnd = !blindNow && wasBlind;
+                wasBlind = blindNow;
                 const double ekfH = alt + baroDrift + 0.05 * N(rng);
                 for (Arm& A : arms) {
                     const auto c0 = std::chrono::steady_clock::now();
@@ -312,6 +332,8 @@ int main(int argc, char** argv) {
                     A.maxErr = std::max(A.maxErr, err);
                     A.sumErr += err; ++A.n;
                     A.endErr = err;
+                    if (boStart) { A.boE = A.v->e() - e; A.boN = A.v->n() - n; }
+                    if (boEnd) A.boGrowth.push_back(std::hypot(A.v->e() - e - A.boE, A.v->n() - n - A.boN));
                     if (frame % 10 == 0) {
                         // The ray each pixel stands for, from the TRUE lens, against the world.
                         const cv::Mat& D = A.v->lastDepth();
@@ -408,6 +430,15 @@ int main(int argc, char** argv) {
                     legsS += b;
                 }
                 std::printf("  %-13s legs:%s\n", A.name.c_str(), legsS.c_str());
+                if (!A.boGrowth.empty()) {
+                    double sg = 0;
+                    for (double g : A.boGrowth) sg += g;
+                    std::printf("  %-13s blackouts: %zu of %.0f s, the error grew %.2f m each on average\n", A.name.c_str(),
+                                A.boGrowth.size(), blackoutS, sg / double(A.boGrowth.size()));
+                    if (out)
+                        std::fprintf(out, "# blackout %d %s %zu %.1f %.3f\n", seed, A.name.c_str(), A.boGrowth.size(),
+                                     blackoutS, sg / double(A.boGrowth.size()));
+                }
                 if (out)
                     std::fprintf(out, "# legs %d %s%s\n", seed, A.name.c_str(), legsS.c_str());
             }

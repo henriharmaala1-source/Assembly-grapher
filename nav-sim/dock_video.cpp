@@ -270,6 +270,15 @@ void DownCam::render(const sim::VoxelWorld& world, const sim::CamPose& a, float 
     grey_ = kgeo::exposeFrame(rad, cam_, seed);
 }
 
+void DownCam::blind(unsigned seed) {
+    std::mt19937 rng(seed * 2654435761u + 17u);
+    std::normal_distribution<float> N(0.f, 3.f);
+    cv::Mat g(cam_.h, cam_.w, CV_8U);
+    for (int v = 0; v < cam_.h; ++v)
+        for (int u = 0; u < cam_.w; ++u) g.at<uint8_t>(v, u) = uint8_t(std::clamp(std::lround(140.f + N(rng)), 0L, 255L));
+    grey_ = g;
+}
+
 void DownCam::track() {
     if (grey_.empty()) return;
     if (!prev_.empty() && !tracks_.empty()) {
@@ -1307,11 +1316,11 @@ bool DownVio::step(const DownCam& dc, const sim::CamPose& a, double ekfHeightM, 
         if (hdgOn_ && r.valid) headingUpdate(imu, r.pose, t);
         double dE = r.pose.e - plE_, dN = r.pose.n - plN_;
         turn(dE, dN);
-        if (coast_.mode == 1) {
+        if (coast_.mode == 1 || coast_.mode == 2) {
             // THE LAST SPEED, AS THE IMU SAYS IT CHANGED.
             const double dt = cT_ >= 0 ? std::max(1e-3, t - cT_) : 0.1;
             double pE = cvE_, pN = cvN_;                  // predicted: the last velocity + the IMU's change
-            if (accK_ > 0) { pE += accE_ / accK_ * dt; pN += accN_ / accK_ * dt; }
+            if (coast_.mode == 1 && accK_ > 0) { pE += accE_ / accK_ * dt; pN += accN_ / accK_ * dt; }
             accE_ = accN_ = 0; accK_ = 0;
             const double vmE = dE / dt, vmN = dN / dt;
             bool bad = !r.valid;

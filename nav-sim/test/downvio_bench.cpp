@@ -40,6 +40,7 @@
 // largest, frames coasted and frames the IMU refused; then each arm's mean
 // over the seeds and the paired difference against plane.
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -77,6 +78,10 @@ struct Arm {
     // 10th frame: |relative error|, and how much of the image had a depth.
     std::vector<float> dRel;
     long dPix = 0, dHave = 0;
+    // WHERE THE END ERROR COMES FROM: at each leg's start and end, the truth
+    // and the estimate -- each leg's scale (estimated over true length) and
+    // heading error (the angle between them).
+    std::vector<std::array<double, 4>> legMarks;   // (true E, true N, est E, est N)
 };
 
 // The downward camera's TRUE pose (DownVio's own construction, with the true
@@ -219,6 +224,9 @@ int main(int argc, char** argv) {
             for (Arm& A : arms) A.v->reset(a0, alt, w);
         }
         long frame = 0;
+        auto markLegs = [&]() {
+            for (Arm& A : arms) A.legMarks.push_back({e, n, A.v->e(), A.v->n()});
+        };
         double fwdAcc = 0, latAcc = 0;
         auto tick = [&](double ae, double an) {
             // physics
@@ -296,6 +304,7 @@ int main(int argc, char** argv) {
         // Hover 2 s, then each leg: turn, accelerate, cruise, stop.
         for (int k = 0; k < 200; ++k) tick(0, 0);
         double tE = sp.sx, tN = sp.sy;
+        markLegs();
         for (const auto& L : legs) {
             const double gE = sp.sx + L.second, gN = sp.sy + L.first;
             const double brg = std::atan2(gE - tE, gN - tN) * 180 / kPi;
@@ -322,6 +331,7 @@ int main(int argc, char** argv) {
             }
             ve = vn = 0;
             tE = gE; tN = gN;
+            markLegs();
         }
         for (int k = 0; k < 200; ++k) tick(0, 0);
         std::printf("seed %d: %.0f m flown at %.0f m (dock at %.0f, %.0f)\n", seed, flown, double(alt), double(sp.sx),
@@ -342,6 +352,24 @@ int main(int argc, char** argv) {
                         A.name.c_str(), A.endErr, A.maxErr, A.sumErr / std::max(1L, A.n), A.v->coasts(),
                         A.v->imuRejects(), A.v->surfaceSteps(), A.v->lost(), A.v->parallaxSolves(), A.v->parallaxPoints(),
                         A.ms / std::max(1L, A.n));
+            {
+                std::string legsS;
+                for (size_t q = 1; q < A.legMarks.size(); ++q) {
+                    const auto& a0 = A.legMarks[q - 1];
+                    const auto& a1 = A.legMarks[q];
+                    const double tx = a1[0] - a0[0], ty = a1[1] - a0[1], ex = a1[2] - a0[2], ey = a1[3] - a0[3];
+                    const double lt = std::hypot(tx, ty);
+                    if (lt < 5) continue;
+                    const double sc = std::hypot(ex, ey) / lt;
+                    const double ang = std::atan2(tx * ey - ty * ex, tx * ex + ty * ey) * 180 / kPi;
+                    char b[64];
+                    std::snprintf(b, sizeof b, "  %.0fm x%.3f %+.1fdeg", lt, sc, ang);
+                    legsS += b;
+                }
+                std::printf("  %-13s legs:%s\n", A.name.c_str(), legsS.c_str());
+                if (out)
+                    std::fprintf(out, "# legs %d %s%s\n", seed, A.name.c_str(), legsS.c_str());
+            }
             endErr[k].push_back(A.endErr);
             meanErr[k].push_back(A.sumErr / std::max(1L, A.n));
             if (out)

@@ -160,7 +160,8 @@ text menu rather than dying. A build without OpenCV highgui does the same.
                [--fault-limit S] [--fault-when moving|still]
                [--dock [--tour [--intruder]]] [--gps-error M] [--video FILE]
                [--gcs-mission STEPS|default [--photos DIR]]
-               [--revisit [--trip N,E;N,E...] [--vio-depth plane|fused]]
+               [--revisit [--trip N,E;N,E...] [--vio-depth plane|fused]
+                [--vio-heading compass|vio]]
                [--sensors real|ideal] [--wind M/S]
                [--gcs-map DIR] [--csv FILE] [--shot PREFIX]
         THE SAME AUTONOMY FLYING ARDUPILOT. Everything `mission sim` flies --
@@ -293,6 +294,11 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         that is flown until it says "here"; then down and into the box. It
         prints how far off the spot it came back on the VIO alone, and how far
         after the camera found it (both on the truth, which nothing else uses).
+        --vio-heading (the window: "VIO heading", in the script button's
+        place for the revisit) compass, the default, ties the downward VIO's
+        heading to the IMU's compass-referenced one: its own drifted +5 to
+        +10 deg over the trip, and back at the spot that was the whole error
+        (4 seeds, real sensors: 11.25 -> 4.35 m). vio: its own heading.
         --vio-depth (the window: "VIO depth", in the GNSS button's place):
         plane (default) is a single flat plane at the rangefinder's height;
         fused takes each pixel's depth from the surface under the rangefinder

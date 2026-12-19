@@ -120,6 +120,7 @@ struct Options {
     bool revisit = false;
     std::string trip = "0,-100;-60,-100;-60,0";
     std::string vioDepth = "plane";
+    bool vioCompass = true;
     bool realSensors = true;
     float windMps = 0.f;
     // The whole sortie as a video: every sensor at once (dock_video.hpp).
@@ -207,6 +208,11 @@ bool parse(const std::vector<std::string>& a, Options& o) {
             o.realSensors = v == "real";
         }
         else if (a[i] == "--wind" && more) o.windMps = float(std::atof(a[++i].c_str()));
+        else if (a[i] == "--vio-heading" && more) {
+            const std::string v = a[++i];
+            if (v != "compass" && v != "vio") { std::fprintf(stderr, "[sitl] --vio-heading takes compass or vio\n"); return false; }
+            o.vioCompass = v == "compass";
+        }
         else if (a[i] == "--vio-depth" && more) {
             o.vioDepth = a[++i];
             if (o.vioDepth != "plane" && o.vioDepth != "fused") {
@@ -561,6 +567,10 @@ const char* usageText() {
         "              baro-and-rangefinder surface plus the rangefinder's remembered\n"
         "              track -- better with ideal sensors, not with real ones\n"
         "              (docs/sorties.md has both benches)\n"
+        "  --vio-heading compass|vio  (--revisit) the downward VIO's heading: compass\n"
+        "              (default) ties it to the IMU's compass-referenced heading,\n"
+        "              10 s low-passed; vio, its own (drifted +5..+10 deg over the\n"
+        "              trip: docs/place_and_vio.md, the bench of it)\n"
         "  --csv       append one row of the result to FILE\n"
         "  --shot      write PREFIX_mission.png, _chase.png and _depth.png at the end\n"
         "  exit: 0 flown clean, 1 contact, 2 usage, 3 SITL not reached or not airborne,\n"
@@ -757,6 +767,7 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
         sa.trip = o.trip;
         sa.altM = o.fp.altM;
         sa.vioDepth = o.vioDepth;
+        sa.vioCompass = o.vioCompass;
         sa.realSensors = o.realSensors;
         sa.windMps = o.windMps;
         return runRevisit(sa, *plant, f, o.fp);

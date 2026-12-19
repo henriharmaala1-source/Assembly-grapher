@@ -563,7 +563,7 @@ void emitWorlds(std::vector<std::string>& a, const bool* w) {
 // So wrap at ARGUMENT boundaries, never inside a token, and when even two lines
 // will not hold it drop whole arguments and say how many. A reader then sees
 // either the real command or an honest "(+N more)", and never a wrong one.
-const int STRIP_LINES = 3;
+const int STRIP_LINES = 4;   // 4: the revisit with every option set needed it (gui --check)
 std::vector<std::string> wrapCmd(const std::vector<std::string>& tok, int maxPx,
                                  double sc, int maxLines, int* dropped) {
     std::vector<std::string> lines;
@@ -765,6 +765,7 @@ struct Cfg {
     int   sSortie = 0;
     int   sTrip = 0;                     // --trip: SITL_TRIP (0: the command's own)
     bool  sVioFused = false;             // --vio-depth fused (the revisit: plane is the default)
+    bool  sVioOwnHdg = false;            // --vio-heading vio (the revisit: compass is the default)
     bool  sIdeal = false;                // --sensors ideal (the sorties: no camera/sensor realism)
     int   sWind = 0;                     // --wind: SITL_WIND (the sorties)
     // geoloc: GNSS-denied flight home on the ground's appearance. Indices into
@@ -1119,6 +1120,7 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.sSortie == 2) a.push_back("--revisit");
             if (c.sSortie == 2 && c.sTrip) { a.push_back("--trip"); a.push_back(SITL_TRIP[c.sTrip]); }
             if (c.sSortie == 2 && c.sVioFused) { a.push_back("--vio-depth"); a.push_back("fused"); }
+            if (c.sSortie == 2 && c.sVioOwnHdg) { a.push_back("--vio-heading"); a.push_back("vio"); }
             if (c.sSortie && c.sIdeal) { a.push_back("--sensors"); a.push_back("ideal"); }
             if (c.sSortie && c.sWind) { a.push_back("--wind"); a.push_back(SITL_WIND[c.sWind]); }
             if (c.sGps) { a.push_back("--gps-error"); a.push_back(SITL_GPS[c.sGps]); }
@@ -1489,7 +1491,7 @@ enum {
     ID_L_TSEASON, ID_L_SIZE, ID_L_OUT, ID_L_EVERY, ID_L_QUIET, ID_L_MAP, ID_L_MAPLAYER, ID_L_CAMLAYER,
     ID_V_ACT = 1500,      // +0..1: export, eval
     ID_V_WORLD = 1510, ID_V_PLACE, ID_V_ALT, ID_V_SPEED, ID_V_REAL, ID_V_WIND,
-    ID_V_STEREO, ID_V_FRAMES, ID_V_BASE, ID_V_SET, ID_V_ALIGN, ID_V_PLOT, ID_M_PLACE, ID_G_OSMONLY, ID_S_PLACE,
+    ID_V_STEREO, ID_V_FRAMES, ID_V_BASE, ID_V_SET, ID_V_ALIGN, ID_V_PLOT, ID_M_PLACE, ID_G_OSMONLY, ID_S_PLACE, ID_S_VIOHDG,
     // apart from the world button: the check's "move a neighbour first" must
     // not turn the stepper into the place button.
     ID_V_SEED_M = 1540, ID_V_SEED_P,
@@ -2105,6 +2107,7 @@ const FlagBtn FLAG_BTNS[] = {
     {SITL,  ID_S_AP,        "--ardupilot"},
     {SITL,  ID_S_HOME,      "--home-map"},
     {SITL,  ID_S_PLACE,     "--place"},
+    {SITL,  ID_S_VIOHDG,    "--vio-heading"},
     {MISSION, ID_M_PLACE,   "--place"},
     {DOCK,  ID_K_OUT,       "--out"},
     {DOCK,  ID_K_ALT,       "--alt"},
@@ -2382,10 +2385,15 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
         bs.push_back({cv::Rect(x + 550, 250, 210, 36), c.sOa ? "ArduPilot flies legs" : "the Pi flies legs",
                       ID_S_OA, c.sOa});
     const bool haveScript = c.sScript >= 0 && c.sScript < int(g_missions.size());
-    bs.push_back({cv::Rect(x, 300, 360, 36),
-                  haveScript ? "script: " + fs::path(g_missions[size_t(c.sScript)]).filename().string()
-                             : std::string("AUTONOMY (no script)"),
-                  ID_S_SCRIPT, haveScript});
+    if (c.sSortie == 2)          // the revisit flies no script: its VIO's heading here instead
+        bs.push_back({cv::Rect(x, 300, 360, 36),
+                      c.sVioOwnHdg ? "VIO heading: its own (drifts)" : "VIO heading: from the compass",
+                      ID_S_VIOHDG, c.sVioOwnHdg});
+    else
+        bs.push_back({cv::Rect(x, 300, 360, 36),
+                      haveScript ? "script: " + fs::path(g_missions[size_t(c.sScript)]).filename().string()
+                                 : std::string("AUTONOMY (no script)"),
+                      ID_S_SCRIPT, haveScript});
     bs.push_back({cv::Rect(x + 370, 300, 180, 36), c.sLowres ? "424x240 (sees less)" : "848x480 (as flown)",
                   ID_S_LOWRES, c.sLowres});
     bs.push_back({cv::Rect(x + 560, 300, 200, 36),
@@ -3102,6 +3110,7 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_S_SORTIE) { c.sSortie = (c.sSortie + 1) % 3; return; }
     if (id == ID_S_TRIP)   { c.sTrip = (c.sTrip + 1) % 3; return; }
     if (id == ID_S_VIODEPTH) { c.sVioFused = !c.sVioFused; return; }
+    if (id == ID_S_VIOHDG) { c.sVioOwnHdg = !c.sVioOwnHdg; return; }
     if (id == ID_S_SENSORS) { c.sIdeal = !c.sIdeal; return; }
     if (id == ID_S_WIND)    { c.sWind = (c.sWind + 1) % 3; return; }
     if (id == ID_S_AP)     { c.sAp = !c.sAp; return; }
@@ -3695,6 +3704,12 @@ int check() {
             c.vReal = c.vStereo = variant == 2;
             c.vBase = variant != 2;
             if (variant == 2) { c.sWorld = 5; c.sHome = 1; c.mWorld = 5; c.mPlace = 1; }
+            // The revisit sortie, with every one of its own options set: its
+            // trip, VIO depth and heading, sensors and wind buttons appear only
+            // with it, and no variant chose it before.
+            if (variant == 2) {
+                c.sSortie = 2; c.sTrip = 1; c.sVioFused = true; c.sVioOwnHdg = true; c.sWind = 1; c.sIdeal = true;
+            }
             c.gOsmOnly = variant == 2 ? 1 : -1;
             // gcs: the live link in variant 0 (every button clicked there),
             // a replay in 1, the map fetch in 2 (around a .tlog's home, with

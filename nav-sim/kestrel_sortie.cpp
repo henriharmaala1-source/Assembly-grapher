@@ -690,6 +690,11 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
         dvio.setSensors(sn);
     }
     dvio.setSurfaceAware(true);          // 25 m over a forest: the canopy is what it sees
+    // THE HEADING FROM THE COMPASS (test/downvio_bench, 4 seeds, real sensors
+    // and wind: back at the spot 11.25 -> 4.35 m, -6.90 +/- 0.71, every seed).
+    // ArduPilot yaw-aligns ODOMETRY once; the VIO's drift after that was ours.
+    dvio.setCompassHeading(a.vioCompass);
+    std::printf("[sitl] downward VIO heading: %s\n", a.vioCompass ? "the compass's (10 s low-pass)" : "its own");
     {
         // --vio-depth fused: the surface filter and the beam's remembered track.
         // test/downvio_bench, 4 seeds, paired against plane: with IDEAL sensors

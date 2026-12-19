@@ -985,11 +985,14 @@ if(BUILD_TESTS)
   # folder written, and this tree's own VIO on it scored against the truth.
   add_test(NAME kestrel_vio_export
            COMMAND kestrel vio export --out vio_smoke --world town --alt 10 --speed 3
-                   --trip "0,-25;-25,-25;-25,0" --frames 160)
+                   --trip "0,-25;-25,-25;-25,0" --frames 80 --size 320x240)
   add_test(NAME kestrel_vio_eval
            COMMAND kestrel vio eval --truth vio_smoke --est vio_smoke/est_kestrel_plane.tum
                    --est vio_smoke/est_kestrel_fused.tum --plot vio_smoke_eval.png)
-  set_tests_properties(kestrel_vio_eval PROPERTIES DEPENDS kestrel_vio_export)
+  set_tests_properties(kestrel_vio_eval PROPERTIES DEPENDS kestrel_vio_export TIMEOUT 300)
+  # CI's --timeout 90 is the default for a test without its own: this one
+  # renders, and a Windows runner took longer than 90 s at 160 frames.
+  set_tests_properties(kestrel_vio_export PROPERTIES TIMEOUT 300)
   add_test(NAME kestrel_gcs_detect_map
            COMMAND kestrel gcs --detect-map gcs_synth_town --box all --shot gcs_detect.png)
   set_tests_properties(kestrel_gcs_synth_map PROPERTIES FIXTURES_SETUP gcs_synth)

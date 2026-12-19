@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <map>
 #include <memory>
 #include <random>
@@ -234,6 +235,9 @@ void writeConfigs(const std::string& dir, const Opts& o, const geo::Pinhole& pin
     // ORB-SLAM3 (Settings v1.0): mono-inertial, or stereo-inertial with --stereo.
     {
         std::ofstream f(dir + "/configs/orbslam3.yaml");
+        // Its reals must look real: "IMU.Frequency: 200" aborts ORB-SLAM3
+        // ("must be a real number"). The integers below are ints, and stay so.
+        f << std::fixed << std::setprecision(6);
         f << "%YAML:1.0\nFile.version: \"1.0\"\n\nCamera.type: \"PinHole\"\n"
           << "Camera1.fx: " << fx << "\nCamera1.fy: " << fy << "\nCamera1.cx: " << cx << "\nCamera1.cy: " << cy
           << "\nCamera1.k1: 0.0\nCamera1.k2: 0.0\nCamera1.p1: 0.0\nCamera1.p2: 0.0\n";
@@ -300,6 +304,7 @@ void writeConfigs(const std::string& dir, const Opts& o, const geo::Pinhole& pin
     // VINS-Fusion.
     {
         std::ofstream f(dir + "/configs/vins_fusion.yaml");
+        f << std::fixed << std::setprecision(6);
         f << "%YAML:1.0\n\nimu: 1\nnum_of_cam: " << (o.stereo ? 2 : 1)
           << "\n\nimu_topic: \"/imu0\"\nimage0_topic: \"/cam0/image_raw\"\nimage1_topic: \"/cam1/image_raw\"\n"
           << "output_path: \"/tmp/vins_output/\"\n\ncam0_calib: \"vins_cam0.yaml\"\ncam1_calib: \"vins_cam0.yaml\"\n"

@@ -42,3 +42,20 @@ target_link_libraries(kestrel-orbslam PRIVATE
 set_target_properties(kestrel-orbslam PROPERTIES
   BUILD_RPATH "${ORB_SLAM3_DIR}/lib;${ORB_SLAM3_DIR}/Thirdparty/DBoW2/lib;${ORB_SLAM3_DIR}/Thirdparty/g2o/lib"
   INSTALL_RPATH "${ORB_SLAM3_DIR}/lib;${ORB_SLAM3_DIR}/Thirdparty/DBoW2/lib;${ORB_SLAM3_DIR}/Thirdparty/g2o/lib")
+
+# ORB-SLAM3 over a EuRoC folder (`kestrel vio export`): the per-frame pose it
+# reports, as TUM, for `kestrel vio eval` to score against the truth.
+add_executable(kestrel-orbslam-euroc run_euroc.cpp)
+target_include_directories(kestrel-orbslam-euroc PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/headless
+  ${ORB_SLAM3_DIR}
+  ${ORB_SLAM3_DIR}/include
+  ${ORB_SLAM3_DIR}/include/CameraModels
+  ${ORB_SLAM3_DIR}/Thirdparty/Sophus)
+target_link_libraries(kestrel-orbslam-euroc PRIVATE
+  ${ORB_SLAM3_DIR}/lib/libORB_SLAM3.so
+  ${ORB_SLAM3_DIR}/Thirdparty/DBoW2/lib/libDBoW2.so
+  ${ORB_SLAM3_DIR}/Thirdparty/g2o/lib/libg2o.so
+  ${OpenCV_LIBS} opencv_imgcodecs Eigen3::Eigen boost_serialization crypto pthread)
+set_target_properties(kestrel-orbslam-euroc PROPERTIES
+  BUILD_RPATH "${ORB_SLAM3_DIR}/lib;${ORB_SLAM3_DIR}/Thirdparty/DBoW2/lib;${ORB_SLAM3_DIR}/Thirdparty/g2o/lib")

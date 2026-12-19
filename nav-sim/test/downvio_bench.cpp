@@ -33,7 +33,7 @@
 // drift and noise, an IMU (horizontal acceleration, noise and bias), the
 // downward rangefinder (DownVio's own, raycast). The truth is only the score.
 //
-//   downvio_bench [--seeds A-B] [--alt M] [--trip "N,E;N,E"] [--csv FILE] [--size M]
+//   downvio_bench [--seeds A-B] [--alt M] [--trip "N,E;N,E" | --trip lake] [--csv FILE] [--size M]
 //                 [--real] [--wind M/S]
 //
 // --real: what real hardware adds (DownCam::Realism: rolling shutter, motion
@@ -201,7 +201,22 @@ int main(int argc, char** argv) {
         rp.verbose = false;
         sim::WorldSpawn sp;
         // Through the world cache: a seed built once loads in seconds after.
-        const std::shared_ptr<sim::VoxelWorld> wp = sim::regionShared(rp, &sp);
+        sim::RegionLayout lay;
+        const std::shared_ptr<sim::VoxelWorld> wp = sim::regionShared(rp, &sp, &lay);
+        // --trip lake: straight from the dock across the region's lake to near
+        // its far shore, and back -- the longest stretch of open, featureless
+        // ground the region has (water in summer; snow on ice with --snow).
+        std::vector<std::pair<double, double>> runLegs = legs;
+        if (trip == "lake") {
+            const double dx = lay.lakeX - sp.sx, dy = lay.lakeY - sp.sy, d = std::hypot(dx, dy);
+            const double ux = dx / d, uy = dy / d;
+            const double ca = std::cos(lay.lakeA), sa = std::sin(lay.lakeA);
+            const double a = (ux * ca + uy * sa) / lay.lakeRx, b = (-ux * sa + uy * ca) / lay.lakeRy;
+            const double r = 1.0 / std::sqrt(a * a + b * b);              // the lake's radius along the line
+            const double far = d + 0.85 * r;
+            runLegs = {{uy * far, ux * far}, {0, 0}};
+            std::printf("seed %d: the lake trip: %.0f m out, %.0f m of it over the lake\n", seed, far, 1.85 * r);
+        }
         const sim::VoxelWorld& w = *wp;
         const float floorZ = sp.sGround;
         kvid::DownCam cam;
@@ -331,7 +346,7 @@ int main(int argc, char** argv) {
         for (int k = 0; k < 200; ++k) tick(0, 0);
         double tE = sp.sx, tN = sp.sy;
         markLegs();
-        for (const auto& L : legs) {
+        for (const auto& L : runLegs) {
             const double gE = sp.sx + L.second, gN = sp.sy + L.first;
             const double brg = std::atan2(gE - tE, gN - tN) * 180 / kPi;
             // turn on the spot

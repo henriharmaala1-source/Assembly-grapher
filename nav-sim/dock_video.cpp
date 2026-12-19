@@ -826,6 +826,8 @@ void DownVio::reset(const sim::CamPose& a, double ekfHeightM, const sim::VoxelWo
     started_ = true; valid_ = false;
     e_ = a.e; n_ = a.n; ve_ = vn_ = 0;
     outE_ = a.e; outN_ = a.n; vfE_ = vfN_ = 0;
+    plE_ = a.e; plN_ = a.n;
+    hdgInit_ = false; hdgF_ = 0; hdgT_ = -1;
     prevVE_ = a.e; prevVN_ = a.n; prevT_ = -1; prevValid_ = false; warm_ = 0;
     sInit_ = false; pendN_ = 0;
     pxHist_.clear();
@@ -840,6 +842,33 @@ void DownVio::reset(const sim::CamPose& a, double ekfHeightM, const sim::VoxelWo
 void DownVio::imuAccel(double aE, double aN, double t) {
     accE_ += aE; accN_ += aN; ++accK_; accT_ = t;
     haveImu_ = true;
+}
+
+namespace {
+// Where the camera's NOSE points (image up: geo::CamPose puts the tail at
+// +y), as a compass heading, degrees -- well defined looking straight down,
+// where the Euler yaw is not.
+double noseHeading(const sim::CamPose& p) {
+    float wx, wy, wz;
+    sim::DepthCamera::camToWorld(p, 0.f, -1.f, 0.f, wx, wy, wz);
+    return std::atan2(double(wx), double(wy)) * 180.0 / kPi;
+}
+}  // namespace
+
+void DownVio::headingUpdate(const sim::CamPose& imu, const sim::CamPose& vio, double t) {
+    const double d = std::remainder(noseHeading(imu) - noseHeading(vio), 360.0);
+    if (!hdgInit_) { hdgF_ = d; hdgInit_ = true; hdgT_ = t; return; }
+    const double dt = std::max(0.0, t - hdgT_);
+    hdgT_ = t;
+    const double k = std::min(1.0, dt / std::max(0.1, double(hdgTau_)));
+    hdgF_ += k * std::remainder(d - hdgF_, 360.0);
+}
+
+void DownVio::turn(double& dE, double& dN) const {
+    if (!hdgOn_ || !hdgInit_) return;
+    const double c = std::cos(hdgF_ * kPi / 180.0), s = std::sin(hdgF_ * kPi / 180.0);
+    const double e = dE * c + dN * s, n = -dE * s + dN * c;
+    dE = e; dN = n;
 }
 
 void DownVio::beamPut(double e, double n, float elev) {
@@ -1162,8 +1191,10 @@ bool DownVio::stepFused(const DownCam& dc, const sim::CamPose& a, double ekfH, c
     if (accK_ > 0) { vfE_ += accE_ / accK_ * dt; vfN_ += accN_ / accK_ * dt; }
     accE_ = accN_ = 0; accK_ = 0;
     bool accept = false;
+    if (hdgOn_ && r.valid) headingUpdate(imu, r.pose, t);
     if (r.valid && prevValid_ && dt > 1e-3) {
-        const double vmE = (r.pose.e - prevVE_) / dt, vmN = (r.pose.n - prevVN_) / dt;
+        double vmE = (r.pose.e - prevVE_) / dt, vmN = (r.pose.n - prevVN_) / dt;
+        turn(vmE, vmN);
         const bool warm = warm_ < 5;                      // the first frames set the velocity
         // A JUMP is one frame or two that the IMU did not feel. A disagreement
         // that LASTS is the IMU's integrated velocity having drifted (its bias),
@@ -1251,7 +1282,17 @@ bool DownVio::step(const DownCam& dc, const sim::CamPose& a, double ekfHeightM, 
     valid_ = r.valid;
     inliers_ = r.inliers; tracked_ = r.tracked;
     if (!r.valid) ++lost_;
-    e_ = r.pose.e; n_ = r.pose.n;
+    if (hdgOn_) {
+        // The VIO's motion this frame, turned onto the compass's heading.
+        if (r.valid) headingUpdate(imu, r.pose, t);
+        double dE = r.pose.e - plE_, dN = r.pose.n - plN_;
+        turn(dE, dN);
+        outE_ += dE; outN_ += dN;
+        plE_ = r.pose.e; plN_ = r.pose.n;
+        e_ = outE_; n_ = outN_;
+    } else {
+        e_ = r.pose.e; n_ = r.pose.n;
+    }
     hist_.push_back({t, e_, n_});
     while (hist_.size() > 2 && hist_.front().x < t - 0.5) hist_.pop_front();
     if (hist_.size() >= 2) {

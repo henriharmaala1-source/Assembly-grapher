@@ -248,6 +248,18 @@ public:
     // more than a fifth of the height: its median then. Off (the dock films):
     // unchanged.
     void setSurfaceAware(bool on) { surfaceAware_ = on; }
+    // HEADING FROM THE COMPASS (measured: downvio_bench's legs). Back at the
+    // spot, the VIO's error was its HEADING -- +5 to +10 deg by the last leg,
+    // growing leg by leg, the same sign on every seed -- not its scale (within
+    // a few %). The VIO solves yaw from the images, relative to the gyro, and
+    // nothing ties it to north. On, the difference between the VIO's heading
+    // (the camera's nose direction) and the IMU's compass-referenced one is
+    // low-passed over tauS and each frame's motion is turned by it: the
+    // output's heading is the compass's -- biased (a constant bias cancels on
+    // a closed loop) and wandering slowly, but not drifting with the VIO.
+    // What ArduPilot's EKF does to an ODOMETRY yaw with a compass.
+    void setCompassHeading(bool on, float tauS = 10.f) { hdgOn_ = on; hdgTau_ = tauS; }
+    double headingCorrection() const { return hdgF_; }
     bool onSurface() const { return onSurface_; }
 
     // FUSED DEPTH AND MOTION (kestrel sitl --vio-depth fused; measured by
@@ -362,6 +374,12 @@ private:
     bool pxGet(double e, double n, float& elev, float& sigma) const;
     void parallaxUpdate(const DownCam& dc, const sim::CamPose& imu, double ekfH, double t);
     double outE_ = 0, outN_ = 0;             // the fused position
+    bool hdgOn_ = false, hdgInit_ = false;
+    float hdgTau_ = 10.f;
+    double hdgF_ = 0, hdgT_ = -1;            // the filtered heading correction (deg), its time
+    double plE_ = 0, plN_ = 0;               // plane mode with the compass: the VIO's last position
+    void headingUpdate(const sim::CamPose& imu, const sim::CamPose& vio, double t);
+    void turn(double& dE, double& dN) const;
     double vfE_ = 0, vfN_ = 0;               // the fused velocity
     double prevVE_ = 0, prevVN_ = 0, prevT_ = -1;   // the VIO's own position last frame
     bool prevValid_ = false;

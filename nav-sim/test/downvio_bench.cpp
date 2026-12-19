@@ -16,6 +16,8 @@
 //   fused-px      fused-nocoast + depth from PARALLAX (FusedParams::parallax)
 //   fused-pxq     both: parallax, and beam cells by their upper quartile
 //   fused-pxmed   parallax, and beam cells by their median
+//   plane-hdg     plane, heading from the compass (DownVio::setCompassHeading)
+//   fused-hdg     fused-nocoast, heading from the compass
 //
 // --arms picks which (plane is always run: every arm is compared to it).
 //
@@ -71,6 +73,7 @@ struct Arm {
     std::string name;
     kvid::DownVio::FusedParams fp;
     bool surfaceAware = true;
+    bool compass = false;
     std::unique_ptr<kvid::DownVio> v;
     double maxErr = 0, sumErr = 0, endErr = 0, ms = 0;
     long n = 0;
@@ -118,8 +121,10 @@ bool armConfig(const std::string& name, Arm* A) {
     else if (name == "fused-px") { fp.parallax = true; }
     else if (name == "fused-pxq") { fp.parallax = true; fp.beamStat = 2; }
     else if (name == "fused-pxmed") { fp.parallax = true; fp.beamStat = 1; }
+    else if (name == "plane-hdg") { fp.on = false; sa = true; }
+    else if (name == "fused-hdg") {}
     else return false;
-    if (A) { A->fp = fp; A->surfaceAware = sa; }
+    if (A) { A->fp = fp; A->surfaceAware = sa; A->compass = name.size() > 4 && name.compare(name.size() - 4, 4, "-hdg") == 0; }
     return true;
 }
 }  // namespace
@@ -196,6 +201,7 @@ int main(int argc, char** argv) {
             armConfig(names[k], &arms[k]);
             arms[k].v->setFused(arms[k].fp);
             arms[k].v->setSurfaceAware(arms[k].surfaceAware);
+            arms[k].v->setCompassHeading(arms[k].compass);
             kvid::DownVio::Sensors sn;
             sn.on = realSens;
             arms[k].v->setSensors(sn);

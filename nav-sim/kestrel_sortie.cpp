@@ -88,6 +88,30 @@ struct Photo {
     double vehicleDistM = -1, tagErrM = -1;
 };
 
+// --wind and --sensors, the same for both sorties: SITL's wind, the downward
+// camera's realism (its motion fed from SITL's truth each frame).
+void setupWorldRealism(const SortieArgs& a, SitlPlant& plant, kvid::DownCam& down) {
+    if (a.windMps > 0.f) {
+        plant.fc().setParam("SIM_WIND_SPD", a.windMps);
+        plant.fc().setParam("SIM_WIND_DIR", 240.f);
+        plant.fc().setParam("SIM_WIND_TURB", 1.f);
+        std::printf("[sitl] WIND %.0f m/s from 240 deg, gusting (SITL's SIM_WIND_*)\n", double(a.windMps));
+    }
+    kvid::DownCam::Realism r;
+    r.on = a.realSensors;
+    r.windMps = std::max(1.f, a.windMps);
+    down.setRealism(r);
+    std::printf("[sitl] downward camera and sensors: %s\n",
+                a.realSensors ? "REAL (rolling shutter, blur, swaying canopy; the rangefinder's cone and dropouts; "
+                                "IMU and compass biases, latency)"
+                              : "ideal");
+}
+void feedMotion(SitlPlant& plant, kvid::DownCam& down, double t) {
+    const MavlinkBackend::SimTruth& tr = plant.fc().simTruth();
+    const float k = float(180.0 / kPi);
+    down.setMotion(tr.vE, tr.vN, -tr.vD, tr.gyroRadS[0] * k, tr.gyroRadS[1] * k, tr.gyroRadS[2] * k, t);
+}
+
 }  // namespace
 
 int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, const kshow::FlightParams& fp) {
@@ -120,10 +144,11 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
         if (!atr.loadBuiltinAerial(note)) std::fprintf(stderr, "[sitl] ATR: %s\n", note.c_str());
         else std::printf("[sitl] %s\n", note.c_str());
     }
+    kvid::DownCam down;
+    setupWorldRealism(a, plant, down);
     katr::VehicleIndex vindex;         // the TRUE vehicles: only to check the photos
     vindex.build(f.world());
     std::printf("[sitl] %d vehicles in this world (the truth the photos are checked against)\n", vindex.count());
-    kvid::DownCam down;
     kvid::Video vid;
     if (!a.video.empty() && !vid.open(a.video, 10.0, {1920, 1080})) {
         std::fprintf(stderr, "[sitl] cannot write %s\n", a.video.c_str());
@@ -349,6 +374,7 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
             if (simT >= nextDownT) {
                 const double td = wallS();
                 nextDownT = simT + 0.1;
+                feedMotion(plant, down, simT);
                 down.render(f.world(), tp, f.floorZ(), f.spawnE(), f.spawnN(), unsigned(simT * 10.0));
                 down.findPad();
                 if (landing && down.haveFix() &&
@@ -655,8 +681,14 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                 "[sitl]   up to %.0f m over the dock, learn the ground there, a trip of %zu legs, back, find the spot by "
                 "camera, land in the box\n", double(a.altM), legs.size());
     kvid::DownCam down;
+    setupWorldRealism(a, plant, down);
     kvid::DownVio dvio;
     dvio.init(down);
+    {
+        kvid::DownVio::Sensors sn;
+        sn.on = a.realSensors;
+        dvio.setSensors(sn);
+    }
     dvio.setSurfaceAware(true);          // 25 m over a forest: the canopy is what it sees
     {
         // --vio-depth fused: the surface filter and the beam's remembered track
@@ -896,6 +928,7 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
             // THE DOWNWARD CAMERA, 10 Hz: the VIO, the marker, and ODOMETRY to the FC.
             if (simT >= nextDownT) {
                 nextDownT = simT + 0.1;
+                feedMotion(plant, down, simT);
                 down.render(f.world(), tp, f.floorZ(), f.spawnE(), f.spawnN(), unsigned(simT * 10.0));
                 down.track();
                 down.findPad();

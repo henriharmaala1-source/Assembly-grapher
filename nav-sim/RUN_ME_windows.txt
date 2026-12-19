@@ -161,6 +161,7 @@ text menu rather than dying. A build without OpenCV highgui does the same.
                [--dock [--tour [--intruder]]] [--gps-error M] [--video FILE]
                [--gcs-mission STEPS|default [--photos DIR]]
                [--revisit [--trip N,E;N,E...] [--vio-depth plane|fused]]
+               [--sensors real|ideal] [--wind M/S]
                [--gcs-map DIR] [--csv FILE] [--shot PREFIX]
         THE SAME AUTONOMY FLYING ARDUPILOT. Everything `mission sim` flies --
         onboard's voxel module, MissionController, SCRIPT mode -- but the
@@ -298,6 +299,14 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         beam has already measured along the track; plane is the old single flat
         plane at the rangefinder's height. nav-sim\test\downvio_bench compares
         them on the same frames (nav-sim\docs\sorties.md).
+        --sensors (the window: "sensors", beside the fault button) real is the
+        default for both sorties: the downward camera's rolling shutter and
+        motion blur, the canopy swaying in the wind, the rangefinder's beam as
+        a cone with no return off water or glass, the IMU's and the compass's
+        biases, latency and frame jitter; ideal turns them all off. --wind M/S
+        (the window: the wind button, in the "flies legs" button's place):
+        SITL's own wind from 240 deg, gusting -- ArduPilot fights it, and the
+        trees sway with it.
         Every run reports how well the aircraft HOLDS STILL while the mission
         commands zero velocity (THINK/SCAN): the true speed's RMS. --csv
         appends one row per run; --shot writes PREFIX_mission.png, _chase.png,

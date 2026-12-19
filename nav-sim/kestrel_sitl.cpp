@@ -119,6 +119,8 @@ struct Options {
     bool revisit = false;
     std::string trip = "0,-100;-60,-100;-60,0";
     std::string vioDepth = "fused";
+    bool realSensors = true;
+    float windMps = 0.f;
     // The whole sortie as a video: every sensor at once (dock_video.hpp).
     std::string video;
     // ARDUPILOT ITSELF: "auto" starts the ArduCopter SITL kestrel carries
@@ -197,6 +199,12 @@ bool parse(const std::vector<std::string>& a, Options& o) {
         else if (a[i] == "--photos" && more) o.photos = a[++i];
         else if (a[i] == "--revisit") { o.revisit = true; o.dock = true; o.sitl.vio = true; o.sitl.handsOff = true; }
         else if (a[i] == "--trip" && more) o.trip = a[++i];
+        else if (a[i] == "--sensors" && more) {
+            const std::string v = a[++i];
+            if (v != "real" && v != "ideal") { std::fprintf(stderr, "[sitl] --sensors takes real or ideal\n"); return false; }
+            o.realSensors = v == "real";
+        }
+        else if (a[i] == "--wind" && more) o.windMps = float(std::atof(a[++i].c_str()));
         else if (a[i] == "--vio-depth" && more) {
             o.vioDepth = a[++i];
             if (o.vioDepth != "plane" && o.vioDepth != "fused") {
@@ -511,6 +519,11 @@ const char* usageText() {
         "              Start SITL with kestrel_vio.parm and kestrel_dock.parm\n"
         "  --trip      the trip's legs, N,E metres from the spot, ';'-separated\n"
         "              (default 0,-100;-60,-100;-60,0)\n"
+        "  --sensors real|ideal  (--gcs-mission, --revisit) real (default): the downward\n"
+        "              camera's rolling shutter and blur, the canopy swaying, the\n"
+        "              rangefinder's cone and dropouts, IMU and compass biases,\n"
+        "              latency and frame jitter; ideal: none of them\n"
+        "  --wind M/S  (--gcs-mission, --revisit) SITL's own wind, from 240 deg, gusting\n"
         "  --vio-depth plane|fused  the downward VIO's depth (--revisit): fused (default)\n"
         "              is the baro-and-rangefinder surface plus the rangefinder's\n"
         "              remembered track; plane, one flat plane at the rangefinder's\n"
@@ -685,6 +698,8 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
         sa.video = o.video;
         sa.gcsMap = o.gcsMap;
         sa.photoDir = o.photos;
+        sa.realSensors = o.realSensors;
+        sa.windMps = o.windMps;
         sa.seconds = o.seconds;
         sa.speedup = o.speedup;
         sa.realtime = o.realtime;
@@ -699,6 +714,8 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
         sa.trip = o.trip;
         sa.altM = o.fp.altM;
         sa.vioDepth = o.vioDepth;
+        sa.realSensors = o.realSensors;
+        sa.windMps = o.windMps;
         return runRevisit(sa, *plant, f, o.fp);
     }
     if (!o.script.empty() && !f.script()) return 1;

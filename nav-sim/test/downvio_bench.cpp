@@ -21,6 +21,13 @@
 // downward rangefinder (DownVio's own, raycast). The truth is only the score.
 //
 //   downvio_bench [--seeds A-B] [--alt M] [--trip "N,E;N,E"] [--csv FILE] [--size M]
+//                 [--real] [--wind M/S]
+//
+// --real: what real hardware adds (DownCam::Realism: rolling shutter, motion
+// blur, the canopy swaying; DownVio::Sensors: the rangefinder's cone and
+// dropouts, the IMU's and the compass's biases, latency, frame jitter).
+// --wind: a wind from 240 deg with gusts -- the lean the aircraft needs against
+// it (drag on the AIRSPEED), and the sway it puts in the trees.
 //
 // Output: per seed and arm, the error at the end (back at the spot), the
 // largest, frames coasted and frames the IMU refused; then each arm's mean
@@ -63,6 +70,8 @@ int main(int argc, char** argv) {
     int s0 = 1, s1 = 4;
     float alt = 40.f, sizeM = 1024.f;
     std::string trip = "0,-100;-60,-100;-60,0", csv;
+    bool real = false;
+    float windMps = 0.f;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         const bool more = i + 1 < argc;
@@ -71,6 +80,8 @@ int main(int argc, char** argv) {
         else if (a == "--trip" && more) trip = argv[++i];
         else if (a == "--csv" && more) csv = argv[++i];
         else if (a == "--size" && more) sizeM = float(std::atof(argv[++i]));
+        else if (a == "--real") real = true;
+        else if (a == "--wind" && more) windMps = float(std::atof(argv[++i]));
         else { std::fprintf(stderr, "usage: downvio_bench [--seeds A-B] [--alt M] [--trip \"N,E;...\"] [--csv F] [--size M]\n"); return 2; }
     }
     std::vector<std::pair<double, double>> legs;           // (N, E)
@@ -98,6 +109,12 @@ int main(int argc, char** argv) {
         sim::genRegion(w, rp, &sp, nullptr);
         const float floorZ = sp.sGround;
         kvid::DownCam cam;
+        {
+            kvid::DownCam::Realism r;
+            r.on = real;
+            r.windMps = std::max(1.f, windMps);
+            cam.setRealism(r);
+        }
         std::vector<Arm> arms(nArms);
         for (int k = 0; k < nArms; ++k) {
             arms[k].name = names[k];
@@ -113,12 +130,19 @@ int main(int argc, char** argv) {
             }
             arms[k].v->setFused(arms[k].fp);
             arms[k].v->setSurfaceAware(arms[k].surfaceAware);
+            kvid::DownVio::Sensors sn;
+            sn.on = real;
+            arms[k].v->setSensors(sn);
         }
         std::mt19937 rng(unsigned(seed) * 7919u + 13u);
         std::normal_distribution<double> N(0.0, 1.0);
         // The flight: position, velocity, heading, at 100 Hz.
         double e = sp.sx, n = sp.sy, yaw = 0, ve = 0, vn = 0;
         double baroDrift = 0, swayR = 0, swayP = 0, flown = 0;
+        // THE WIND, from 240 deg (blowing towards 60), with gusts as a random walk.
+        const double wdir = (240.0 + 180.0) * kPi / 180.0;
+        double gustE = 0, gustN = 0;
+        double lastRoll = 0, lastPitch = 0, lastYaw = 0;
         const double biasE = 0.03, biasN = -0.02;
         const double dt = 0.01;
         double t = 0, nextFrame = 0;
@@ -144,7 +168,11 @@ int main(int argc, char** argv) {
             const double ax = (ve - ve0) / dt, ay = (vn - vn0) / dt;
             // the lean: drag along the velocity, plus the acceleration, in the body frame
             const double cy = std::cos(yaw * kPi / 180), sy = std::sin(yaw * kPi / 180);
-            const double vF = ve * sy + vn * cy, vR = ve * cy - vn * sy;
+            gustE += (-0.2 * gustE + 0.6 * N(rng)) * dt * double(windMps > 0.f);
+            gustN += (-0.2 * gustN + 0.6 * N(rng)) * dt * double(windMps > 0.f);
+            const double wE = windMps * std::sin(wdir) + gustE, wN = windMps * std::cos(wdir) + gustN;
+            const double aE = ve - wE, aN = vn - wN;                  // the airspeed: what drag acts on
+            const double vF = aE * sy + aN * cy, vR = aE * cy - aN * sy;
             fwdAcc = ax * sy + ay * cy; latAcc = ax * cy - ay * sy;
             swayR += (-swayR * 0.8 + 1.2 * N(rng)) * dt;
             swayP += (-swayP * 0.8 + 1.2 * N(rng)) * dt;
@@ -157,6 +185,9 @@ int main(int argc, char** argv) {
             if (t >= nextFrame) {
                 nextFrame += 0.1;
                 const sim::CamPose a = pose(roll, pitch);
+                cam.setMotion(float(ve), float(vn), 0.f, float((roll - lastRoll) / 0.1), float((pitch - lastPitch) / 0.1),
+                              float(std::remainder(yaw - lastYaw, 360.0) / 0.1), t);
+                lastRoll = roll; lastPitch = pitch; lastYaw = yaw;
                 cam.render(w, a, floorZ, sp.sx, sp.sy, unsigned(frame + 2));
                 const double ekfH = alt + baroDrift + 0.05 * N(rng);
                 for (Arm& A : arms) {
@@ -222,7 +253,9 @@ int main(int argc, char** argv) {
     }
     // Summary: means, and each arm against plane, paired by seed.
     const size_t S = endErr[0].size();
-    std::printf("\n%zu seeds. Error back at the spot (m), and the mean over the trip:\n", S);
+    std::printf("\n%zu seeds%s%s. Error back at the spot (m), and the mean over the trip:\n", S,
+                real ? ", REAL camera and sensors" : ", ideal camera and sensors",
+                windMps > 0.f ? (", wind " + std::to_string(int(windMps)) + " m/s").c_str() : "");
     for (int k = 0; k < nArms; ++k) {
         double m = 0, mm = 0;
         for (size_t i = 0; i < S; ++i) { m += endErr[k][i]; mm += meanErr[k][i]; }

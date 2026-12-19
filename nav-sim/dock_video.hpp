@@ -54,6 +54,30 @@ public:
     explicit DownCam(int w = 480, int h = 360, float hfovDeg = 100.f);
     void render(const sim::VoxelWorld& world, const sim::CamPose& airframe, float floorZ, float padE, float padN,
                 unsigned seed);
+    // WHAT A REAL CAMERA ADDS, off by default (the dock films are unchanged):
+    //  - ROLLING SHUTTER: each row exposed readoutS later than the one above,
+    //    from where the airframe had got to by then (its motion, setMotion);
+    //  - MOTION BLUR: two samples across the exposure;
+    //  - THE CANOPY SWAYS: a ray that lands in foliage is cast again as if the
+    //    tree had moved -- swayM per 10 m of height above the ground at windMps
+    //    5 m/s, at ~swayHz, the phase varying tree to tree -- so the crowns the
+    //    VIO tracks from high up are not the rigid points a voxel world makes.
+    struct Realism {
+        bool on = false;
+        float readoutS = 0.02f;
+        float exposureS = 0.004f;
+        float swayM = 0.15f;
+        float swayHz = 0.35f;
+        float windMps = 5.f;
+        float windDirDeg = 240.f;
+    };
+    void setRealism(const Realism& r) { real_ = r; }
+    const Realism& realism() const { return real_; }
+    // The airframe's motion at the render's instant (ENU m/s, deg/s) and the
+    // time (s), for the shutter, the blur and the sway.
+    void setMotion(float vE, float vN, float vU, float rollRate, float pitchRate, float yawRate, double t) {
+        mv_[0] = vE; mv_[1] = vN; mv_[2] = vU; mr_[0] = rollRate; mr_[1] = pitchRate; mr_[2] = yawRate; mt_ = t;
+    }
     void track();                       // the VIO front end, on the last render
     void findPad();                     // the pad's marker, on the last render
     const cv::Mat& grey() const { return grey_; }
@@ -71,6 +95,9 @@ public:
 
 private:
     geo::Pinhole cam_;
+    Realism real_;
+    float mv_[3] = {0, 0, 0}, mr_[3] = {0, 0, 0};
+    double mt_ = 0;
     fid::PadLayout pad_ = fid::defaultPad();
     cv::Mat grey_, prev_;
     struct Track { std::deque<cv::Point2f> pts; };
@@ -190,7 +217,26 @@ public:
     int tracked() const { return tracked_; }
     int lost() const { return lost_; }
     double heightUsed() const { return hUsed_; }
-    double rangefinder() const { return rf_; }
+    double rangefinder() const { return rf_; }          // the last VALID reading
+    bool rangefinderOk() const { return rfOk_; }        // this frame's reading was a return
+    // WHAT REAL SENSORS ADD, off by default (the dock films are unchanged):
+    //  - the RANGEFINDER's beam is a cone (beamHalfDeg): each reading lands
+    //    somewhere in it -- over a canopy, crowns and gaps -- and water and
+    //    glass give no return most of the time;
+    //  - the IMU's tilt has a BIAS, the compass a bias that WANDERS, and the
+    //    attitude the VIO is given is imuLatencyS old;
+    //  - each frame's timestamp is off by up to frameJitterS.
+    struct Sensors {
+        bool on = false;
+        float beamHalfDeg = 1.5f;
+        bool dropouts = true;
+        float tiltBiasDeg = 0.3f;
+        float compassBiasDeg = 1.5f;
+        float compassWalkDegPerMin = 0.5f;
+        float imuLatencyS = 0.02f;
+        float frameJitterS = 0.003f;
+    };
+    void setSensors(const Sensors& s) { sens_ = s; }
     bool rangefinderGated() const { return gated_; }
     // WHAT THE CAMERA IS LOOKING AT, from high up (kestrel sitl --revisit).
     // The gate above is right at 3 m over a street -- a car passing under is
@@ -250,6 +296,12 @@ private:
     bool started_ = false, valid_ = false, gated_ = false;
     double e_ = 0, n_ = 0, ve_ = 0, vn_ = 0;
     double offset_ = 0, hUsed_ = 0, rf_ = 0;
+    bool rfOk_ = true;
+    Sensors sens_;
+    double compassWalk_ = 0, lastAttT_ = -1;
+    float lastRoll_ = 0, lastPitch_ = 0, lastYaw_ = 0;
+    // The attitude the VIO is given: the truth, through the IMU's errors.
+    sim::CamPose imuPose(const sim::CamPose& a, double t, float& rollOut, float& pitchOut);
     bool surfaceAware_ = false, onSurface_ = false;
     // fused
     bool stepFused(const DownCam& dc, const sim::CamPose& a, double ekfHeightM, const sim::VoxelWorld& w, double t);

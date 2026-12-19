@@ -748,6 +748,8 @@ struct Cfg {
     int   sSortie = 0;
     int   sTrip = 0;                     // --trip: SITL_TRIP (0: the command's own)
     bool  sVioPlane = false;             // --vio-depth plane (the revisit's old depth model)
+    bool  sIdeal = false;                // --sensors ideal (the sorties: no camera/sensor realism)
+    int   sWind = 0;                     // --wind: SITL_WIND (the sorties)
     // geoloc: GNSS-denied flight home on the ground's appearance. Indices into
     // the GEO_* presets; index 0 is kestrel's own default and emits nothing.
     int   loSeed = 1, loSeeds = 0, loMemory = 0, loTeach = 1, loSeason = 0, loSatSeason = 0;
@@ -826,6 +828,7 @@ constexpr int NSITL_FAULT = 8;
 const char* SITL_FLIMIT[] = {"5", "10", "15"};
 const char* SITL_FWHEN[] = {"", "moving", "still"};
 const char* SITL_GPS[] = {"", "0", "1", "2.5"};
+const char* SITL_WIND[] = {"0", "5", "8"};
 const char* SITL_SORTIE[] = {"no sortie", "GCS mission + photos", "revisit: find the spot"};
 const char* SITL_TRIP[] = {"", "0,-60;-40,-60;-40,0", "0,-160;-100,-160;-100,0"};
 const char* SITL_TRIP_NAME[] = {"trip: 320 m", "trip: 200 m", "trip: 520 m"};
@@ -1073,6 +1076,8 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.sSortie == 2) a.push_back("--revisit");
             if (c.sSortie == 2 && c.sTrip) { a.push_back("--trip"); a.push_back(SITL_TRIP[c.sTrip]); }
             if (c.sSortie == 2 && c.sVioPlane) { a.push_back("--vio-depth"); a.push_back("plane"); }
+            if (c.sSortie && c.sIdeal) { a.push_back("--sensors"); a.push_back("ideal"); }
+            if (c.sSortie && c.sWind) { a.push_back("--wind"); a.push_back(SITL_WIND[c.sWind]); }
             if (c.sGps) { a.push_back("--gps-error"); a.push_back(SITL_GPS[c.sGps]); }
             if (c.sVideo) { a.push_back("--video"); a.push_back("sitl.mp4"); }
             if (c.sGcsMap) { a.push_back("--gcs-map"); a.push_back("sitl_map"); }
@@ -1376,7 +1381,7 @@ enum {
     ID_M_ALT = 950, ID_M_DIST, ID_M_WIND, ID_M_DROP, ID_M_LAT,
     ID_S_CONN = 1000, ID_S_WORLD, ID_S_SEED_M, ID_S_SEED_P, ID_S_SECS, ID_S_ALT,
     ID_S_SPEED, ID_S_SCRIPT, ID_S_LOWRES, ID_S_KEEP, ID_S_CSV, ID_S_SHOT, ID_S_VIO, ID_S_RT, ID_S_OA, ID_S_PRX, ID_S_FAULT, ID_S_FLIMIT, ID_S_FWHEN, ID_S_DOCK, ID_S_VIDEO, ID_S_GPS, ID_S_GCSMAP,
-    ID_S_AP, ID_S_HOME, ID_S_GETAP, ID_S_SORTIE, ID_S_TRIP, ID_S_VIODEPTH,
+    ID_S_AP, ID_S_HOME, ID_S_GETAP, ID_S_SORTIE, ID_S_TRIP, ID_S_VIODEPTH, ID_S_SENSORS, ID_S_WIND,
     ID_L_SEED_M = 1300, ID_L_SEED_P, ID_L_SEEDS, ID_L_MEMORY, ID_L_TEACH, ID_L_SEASON, ID_L_SATSEASON,
     ID_L_YEARS, ID_L_SUN, ID_L_ALT, ID_L_CSV, ID_L_SHOT,
     ID_L_TSEASON, ID_L_SIZE, ID_L_OUT, ID_L_EVERY, ID_L_QUIET, ID_L_MAP, ID_L_MAPLAYER, ID_L_CAMLAYER,
@@ -1987,6 +1992,8 @@ const FlagBtn FLAG_BTNS[] = {
     {SITL,  ID_S_GCSMAP,    "--gcs-map"},
     {SITL,  ID_S_TRIP,      "--trip"},
     {SITL,  ID_S_VIODEPTH,  "--vio-depth"},
+    {SITL,  ID_S_SENSORS,   "--sensors"},
+    {SITL,  ID_S_WIND,      "--wind"},
     {SITL,  ID_S_AP,        "--ardupilot"},
     {SITL,  ID_S_HOME,      "--home-map"},
     {DOCK,  ID_K_OUT,       "--out"},
@@ -2238,8 +2245,13 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
                   ID_S_ALT, c.sAlt != 0});
     bs.push_back({cv::Rect(x + 340, 250, 200, 36),
                   std::string("SITL speedup x") + SITL_SPEED[c.sSpeed], ID_S_SPEED, c.sSpeed != 0});
-    bs.push_back({cv::Rect(x + 550, 250, 210, 36), c.sOa ? "ArduPilot flies legs" : "the Pi flies legs",
-                  ID_S_OA, c.sOa});
+    if (c.sSortie)                 // the sorties are ArduPilot's own flying: the wind they fly in here instead
+        bs.push_back({cv::Rect(x + 550, 250, 210, 36),
+                      c.sWind ? std::string("wind ") + SITL_WIND[c.sWind] + " m/s, gusting" : std::string("no wind"),
+                      ID_S_WIND, c.sWind != 0});
+    else
+        bs.push_back({cv::Rect(x + 550, 250, 210, 36), c.sOa ? "ArduPilot flies legs" : "the Pi flies legs",
+                      ID_S_OA, c.sOa});
     const bool haveScript = c.sScript >= 0 && c.sScript < int(g_missions.size());
     bs.push_back({cv::Rect(x, 300, 360, 36),
                   haveScript ? "script: " + fs::path(g_missions[size_t(c.sScript)]).filename().string()
@@ -2265,6 +2277,9 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
     bs.push_back({cv::Rect(x + 270, 400, 300, 36),
                   c.sFault ? std::string("fault: ") + SITL_FAULT[c.sFault] + " at 20 s" : std::string("no fault"),
                   ID_S_FAULT, c.sFault != 0});
+    if (!c.sFault && c.sSortie)
+        bs.push_back({cv::Rect(x + 580, 400, 180, 36), c.sIdeal ? "sensors: ideal" : "sensors: real",
+                      ID_S_SENSORS, c.sIdeal});
     if (c.sFault) {
         bs.push_back({cv::Rect(x + 580, 400, 180, 36), std::string("safe within ") + SITL_FLIMIT[c.sFaultLimit] + " s",
                       ID_S_FLIMIT, c.sFaultLimit != 1});
@@ -2857,6 +2872,8 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_S_SORTIE) { c.sSortie = (c.sSortie + 1) % 3; return; }
     if (id == ID_S_TRIP)   { c.sTrip = (c.sTrip + 1) % 3; return; }
     if (id == ID_S_VIODEPTH) { c.sVioPlane = !c.sVioPlane; return; }
+    if (id == ID_S_SENSORS) { c.sIdeal = !c.sIdeal; return; }
+    if (id == ID_S_WIND)    { c.sWind = (c.sWind + 1) % 3; return; }
     if (id == ID_S_AP)     { c.sAp = !c.sAp; return; }
     if (id == ID_S_HOME)   { c.sHome = c.sHome + 1 >= int(g_mapDirs.size()) ? -1 : c.sHome + 1; return; }
     if (id == ID_S_GPS)    { c.sGps = (c.sGps + 1) % 4; return; }

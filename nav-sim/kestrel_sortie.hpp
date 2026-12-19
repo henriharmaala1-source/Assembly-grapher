@@ -68,6 +68,8 @@ struct SortieArgs {
     std::string trip = "0,-100;-60,-100;-60,0";   // N,E metres from the spot, in order
     float altM = 25.f;
     std::string vioDepth = "fused";   // --vio-depth: plane | fused (DownVio::FusedParams; docs/sorties.md)
+    bool realSensors = true;          // --sensors real|ideal: DownCam::Realism and DownVio::Sensors
+    float windMps = 0.f;              // --wind: SITL's own wind (SIM_WIND_*), with gusts
 };
 
 // After the plant is connected and the FlightShow built (its world). 0: the

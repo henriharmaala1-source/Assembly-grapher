@@ -148,53 +148,103 @@ DownCam::DownCam(int w, int h, float hfovDeg) : cam_(geo::Pinhole::fromHfov(w, h
 
 void DownCam::render(const sim::VoxelWorld& world, const sim::CamPose& a, float floorZ, float padE, float padN,
                      unsigned seed) {
-    const geo::CamPose cp = geo::CamPose::fromAttitude(a.e, a.n, 1.f, a.rollDeg, a.pitchDeg, a.yawDeg);
-    const float* R = cp.R;
-    const float ox = a.e, oy = a.n, oz = a.u - 0.08f;        // the lens, under the airframe
     const double el = 50 * kPi / 180, az = 135 * kPi / 180;
     const float sun[3] = {float(std::cos(el) * std::sin(az)), float(std::cos(el) * std::cos(az)), float(std::sin(el))};
     const float half = 0.5f * pad_.padM;
     cv::Mat rad(cam_.h, cam_.w, CV_32F);
     const float c = world.cell();
+    const bool real = real_.on;
+    const float wdir = real_.windDirDeg * float(kPi) / 180.f;
+    auto foliage = [](uint8_t m) { return m == sim::M_LEAF || m == sim::M_LEAF2 || m == sim::M_CONIFER || m == sim::M_HEDGE; };
+    // One ray's radiance, from (ox, oy, oz) along d.
+    auto shade = [&](float ox, float oy, float oz, const float* d) -> float {
+        float tex = 0.f;
+        // 80 m: from 25 m up (--revisit) a 100 deg lens's corners are 44 m
+        // away. Low down every ray hits well inside 40, as before.
+        float t = world.raycast(ox, oy, oz, d[0], d[1], d[2], 80.f, &tex);
+        if (t >= 80.f) return 0.7f;
+        float qx = ox + t * d[0], qy = oy + t * d[1], qz = oz + t * d[2];
+        int cx, cy, cz;
+        world.worldToCell(qx + 0.02f * d[0], qy + 0.02f * d[1], qz + 0.02f * d[2], cx, cy, cz);
+        uint8_t mat = world.matAt(cx, cy, cz);
+        if (real && foliage(mat) && real_.swayM > 0.f) {
+            // THE TREE HAS MOVED: cast again from where the camera is relative
+            // to a crown displaced by the sway (amplitude growing with height).
+            const float hgt = std::max(0.f, qz - floorZ);
+            const float amp = real_.swayM * hgt / 10.f * (real_.windMps / 5.f);
+            const float ph = 6.2832f * float(vnoise(qx / 4.0, qy / 4.0, 77u));
+            const float dir = wdir + 0.8f * (float(vnoise(qx / 6.0, qy / 6.0, 91u)) - 0.5f);
+            const float sw = amp * std::sin(6.2832f * real_.swayHz * float(mt_) + ph);
+            const float sx = sw * std::sin(dir), sy = sw * std::cos(dir);
+            float tex2 = 0.f;
+            const float t2 = world.raycast(ox - sx, oy - sy, oz, d[0], d[1], d[2], 80.f, &tex2);
+            if (t2 < 80.f) {
+                int c2x, c2y, c2z;
+                const float px = ox - sx + t2 * d[0], py = oy - sy + t2 * d[1], pz = oz + t2 * d[2];
+                world.worldToCell(px + 0.02f * d[0], py + 0.02f * d[1], pz + 0.02f * d[2], c2x, c2y, c2z);
+                const uint8_t m2 = world.matAt(c2x, c2y, c2z);
+                if (foliage(m2)) {            // still in the crown: that is what is seen, back where the eye is
+                    t = t2; tex = tex2; mat = m2;
+                    qx = px + sx; qy = py + sy; qz = pz;
+                }
+            }
+        }
+        float alb = albedoOf(mat);
+        // Which face: the coordinate nearest a cell boundary.
+        const float fx = std::fabs(std::remainder((qx - world.ox()) / c, 1.f));
+        const float fy = std::fabs(std::remainder((qy - world.oy()) / c, 1.f));
+        const float fz = std::fabs(std::remainder((qz - world.oz()) / c, 1.f));
+        float nrm[3] = {0, 0, 1};
+        if (fx < fy && fx < fz) { nrm[0] = d[0] > 0 ? -1.f : 1.f; nrm[2] = 0; }
+        else if (fy < fz) { nrm[1] = d[1] > 0 ? -1.f : 1.f; nrm[2] = 0; }
+        // THE PAD, finer than any voxel: its marker on the dock's floor.
+        const bool onPad = std::fabs(qz - floorZ) < 0.09f && std::fabs(qx - padE) < half && std::fabs(qy - padN) < half;
+        if (onPad) {
+            alb = std::max(0.f, fid::padAlbedo(pad_, qx - padE, qy - padN));
+        } else {
+            // Surface detail at 3 cm and 15 cm: what the corners are made of.
+            const float a1 = nrm[2] > 0.5f ? qx : (nrm[0] != 0.f ? qy : qx);
+            const float b1 = nrm[2] > 0.5f ? qy : qz;
+            const float detail = 0.6f * vnoise(a1 / 0.03, b1 / 0.03, seed % 7u + 3u) + 0.4f * vnoise(a1 / 0.15, b1 / 0.15, 11u);
+            alb *= 0.65f + (0.4f + 0.6f * tex) * 0.7f * detail;
+        }
+        // Sun and shadow.
+        const float cosI = std::max(0.f, nrm[0] * sun[0] + nrm[1] * sun[1] + nrm[2] * sun[2]);
+        const float sh = world.raycast(qx + nrm[0] * 0.03f, qy + nrm[1] * 0.03f, qz + nrm[2] * 0.03f, sun[0], sun[1],
+                                       sun[2], 15.f) < 15.f;
+        return alb * (0.35f * (0.6f + 0.4f * nrm[2]) + (sh ? 0.f : 0.75f * cosI));
+    };
+    // Where the lens is, and how it is turned, dt after the render's instant.
+    struct At { float o[3]; float R[9]; };
+    auto at = [&](float dt) {
+        At r;
+        const geo::CamPose cp = geo::CamPose::fromAttitude(a.e + mv_[0] * dt, a.n + mv_[1] * dt, 1.f,
+                                                           a.rollDeg + mr_[0] * dt, a.pitchDeg + mr_[1] * dt,
+                                                           a.yawDeg + mr_[2] * dt);
+        std::copy(cp.R, cp.R + 9, r.R);
+        r.o[0] = a.e + mv_[0] * dt; r.o[1] = a.n + mv_[1] * dt; r.o[2] = a.u - 0.08f + mv_[2] * dt;   // the lens, under the airframe
+        return r;
+    };
+    const At still = at(0.f);
     parallelRows(cam_.h, [&](int v) {
         float* row = rad.ptr<float>(v);
+        // ROLLING SHUTTER: this row's instant; MOTION BLUR: two samples about it.
+        const float tRow = real ? (float(v) / float(std::max(1, cam_.h - 1)) - 0.5f) * real_.readoutS : 0.f;
+        const int ns = real && real_.exposureS > 0.f ? 2 : 1;
+        At poses[2];
+        for (int k = 0; k < ns; ++k)
+            poses[k] = real ? at(tRow + (ns == 2 ? (k == 0 ? -0.25f : 0.25f) * real_.exposureS : 0.f)) : still;
         for (int u = 0; u < cam_.w; ++u) {
             const float x = (u - cam_.cx) / cam_.fx, y = (v - cam_.cy) / cam_.fy;
-            float d[3] = {R[0] * x + R[1] * y + R[2], R[3] * x + R[4] * y + R[5], R[6] * x + R[7] * y + R[8]};
-            const float l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-            for (float& k : d) k /= l;
-            float tex = 0.f;
-            // 80 m: from 25 m up (--revisit) a 100 deg lens's corners are 44 m
-            // away. Low down every ray hits well inside 40, as before.
-            const float t = world.raycast(ox, oy, oz, d[0], d[1], d[2], 80.f, &tex);
-            if (t >= 80.f) { row[u] = 0.7f; continue; }
-            const float qx = ox + t * d[0], qy = oy + t * d[1], qz = oz + t * d[2];
-            int cx, cy, cz;
-            world.worldToCell(qx + 0.02f * d[0], qy + 0.02f * d[1], qz + 0.02f * d[2], cx, cy, cz);
-            float alb = albedoOf(world.matAt(cx, cy, cz));
-            // Which face: the coordinate nearest a cell boundary.
-            const float fx = std::fabs(std::remainder((qx - world.ox()) / c, 1.f));
-            const float fy = std::fabs(std::remainder((qy - world.oy()) / c, 1.f));
-            const float fz = std::fabs(std::remainder((qz - world.oz()) / c, 1.f));
-            float nrm[3] = {0, 0, 1};
-            if (fx < fy && fx < fz) { nrm[0] = d[0] > 0 ? -1.f : 1.f; nrm[2] = 0; }
-            else if (fy < fz) { nrm[1] = d[1] > 0 ? -1.f : 1.f; nrm[2] = 0; }
-            // THE PAD, finer than any voxel: its marker on the dock's floor.
-            const bool onPad = std::fabs(qz - floorZ) < 0.09f && std::fabs(qx - padE) < half && std::fabs(qy - padN) < half;
-            if (onPad) {
-                alb = std::max(0.f, fid::padAlbedo(pad_, qx - padE, qy - padN));
-            } else {
-                // Surface detail at 3 cm and 15 cm: what the corners are made of.
-                const float a1 = nrm[2] > 0.5f ? qx : (nrm[0] != 0.f ? qy : qx);
-                const float b1 = nrm[2] > 0.5f ? qy : qz;
-                const float detail = 0.6f * vnoise(a1 / 0.03, b1 / 0.03, seed % 7u + 3u) + 0.4f * vnoise(a1 / 0.15, b1 / 0.15, 11u);
-                alb *= 0.65f + (0.4f + 0.6f * tex) * 0.7f * detail;
+            float sum = 0.f;
+            for (int k = 0; k < ns; ++k) {
+                const float* R = poses[k].R;
+                float d[3] = {R[0] * x + R[1] * y + R[2], R[3] * x + R[4] * y + R[5], R[6] * x + R[7] * y + R[8]};
+                const float l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                for (float& kk : d) kk /= l;
+                sum += shade(poses[k].o[0], poses[k].o[1], poses[k].o[2], d);
             }
-            // Sun and shadow.
-            const float cosI = std::max(0.f, nrm[0] * sun[0] + nrm[1] * sun[1] + nrm[2] * sun[2]);
-            const float sh = world.raycast(qx + nrm[0] * 0.03f, qy + nrm[1] * 0.03f, qz + nrm[2] * 0.03f, sun[0], sun[1],
-                                           sun[2], 15.f) < 15.f;
-            row[u] = alb * (0.35f * (0.6f + 0.4f * nrm[2]) + (sh ? 0.f : 0.75f * cosI));
+            row[u] = sum / float(ns);
         }
     });
     prev_ = grey_;
@@ -716,13 +766,58 @@ double DownVio::rangeDown(const sim::CamPose& a, const sim::VoxelWorld& w) {
     // Along the body's down axis (the optical axis), from the lens, 1 % noise;
     // reported as the VERTICAL height it implies.
     const geo::CamPose cp = geo::CamPose::fromAttitude(a.e, a.n, 1.f, a.rollDeg, a.pitchDeg, a.yawDeg);
-    const float dx = cp.R[2], dy = cp.R[5], dz = cp.R[8];
+    float dx = cp.R[2], dy = cp.R[5], dz = cp.R[8];
+    std::mt19937 rng(noise_ * 2246822519u + 7u);
+    std::normal_distribution<double> N(0.0, 0.01);
+    std::uniform_real_distribution<float> U(0.f, 1.f);
+    if (sens_.on && sens_.beamHalfDeg > 0.f) {
+        // THE BEAM IS A CONE: this reading lands somewhere in it.
+        const float rr = std::sqrt(U(rng)) * sens_.beamHalfDeg * float(kPi) / 180.f, th = 6.2832f * U(rng);
+        const float ux = cp.R[0], uy = cp.R[3], uz = cp.R[6], vx = cp.R[1], vy = cp.R[4], vz = cp.R[7];
+        dx += std::tan(rr) * (std::cos(th) * ux + std::sin(th) * vx);
+        dy += std::tan(rr) * (std::cos(th) * uy + std::sin(th) * vy);
+        dz += std::tan(rr) * (std::cos(th) * uz + std::sin(th) * vz);
+        const float l = std::sqrt(dx * dx + dy * dy + dz * dz);
+        dx /= l; dy /= l; dz /= l;
+    }
     // 100 m, a lidar-class rangefinder: --revisit flies at 40 m (low down the
     // reading is the same).
     const float r = w.raycast(a.e, a.n, a.u - 0.08f, dx, dy, dz, 100.f);
-    std::mt19937 rng(noise_ * 2246822519u + 7u);
-    std::normal_distribution<double> N(0.0, 0.01);
+    rfOk_ = r < 99.9f;
+    if (sens_.on && rfOk_ && sens_.dropouts) {
+        int cx, cy, cz;
+        w.worldToCell(a.e + (r + 0.02f) * dx, a.n + (r + 0.02f) * dy, a.u - 0.08f + (r + 0.02f) * dz, cx, cy, cz);
+        const uint8_t m = w.matAt(cx, cy, cz);
+        if ((m == sim::M_WATER && U(rng) < 0.85f) || (m == sim::M_GLASS && U(rng) < 0.5f)) rfOk_ = false;
+    }
+    if (!rfOk_) return rf_;                          // no return: the last good one stands
     return double(r) * (1.0 + N(rng)) * -double(dz);
+}
+
+sim::CamPose DownVio::imuPose(const sim::CamPose& a, double t, float& rollOut, float& pitchOut) {
+    std::mt19937 rng(noise_++ * 2654435761u);
+    std::normal_distribution<float> N(0.f, 0.2f);
+    float roll = a.rollDeg + N(rng), pitch = a.pitchDeg + N(rng), yaw = a.yawDeg;
+    if (sens_.on) {
+        // Latency: the attitude as it was imuLatencyS ago (by the rate since
+        // the last frame); biases; the compass wandering.
+        if (lastAttT_ >= 0 && t > lastAttT_) {
+            const float k = sens_.imuLatencyS / float(t - lastAttT_);
+            roll -= k * (a.rollDeg - lastRoll_);
+            pitch -= k * (a.pitchDeg - lastPitch_);
+            yaw -= k * float(std::remainder(a.yawDeg - lastYaw_, 360.0));
+            std::normal_distribution<double> W(0.0, 1.0);
+            compassWalk_ += sens_.compassWalkDegPerMin / 60.0 * std::sqrt(std::max(0.0, t - lastAttT_)) * W(rng);
+        }
+        roll += sens_.tiltBiasDeg;
+        pitch -= sens_.tiltBiasDeg * 0.7f;
+        yaw += sens_.compassBiasDeg + float(compassWalk_);
+        lastAttT_ = t; lastRoll_ = a.rollDeg; lastPitch_ = a.pitchDeg; lastYaw_ = a.yawDeg;
+    }
+    rollOut = roll; pitchOut = pitch;
+    sim::CamPose b = a;
+    b.yawDeg = yaw;
+    return downPose(b, roll, pitch);
 }
 
 void DownVio::reset(const sim::CamPose& a, double ekfHeightM, const sim::VoxelWorld& w) {
@@ -773,15 +868,16 @@ bool DownVio::beamGet(double e, double n, float& elev) const {
 bool DownVio::stepFused(const DownCam& dc, const sim::CamPose& a, double ekfH, const sim::VoxelWorld& world, double t) {
     auto* vio = static_cast<sim::DepthVio*>(vio_);
     const sim::DepthCamera& cam = *static_cast<sim::DepthCamera*>(cam_);
-    // The IMU's attitude: the truth with 0.2 deg of tilt noise.
-    std::mt19937 rng(noise_++ * 2654435761u);
-    std::normal_distribution<float> N(0.f, 0.2f);
-    const float rollI = a.rollDeg + N(rng), pitchI = a.pitchDeg + N(rng);
-    const sim::CamPose imu = downPose(a, rollI, pitchI);
+    // The IMU's attitude: the truth with 0.2 deg of tilt noise (and, with
+    // Sensors on, its biases, the compass's and the latency).
+    float rollI, pitchI;
+    const sim::CamPose imu = imuPose(a, t, rollI, pitchI);
     // 1. THE SURFACE UNDER THE BEAM.
     rf_ = rangeDown(a, world);                       // vertical height over what the beam hit
     const double sMeas = ekfH - rf_;                 // that surface's elevation, EKF frame
     if (!sInit_) { S_ = sMeas; sInit_ = true; }
+    if (!rfOk_) pendN_ = 0;                          // no return this frame: the surface stands
+    else {
     const double tol = std::max(0.5, 0.02 * rf_);
     if (std::fabs(sMeas - S_) < tol) {
         S_ += 0.3 * (sMeas - S_);
@@ -796,15 +892,16 @@ bool DownVio::stepFused(const DownCam& dc, const sim::CamPose& a, double ekfH, c
         }
         if (pendN_ >= 3) { S_ = pendS_; pendN_ = 0; ++steps_; }
     }
+    }
     gated_ = pendN_ > 0;
     onSurface_ = std::fabs(S_) > 2.0;                // over something 2 m off the take-off level
     hUsed_ = std::max(0.3, ekfH - S_);
     // 2. THE BEAM'S TRACK: where it hit, from the fused position and the tilt.
-    const geo::CamPose bp = geo::CamPose::fromAttitude(outE_, outN_, 1.f, rollI, pitchI, a.yawDeg);
+    const geo::CamPose bp = geo::CamPose::fromAttitude(outE_, outN_, 1.f, rollI, pitchI, imu.yawDeg);
     const double bdz = std::min(-0.05, double(bp.R[8]));
     const double slant = rf_ / -bdz;
     const double hitE = outE_ + slant * bp.R[2], hitN = outN_ + slant * bp.R[5];
-    if (fp_.beamMap) beamPut(hitE, hitN, float(sMeas));
+    if (fp_.beamMap && rfOk_) beamPut(hitE, hitN, float(sMeas));
     // The depth image: on an 8-pixel grid (the depth varies slowly; ~2700 rays
     // a frame, not 172 800), each ray against the remembered surface where it
     // lands, else the current surface's plane, else nothing.
@@ -887,7 +984,7 @@ bool DownVio::step(const DownCam& dc, const sim::CamPose& a, double ekfHeightM, 
     // offset it has learned), else the EKF with that offset.
     rf_ = rangeDown(a, world);
     const double pred = ekfHeightM + offset_;
-    gated_ = std::fabs(rf_ - pred) > 0.3;
+    gated_ = !rfOk_ || std::fabs(rf_ - pred) > 0.3;
     if (!gated_) offset_ += 0.3 * (rf_ - pred);
     hUsed_ = gated_ ? pred : rf_;
     onSurface_ = false;
@@ -907,10 +1004,10 @@ bool DownVio::step(const DownCam& dc, const sim::CamPose& a, double ekfHeightM, 
         }
     }
     const float heightM = float(std::max(0.3, hUsed_));
-    // The IMU's attitude: the truth with 0.2 deg of tilt noise.
-    std::mt19937 rng(noise_++ * 2654435761u);
-    std::normal_distribution<float> N(0.f, 0.2f);
-    const sim::CamPose imu = downPose(a, a.rollDeg + N(rng), a.pitchDeg + N(rng));
+    // The IMU's attitude: the truth with 0.2 deg of tilt noise (and, with
+    // Sensors on, its biases, the compass's and the latency).
+    float rI, pI;
+    const sim::CamPose imu = imuPose(a, t, rI, pI);
     // MONO + HEIGHT: each pixel's ray, by the IMU's attitude, cut against the
     // ground plane heightM below the lens.
     const int w = dc.grey().cols, h = dc.grey().rows;

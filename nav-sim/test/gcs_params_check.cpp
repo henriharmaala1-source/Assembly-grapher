@@ -335,11 +335,13 @@ int main() {
         std::remove("gcs_params_saved.parm");
 
         std::printf("  a set that adds parameters, and one that removes them\n");
+        // A whole refetch each time (600 took 13.9 s on a Windows runner, 4 tests in
+        // parallel): 60 s, not 25 -- it timed out once at 25 with nothing wrong.
         CHECK(waitSet(g, g.setParam("VISO_TYPE", 1)).state == ParamSet::VERIFIED);
-        CHECK(waitFor([&] { const auto s = g.paramState(false); return s.complete && s.count == 601; }, 25));
+        CHECK(waitFor([&] { const auto s = g.paramState(false); return s.complete && s.count == 601; }, 60));
         CHECK(g.paramState().params.count("VISO_POS_X") == 1 && g.paramState().params.size() == 601);
         CHECK(waitSet(g, g.setParam("VISO_TYPE", 0)).state == ParamSet::VERIFIED);
-        CHECK(waitFor([&] { const auto s = g.paramState(false); return s.complete && s.count == 600; }, 25));
+        CHECK(waitFor([&] { const auto s = g.paramState(false); return s.complete && s.count == 600; }, 60));
         CHECK(g.paramState().params.count("VISO_POS_X") == 0 && g.paramState().params.size() == 600);
     }
     std::printf("read-only: no set is sent\n");

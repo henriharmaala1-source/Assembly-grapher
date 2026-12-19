@@ -929,6 +929,8 @@ if(WIN32)
   target_link_libraries(gcs_params_check PRIVATE ws2_32)
 endif()
 add_test(NAME gcs_params_check COMMAND gcs_params_check)
+# Its whole-list refetches take ~14 s each on a Windows runner: past CI's 90 s default.
+set_tests_properties(gcs_params_check PROPERTIES TIMEOUT 300)
 
 # The ground station, end to end with no autopilot and no display: gcs_check
 # leaves a .tlog of a synthetic 20 s flight (the fixture), and `kestrel gcs`

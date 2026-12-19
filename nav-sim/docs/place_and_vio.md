@@ -209,3 +209,56 @@ Where next:
   that.
 - **Loop closure on the place memory during the trip:** what slam-rs and
   ORB-SLAM3 have and this VIO lacks.
+
+## 5. The end error was the heading: tie it to the compass
+
+**First, where the error came from.** The bench now records each leg's
+scale (the estimated length over the true one) and its heading error (the
+angle between them). With real sensors and wind, all four seeds:
+
+- **Scale is within a few percent** with fused depth (0.92-1.03). The depth
+  work was chasing the smaller error.
+- **Heading is off by +5 to +10 deg by the last leg,** growing leg by leg and
+  positive on every seed. A constant heading error cancels on a closed loop;
+  a growing one does not. ~2.5 deg a leg is the whole ~10 m end error.
+- **The same flight with ideal sensors** drifts under 2 deg with fused depth.
+  So the drift comes from what real sensors add; the trip turns the same way
+  at every corner, and the rolling shutter skews the image in a turn.
+
+**The fix** (`DownVio::setCompassHeading`; `kestrel sitl --vio-heading
+compass`, now the revisit default):
+
+- The VIO's heading (the camera's nose direction: well defined looking
+  straight down, where Euler yaw is not) is compared with the IMU's
+  compass-referenced one.
+- The difference is low-passed over 10 s, and each frame's motion is turned
+  by it.
+- The output then carries the compass's heading: biased (1.5 deg here, which
+  cancels on a loop) and wandering 0.5 deg/min, but not drifting with the VIO.
+- ArduPilot yaw-aligns an ODOMETRY source once; drift after that was going
+  straight into its EKF.
+
+Back at the spot, four seeds, paired. Raw: `downvio_bench_40m_real_wind5_heading.csv`,
+`downvio_bench_40m_heading.csv`.
+
+| arm | REAL + wind: end | end vs plane | mean vs plane | IDEAL: end | end vs plane | mean vs plane |
+|---|---|---|---|---|---|---|
+| plane | 11.25 m | -- | -- | 10.73 m | -- | -- |
+| **plane + compass** | **4.35 m** | **-6.90 +/- 0.71** | **-4.29 +/- 0.83** | 6.90 m | -3.83 +/- 0.18 | -2.04 +/- 0.23 |
+| fused | 13.39 m | +2.14 +/- 2.20 | -1.09 +/- 1.00 | 7.59 m | -3.13 +/- 1.80 | -2.37 +/- 0.51 |
+| fused + compass | 7.59 m | -3.67 +/- 2.21 | -3.71 +/- 0.59 | **6.31 m** | -4.41 +/- 0.79 | **-3.25 +/- 0.58** |
+
+- **Plane + compass is better on every seed with real sensors:** the end
+  error falls from 11.25 to 4.35 m, and heading stays within +/-2.7 deg on
+  every leg.
+- **With ideal sensors, fused + compass is best,** but it is not resolved
+  against plane + compass (end -0.58 +/- 0.82, mean -1.21 +/- 0.54).
+- **With real sensors, plane + compass still ends ahead of fused + compass**
+  (+3.23 +/- 1.76). So the revisit's default is **plane depth, compass heading**.
+
+What is left, plane + compass, real sensors:
+
+- the compass's own bias and wander (+/-2 deg a leg);
+- plane depth's scale over the canopy on the last leg (x1.07-1.18);
+- that canopy scale is what fused depth fixes, and where its own real-sensor
+  problems sit.

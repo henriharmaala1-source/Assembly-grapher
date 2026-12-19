@@ -97,8 +97,16 @@ public:
     virtual int gnssFix() const { return -1; }
 };
 
+// WORLD "place" (kestrel sitl --place DIR) is built from a map folder by
+// place_world.cpp, which brings the map stack with it; kestrel registers it
+// here, and a program that does not (a test) cannot fly a place.
+using PlaceBuilder = std::shared_ptr<sim::VoxelWorld> (*)(const std::string& dir, sim::WorldSpawn* spawn,
+                                                         std::string& why);
+void setPlaceBuilder(PlaceBuilder b);
+
 struct FlightParams {
-    std::string world = "gallery";   // gallery | hall
+    std::string world = "gallery";   // gallery | hall | town | woodland | region | place
+    std::string placeDir;            // world "place": the map folder it is built from (place_world.hpp)
     unsigned    seed  = 101;
     // 848x480, the mode the aircraft flies (main.cpp --voxel-width/height).
     // The map derives its honest marking range from THIS camera

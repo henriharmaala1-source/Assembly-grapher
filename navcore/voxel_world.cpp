@@ -242,6 +242,78 @@ size_t VoxelWorld::memoryBytes() const {
     return n;
 }
 
+namespace {
+const char kWorldMagic[8] = {'K', 'V', 'W', 'O', 'R', 'L', 'D', '1'};
+template <class T> void put(std::ofstream& f, const T& v) { f.write(reinterpret_cast<const char*>(&v), sizeof v); }
+template <class T> bool get(std::ifstream& f, T& v) { return bool(f.read(reinterpret_cast<char*>(&v), sizeof v)); }
+template <class T> void putVec(std::ofstream& f, const std::vector<T>& v) {
+    const uint64_t n = v.size();
+    put(f, n);
+    if (n) f.write(reinterpret_cast<const char*>(v.data()), std::streamsize(n * sizeof(T)));
+}
+template <class T> bool getVec(std::ifstream& f, std::vector<T>& v, uint64_t cap) {
+    uint64_t n = 0;
+    if (!get(f, n) || n > cap) return false;
+    v.resize(size_t(n));
+    return n == 0 || bool(f.read(reinterpret_cast<char*>(v.data()), std::streamsize(n * sizeof(T))));
+}
+}  // namespace
+
+bool VoxelWorld::save(const std::string& path, const std::string& stamp) const {
+    const std::string tmp = path + ".part";
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (!f) return false;
+        f.write(kWorldMagic, 8);
+        putVec(f, std::vector<char>(stamp.begin(), stamp.end()));
+        put(f, cell_); put(f, ox_); put(f, oy_); put(f, oz_);
+        put(f, nx_); put(f, ny_); put(f, nz_); put(f, nbx_); put(f, nby_); put(f, nbz_);
+        const uint8_t flags = uint8_t((matsOn_ ? 1 : 0) | (sparse_ ? 2 : 0));
+        put(f, flags);
+        putVec(f, table_);
+        const uint64_t nb = bricks_.size();
+        put(f, nb);
+        for (const Brick& b : bricks_) {
+            put(f, b.bits);
+            putVec(f, b.pal);
+            putVec(f, b.data);
+        }
+        putVec(f, bits_); putVec(f, tex_); putVec(f, mat_);
+        if (!f) return false;
+    }
+    // Into place only when whole: a run killed mid-write leaves no half world.
+    std::remove(path.c_str());
+    return std::rename(tmp.c_str(), path.c_str()) == 0;
+}
+
+bool VoxelWorld::load(const std::string& path, const std::string& stamp) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
+    char mg[8];
+    if (!f.read(mg, 8) || std::string(mg, 8) != std::string(kWorldMagic, 8)) return false;
+    std::vector<char> st;
+    if (!getVec(f, st, 1 << 16) || std::string(st.begin(), st.end()) != stamp) return false;
+    VoxelWorld w;
+    uint8_t flags = 0;
+    if (!get(f, w.cell_) || !get(f, w.ox_) || !get(f, w.oy_) || !get(f, w.oz_) || !get(f, w.nx_) || !get(f, w.ny_) ||
+        !get(f, w.nz_) || !get(f, w.nbx_) || !get(f, w.nby_) || !get(f, w.nbz_) || !get(f, flags))
+        return false;
+    w.matsOn_ = flags & 1;
+    w.sparse_ = (flags & 2) != 0;
+    const uint64_t big = uint64_t(1) << 34;
+    if (!getVec(f, w.table_, big)) return false;
+    uint64_t nb = 0;
+    if (!get(f, nb) || nb > big) return false;
+    w.bricks_.resize(size_t(nb));
+    for (Brick& b : w.bricks_) {
+        if (!get(f, b.bits) || !getVec(f, b.pal, 1 << 16) || !getVec(f, b.data, 1 << 16)) return false;
+        b.refresh();
+    }
+    if (!getVec(f, w.bits_, big) || !getVec(f, w.tex_, big) || !getVec(f, w.mat_, big)) return false;
+    *this = std::move(w);
+    return true;
+}
+
 size_t VoxelWorld::solidCount() const {
     size_t c = 0;
     if (!sparse_) {
@@ -391,7 +463,23 @@ float VoxelWorld::raycastSparse(float px, float py, float pz,
                 cv = table_[bidx(bx, by, bz)];
                 cb = cv >= 0 ? &bricks_[size_t(cv)] : nullptr;
             }
-            if (cv != -1) {
+            if (cv == -1) {
+                // AN ALL-AIR BRICK: the same steps, the same arithmetic in the
+                // same order -- so the same t to the bit -- in a loop that only
+                // asks whether the ray has left the brick (or passed
+                // maxRange), not the bounds, the brick and the table each step.
+                const int x0 = bx << BRICK_LOG, y0 = by << BRICK_LOG, z0 = bz << BRICK_LOG;
+                const int x1 = x0 + BRICK - 1, y1 = y0 + BRICK - 1, z1 = z0 + BRICK - 1;
+                for (;;) {
+                    if (t > maxRange) return maxRange;
+                    if (tMaxX < tMaxY && tMaxX < tMaxZ)      { t = tMaxX; x += sx; tMaxX += tDeltaX; }
+                    else if (tMaxY < tMaxZ)                  { t = tMaxY; y += sy; tMaxY += tDeltaY; }
+                    else                                     { t = tMaxZ; z += sz; tMaxZ += tDeltaZ; }
+                    if (x < x0 || x > x1 || y < y0 || y > y1 || z < z0 || z > z1) break;
+                }
+                continue;
+            }
+            {
                 uint32_t e = 0;
                 if (!cb) e = uint32_t(-(cv + 1));
                 else if (cb->bits == 0) e = cb->pal[0];

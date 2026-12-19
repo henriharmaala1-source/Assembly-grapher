@@ -44,9 +44,16 @@ struct Road {
     bool carriageway = true;          // false: a footway, path, cycleway, steps
     std::vector<cv::Point2d> line;    // (lat, lon)
 };
+// What OSM says of a building beyond its outline (0 / false: it does not say).
+struct BuildingInfo { int levels = 0; double heightM = 0; bool flatRoof = false; };
+// A land-use area: forest, water, field, meadow, garden, bare, or open (an
+// inner ring: an island, a clearing). Later areas are drawn over earlier ones.
+struct Area { std::string kind; std::vector<cv::Point2d> ring; };
 struct Known {
     std::string source, date;
     std::vector<std::vector<cv::Point2d>> buildings;   // (lat, lon) rings
+    std::vector<BuildingInfo> buildingInfo;            // one per building
+    std::vector<Area> areas;
     std::vector<Road> roads;                           // centre lines with a width
     std::vector<std::vector<cv::Point2d>> roadAreas;   // or surfaces (synthetic truth)
     bool empty() const { return buildings.empty() && roads.empty() && roadAreas.empty(); }

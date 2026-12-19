@@ -68,7 +68,19 @@ bool load(const std::string& mapDir, Known& k, std::string& why) {
             k.date = field(line, "date");
         } else if (kind == "building") {
             std::vector<cv::Point2d> r = pointsOf(field(line, "ring"));
-            if (r.size() >= 3) k.buildings.push_back(std::move(r));
+            if (r.size() >= 3) {
+                k.buildings.push_back(std::move(r));
+                BuildingInfo bi;
+                bi.levels = std::atoi(field(line, "levels").c_str());
+                bi.heightM = std::atof(field(line, "height").c_str());
+                bi.flatRoof = field(line, "roof") == "flat";
+                k.buildingInfo.push_back(bi);
+            }
+        } else if (kind == "area") {
+            Area a;
+            a.kind = field(line, "kind");
+            a.ring = pointsOf(field(line, "ring"));
+            if (a.ring.size() >= 3 && !a.kind.empty()) k.areas.push_back(std::move(a));
         } else if (kind == "roadarea") {
             std::vector<cv::Point2d> r = pointsOf(field(line, "ring"));
             if (r.size() >= 3) k.roadAreas.push_back(std::move(r));
@@ -93,7 +105,17 @@ bool save(const std::string& mapDir, const Known& k, std::string& why) {
     if (!f) { why = "cannot write " + path(mapDir); return false; }
     f << "kestrel-known\t1\n";
     f << "source\ttext=" << k.source << "\tdate=" << k.date << "\n";
-    for (const auto& b : k.buildings) f << "building\tring=" << pointsStr(b) << "\n";
+    for (size_t b = 0; b < k.buildings.size(); ++b) {
+        f << "building\tring=" << pointsStr(k.buildings[b]);
+        if (b < k.buildingInfo.size()) {
+            const BuildingInfo& bi = k.buildingInfo[b];
+            if (bi.levels > 0) f << "\tlevels=" << bi.levels;
+            if (bi.heightM > 0) f << "\theight=" << bi.heightM;
+            if (bi.flatRoof) f << "\troof=flat";
+        }
+        f << "\n";
+    }
+    for (const Area& a : k.areas) f << "area\tkind=" << a.kind << "\tring=" << pointsStr(a.ring) << "\n";
     for (const auto& a : k.roadAreas) f << "roadarea\tring=" << pointsStr(a) << "\n";
     for (const Road& r : k.roads)
         f << "road\ttype=" << r.type << "\twidth=" << r.widthM

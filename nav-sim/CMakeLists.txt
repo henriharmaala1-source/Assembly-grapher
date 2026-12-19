@@ -505,6 +505,10 @@ add_executable(kestrel
   map_detect.cpp
   map_synth.cpp
   map_known.cpp
+  # `kestrel sitl --place DIR`: a world built from a map folder.
+  place_world.cpp
+  # `kestrel vio`: EuRoC datasets for the other VIO systems, and their scores.
+  vio_dataset.cpp
   ../onboard/src/mavlink_backend.cpp
   ../onboard/src/mavlink_v2.cpp
   ../onboard/src/byte_link.cpp
@@ -963,6 +967,15 @@ add_executable(map_known_check test/map_known_check.cpp map_detect.cpp map_synth
 target_include_directories(map_known_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(map_known_check PRIVATE navcore ${OpenCV_LIBS} kui)
 add_test(NAME map_known_check COMMAND map_known_check)
+
+# A world from a map folder (place_world.hpp, sim::genPlace): a folder made
+# here with a known answer -- terrain, imagery, OSM buildings, road, lake and
+# field -- built, and each thing checked where it should be.
+add_executable(place_check test/place_check.cpp place_world.cpp map_detect.cpp map_synth.cpp map_known.cpp kestrel_map.cpp)
+target_include_directories(place_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(place_check PRIVATE navcore ${OpenCV_LIBS} kui)
+add_test(NAME place_check COMMAND place_check)
+set_tests_properties(place_check PROPERTIES TIMEOUT 600)
 if(BUILD_TESTS)
   # The CLI end to end: a synthetic town as a map folder, the DETECT scan of
   # its whole area headless, and the station drawn over it with the OBJECTS

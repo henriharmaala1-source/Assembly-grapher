@@ -50,6 +50,8 @@ struct Actions {
     std::function<int(std::vector<std::string>)> sitl;
     std::function<int(std::vector<std::string>)> geoloc;
     std::function<int(std::vector<std::string>)> dock;
+    // EuRoC datasets for the other VIO systems, and their scores (vio_dataset.cpp).
+    std::function<int(std::vector<std::string>)> vio;
     // A MAVLink ground station (kestrel_gcs.cpp): the one-shot runs (fetch a
     // map, detect, a synthetic map, a headless watch) ...
     std::function<int(std::vector<std::string>)> gcs;

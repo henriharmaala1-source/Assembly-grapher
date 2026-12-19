@@ -43,7 +43,7 @@ namespace kgui {
 namespace {
 
 const char* WIN = "kestrel";
-const int W = 1060, H = 844;   // 844: thirteen mode buttons and RUN under them
+const int W = 1060, H = 890;   // 890: fourteen mode buttons and RUN under them
 
 // THE LOOK. BGR. A dark app palette: one accent (blue) for "selected", one
 // (green) for the action, and everything else in greys, so colour always
@@ -355,6 +355,15 @@ void refreshTlogs(const std::string& dir) {
 // folders `kestrel gcs --fetch-map` made, and OpenDroneMap outputs to import.
 // And PARAMETER FILES (.parm / .params) for --params-load.
 std::vector<std::string> g_mapDirs, g_tifs, g_parms;
+// DATASETS `kestrel vio export` wrote (folders with mav0/ inside), for `vio eval`.
+std::vector<std::string> g_vioSets;
+const char* VIO_ALT[] = {"40", "15", "25", "60"};
+const char* VIO_SPEED[] = {"5", "3", "8"};
+const char* VIO_WIND[] = {"0", "5", "10"};
+const char* VIO_FRAMES[] = {"all", "300", "1500"};
+const char* VIO_ALIGN[] = {"posyaw", "sim3", "se3"};
+// Where an export goes: the world's name, so a second export of another
+// world does not overwrite the first.
 // AERIAL DETECTORS for `gcs --detector`: .onnx files beside the exe or in models/.
 std::vector<std::string> g_aerial;
 const char* SYNTH_WORLD[] = {"town", "woodland", "region"};
@@ -381,6 +390,14 @@ void refreshMaps(const std::string& dir) {
     }
     g_mapDirs = out;
     out.clear(); seen.clear();
+    {
+        std::error_code ec;
+        for (fs::directory_iterator it(".", ec), end; !ec && it != end; it.increment(ec))
+            if (it->is_directory(ec) && fs::exists(it->path() / "mav0", ec)) add(it->path().filename().string());
+        g_vioSets = out;
+        std::sort(g_vioSets.begin(), g_vioSets.end());
+    }
+    out.clear(); seen.clear();
     // Not the person detector the demo embeds: it is trained on people from
     // the ground and finds nothing from above.
     for (const std::string& f : filesIn(".", {".onnx"}, 8))
@@ -405,9 +422,9 @@ void refreshPy(const std::string& dir) {
 }
 
 // ----------------------------------------------------------------- settings
-enum Mode { TRACK = 0, BENCH, SIM, DEMO, TRAIN, WATCH, EVAL, REPORT, MISSION, SITL, DOCK, GEOLOC, GCS, NMODES };
+enum Mode { TRACK = 0, BENCH, SIM, DEMO, TRAIN, WATCH, EVAL, REPORT, MISSION, SITL, DOCK, GEOLOC, GCS, VIO, NMODES };
 const char* MODE_NAME[NMODES] = {"track", "bench", "sim", "demo", "train",
-                                 "watch", "evaluate", "report", "mission", "sitl", "dock", "geoloc", "gcs"};
+                                 "watch", "evaluate", "report", "mission", "sitl", "dock", "geoloc", "gcs", "vio"};
 
 // 0 means FOREVER -- run until stopped by hand, saving on the way out. The
 // rest are close enough together that a run can be sized without dropping to
@@ -752,6 +769,14 @@ struct Cfg {
     int   sWind = 0;                     // --wind: SITL_WIND (the sorties)
     // geoloc: GNSS-denied flight home on the ground's appearance. Indices into
     // the GEO_* presets; index 0 is kestrel's own default and emits nothing.
+    // vio: export a EuRoC dataset (vAction 0) or score trajectories (1).
+    // vWorld 0 region (seed vSeed), 1 place (g_mapDirs[vPlace]); vSet: the
+    // dataset scored, g_vioSets.
+    int   vAction = 0, vWorld = 0, vPlace = -1, vSeed = 1, vAlt = 0, vSpeed = 0, vWind = 0, vFrames = 0;
+    bool  vReal = false, vStereo = false, vBase = true, vPlot = true;
+    int   vSet = -1, vAlign = 0;
+    int   mPlace = -1;                  // mission sim's place folder
+    int   gOsmOnly = -1;                // fetch: -1 a whole new folder, else OSM only into g_mapDirs[i]
     int   loSeed = 1, loSeeds = 0, loMemory = 0, loTeach = 1, loSeason = 0, loSatSeason = 0;
     int   loYears = 1, loSun = 0, loAlt = 1;
     bool  loCsv = true, loShot = true, loQuiet = false;
@@ -811,7 +836,9 @@ const char* SCEN_LAT[]     = {"0", "2", "4"};
 // Actions that open a page in the browser and take no mission file.
 bool missionOpensPage(int a) { return a == 3 || a == 4; }
 // "region": a kilometre of country (genRegion), built in about a minute and a half.
-const char* MISSION_WORLD[] = {"gallery", "hall", "town", "woodland", "region"};
+// "place": a world built from a map folder (place_world.hpp) -- the folder is
+// picked beside it, and the line says --place DIR, not --world place.
+const char* MISSION_WORLD[] = {"gallery", "hall", "town", "woodland", "region", "place"};
 const int NMISSION_WORLD = int(sizeof MISSION_WORLD / sizeof *MISSION_WORLD);
 // `kestrel sitl` presets. SERIAL0 of a plain arducopter is tcp:5760; MAVProxy
 // and Mission Planner's simulator hand out udp:14550 / tcp:5762 instead.
@@ -895,6 +922,22 @@ const char* CMAC_LON = "149.1652374";
 std::string fetchDir(int at) {
     if (at <= 0 || at > int(g_tlogs.size())) return "map_cmac";
     return "map_" + fs::path(g_tlogs[size_t(at - 1)]).stem().string().substr(0, 16);
+}
+
+// Where `vio export` writes: named for its world, so two exports do not collide.
+std::string vioOut(const Cfg& c) {
+    if (c.vWorld == 1 && c.vPlace >= 0 && c.vPlace < int(g_mapDirs.size()))
+        return "vio_" + fs::path(g_mapDirs[size_t(c.vPlace)]).filename().string().substr(0, 24);
+    return "vio_region_" + std::to_string(c.vSeed);
+}
+// The world as arguments: --place DIR for a place (its folder beside it), else --world NAME.
+void emitWorld(std::vector<std::string>& a, int world, int place) {
+    if (std::string(MISSION_WORLD[world]) == "place") {
+        a.push_back("--place");
+        a.push_back(place >= 0 && place < int(g_mapDirs.size()) ? g_mapDirs[size_t(place)] : std::string("?"));
+    } else {
+        a.push_back("--world"); a.push_back(MISSION_WORLD[world]);
+    }
 }
 
 const int PANE_PX[] = {240, 320, 420, 520};
@@ -1041,14 +1084,14 @@ std::vector<std::string> buildArgs(const Cfg& c,
                 if (c.mLat)  { a.push_back("--latency"); a.push_back(SCEN_LAT[c.mLat]); }
             }
             if (c.mAction == 2) {
-                a.push_back("--world"); a.push_back(MISSION_WORLD[c.mWorld]);
+                emitWorld(a, c.mWorld, c.mPlace);
                 if (c.mLowres) a.push_back("--lowres");
                 if (c.mShot) { a.push_back("--shot"); a.push_back("mission"); }
             }
             break;
         case SITL:
             a.push_back("--connect"); a.push_back(SITL_CONN[c.sConn]);
-            a.push_back("--world");   a.push_back(MISSION_WORLD[c.sWorld]);
+            emitWorld(a, c.sWorld, c.sHome);
             a.push_back("--seed");    a.push_back(std::to_string(c.sSeed));
             a.push_back("--seconds"); a.push_back(SITL_SECS[c.sSecs]);
             a.push_back("--alt");     a.push_back(SITL_ALT[c.sAlt]);
@@ -1082,7 +1125,8 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.sVideo) { a.push_back("--video"); a.push_back("sitl.mp4"); }
             if (c.sGcsMap) { a.push_back("--gcs-map"); a.push_back("sitl_map"); }
             if (c.sAp) { a.push_back("--ardupilot"); a.push_back("auto"); }
-            if (c.sAp && c.sHome >= 0 && c.sHome < int(g_mapDirs.size())) {
+            if (c.sAp && c.sHome >= 0 && c.sHome < int(g_mapDirs.size()) &&
+                std::string(MISSION_WORLD[c.sWorld]) != "place") {
                 a.push_back("--home-map"); a.push_back(g_mapDirs[size_t(c.sHome)]);
             }
             if (c.sKeep) a.push_back("--keep-going");
@@ -1153,6 +1197,12 @@ std::vector<std::string> buildArgs(const Cfg& c,
                 }
                 break;
             }
+            if (c.gSrc == 2 && c.gOsmOnly >= 0 && c.gOsmOnly < int(g_mapDirs.size())) {
+                // OpenStreetMap only, into a folder fetched before (its own area).
+                a.push_back("--fetch-map"); a.push_back(g_mapDirs[size_t(c.gOsmOnly)]);
+                a.push_back("--osm-only");
+                break;
+            }
             if (c.gSrc == 2) {
                 a.push_back("--fetch-map"); a.push_back(fetchDir(c.gAt));
                 if (c.gAt > 0 && c.gAt <= int(g_tlogs.size())) {
@@ -1196,6 +1246,45 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.gHeadless) { a.push_back("--headless"); a.push_back(GCS_HEADLESS[c.gHeadless]); }
             if (c.gShot & 1) { a.push_back("--shot"); a.push_back("gcs.png"); }
             if (c.gShot & 2) { a.push_back("--video"); a.push_back("gcs.mp4"); }
+            break;
+        case VIO:
+            if (c.vAction == 0) {
+                a.push_back("export");
+                a.push_back("--out"); a.push_back(vioOut(c));
+                if (c.vWorld == 1) {
+                    a.push_back("--place");
+                    a.push_back(c.vPlace >= 0 && c.vPlace < int(g_mapDirs.size()) ? g_mapDirs[size_t(c.vPlace)] : std::string("?"));
+                } else if (c.vSeed != 1) {
+                    a.push_back("--seed"); a.push_back(std::to_string(c.vSeed));
+                }
+                if (c.vAlt) { a.push_back("--alt"); a.push_back(VIO_ALT[c.vAlt]); }
+                if (c.vSpeed) { a.push_back("--speed"); a.push_back(VIO_SPEED[c.vSpeed]); }
+                if (c.vReal) a.push_back("--real");
+                if (c.vWind) { a.push_back("--wind"); a.push_back(VIO_WIND[c.vWind]); }
+                if (c.vStereo) a.push_back("--stereo");
+                if (c.vFrames) { a.push_back("--frames"); a.push_back(VIO_FRAMES[c.vFrames]); }
+                if (!c.vBase) a.push_back("--no-baseline");
+            } else {
+                a.push_back("eval");
+                if (!(c.vSet >= 0 && c.vSet < int(g_vioSets.size()))) break;   // blocked: no dataset
+                const std::string d = g_vioSets[size_t(c.vSet)];
+                a.push_back("--truth"); a.push_back(d);
+                // Every trajectory in the folder: ours, and any other system's
+                // (a .tum, ORB-SLAM3's f_*.txt, slam-rs's .csv) put beside it.
+                std::vector<std::string> est;
+                std::error_code ec;
+                for (fs::directory_iterator it(d, ec), end; !ec && it != end; it.increment(ec)) {
+                    const fs::path f = it->path();
+                    const std::string n = f.filename().string(), x = f.extension().string();
+                    if (n == "groundtruth.tum" || n == "timestamps.txt" || n == "README.txt") continue;
+                    if (x == ".tum" || (x == ".txt" && n.rfind("f_", 0) == 0) || x == ".csv") est.push_back(f.string());
+                }
+                std::sort(est.begin(), est.end());
+                if (est.empty()) est.push_back(d + "/est_kestrel_plane.tum");
+                for (const std::string& e : est) { a.push_back("--est"); a.push_back(e); }
+                if (c.vAlign) { a.push_back("--align"); a.push_back(VIO_ALIGN[c.vAlign]); }
+                if (c.vPlot) { a.push_back("--plot"); a.push_back(d + "_eval.png"); }
+            }
             break;
         case WATCH:
             a.push_back("--panes");  a.push_back(std::to_string(c.panes));
@@ -1294,8 +1383,21 @@ std::string blocker(const Cfg& c, const std::vector<TrackInput>& inputs,
         return "learned only needs a teach flight to learn from";
     if (c.mode == SITL && c.sFault == 4 && c.sEst == 0)
         return "vio-lost needs no GPS: pick the VIO (or SLAM) estimator";
-    if (c.mode == SITL && c.sSortie && std::string(MISSION_WORLD[c.sWorld]) != "region")
-        return std::string(SITL_SORTIE[c.sSortie]) + " flies the kilometre of country: pick world: region";
+    if (c.mode == SITL && c.sSortie && std::string(MISSION_WORLD[c.sWorld]) != "region" &&
+        std::string(MISSION_WORLD[c.sWorld]) != "place")
+        return std::string(SITL_SORTIE[c.sSortie]) + " flies the kilometre of country: pick world: region or place";
+    if (c.mode == SITL && std::string(MISSION_WORLD[c.sWorld]) == "place" && !(c.sHome >= 0 && c.sHome < int(g_mapDirs.size())))
+        return g_mapDirs.empty() ? "a place is built from a map folder: fetch one (gcs: fetch a map) first"
+                                 : "pick the place's map folder";
+    if (c.mode == MISSION && c.mAction == 2 && std::string(MISSION_WORLD[c.mWorld]) == "place" &&
+        !(c.mPlace >= 0 && c.mPlace < int(g_mapDirs.size())))
+        return g_mapDirs.empty() ? "a place is built from a map folder: fetch one (gcs: fetch a map) first"
+                                 : "pick the place's map folder";
+    if (c.mode == VIO && c.vAction == 0 && c.vWorld == 1 && !(c.vPlace >= 0 && c.vPlace < int(g_mapDirs.size())))
+        return g_mapDirs.empty() ? "a place is built from a map folder: fetch one (gcs: fetch a map) first"
+                                 : "pick the place's map folder";
+    if (c.mode == VIO && c.vAction == 1 && !(c.vSet >= 0 && c.vSet < int(g_vioSets.size())))
+        return g_vioSets.empty() ? "no dataset here yet: export one first" : "pick a dataset";
     if (c.mode == SITL && c.sSortie &&
         (c.sDock >= 2 || c.sEst || c.sOa || c.sFault || (c.sScript >= 0 && c.sScript < int(g_missions.size()))))
         return std::string(SITL_SORTIE[c.sSortie]) +
@@ -1385,6 +1487,12 @@ enum {
     ID_L_SEED_M = 1300, ID_L_SEED_P, ID_L_SEEDS, ID_L_MEMORY, ID_L_TEACH, ID_L_SEASON, ID_L_SATSEASON,
     ID_L_YEARS, ID_L_SUN, ID_L_ALT, ID_L_CSV, ID_L_SHOT,
     ID_L_TSEASON, ID_L_SIZE, ID_L_OUT, ID_L_EVERY, ID_L_QUIET, ID_L_MAP, ID_L_MAPLAYER, ID_L_CAMLAYER,
+    ID_V_ACT = 1500,      // +0..1: export, eval
+    ID_V_WORLD = 1510, ID_V_PLACE, ID_V_ALT, ID_V_SPEED, ID_V_REAL, ID_V_WIND,
+    ID_V_STEREO, ID_V_FRAMES, ID_V_BASE, ID_V_SET, ID_V_ALIGN, ID_V_PLOT, ID_M_PLACE, ID_G_OSMONLY, ID_S_PLACE,
+    // apart from the world button: the check's "move a neighbour first" must
+    // not turn the stepper into the place button.
+    ID_V_SEED_M = 1540, ID_V_SEED_P,
     ID_K_CONN = 1400, ID_K_SEED_M, ID_K_SEED_P, ID_K_OUT, ID_K_ALT, ID_K_APPROACH, ID_K_GPS, ID_K_WIND,
     ID_K_CAMERA, ID_K_SUN, ID_K_BOXYAW, ID_K_RADIUS, ID_K_FPS, ID_K_TIMEOUT, ID_K_CSV, ID_K_SHOT,
     ID_G_SRC = 1100,      // +0..2: live link, replay, fetch a map
@@ -1996,6 +2104,8 @@ const FlagBtn FLAG_BTNS[] = {
     {SITL,  ID_S_WIND,      "--wind"},
     {SITL,  ID_S_AP,        "--ardupilot"},
     {SITL,  ID_S_HOME,      "--home-map"},
+    {SITL,  ID_S_PLACE,     "--place"},
+    {MISSION, ID_M_PLACE,   "--place"},
     {DOCK,  ID_K_OUT,       "--out"},
     {DOCK,  ID_K_ALT,       "--alt"},
     {DOCK,  ID_K_APPROACH,  "--approach"},
@@ -2009,6 +2119,18 @@ const FlagBtn FLAG_BTNS[] = {
     {DOCK,  ID_K_TIMEOUT,   "--timeout"},
     {DOCK,  ID_K_CSV,       "--csv"},
     {DOCK,  ID_K_SHOT,      "--shot"},
+    {VIO,   ID_V_ALT,       "--alt"},
+    {VIO,   ID_V_SPEED,     "--speed"},
+    {VIO,   ID_V_REAL,      "--real"},
+    {VIO,   ID_V_WIND,      "--wind"},
+    {VIO,   ID_V_STEREO,    "--stereo"},
+    {VIO,   ID_V_FRAMES,    "--frames"},
+    {VIO,   ID_V_BASE,      "--no-baseline"},   // lit = no baseline run
+    {VIO,   ID_V_ALIGN,     "--align"},
+    {VIO,   ID_V_PLOT,      "--plot"},
+    {VIO,   ID_V_PLACE,     "--place"},
+    {VIO,   ID_V_SET,       "--truth"},
+    {GCS,   ID_G_OSMONLY,   "--osm-only"},
     {GEOLOC, ID_L_SEEDS,    "--seeds"},
     {GEOLOC, ID_L_MEMORY,   "--memory"},
     {GEOLOC, ID_L_TEACH,    "--teach"},
@@ -2207,6 +2329,13 @@ void panelMission(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
                       ID_M_LOWRES, c.mLowres});
         bs.push_back({cv::Rect(x + 380, y, 220, 36), c.mShot ? "write the pictures" : "no pictures",
                       ID_M_SHOT, c.mShot});
+        if (std::string(MISSION_WORLD[c.mWorld]) == "place") {
+            const bool h = c.mPlace >= 0 && c.mPlace < int(g_mapDirs.size());
+            bs.push_back({cv::Rect(x + 610, y, 150, 36),
+                          h ? fit(fs::path(g_mapDirs[size_t(c.mPlace)]).filename().string(), 130, 0.5)
+                            : std::string("pick a folder"),
+                          ID_M_PLACE, h});
+        }
         txt(im, "On the aircraft's own SCRIPT mode, MissionController and voxel module. No "
                 "detector in the sim:", x, y + 60, 0.42, DIM);
         txt(im, "seen/track never fire, so their else branches run. Pictures: "
@@ -2308,7 +2437,14 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
     // ArduPilot's own Windows SITL, fetched once into ardupilot\ (an action,
     // like train's install: it runs at once, in the console).
     bs.push_back({cv::Rect(x + 580, 446, 180, 36), "get ArduPilot SITL", ID_S_GETAP, false});
-    if (c.sAp) {
+    if (std::string(MISSION_WORLD[c.sWorld]) == "place") {
+        // A PLACE: the world built from this map folder, and SITL's home on it.
+        const bool h = c.sHome >= 0 && c.sHome < int(g_mapDirs.size());
+        bs.push_back({cv::Rect(x + 580, 200, 180, 36),
+                      h ? fit("place: " + fs::path(g_mapDirs[size_t(c.sHome)]).filename().string(), 160, 0.5)
+                        : std::string("place: pick a folder"),
+                      ID_S_PLACE, h});
+    } else if (c.sAp) {
         const bool h = c.sHome >= 0 && c.sHome < int(g_mapDirs.size());
         bs.push_back({cv::Rect(x + 580, 200, 180, 36),
                       h ? fit("home: " + fs::path(g_mapDirs[size_t(c.sHome)]).filename().string(), 160, 0.5)
@@ -2461,6 +2597,73 @@ void panelGeoloc(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
         x, 618, 0.42, DIM);
 }
 
+void panelVio(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
+    const int x = 266;
+    txt(im, "The other VIO systems: datasets they read, and their scores", x, 106, 0.66, INK, 2);
+    txt(im, "A flight of the downward camera over a world -- or your own place -- written as a EuRoC",
+        x, 128, 0.44, DIM);
+    txt(im, "dataset: images, a 200 Hz IMU, the truth, and configs for ORB-SLAM3, OpenVINS, VINS-Fusion,",
+        x, 146, 0.44, DIM);
+    txt(im, "Basalt and slam-rs. Then every trajectory put beside it scored against the truth.",
+        x, 164, 0.44, DIM);
+    static const char* const ACT[2] = {"export a dataset", "score trajectories"};
+    for (int i = 0; i < 2; ++i)
+        bs.push_back({cv::Rect(x + i * 230, 200, 220, 36), ACT[i], ID_V_ACT + i, c.vAction == i});
+    if (c.vAction == 0) {
+        bs.push_back({cv::Rect(x, 262, 200, 36), c.vWorld ? "world: a place" : "world: region",
+                      ID_V_WORLD, c.vWorld != 0});
+        if (c.vWorld == 1) {
+            const bool h = c.vPlace >= 0 && c.vPlace < int(g_mapDirs.size());
+            bs.push_back({cv::Rect(x + 210, 262, 300, 36),
+                          h ? fit("place: " + fs::path(g_mapDirs[size_t(c.vPlace)]).filename().string(), 280, 0.5)
+                            : std::string("place: pick a map folder"),
+                          ID_V_PLACE, h});
+        } else {
+            stepper(im, bs, x + 210, 262, "seed", std::to_string(c.vSeed), ID_V_SEED_M, ID_V_SEED_P, nullptr, 90);
+        }
+        bs.push_back({cv::Rect(x, 312, 160, 36), std::string("height ") + VIO_ALT[c.vAlt] + " m", ID_V_ALT, c.vAlt != 0});
+        bs.push_back({cv::Rect(x + 170, 312, 160, 36), std::string("speed ") + VIO_SPEED[c.vSpeed] + " m/s",
+                      ID_V_SPEED, c.vSpeed != 0});
+        bs.push_back({cv::Rect(x + 340, 312, 200, 36), c.vReal ? "camera: real (rolling)" : "camera: ideal",
+                      ID_V_REAL, c.vReal});
+        bs.push_back({cv::Rect(x + 550, 312, 210, 36),
+                      c.vWind ? std::string("wind ") + VIO_WIND[c.vWind] + " m/s" : std::string("no wind"),
+                      ID_V_WIND, c.vWind != 0});
+        bs.push_back({cv::Rect(x, 362, 200, 36), c.vStereo ? "stereo pair" : "one camera", ID_V_STEREO, c.vStereo});
+        bs.push_back({cv::Rect(x + 210, 362, 200, 36),
+                      c.vFrames ? std::string("first ") + VIO_FRAMES[c.vFrames] + " frames" : std::string("the whole trip"),
+                      ID_V_FRAMES, c.vFrames != 0});
+        bs.push_back({cv::Rect(x + 420, 362, 240, 36), c.vBase ? "with our VIO's run" : "no baseline run",
+                      ID_V_BASE, !c.vBase});
+        txt(im, "Into " + vioOut(c) + "/: mav0/cam0 (20 Hz), imu0 (200 Hz, EuRoC's noise), the truth,",
+            x, 432, 0.42, DIM);
+        txt(im, "configs/ and README.txt with each system's command line. 12 s of wiggle first, so a VIO",
+            x, 450, 0.42, DIM);
+        txt(im, "can initialise. Stereo for Basalt. The flight is the revisit trip: out and back to the spot.",
+            x, 468, 0.42, DIM);
+    } else {
+        const bool h = c.vSet >= 0 && c.vSet < int(g_vioSets.size());
+        bs.push_back({cv::Rect(x, 262, 494, 36),
+                      h ? fit("dataset: " + g_vioSets[size_t(c.vSet)], 474, 0.5) : std::string("dataset: none here yet"),
+                      ID_V_SET, h});
+        if (h) {        // nothing to score: nothing to choose about scoring it
+            bs.push_back({cv::Rect(x, 312, 170, 36), std::string("align: ") + VIO_ALIGN[c.vAlign], ID_V_ALIGN,
+                          c.vAlign != 0});
+            bs.push_back({cv::Rect(x + 180, 312, 210, 36), c.vPlot ? "draw the tracks" : "numbers only", ID_V_PLOT,
+                          c.vPlot});
+        }
+        txt(im, "Every trajectory in the folder is scored: ours (est_kestrel_*.tum) and any other system's", x, 380,
+            0.42, DIM);
+        txt(im, "put beside it -- a .tum, ORB-SLAM3's f_*.txt, slam-rs's .csv (read by its column names).",
+            x, 398, 0.42, DIM);
+        txt(im, "ATE after aligning what a VIO cannot observe (posyaw; sim3 adds scale for mono without an",
+            x, 424, 0.42, DIM);
+        txt(im, "IMU), and the error at the END with only the first 10 s aligned: back at the spot, how far", x, 442,
+            0.42, DIM);
+        txt(im, "off does it think it is.", x, 460, 0.42, DIM);
+    }
+}
+
 void panelGcs(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
     const int x = 266;
     txt(im, "A MAVLink ground station for ArduPilot", x, 106, 0.66, INK, 2);
@@ -2566,6 +2769,15 @@ void panelGcs(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
         bs.push_back({cv::Rect(x, 396, 520, 36),
                       haveD ? "DSM: " + name(g_tifs[size_t(c.gDsm)]) : std::string("no surface model of yours"),
                       ID_G_DSM, haveD});
+        // OSM ONLY, into a folder fetched before: its roads, buildings and land
+        // use (what `sitl --place` builds from) without fetching the imagery again.
+        {
+            const bool o = c.gOsmOnly >= 0 && c.gOsmOnly < int(g_mapDirs.size());
+            bs.push_back({cv::Rect(x + 530, 346, 230, 86),
+                          o ? fit("OSM only into " + name(g_mapDirs[size_t(c.gOsmOnly)]), 210, 0.5)
+                            : std::string("whole new folder"),
+                          ID_G_OSMONLY, o});
+        }
         txt(im, "Into " + fetchDir(c.gAt) + "/: the newest CLEAR Sentinel-2 pass (10 m, free), the sharp",
             x, 462, 0.42, DIM);
         txt(im, "older layer, elevation for 3D, and outlines where the fresh pass and the older picture",
@@ -2766,6 +2978,7 @@ cv::Mat compose(const Cfg& c, const std::vector<TrackInput>& inputs,
         case DOCK:  panelDock(im, bs, c); break;
         case GEOLOC: panelGeoloc(im, bs, c); break;
         case GCS:   panelGcs(im, bs, c); break;
+        case VIO:   panelVio(im, bs, c); break;
         default:    panelTrain(im, bs, c); break;
     }
 
@@ -2828,6 +3041,23 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
            const std::vector<std::string>& recs) {
     if (id >= ID_MODE && id < ID_MODE + NMODES) { c.mode = id - ID_MODE; return; }
     if (id >= ID_M_ACT && id < ID_M_ACT + NMISSION_ACTION) { c.mAction = id - ID_M_ACT; return; }
+    if (id >= ID_V_ACT && id < ID_V_ACT + 2) { c.vAction = id - ID_V_ACT; return; }
+    if (id == ID_V_WORLD)  { c.vWorld = 1 - c.vWorld; if (c.vWorld && c.vPlace < 0 && !g_mapDirs.empty()) c.vPlace = 0; return; }
+    if (id == ID_V_PLACE)  { c.vPlace = c.vPlace + 1 >= int(g_mapDirs.size()) ? (g_mapDirs.empty() ? -1 : 0) : c.vPlace + 1; return; }
+    if (id == ID_V_SEED_M) { c.vSeed = std::max(1, c.vSeed - 1); return; }
+    if (id == ID_V_SEED_P) { c.vSeed = std::min(999, c.vSeed + 1); return; }
+    if (id == ID_V_ALT)    { c.vAlt = (c.vAlt + 1) % 4; return; }
+    if (id == ID_V_SPEED)  { c.vSpeed = (c.vSpeed + 1) % 3; return; }
+    if (id == ID_V_REAL)   { c.vReal = !c.vReal; return; }
+    if (id == ID_V_WIND)   { c.vWind = (c.vWind + 1) % 3; return; }
+    if (id == ID_V_STEREO) { c.vStereo = !c.vStereo; return; }
+    if (id == ID_V_FRAMES) { c.vFrames = (c.vFrames + 1) % 3; return; }
+    if (id == ID_V_BASE)   { c.vBase = !c.vBase; return; }
+    if (id == ID_V_SET)    { c.vSet = c.vSet + 1 >= int(g_vioSets.size()) ? (g_vioSets.empty() ? -1 : 0) : c.vSet + 1; return; }
+    if (id == ID_V_ALIGN)  { c.vAlign = (c.vAlign + 1) % 3; return; }
+    if (id == ID_V_PLOT)   { c.vPlot = !c.vPlot; return; }
+    if (id == ID_M_PLACE)  { c.mPlace = c.mPlace + 1 >= int(g_mapDirs.size()) ? -1 : c.mPlace + 1; return; }
+    if (id == ID_G_OSMONLY) { c.gOsmOnly = c.gOsmOnly + 1 >= int(g_mapDirs.size()) ? -1 : c.gOsmOnly + 1; return; }
     if (id == ID_M_RUNS_M) { c.mRuns = std::max(1, c.mRuns - 1); return; }
     if (id == ID_M_RUNS_P) { c.mRuns = std::min(50, c.mRuns + 1); return; }
     if (id == ID_M_SEED_M) { c.mSeed = std::max(1, c.mSeed - 1); return; }
@@ -2875,6 +3105,7 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_S_SENSORS) { c.sIdeal = !c.sIdeal; return; }
     if (id == ID_S_WIND)    { c.sWind = (c.sWind + 1) % 3; return; }
     if (id == ID_S_AP)     { c.sAp = !c.sAp; return; }
+    if (id == ID_S_PLACE)  { c.sHome = c.sHome + 1 >= int(g_mapDirs.size()) ? -1 : c.sHome + 1; return; }
     if (id == ID_S_HOME)   { c.sHome = c.sHome + 1 >= int(g_mapDirs.size()) ? -1 : c.sHome + 1; return; }
     if (id == ID_S_GPS)    { c.sGps = (c.sGps + 1) % 4; return; }
     if (id == ID_K_CONN)   { c.dConn = (c.dConn + 1) % NSITL_CONN; return; }
@@ -3328,6 +3559,7 @@ int run(const Actions& act, const std::string& exeDir) {
             case DOCK:  rc = act.dock ? act.dock(args) : 2; break;
             case GEOLOC: rc = act.geoloc ? act.geoloc(args) : 2; break;
             case GCS:   rc = act.gcs ? act.gcs(args) : 2; break;
+            case VIO:   rc = act.vio ? act.vio(args) : 2; break;
             default:    rc = act.train(args); break;
         }
         // The listing is read in the terminal, so hold the window closed until
@@ -3449,6 +3681,21 @@ int check() {
             g_tifs = variant == 3 ? std::vector<std::string>{}
                                   : std::vector<std::string>{"odm_orthophoto.tif",
                                                              "a_rather_long_odm_digital_surface_model.tif"};
+            // vio: export of region (0), of a place with the long folder name and
+            // every option on (2), and eval (1); variant 3 eval with no dataset,
+            // the refused state. sitl/mission fly a place in variant 2.
+            const std::vector<std::string> savedVioSets = g_vioSets;
+            g_vioSets = variant == 3 ? std::vector<std::string>{}
+                                     : std::vector<std::string>{"vio_region_1", "vio_map_a_rather_long_flight_log"};
+            c.vAction = (variant == 1 || variant == 3) ? 1 : 0;
+            c.vWorld = variant == 2 ? 1 : 0;
+            c.vPlace = variant == 2 ? 1 : -1;
+            c.vSet = variant == 1 ? 1 : -1;
+            c.vAlt = c.vSpeed = c.vWind = c.vFrames = c.vAlign = variant == 2 || variant == 1 ? 1 : 0;
+            c.vReal = c.vStereo = variant == 2;
+            c.vBase = variant != 2;
+            if (variant == 2) { c.sWorld = 5; c.sHome = 1; c.mWorld = 5; c.mPlace = 1; }
+            c.gOsmOnly = variant == 2 ? 1 : -1;
             // gcs: the live link in variant 0 (every button clicked there),
             // a replay in 1, the map fetch in 2 (around a .tlog's home, with
             // your own files), and in 3 a replay whose file has gone -- the
@@ -3671,6 +3918,7 @@ int check() {
             g_missions = savedMissions;
             g_tlogs = savedTlogs;
             g_mapDirs = savedMapDirs;
+            g_vioSets = savedVioSets;
             g_aerial = savedAerial;
             g_parms = savedParms;
             g_tifs = savedTifs;

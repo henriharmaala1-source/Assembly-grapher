@@ -52,7 +52,8 @@ int usage() {
     std::fprintf(stderr,
         "kestrel mission check   FILE.kms\n"
         "kestrel mission compile FILE.kms [-o OUT.kmb]\n"
-        "kestrel mission sim     FILE.kms|FILE.kmb [--world gallery|hall|town|woodland|region] [--seed N]\n"
+        "kestrel mission sim     FILE.kms|FILE.kmb [--world gallery|hall|town|woodland|region | --place DIR]\n"
+        "                        [--seed N]\n"
         "                        [--seconds S] [--lowres] [--shot PREFIX]\n"
         "kestrel mission scenarios FILE.kms [--runs N] [--seed S] [--target KIND] [--out DIR]\n"
         "                        [--no-video] [--show] [--tilt DEG] [--hfov DEG] [--det-hz HZ]\n"
@@ -110,6 +111,7 @@ int sim(const std::vector<std::string>& a) {
     for (size_t i = 1; i < a.size(); ++i) {
         const bool more = i + 1 < a.size();
         if (a[i] == "--world" && more) fp.world = a[++i];
+        else if (a[i] == "--place" && more) { fp.placeDir = a[++i]; fp.world = "place"; }
         else if (a[i] == "--seed" && more) fp.seed = unsigned(std::atoi(a[++i].c_str()));
         else if (a[i] == "--seconds" && more) seconds = float(std::atof(a[++i].c_str()));
         else if (a[i] == "--shot" && more) shot = a[++i];
@@ -117,8 +119,8 @@ int sim(const std::vector<std::string>& a) {
         else { std::fprintf(stderr, "[mission] unknown argument: %s\n", a[i].c_str()); return usage(); }
     }
     if (fp.world != "gallery" && fp.world != "hall" && fp.world != "town" && fp.world != "woodland" &&
-        fp.world != "region") {
-        std::fprintf(stderr, "[mission] --world takes gallery, hall, town, woodland or region (got '%s')\n",
+        fp.world != "region" && !(fp.world == "place" && !fp.placeDir.empty())) {
+        std::fprintf(stderr, "[mission] --world takes gallery, hall, town, woodland or region, or --place DIR (got '%s')\n",
                      fp.world.c_str());
         return 2;
     }

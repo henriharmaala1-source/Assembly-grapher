@@ -436,6 +436,103 @@ MAJOR = {"motorway", "trunk", "primary", "secondary", "tertiary", "motorway_link
          "secondary_link", "tertiary_link"}
 
 
+# OSM land use -> the land cover `kestrel sitl --place` builds: what grows or
+# lies on the ground between the roads and houses.
+AREA_KIND = [
+    ("natural", {"water": "water", "wetland": "meadow", "wood": "forest", "scrub": "meadow", "heath": "meadow",
+                 "grassland": "meadow", "bare_rock": "bare", "sand": "bare", "beach": "bare", "shingle": "bare"}),
+    ("waterway", {"riverbank": "water", "dock": "water"}),
+    ("water", None),                                   # any water=*: water
+    ("landuse", {"forest": "forest", "farmland": "field", "meadow": "meadow", "grass": "meadow",
+                 "orchard": "garden", "residential": "garden", "allotments": "garden", "village_green": "meadow",
+                 "recreation_ground": "meadow", "cemetery": "garden", "farmyard": "bare", "industrial": "bare",
+                 "commercial": "bare", "retail": "bare", "construction": "bare", "quarry": "bare",
+                 "brownfield": "bare", "reservoir": "water", "basin": "water"}),
+    ("leisure", {"park": "garden", "garden": "garden", "pitch": "meadow", "golf_course": "meadow",
+                 "playground": "bare", "nature_reserve": None}),
+]
+
+
+def area_kind(tags):
+    for key, table in AREA_KIND:
+        v = tags.get(key)
+        if v is None:
+            continue
+        if table is None:
+            return "water"
+        if table.get(v):
+            return table[v]
+    return None
+
+
+def stitch(ways):
+    """Member ways (lists of (lat, lon)) joined end to end into closed rings.
+    A chain that cannot be closed is dropped: a land-use area whose outline
+    left the query (the relation's FULL geometry is asked for, so this is rare)."""
+    rings, open_ = [], [list(w) for w in ways if len(w) >= 2]
+    while open_:
+        cur = open_.pop()
+        grew = True
+        while cur[0] != cur[-1] and grew:
+            grew = False
+            for i, w in enumerate(open_):
+                if w[0] == cur[-1]:
+                    cur += w[1:]
+                elif w[-1] == cur[-1]:
+                    cur += w[::-1][1:]
+                elif w[-1] == cur[0]:
+                    cur = w[:-1] + cur
+                elif w[0] == cur[0]:
+                    cur = w[::-1][:-1] + cur
+                else:
+                    continue
+                open_.pop(i)
+                grew = True
+                break
+        if cur[0] == cur[-1] and len(cur) >= 4:
+            rings.append(cur[:-1])
+    return rings
+
+
+def fetch_areas(bbox):
+    w, s_, e, n = bbox
+    b = "(%f,%f,%f,%f)" % (s_, w, n, e)
+    sel = "".join('way["%s"]%s;relation["%s"]%s;' % (k, b, k, b) for k, _ in AREA_KIND)
+    q = "[out:json][timeout:180];(" + sel + ");out geom;"
+    body = http_post(OVERPASS_URL, urllib.parse.urlencode({"data": q}).encode(), timeout=240)
+    data = json.loads(body.decode("utf-8"))
+
+    def pts(ring):
+        return ";".join("%.7f,%.7f" % (a, o) for a, o in ring)
+
+    outers, inners = [], []
+    for el in data.get("elements", []):
+        kind = area_kind(el.get("tags", {}))
+        if not kind:
+            continue
+        if el.get("type") == "way":
+            g = [(p["lat"], p["lon"]) for p in el.get("geometry") or []]
+            if len(g) >= 4 and g[0] == g[-1]:
+                outers.append((kind, g[:-1]))
+        elif el.get("type") == "relation":
+            mo, mi = [], []
+            for m in el.get("members", []):
+                if m.get("type") != "way" or not m.get("geometry"):
+                    continue
+                g = [(p["lat"], p["lon"]) for p in m["geometry"]]
+                (mi if m.get("role") == "inner" else mo).append(g)
+            outers += [(kind, r) for r in stitch(mo)]
+            inners += [("open", r) for r in stitch(mi)]
+    # Big areas first, so a small one inside (a field in a forest) is drawn over it;
+    # islands and clearings (inner rings) last.
+    def size(r):
+        la = [p[0] for p in r]
+        lo = [p[1] for p in r]
+        return (max(la) - min(la)) * (max(lo) - min(lo))
+    outers.sort(key=lambda kr: -size(kr[1]))
+    return ["area\tkind=%s\tring=%s" % (k, pts(r)) for k, r in outers + inners]
+
+
 def fetch_known(args, bbox, out, notes):
     """Every highway and building in the area, from OpenStreetMap, into
     OUT/known/known.txt -- the station's MAPPED layer and the answer key the
@@ -459,7 +556,20 @@ def fetch_known(args, bbox, out, notes):
         tags = el.get("tags", {})
         geom = el["geometry"]
         if "building" in tags and len(geom) >= 4:
-            lines.append("building\tring=" + pts(geom[:-1] if geom[0] == geom[-1] else geom))
+            extra = ""
+            # What `kestrel sitl --place` raises it to: storeys, a height, a flat roof.
+            lv = tags.get("building:levels", "")
+            if lv.replace(".", "", 1).isdigit():
+                extra += "\tlevels=%d" % max(1, int(round(float(lv))))
+            ht = tags.get("height", "").replace("m", "").strip()
+            try:
+                if ht:
+                    extra += "\theight=%.1f" % float(ht)
+            except ValueError:
+                pass
+            if tags.get("roof:shape", "") == "flat":
+                extra += "\troof=flat"
+            lines.append("building\tring=" + pts(geom[:-1] if geom[0] == geom[-1] else geom) + extra)
             nb += 1
         elif "highway" in tags and len(geom) >= 2:
             hw = tags["highway"]
@@ -479,13 +589,21 @@ def fetch_known(args, bbox, out, notes):
                 pass
             lines.append("road\ttype=%s\twidth=%g\tsurface=%s\tcarriageway=%d\tline=%s" % (hw, width, sv, cw, pts(geom)))
             nr += 1
+    na = 0
+    try:
+        al = fetch_areas(bbox)
+        lines += al
+        na = len(al)
+    except Exception as e:
+        notes.append("OpenStreetMap land use not fetched: %s" % e)
+        log(notes[-1])
     d = os.path.join(out, "known")
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, "known.txt"), "w", encoding="utf-8") as f:
         f.write("kestrel-known\t1\n")
         f.write("source\ttext=OpenStreetMap (ODbL, (c) OpenStreetMap contributors)\tdate=%s\n" % dt.date.today().isoformat())
         f.write("\n".join(lines) + ("\n" if lines else ""))
-    log("mapped (OpenStreetMap): %d buildings, %d roads (%d of unknown surface)" % (nb, nr, unk))
+    log("mapped (OpenStreetMap): %d buildings, %d roads (%d of unknown surface), %d land-use areas" % (nb, nr, unk, na))
     if not nb and not nr:
         notes.append("OpenStreetMap has nothing mapped here")
 
@@ -764,6 +882,8 @@ def main():
     ap.add_argument("--streets", default="esri", help="esri, none, or an XYZ URL template: the street map")
     ap.add_argument("--streets-zoom", type=int, default=17)
     ap.add_argument("--no-osm", action="store_true", help="skip OpenStreetMap's roads and buildings")
+    ap.add_argument("--osm-only", action="store_true",
+                    help="fetch ONLY OpenStreetMap (roads, buildings, land use) into an existing folder")
     ap.add_argument("--max-tiles", type=int, default=3000)
     ap.add_argument("--changes", default="auto",
                     help="auto (vs the high-res layer, else Sentinel-2 180 days back), "
@@ -782,6 +902,11 @@ def main():
     bbox = area_bbox(lat, lon, args.radius_km)
     log("area: %.6f %.6f, radius %.1f km -> %s" % (lat, lon, args.radius_km, args.out))
     manifest, notes = [], []
+    if args.osm_only:
+        fetch_known(args, bbox, args.out, notes)
+        for t in notes:
+            log(t)
+        return 0
 
     s2 = None
     try:

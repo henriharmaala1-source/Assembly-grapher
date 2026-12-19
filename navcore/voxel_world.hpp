@@ -119,6 +119,14 @@ public:
     bool sameAs(const VoxelWorld& o) const;
     // Bytes the storage holds (brick table, bricks, palettes).
     size_t memoryBytes() const;
+    // THE WORLD ON DISK, exactly as held (sparse or dense, materials and all):
+    // a world built once is loaded in seconds the next time (the region takes
+    // one and a half minutes to build). `stamp` is the caller's key -- what
+    // built it and from what -- and load() refuses a file whose stamp differs,
+    // so a changed generator never hands back a stale world. False on any
+    // mismatch or I/O error, leaving the world untouched.
+    bool save(const std::string& path, const std::string& stamp) const;
+    bool load(const std::string& path, const std::string& stamp);
     // After building: bricks that ended up all one thing go back to a table
     // entry, and palettes drop the states no cell uses any more. Cells answer
     // exactly as before; only the memory changes. Generators call it.
@@ -789,6 +797,69 @@ void genRegion(VoxelWorld& w, const RegionParams& p, WorldSpawn* spawn = nullptr
 std::shared_ptr<VoxelWorld> regionShared(const RegionParams& p, WorldSpawn* spawn = nullptr,
                                          RegionLayout* layout = nullptr);
 void regionSharedRelease();
+
+// THE WORLD CACHE: built worlds kept on disk (VoxelWorld::save/load), so the
+// next run of the same world loads in seconds instead of building for a
+// minute and more. In KESTREL_WORLD_CACHE if set ("off": no cache), else
+// ./kestrel_cache; the newest few kept. `stamp` says what built it -- the
+// generator's own build (worldGenStamp) and its parameters -- and a file whose
+// stamp differs is rebuilt, never used. `meta`: the caller's own bytes kept
+// beside it (the spawn, the layout).
+const char* worldGenStamp();
+std::string worldCacheDir();
+bool worldCacheGet(const std::string& name, const std::string& stamp, VoxelWorld& w, std::string& meta);
+void worldCachePut(const std::string& name, const std::string& stamp, const VoxelWorld& w, const std::string& meta);
+
+// A REAL PLACE: the same kilometre-class world as genRegion, but laid out from
+// data instead of dice -- a map folder's terrain, OpenStreetMap's buildings,
+// roads and land use, and (where the map has no land use) a land-cover raster
+// read off the imagery. Everything is in LOCAL metres, (0, 0) the south-west
+// corner, +x east, +y north; nav-sim/place_world.cpp makes one of these from a
+// `kestrel gcs --fetch-map` folder. What the data does not say is filled in the
+// region's way: the forest is genWoodland's (species, undergrowth, crowns) on
+// the real ground, a field is ploughed or grass, a building with no height has
+// one guessed from its size.
+struct PlaceData {
+    float sizeM = 1024.f;
+    // The ground: elevation (metres, any datum) on a square grid, row-major,
+    // sample (i, j) at (i * groundStep, j * groundStep). Empty: flat.
+    float groundStep = 2.f;
+    int groundN = 0;
+    std::vector<float> ground;
+    struct Building {
+        std::vector<std::array<float, 2>> ring;
+        float heightM = 0.f;            // to the eaves; 0: from levels, or guessed from the footprint
+        int levels = 0;
+        bool flatRoof = false;          // OSM roof:shape=flat, or a big footprint
+    };
+    std::vector<Building> buildings;
+    enum Surface { ASPHALT = 0, GRAVEL = 1, PATH = 2 };
+    struct Road { std::vector<std::array<float, 2>> line; float halfW = 3.f; int surface = ASPHALT; };
+    std::vector<Road> roads;
+    enum Cover { UNKNOWN = 0, FOREST = 1, WATER = 2, FIELD = 3, MEADOW = 4, GARDEN = 5, BARE = 6 };
+    struct Area { std::vector<std::array<float, 2>> ring; int cover = FOREST; };
+    std::vector<Area> areas;            // OSM land use; later areas win
+    // Land cover off the imagery, for where no area says: Cover per cell,
+    // row-major, coverN x coverN cells of coverStep.
+    float coverStep = 4.f;
+    int coverN = 0;
+    std::vector<uint8_t> cover;
+    // Where the dock goes; < 0: an open, level spot near the middle is found.
+    float dockX = -1.f, dockY = -1.f;
+};
+struct PlaceGenParams {
+    float cell = 0.125f;
+    float headroomM = 36.f;             // air above the highest ground
+    float stemsPerHa = 600.f;           // forest
+    float gardenStemsPerHa = 70.f;      // gardens and parks: a tree here and there
+    int threads = 0;
+    bool verbose = true;
+    unsigned seed = 1;                  // what the data leaves to chance
+};
+// The world's ground is laid with its lowest point ~2 m above z = 0.
+// layout: the dock (dockX/Y/Z), and the roads; the town/lake fields are 0.
+void genPlace(VoxelWorld& w, const PlaceData& d, const PlaceGenParams& p, WorldSpawn* spawn = nullptr,
+              RegionLayout* layout = nullptr);
 
 // --- real-data importers ---------------------------------------------------
 //

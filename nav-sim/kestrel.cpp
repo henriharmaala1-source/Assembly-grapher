@@ -53,6 +53,9 @@
 #include <opencv2/videoio.hpp>
 #endif
 
+#include "flight_show.hpp"
+#include "place_world.hpp"
+#include "vio_dataset.hpp"
 #include "kestrel_demo.hpp"
 #include "kestrel_gui.hpp"
 #include "kestrel_mission.hpp"
@@ -866,6 +869,7 @@ kgui::Actions guiActions(const std::string& dir) {
     a.sitl  = [dir](std::vector<std::string> v) { return cmdSitl(dir, v); };
     a.geoloc = [](std::vector<std::string> v) { return kgeoloc::run(v); };
     a.dock  = [](std::vector<std::string> v) { return kdock::run(v); };
+    a.vio   = [](std::vector<std::string> v) { return kvd::run(v); };
     a.gcs   = [dir](std::vector<std::string> v) { return kgcs::run(v, gcsHost(dir)); };
     a.eval  = [dir](std::vector<std::string> v) { return cmdEval(dir, v); };
     a.pythons = [dir]() { kpy::report(kpy::discover(dir), dir); return 0; };
@@ -882,7 +886,13 @@ int gui(const std::string& dir) { return kgui::run(guiActions(dir), dir); }
 
 }  // namespace
 
+// The worlds built from a map folder (kestrel sitl/mission --place DIR).
+std::shared_ptr<sim::VoxelWorld> buildPlace(const std::string& d, sim::WorldSpawn* sp, std::string& why) {
+    return kplace::placeShared(d, sp, nullptr, why);
+}
+
 int main(int argc, char** argv) {
+    kshow::setPlaceBuilder(&buildPlace);
     const std::string dir = exeDir(argc ? argv[0] : "");
     if (argc && argv[0] && *argv[0]) g_self = argv[0];
     // A DOUBLE-CLICK GETS THE WINDOW. It falls back to the text menu rather
@@ -907,6 +917,7 @@ int main(int argc, char** argv) {
     if (cmd == "geoloc") return kgeoloc::run(rest);
     if (cmd == "dock") return kdock::run(rest);
     if (cmd == "gcs") return kgcs::run(rest, gcsHost(dir));
+    if (cmd == "vio") return kvd::run(rest);
     if (cmd == "gui") {
         // --shot renders the panels to PNG with no display attached. The
         // window is the only thing in this binary that cannot be checked over
@@ -983,6 +994,12 @@ int main(int argc, char** argv) {
             "                    they disagree) and a 3D view on the terrain:\n"
             "                    --fetch-map DIR first, then --tiles DIR --map gps|3d.\n"
             "                    `kestrel gcs --help`.\n"
+            "  vio               THE OTHER VIO SYSTEMS: `vio export` flies the downward\n"
+            "                    camera over a world (or --place: your own) and writes a\n"
+            "                    EuRoC dataset with the truth, a 200 Hz IMU and configs for\n"
+            "                    ORB-SLAM3, OpenVINS, VINS-Fusion and Basalt; `vio eval`\n"
+            "                    scores any of their trajectories, and ours, against it.\n"
+            "                    `kestrel vio --help`.\n"
             "  train --install   pip the RL stack into the interpreter that can\n"
             "                    load voxelenv, named by absolute path\n"
             "  python            list every python found here and say which one\n"

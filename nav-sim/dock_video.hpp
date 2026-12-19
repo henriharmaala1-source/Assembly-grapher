@@ -275,6 +275,25 @@ public:
         float gateMps = 1.2f;        // a frame's velocity this far from the IMU's: rejected
         float coastMaxS = 1.5f;      // longer without an accepted frame: not valid
         bool coastOnStep = false;    // coast while a surface step is unconfirmed: measured worse, off
+        // HOW A BEAM CELL'S READINGS ARE COMBINED. The beam is a cone (Sensors):
+        // over a canopy its readings land on crowns AND in the gaps between
+        // them, and their MEAN is a surface that is neither -- the camera sees
+        // the crowns. 0 = mean (as first built), 1 = median of the last 8,
+        // 2 = their upper quartile: the surface seen FROM ABOVE.
+        int beamStat = 0;
+        // DEPTH FROM PARALLAX (motion stereo). The beam measures one metre of
+        // ground a frame; everything else in the picture was the surface's
+        // plane. On, every frame's corners are tracked back to a frame ~2 m of
+        // flight ago and TRIANGULATED: the two rays meet where the point is.
+        // The baseline between the frames -- the scale -- is solved from the
+        // corners that land on cells the beam has measured, so the rangefinder
+        // still sets the scale; the parallax spreads it across the image.
+        // Each triangulated point updates an elevation map (1 m cells, a
+        // variance per cell), and a pixel's depth is cut against it where the
+        // beam has not been.
+        bool parallax = false;
+        float pxBaselineM = 2.f;     // aim for this much flight between the two frames
+        float pxMaxSigmaM = 1.5f;    // a cell this uncertain is not used for depth
     };
     void setFused(const FusedParams& p) { fp_ = p; }
     const FusedParams& fused() const { return fp_; }
@@ -288,6 +307,14 @@ public:
     int resyncs() const { return resyncs_; }
     int surfaceSteps() const { return steps_; }
     size_t beamCells() const { return beamCount_; }
+    size_t parallaxCells() const { return pxCount_; }
+    // The depth image the last step gave the VIO (range along the ray, 0 =
+    // none): for measuring it against the truth (test/downvio_bench).
+    const cv::Mat& lastDepth() const { return lastDepth_; }
+    // The camera pose that depth image was cut with (the IMU's attitude).
+    const sim::CamPose& lastImuPose() const { return lastImu_; }
+    long parallaxPoints() const { return pxPoints_; }
+    int parallaxSolves() const { return pxSolves_; }
 
 private:
     double rangeDown(const sim::CamPose& a, const sim::VoxelWorld& w);
@@ -313,11 +340,27 @@ private:
     // round as the aircraft flies (~0.8 MB, bounded): a cell is valid only if
     // its tag is the world cell asked for. A hit writes its cell (MEASURED) and
     // fills its empty neighbours within 2 m (NEAR), so a lookup is one read.
-    struct BeamCell { int32_t cx = INT32_MIN, cy = INT32_MIN; float sum = 0.f; uint16_t n = 0; uint8_t kind = 0; };
+    struct BeamCell {
+        int32_t cx = INT32_MIN, cy = INT32_MIN; float sum = 0.f; uint16_t n = 0; uint8_t kind = 0;
+        float last[8] = {0, 0, 0, 0, 0, 0, 0, 0};   // the last 8 readings (beamStat 1 and 2)
+    };
     std::vector<BeamCell> beam_ = std::vector<BeamCell>(256 * 256);
     size_t beamCount_ = 0;
     void beamPut(double e, double n, float elev);
-    bool beamGet(double e, double n, float& elev) const;
+    bool beamGet(double e, double n, float& elev, int* kind = nullptr) const;
+    // THE PARALLAX ELEVATION MAP: the same wrapping 256 x 256 grid of 1 m
+    // cells, a mean and a variance each.
+    struct PxCell { int32_t cx = INT32_MIN, cy = INT32_MIN; float m = 0.f, var = 0.f; uint16_t n = 0; };
+    std::vector<PxCell> px_;
+    size_t pxCount_ = 0;
+    long pxPoints_ = 0;
+    int pxSolves_ = 0;
+    struct PxFrame { cv::Mat grey; sim::CamPose imu; double e, n, h, t; };
+    std::deque<PxFrame> pxHist_;
+    cv::Mat lastDepth_;
+    sim::CamPose lastImu_;
+    bool pxGet(double e, double n, float& elev, float& sigma) const;
+    void parallaxUpdate(const DownCam& dc, const sim::CamPose& imu, double ekfH, double t);
     double outE_ = 0, outN_ = 0;             // the fused position
     double vfE_ = 0, vfN_ = 0;               // the fused velocity
     double prevVE_ = 0, prevVN_ = 0, prevT_ = -1;   // the VIO's own position last frame

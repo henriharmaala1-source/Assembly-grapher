@@ -152,7 +152,7 @@ text menu rather than dying. A build without OpenCV highgui does the same.
                      tune the PD loop, record moves (control_playground.html,
                      needs internet for three.js)
 
-  kestrel sitl [--connect tcp:127.0.0.1:5760] [--world gallery|hall|town|woodland|region]
+  kestrel sitl [--connect tcp:127.0.0.1:5760] [--world gallery|hall|town|woodland|region | --place DIR]
                [--seed N] [--seconds S] [--alt M] [--script FILE.kms]
                [--lowres] [--keep-going] [--speedup X] [--realtime]
                [--vio | --slam | --slam-inertial] [--slam-socket PATH]
@@ -647,6 +647,64 @@ judged here, from the true voxels. Lockstep is soft (SITL is slowed, not
 stepped): ArduPilot's JSON backend would step it exactly but replaces its
 multicopter model with one of ours. SLAM at 848x480 is slow on a small
 machine: SITL ran at x0.05 here, so a 30 s flight took ~15 minutes.
+
+---------------------------------------------------------------------
+
+FLY YOUR OWN PLACE  (kestrel sitl --place DIR, kestrel mission sim --place DIR)
+===================
+
+A world built from a map folder (kestrel gcs --fetch-map DIR): the folder's
+terrain, OpenStreetMap's buildings (storeys and heights where OSM has them),
+roads, and land use -- forest, water, fields, meadows, gardens. Where OSM has
+no land use, the imagery is read instead (a colour-and-texture rule: dark
+textured green = forest, dark smooth = water). The trees and the detail of
+every house are generated; their places are real.
+
+  kestrel gcs --fetch-map map_home --at 61.633 23.835 --radius 1
+  kestrel sitl --place map_home --ardupilot auto --gcs-mission default
+
+The dock goes on open, level ground nearest the middle; SITL's home is put
+there, at the terrain's height, so the ground station shows the folder's own
+imagery under the aircraft. Both sorties (--gcs-mission, --revisit) fly it.
+
+A FOLDER FETCHED BEFORE has no land use in it (fetch_map.py fetches it since
+this was added). Add it without fetching the imagery again:
+
+  kestrel gcs --fetch-map map_home --osm-only
+
+The window: sitl's "world: place" and the folder button beside it; gcs ->
+fetch a map -> "OSM only into ...".
+
+---------------------------------------------------------------------
+
+THE OTHER VIO SYSTEMS  (kestrel vio export / eval)
+=====================
+
+  kestrel vio export --out vio_region_1                 (the region, seed 1)
+  kestrel vio export --out vio_home --place map_home --real --wind 5 --stereo
+  kestrel vio eval --truth vio_home --est vio_home/f_kestrel.txt --est vio_home/est_kestrel_plane.tum
+
+export flies the downward camera over a world (the revisit trip, 40 m,
+12 s of wiggle first so a VIO can initialise) and writes a EuRoC MAV dataset:
+mav0/cam0 (and cam1 with --stereo), a 200 Hz IMU with EuRoC's noise, the truth,
+the rangefinder and baro as extras -- the folder OpenVINS, VINS-Mono/Fusion,
+ORB-SLAM3, Basalt, OKVIS, Kimera and slam-rs (through its dataforge converter)
+read. configs/ holds their settings from the same calibration, README.txt their
+command lines, est_kestrel_*.tum this tree's own VIO on the same frames.
+
+eval scores any trajectory (TUM; EuRoC CSV; any CSV with named columns, e.g.
+slam-rs's) against the truth: ATE after aligning what a VIO cannot observe
+(posyaw; --align sim3 for mono without an IMU), and the error at the END with
+only the first 10 s aligned -- back at the spot, how far off it thinks it is.
+--plot FILE.png draws the tracks.
+
+The window: the "vio" mode. "score trajectories" scores every .tum, f_*.txt
+and .csv put in the dataset's folder.
+
+The configs are written from the calibration; they have not all been run
+against each system here. A key a system's version wants that is missing:
+take it from that system's own EuRoC config -- the IMU and camera are the
+same kind.
 
 ---------------------------------------------------------------------
 

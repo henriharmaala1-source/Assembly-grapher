@@ -32,6 +32,7 @@
 // wall at --speedup instead, late frames counted, as before.
 
 #include "kestrel_sitl.hpp"
+#include "place_world.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -148,6 +149,7 @@ bool parse(const std::vector<std::string>& a, Options& o) {
         const bool more = i + 1 < a.size();
         if (a[i] == "--connect" && more) o.sitl.connect = a[++i];
         else if (a[i] == "--world" && more) o.fp.world = a[++i];
+        else if (a[i] == "--place" && more) { o.fp.placeDir = a[++i]; o.fp.world = "place"; }
         else if (a[i] == "--seed" && more) o.fp.seed = unsigned(std::atoi(a[++i].c_str()));
         else if (a[i] == "--seconds" && more) o.seconds = float(std::atof(a[++i].c_str()));
         else if (a[i] == "--alt" && more) o.fp.altM = float(std::atof(a[++i].c_str()));
@@ -230,13 +232,17 @@ bool parse(const std::vector<std::string>& a, Options& o) {
         // The sorties ArduPilot flies are made for the kilometre of country:
         // without --world they fly it, not the gallery.
         bool worldGiven = false;
-        for (const std::string& x : a) worldGiven = worldGiven || x == "--world";
+        for (const std::string& x : a) worldGiven = worldGiven || x == "--world" || x == "--place";
         if ((!o.gcsMission.empty() || o.revisit) && !worldGiven) o.fp.world = "region";
     }
     if (o.fp.world != "gallery" && o.fp.world != "hall" && o.fp.world != "town" && o.fp.world != "woodland" &&
-        o.fp.world != "region") {
-        std::fprintf(stderr, "[sitl] --world takes gallery, hall, town, woodland or region (got '%s')\n",
+        o.fp.world != "region" && o.fp.world != "place") {
+        std::fprintf(stderr, "[sitl] --world takes gallery, hall, town, woodland, region or place (got '%s')\n",
                      o.fp.world.c_str());
+        return false;
+    }
+    if (o.fp.world == "place" && o.fp.placeDir.empty()) {
+        std::fprintf(stderr, "[sitl] --world place needs --place DIR (a map folder from kestrel gcs --fetch-map)\n");
         return false;
     }
     if (o.speedup <= 0.0 || o.seconds <= 0.f || o.fp.altM < 0.5f) {
@@ -331,6 +337,25 @@ std::string findIn(const std::vector<std::string>& dirs, const std::string& name
 
 // "LAT,LON[,ALT,HDG]" -> SITL's --home, or from a map folder's middle.
 bool homeArg(const Options& o, std::string& out, double& lat, double& lon, std::string& why) {
+    // A PLACE: SITL starts where the dock is, on the real map, at the
+    // terrain's height there -- unless told otherwise.
+    if (o.fp.world == "place" && o.home.empty() && o.homeMap.empty()) {
+        sim::WorldSpawn sp;
+        kmapsynth::Placed at;
+        if (!kplace::placeShared(o.fp.placeDir, &sp, &at, why)) return false;
+        kmapsynth::toLatLon(at, sp.sx, sp.sy, lat, lon);
+        double alt = 0;
+        kmap::MapStore m;
+        std::string w2;
+        if (m.open(o.fp.placeDir, w2)) {
+            const int el = m.elevationLayer(false);
+            if (el < 0 || !m.elevation(el, lat, lon, alt)) alt = 0;
+        }
+        char b[96];
+        std::snprintf(b, sizeof b, "%.7f,%.7f,%.1f,0", lat, lon, alt);
+        out = b;
+        return true;
+    }
     if (!o.homeMap.empty()) {
         kmap::MapStore m;
         if (!m.open(o.homeMap, why)) return false;
@@ -418,7 +443,8 @@ bool planArduPilot(const Options& o, const std::string& exeDir, ArduPilotRun& r,
 
 const char* usageText() {
     return
-        "kestrel sitl [--connect SPEC] [--world gallery|hall|town|woodland|region] [--seed N] [--seconds S]\n"
+        "kestrel sitl [--connect SPEC] [--world gallery|hall|town|woodland|region | --place DIR] [--seed N]\n"
+        "             [--seconds S]\n"
         "             [--alt M] [--script FILE.kms|.kmb] [--lowres] [--keep-going]\n"
         "             [--speedup X] [--realtime] [--vio | --slam | --slam-inertial]\n"
         "             [--slam-socket P] [--oa [--oa-leg M]] [--prx-hold]\n"
@@ -441,6 +467,12 @@ const char* usageText() {
         "  --home      where SITL takes off: LAT,LON[,ALT,HDG] (--ardupilot only)\n"
         "  --home-map  ... or a map folder's middle, at its ground height, so the\n"
         "              GCS draws the flight over that folder's imagery\n"
+        "  --place     FLY A REAL PLACE: the world built from a map folder (kestrel\n"
+        "              gcs --fetch-map DIR): its terrain, OSM's buildings, roads and land\n"
+        "              use (forest, water, fields), the imagery where OSM is silent; the\n"
+        "              trees and house details are generated. The dock on open level\n"
+        "              ground near the middle; SITL's home there (with --ardupilot); a\n"
+        "              sortie's ground station shows the folder's own imagery\n"
         "  --connect   tcp:HOST:PORT (default tcp:127.0.0.1:5760), udpout:HOST:PORT, udp:PORT\n"
         "  --seconds   flight time after takeoff (default 120)\n"
         "  --alt       takeoff and flight height above the floor, m (default 1.5)\n"
@@ -544,6 +576,7 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir);
 int run(const std::vector<std::string>& args, const std::string& exeDir) {
     const int rc = runFlight(args, exeDir);
     sim::regionSharedRelease();
+    kplace::placeSharedRelease();
     return rc;
 }
 
@@ -636,7 +669,16 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
         std::string why;
         if (!homeArg(o, homeStr, homeLat, homeLon, why)) { std::fprintf(stderr, "[sitl] %s\n", why.c_str()); return 2; }
     }
-    if (!o.gcsMap.empty()) {
+    if (o.fp.world == "place" && o.ardupilot == "none")
+        std::printf("[sitl] note: connecting to a SITL started elsewhere -- start it with --home %s so its GPS "
+                    "agrees with the place\n", homeStr.c_str());
+    if (!o.gcsMap.empty() && o.fp.world == "place") {
+        // THE STATION SHOWS THE REAL FOLDER: its own imagery under the aircraft,
+        // at the coordinates SITL was given.
+        o.gcsMap = o.fp.placeDir;
+        std::printf("[sitl] GCS MAP: the place's own folder %s (take-off at %.7f %.7f)\n", o.gcsMap.c_str(), homeLat,
+                    homeLon);
+    } else if (!o.gcsMap.empty()) {
         if (o.fp.world != "town" && o.fp.world != "woodland" && o.fp.world != "region") {
             std::fprintf(stderr, "[sitl] --gcs-map needs --world town or woodland (a map from above of an indoor world is a floor plan)\n");
             return 2;

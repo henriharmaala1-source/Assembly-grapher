@@ -828,6 +828,7 @@ void DownVio::reset(const sim::CamPose& a, double ekfHeightM, const sim::VoxelWo
     outE_ = a.e; outN_ = a.n; vfE_ = vfN_ = 0;
     prevVE_ = a.e; prevVN_ = a.n; prevT_ = -1; prevValid_ = false; warm_ = 0;
     sInit_ = false; pendN_ = 0;
+    pxHist_.clear();
     lastGoodT_ = -1e9;
     refusedRun_ = 0;
     hist_.clear();
@@ -853,16 +854,210 @@ void DownVio::beamPut(double e, double n, float elev) {
             if (!same) { c.cx = x; c.cy = y; c.sum = 0.f; c.n = 0; c.kind = 0; ++beamCount_; }
             if (kind < c.kind) continue;                                // a measured cell keeps its own
             if (kind > c.kind) { c.sum = 0.f; c.n = 0; c.kind = kind; }
-            if (c.n < 60000) { c.sum += elev; ++c.n; }
+            if (c.n < 60000) { c.last[c.n & 7] = elev; c.sum += elev; ++c.n; }
         }
 }
 
-bool DownVio::beamGet(double e, double n, float& elev) const {
+bool DownVio::beamGet(double e, double n, float& elev, int* kind) const {
     const int x = int(std::floor(e)), y = int(std::floor(n));
     const BeamCell& c = beam_[size_t(((x & 255) << 8) | (y & 255))];
     if (c.cx != x || c.cy != y || c.n == 0) return false;
-    elev = c.sum / float(c.n);
+    if (kind) *kind = c.kind;
+    if (fp_.beamStat == 0 || c.n == 1) {
+        elev = c.sum / float(c.n);
+        return true;
+    }
+    // The last (up to) 8 readings, sorted: their median, or upper quartile.
+    float v[8];
+    const int k = std::min<int>(8, c.n);
+    std::copy(c.last, c.last + k, v);
+    std::sort(v, v + k);
+    elev = fp_.beamStat == 1 ? (k % 2 ? v[k / 2] : 0.5f * (v[k / 2 - 1] + v[k / 2])) : v[(3 * (k - 1) + 2) / 4];
     return true;
+}
+
+bool DownVio::pxGet(double e, double n, float& elev, float& sigma) const {
+    if (px_.empty()) return false;
+    const int x = int(std::floor(e)), y = int(std::floor(n));
+    const PxCell& c = px_[size_t(((x & 255) << 8) | (y & 255))];
+    if (c.cx != x || c.cy != y || c.n == 0) return false;
+    elev = c.m;
+    sigma = std::sqrt(c.var);
+    return true;
+}
+
+// DEPTH FROM PARALLAX (FusedParams::parallax). After the frame's motion is
+// known: this frame against one ~pxBaselineM of flight ago.
+//  1. A grid of points is tracked back to the old frame (pyramidal LK, a
+//     forward-backward check), started where the plane would put them.
+//  2. THE BASELINE: T, this camera minus the old one, is what makes every
+//     pair of rays meet. Its height is the baro's; its horizontal part is
+//     solved from the points whose depth is already KNOWN -- those landing on
+//     cells the beam has measured -- so the scale is still the rangefinder's.
+//     Two passes, the second without the points the first fitted worst.
+//  3. Every other point is triangulated against T (the two rays' closest
+//     approach), its depth uncertainty from the angle between them, and folded
+//     into its cell's elevation (a Kalman update; a reading 3 sigma off a
+//     settled cell is a swaying crown and is dropped).
+void DownVio::parallaxUpdate(const DownCam& dc, const sim::CamPose& imu, double ekfH, double t) {
+    const sim::DepthCamera& cam = *static_cast<sim::DepthCamera*>(cam_);
+    if (px_.empty()) px_.assign(256 * 256, PxCell());
+    // The old frame: the newest within 1 s that is at least the baseline back.
+    const PxFrame* old = nullptr;
+    for (auto it = pxHist_.rbegin(); it != pxHist_.rend(); ++it) {
+        if (t - it->t > 1.0) break;
+        if (std::hypot(outE_ - it->e, outN_ - it->n) >= fp_.pxBaselineM) { old = &*it; break; }
+    }
+    auto keep = [&]() {
+        pxHist_.push_back({dc.grey().clone(), imu, outE_, outN_, ekfH, t});
+        while (pxHist_.size() > 12 || (!pxHist_.empty() && pxHist_.front().t < t - 1.2)) pxHist_.pop_front();
+    };
+    if (!old) { keep(); return; }
+    const float fx = cam.fpx(), fy = cam.fy(), cx0 = cam.ppx(), cy0 = cam.ppy();
+    const sim::CamRot rc(imu), ro(old->imu);
+    // The old camera's rotation as a matrix (columns: its axes in the world),
+    // to take a world direction into it.
+    float Ro[9];
+    ro.apply(1, 0, 0, Ro[0], Ro[3], Ro[6]);
+    ro.apply(0, 1, 0, Ro[1], Ro[4], Ro[7]);
+    ro.apply(0, 0, 1, Ro[2], Ro[5], Ro[8]);
+    auto ray = [&](const sim::CamRot& r, float u, float v, double d[3]) {
+        float a, b, c;
+        r.apply((u - cx0) / fx, (v - cy0) / fy, 1.f, a, b, c);
+        const double l = std::sqrt(double(a) * a + double(b) * b + double(c) * c);
+        d[0] = a / l; d[1] = b / l; d[2] = c / l;
+    };
+    const double Tz = ekfH - old->h;
+    const double Te0 = outE_ - old->e, Tn0 = outN_ - old->n;      // the fused motion: where to start looking
+    // 1. The points: a 12-pixel grid, each started where its plane depth says.
+    constexpr int G = 12;
+    const int w = dc.grey().cols, h = dc.grey().rows;
+    std::vector<cv::Point2f> cur, prv;
+    std::vector<double> zGuess;
+    for (int v = G / 2; v < h; v += G)
+        for (int u = G / 2; u < w; u += G) {
+            double d[3];
+            ray(rc, float(u), float(v), d);
+            if (d[2] > -0.1) continue;
+            double z = (ekfH - S_) / -d[2];
+            float elev, sg;
+            int kind;
+            if (beamGet(outE_ + z * d[0], outN_ + z * d[1], elev, &kind)) z = std::max(0.5, (ekfH - elev) / -d[2]);
+            else if (pxGet(outE_ + z * d[0], outN_ + z * d[1], elev, sg) && sg < fp_.pxMaxSigmaM)
+                z = std::max(0.5, (ekfH - elev) / -d[2]);
+            // The point, from the old camera: T + z d; into its frame; projected.
+            const double X = Te0 + z * d[0], Y = Tn0 + z * d[1], Z = Tz + z * d[2];
+            const double qx = Ro[0] * X + Ro[3] * Y + Ro[6] * Z, qy = Ro[1] * X + Ro[4] * Y + Ro[7] * Z,
+                         qz = Ro[2] * X + Ro[5] * Y + Ro[8] * Z;
+            if (qz < 0.5) continue;
+            const float pu = float(cx0 + fx * qx / qz), pv = float(cy0 + fy * qy / qz);
+            if (pu < 4 || pv < 4 || pu > w - 5 || pv > h - 5) continue;
+            cur.push_back({float(u), float(v)});
+            prv.push_back({pu, pv});
+            zGuess.push_back(z);
+        }
+    if (cur.size() < 30) { keep(); return; }
+    std::vector<uchar> st, st2;
+    std::vector<float> err;
+    std::vector<cv::Point2f> back = cur;
+    const cv::TermCriteria tc(cv::TermCriteria::COUNT | cv::TermCriteria::EPS, 20, 0.03);
+    cv::calcOpticalFlowPyrLK(dc.grey(), old->grey, cur, prv, st, err, {15, 15}, 2, tc, cv::OPTFLOW_USE_INITIAL_FLOW);
+    cv::calcOpticalFlowPyrLK(old->grey, dc.grey(), prv, back, st2, err, {15, 15}, 2, tc, cv::OPTFLOW_USE_INITIAL_FLOW);
+    struct Obs { double d[3], o[3]; };
+    std::vector<Obs> obs;
+    obs.reserve(cur.size());
+    for (size_t i = 0; i < cur.size(); ++i) {
+        if (!st[i] || !st2[i]) continue;
+        if (std::hypot(back[i].x - cur[i].x, back[i].y - cur[i].y) > 0.5f) continue;
+        if (prv[i].x < 2 || prv[i].y < 2 || prv[i].x > w - 3 || prv[i].y > h - 3) continue;
+        Obs ob;
+        ray(rc, cur[i].x, cur[i].y, ob.d);
+        ray(ro, prv[i].x, prv[i].y, ob.o);
+        obs.push_back(ob);
+    }
+    if (obs.size() < 20) { keep(); return; }
+    // 2. THE BASELINE from the points of known depth: T + z d = z' o, i.e.
+    // o x T = -z (o x d), linear in (Te, Tn) with Tz the baro's.
+    std::vector<double> zk(obs.size(), -1.0);
+    for (size_t i = 0; i < obs.size(); ++i) {
+        const double* d = obs[i].d;
+        double z = (ekfH - S_) / -d[2];
+        float elev;
+        int kind = 0;
+        for (int it = 0; it < 2; ++it) {
+            if (!beamGet(outE_ + z * d[0], outN_ + z * d[1], elev, &kind)) { kind = 0; break; }
+            z = std::max(0.5, (ekfH - elev) / -d[2]);
+        }
+        if (kind >= 1) zk[i] = z;
+    }
+    double Te = Te0, Tn = Tn0;
+    std::vector<double> res(obs.size(), 0.0);
+    double cut = 1e9;
+    int used = 0;
+    for (int pass = 0; pass < 2; ++pass) {
+        double A00 = 0, A01 = 0, A11 = 0, b0 = 0, b1 = 0;
+        used = 0;
+        for (size_t i = 0; i < obs.size(); ++i) {
+            if (zk[i] < 0 || res[i] > cut) continue;
+            const double *d = obs[i].d, *o = obs[i].o, z = zk[i];
+            const double r[3] = {-z * (o[1] * d[2] - o[2] * d[1]) - o[1] * Tz, -z * (o[2] * d[0] - o[0] * d[2]) + o[0] * Tz,
+                                 -z * (o[0] * d[1] - o[1] * d[0])};
+            // rows of (o x T) in (Te, Tn): [0, -oz], [oz, 0], [-oy, ox]
+            const double a[3][2] = {{0, -o[2]}, {o[2], 0}, {-o[1], o[0]}};
+            for (int k = 0; k < 3; ++k) {
+                A00 += a[k][0] * a[k][0]; A01 += a[k][0] * a[k][1]; A11 += a[k][1] * a[k][1];
+                b0 += a[k][0] * r[k]; b1 += a[k][1] * r[k];
+            }
+            ++used;
+        }
+        const double det = A00 * A11 - A01 * A01;
+        if (used < 8 || det < 1e-9) { keep(); return; }
+        Te = (A11 * b0 - A01 * b1) / det;
+        Tn = (A00 * b1 - A01 * b0) / det;
+        std::vector<double> rr;
+        for (size_t i = 0; i < obs.size(); ++i) {
+            if (zk[i] < 0) continue;
+            const double *d = obs[i].d, *o = obs[i].o, z = zk[i];
+            const double p[3] = {Te + z * d[0], Tn + z * d[1], Tz + z * d[2]};
+            const double c[3] = {o[1] * p[2] - o[2] * p[1], o[2] * p[0] - o[0] * p[2], o[0] * p[1] - o[1] * p[0]};
+            res[i] = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+            rr.push_back(res[i]);
+        }
+        std::nth_element(rr.begin(), rr.begin() + long(rr.size() / 2), rr.end());
+        cut = std::max(0.05, 3.0 * rr[rr.size() / 2]);
+    }
+    // A baseline the fused motion cannot have flown is a bad solve.
+    const double T = std::hypot(Te, Tn);
+    if (T < 0.5 * fp_.pxBaselineM || std::hypot(Te - Te0, Tn - Tn0) > 0.5 * T) { keep(); return; }
+    ++pxSolves_;
+    // 3. Triangulate the rest; fold each into its cell.
+    const double sigTheta = 0.006;                     // ~1 px of track and the IMU's tilt noise
+    for (const Obs& ob : obs) {
+        const double *d = ob.d, *o = ob.o;
+        const double a = d[0] * o[0] + d[1] * o[1] + d[2] * o[2];
+        const double s2 = 1.0 - a * a;
+        if (s2 < 1e-6) continue;
+        const double Td = Te * d[0] + Tn * d[1] + Tz * d[2], To = Te * o[0] + Tn * o[1] + Tz * o[2];
+        const double z = (a * To - Td) / s2;
+        if (z < 1.0 || z > 90.0) continue;
+        const double perp = std::sqrt(std::max(1e-9, Te * Te + Tn * Tn + Tz * Tz - Td * Td));
+        const double sz = z * z * sigTheta / perp;      // range uncertainty
+        const double sElev = sz * -d[2];
+        if (sElev > 4.0) continue;
+        const double ge = outE_ + z * d[0], gn = outN_ + z * d[1];
+        const float elev = float(ekfH - z * -d[2]);
+        const int x = int(std::floor(ge)), y = int(std::floor(gn));
+        PxCell& c = px_[size_t(((x & 255) << 8) | (y & 255))];
+        const float var = float(std::max(0.09, sElev * sElev));
+        if (c.cx != x || c.cy != y) { c.cx = x; c.cy = y; c.m = elev; c.var = var; c.n = 1; ++pxCount_; ++pxPoints_; continue; }
+        if (c.n >= 3 && std::fabs(elev - c.m) > 3.f * std::sqrt(c.var + var)) continue;
+        const float k = c.var / (c.var + var);
+        c.m += k * (elev - c.m);
+        c.var = std::max(0.09f, (1.f - k) * c.var) + 0.01f;   // a little process noise: the world sways
+        if (c.n < 60000) ++c.n;
+        ++pxPoints_;
+    }
+    keep();
 }
 
 bool DownVio::stepFused(const DownCam& dc, const sim::CamPose& a, double ekfH, const sim::VoxelWorld& world, double t) {
@@ -920,7 +1115,34 @@ bool DownVio::stepFused(const DownCam& dc, const sim::CamPose& a, double ekfH, c
             const double ge = outE_ + tr * dx, gn = outN_ + tr * dy;
             float elev;
             float d = 0.f;
-            if (fp_.beamMap && beamGet(ge, gn, elev)) {
+            int kind = 0;
+            float sg = 1e9f;
+            const bool fromBeam = fp_.beamMap && beamGet(ge, gn, elev, &kind);
+            if (fromBeam && (kind == 2 || !fp_.parallax)) {
+                tr = std::max(0.3, (ekfH - elev) / -dz);
+                d = float(tr);
+            } else if (fp_.parallax && pxGet(ge, gn, elev, sg) && sg < fp_.pxMaxSigmaM) {
+                // THE PARALLAX AS A VERIFIER (measured: its depth is ~7 %
+                // off where the plane's is ~1.5 %, so it must not replace the
+                // plane where the plane is right). Agreeing with the surface
+                // within its own noise, it CONFIRMS the plane -- that pixel is
+                // anchored, beam or no beam; clearly off it (a crown, a roof),
+                // its own elevation is the depth, cut twice (against the
+                // plane, then against the map).
+                if (std::fabs(elev - S_) > std::max(1.5f, 3.f * sg)) {
+                    tr = std::max(0.3, (ekfH - elev) / -dz);
+                    float e2, s2;
+                    if (pxGet(outE_ + tr * dx, outN_ + tr * dy, e2, s2) && s2 < fp_.pxMaxSigmaM)
+                        tr = std::max(0.3, (ekfH - e2) / -dz);
+                    d = float(tr);
+                } else if (fromBeam) {
+                    d = float(std::max(0.3, (ekfH - elev) / -dz));
+                    float eb;
+                    if (beamGet(ge, gn, eb)) d = float(std::max(0.3, (ekfH - eb) / -dz));
+                } else {
+                    d = float(std::max(0.3, tr));
+                }
+            } else if (fromBeam) {
                 tr = std::max(0.3, (ekfH - elev) / -dz);
                 d = float(tr);
             } else if (!mask || std::hypot(ge - hitE, gn - hitN) < fp_.beamRadiusM) {
@@ -931,6 +1153,8 @@ bool DownVio::stepFused(const DownCam& dc, const sim::CamPose& a, double ekfH, c
         }
     }
     const sim::VioResult r = vio->step(dc.grey(), depth, imu);
+    lastDepth_ = depth;
+    lastImu_ = imu;
     inliers_ = r.inliers; tracked_ = r.tracked;
     if (!r.valid) ++lost_;
     // 3. THE IMU'S WORD.
@@ -970,6 +1194,7 @@ bool DownVio::stepFused(const DownCam& dc, const sim::CamPose& a, double ekfH, c
     }
     prevVE_ = r.pose.e; prevVN_ = r.pose.n; prevValid_ = r.valid; prevT_ = t;
     valid_ = accept || (t - lastGoodT_ < fp_.coastMaxS && lastGoodT_ > -1e8);
+    if (fp_.parallax) parallaxUpdate(dc, imu, ekfH, t);
     e_ = outE_; n_ = outN_;
     ve_ = vfE_; vn_ = vfN_;
     return valid_;
@@ -1021,6 +1246,8 @@ bool DownVio::step(const DownCam& dc, const sim::CamPose& a, double ekfHeightM, 
         }
     }
     const sim::VioResult r = vio->step(dc.grey(), depth, imu);
+    lastDepth_ = depth;
+    lastImu_ = imu;
     valid_ = r.valid;
     inliers_ = r.inliers; tracked_ = r.tracked;
     if (!r.valid) ++lost_;

@@ -2061,12 +2061,16 @@ const char* usageText() {
            "\n"
            "kestrel gcs --fetch-map DIR (--at LAT LON | --at-tlog FILE) [--radius KM]\n"
            "            [--hires esri|none|URL] [--hires-zoom Z] [--changes auto|off|sentinel:DAYS]\n"
-           "            [--ortho FILE.tif] [--dsm FILE.tif]\n"
+           "            [--ortho FILE.tif] [--dsm FILE.tif] [--osm-only]\n"
            "  Fetch a map folder for an area, before the flight (python/fetch_map.py):\n"
            "  the newest clear Sentinel-2 pass (10 m, free), sharp but older imagery\n"
            "  (Esri, or any {z}/{x}/{y} URL), elevation for the 3D view (AWS Terrain\n"
            "  Tiles), your own OpenDroneMap orthophoto / surface model, and outlines of\n"
            "  POSSIBLE CHANGE where the fresh pass and the older picture disagree.\n"
+           "  OpenStreetMap's roads, buildings (storeys, heights) and land use (forest,\n"
+           "  water, fields, gardens) come too: the MAPPED layer, and what `kestrel sitl\n"
+           "  --place DIR` builds a world from. --osm-only fetches only those, into a\n"
+           "  folder fetched before (its own area unless --at is given).\n"
            "\n"
            "kestrel gcs --detect-map DIR --box LAT0,LON0,LAT1,LON1|all [--detector X]\n"
            "            [--labels FILE] [--shot FILE]\n"
@@ -2102,7 +2106,7 @@ namespace {
 int runFetch(const std::vector<std::string>& args, const Host& host) {
     std::string out, atTlog;
     std::vector<std::string> py;
-    bool haveAt = false;
+    bool haveAt = false, osmOnly = false;
     for (size_t i = 0; i < args.size(); ++i) {
         const std::string& a = args[i];
         auto val = [&](std::string& dst) { if (i + 1 >= args.size()) return false; dst = args[++i]; return true; };
@@ -2114,6 +2118,7 @@ int runFetch(const std::vector<std::string>& args, const Host& host) {
         }
         if (a == "--at-tlog" && val(atTlog)) continue;
         if (a == "--radius" && val(v1)) { py.push_back("--radius-km"); py.push_back(v1); continue; }
+        if (a == "--osm-only") { py.push_back("--osm-only"); osmOnly = true; continue; }
         if ((a == "--hires" || a == "--hires-zoom" || a == "--changes" || a == "--ortho" || a == "--dsm") &&
             val(v1)) { py.push_back(a); py.push_back(v1); continue; }
         std::fprintf(stderr, "kestrel gcs --fetch-map: bad argument '%s'\n%s", a.c_str(), usageText());
@@ -2133,6 +2138,20 @@ int runFetch(const std::vector<std::string>& args, const Host& host) {
         std::printf("[gcs] %s's %s: %s %s\n", atTlog.c_str(), what.c_str(), b[0], b[1]);
         py.push_back("--at"); py.push_back(b[0]); py.push_back(b[1]);
         haveAt = true;
+    }
+    // --osm-only into a folder fetched before: its own area, unless told another.
+    if (osmOnly && !haveAt && !out.empty()) {
+        kmap::MapStore m;
+        std::string why;
+        if (m.open(out, why)) {
+            char b[3][32];
+            std::snprintf(b[0], 32, "%.7f", m.areaLat());
+            std::snprintf(b[1], 32, "%.7f", m.areaLon());
+            std::snprintf(b[2], 32, "%.3f", m.radiusKm());
+            py.push_back("--at"); py.push_back(b[0]); py.push_back(b[1]);
+            if (std::find(py.begin(), py.end(), "--radius-km") == py.end()) { py.push_back("--radius-km"); py.push_back(b[2]); }
+            haveAt = true;
+        }
     }
     if (out.empty() || !haveAt) {
         std::fprintf(stderr, "kestrel gcs --fetch-map DIR needs --at LAT LON or --at-tlog FILE\n");

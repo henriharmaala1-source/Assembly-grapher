@@ -7,6 +7,13 @@
 #include <cstdio>
 
 namespace kshow {
+namespace {
+PlaceBuilder g_placeBuilder = nullptr;
+}  // namespace
+void setPlaceBuilder(PlaceBuilder b) { g_placeBuilder = b; }
+}  // namespace kshow
+
+namespace kshow {
 
 namespace {
 constexpr float kPi = 3.14159265358979f;
@@ -81,7 +88,7 @@ FlightShow::FlightShow(const FlightParams& p)
     g.cell = 0.25f; g.seed = p.seed; g.sizeM = 160.f;
     float worldSizeM = g.sizeM;
     float sx = 0, sy = 0, gx = 0, gy = 0;
-    if (p.world == "town" || p.world == "woodland" || p.world == "region") {
+    if (p.world == "town" || p.world == "woodland" || p.world == "region" || p.world == "place") {
         // THE HIGH-DEFINITION WORLDS (navcore/voxel_world_hd.cpp), at their
         // own 0.125 m and with materials, so the chase view reads as a
         // street or a wood. The floor is the ground under the spawn: the
@@ -98,6 +105,20 @@ FlightShow::FlightShow(const FlightParams& p)
             sim::RegionParams r; r.seed = p.seed;
             world_ = sim::regionShared(r, &sp);       // built once per process
             worldSizeM = r.sizeM;
+        } else if (p.world == "place") {
+            // A REAL PLACE, from a map folder (place_world.hpp): built once
+            // per process; the callers load it first and report a failure.
+            std::string why = "this program cannot build places";
+            std::shared_ptr<sim::VoxelWorld> pw = g_placeBuilder ? g_placeBuilder(p.placeDir, &sp, why) : nullptr;
+            if (pw) {
+                world_ = pw;
+                worldSizeM = float(pw->nx()) * pw->cell();
+            } else {
+                std::fprintf(stderr, "[flight] --place %s: %s -- an empty town instead\n", p.placeDir.c_str(), why.c_str());
+                sim::TownParams t; t.seed = p.seed;
+                sim::genTown(*world_, t, &sp);
+                worldSizeM = t.sizeM;
+            }
         } else {
             sim::WoodlandParams wd; wd.seed = p.seed;
             sim::genWoodland(*world_, wd, &sp);

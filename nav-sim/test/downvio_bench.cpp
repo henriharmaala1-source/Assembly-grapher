@@ -241,7 +241,11 @@ int main(int argc, char** argv) {
             const double roll = std::atan((latAcc + 0.37 * vR) / 9.81) * 180 / kPi + swayR;
             baroDrift += 0.02 * std::sqrt(dt) * N(rng);
             // the IMU, every tick: the true horizontal acceleration, noise, bias
-            for (Arm& A : arms) A.v->imuAccel(ax + biasE + 0.05 * N(rng), ay + biasN + 0.05 * N(rng), t);
+            // ONE IMU, the same samples to every arm. (Drawn per arm, as it once
+            // was, the noise each arm saw depended on the arm list: seed 1's
+            // fused+parallax ended 0.51 m off in one run and 6.77 m in another.)
+            const double imuE = ax + biasE + 0.05 * N(rng), imuN = ay + biasN + 0.05 * N(rng);
+            for (Arm& A : arms) A.v->imuAccel(imuE, imuN, t);
             t += dt;
             if (t >= nextFrame) {
                 nextFrame += 0.1;

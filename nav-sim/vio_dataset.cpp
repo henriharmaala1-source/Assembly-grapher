@@ -464,8 +464,8 @@ int runExport(const std::vector<std::string>& a) {
         else { std::fprintf(stderr, "kestrel vio export: bad argument '%s'\n%s", s.c_str(), usageText()); return 2; }
     }
     if (o.out.empty()) { std::fprintf(stderr, "kestrel vio export needs --out DIR\n%s", usageText()); return 2; }
-    if (o.world != "region" && o.world != "place") {
-        std::fprintf(stderr, "kestrel vio export: --world region, or --place MAPDIR\n");
+    if (o.world != "region" && o.world != "place" && o.world != "town" && o.world != "woodland") {
+        std::fprintf(stderr, "kestrel vio export: --world region|town|woodland, or --place MAPDIR\n");
         return 2;
     }
     if (o.camHz < 1 || o.camHz > 100 || o.imuHz < o.camHz || 1000 % o.imuHz != 0 || 1000 % o.camHz != 0 || o.w < 64 ||
@@ -481,10 +481,16 @@ int runExport(const std::vector<std::string>& a) {
     if (o.world == "place") {
         world = kplace::placeShared(o.placeDir, &sp, nullptr, why);
         if (!world) { std::fprintf(stderr, "kestrel vio export: %s\n", why.c_str()); return 3; }
-    } else {
+    } else if (o.world == "region") {
         sim::RegionParams rp;
         rp.seed = o.seed;
         world = sim::regionShared(rp, &sp);
+    } else {
+        // The small worlds (a 96 m town, an 80 m wood): seconds to build, for
+        // a short trip -- and the smoke test.
+        world = std::make_shared<sim::VoxelWorld>();
+        if (o.world == "town") { sim::TownParams t; t.seed = o.seed; sim::genTown(*world, t, &sp); }
+        else { sim::WoodlandParams t; t.seed = o.seed; sim::genWoodland(*world, t, &sp); }
     }
     const sim::VoxelWorld& w = *world;
     const float floorZ = sp.sGround;
@@ -492,7 +498,7 @@ int runExport(const std::vector<std::string>& a) {
     const std::vector<Sample> S = fly(o, sp.sx, sp.sy, u0);
     const double T = S.back().t;
     std::printf("[vio] %s, %.0f s of flight at %.0f m, %d Hz camera, %d Hz IMU%s%s -> %s\n",
-                o.world == "place" ? ("place " + o.placeDir).c_str() : ("region seed " + std::to_string(o.seed)).c_str(),
+                o.world == "place" ? ("place " + o.placeDir).c_str() : (o.world + " seed " + std::to_string(o.seed)).c_str(),
                 T, double(o.alt), o.camHz, o.imuHz, o.real ? ", REAL camera" : "", o.stereo ? ", stereo" : "",
                 o.out.c_str());
     fs::create_directories(o.out + "/mav0/cam0/data");
@@ -907,7 +913,8 @@ int runEval(const std::vector<std::string>& a) {
 }  // namespace
 
 const char* usageText() {
-    return "kestrel vio export --out DIR [--world region [--seed N] | --place MAPDIR] [--alt M] [--speed M/S]\n"
+    return "kestrel vio export --out DIR [--world region|town|woodland [--seed N] | --place MAPDIR] [--alt M]\n"
+           "                   [--speed M/S]\n"
            "                   [--trip \"N,E;N,E...\"] [--cam-hz HZ] [--imu-hz HZ] [--size WxH] [--hfov DEG]\n"
            "                   [--real] [--wind M/S] [--stereo] [--frames N] [--no-baseline]\n"
            "  A flight of the downward camera as a EuRoC MAV dataset -- the folder layout\n"

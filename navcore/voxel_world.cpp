@@ -1,6 +1,8 @@
 #include "voxel_world.hpp"
 
+#include <chrono>
 #include <climits>
+#include <functional>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -260,7 +262,11 @@ template <class T> bool getVec(std::ifstream& f, std::vector<T>& v, uint64_t cap
 }  // namespace
 
 bool VoxelWorld::save(const std::string& path, const std::string& stamp) const {
-    const std::string tmp = path + ".part";
+    // Unique per writer: two runs building the same world at once each write
+    // their own, and the last rename wins whole.
+    const std::string tmp = path + ".part" +
+                            std::to_string(std::hash<std::thread::id>()(std::this_thread::get_id()) ^
+                                           uint64_t(std::chrono::steady_clock::now().time_since_epoch().count()));
     {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         if (!f) return false;

@@ -171,9 +171,10 @@ int main(int argc, char** argv) {
         rp.seed = unsigned(seed);
         rp.sizeM = sizeM;
         rp.verbose = false;
-        sim::VoxelWorld w;
         sim::WorldSpawn sp;
-        sim::genRegion(w, rp, &sp, nullptr);
+        // Through the world cache: a seed built once loads in seconds after.
+        const std::shared_ptr<sim::VoxelWorld> wp = sim::regionShared(rp, &sp);
+        const sim::VoxelWorld& w = *wp;
         const float floorZ = sp.sGround;
         kvid::DownCam cam;
         {

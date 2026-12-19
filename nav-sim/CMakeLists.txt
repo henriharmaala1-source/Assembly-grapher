@@ -981,6 +981,15 @@ if(BUILD_TESTS)
   # its whole area headless, and the station drawn over it with the OBJECTS
   # layer on (a replayed SITL flight -- SITL's home is where the town is put).
   add_test(NAME kestrel_gcs_synth_map COMMAND kestrel gcs --synth-map gcs_synth_town --world town --seed 7)
+  # The other VIO systems' dataset, end to end on the small town: a EuRoC
+  # folder written, and this tree's own VIO on it scored against the truth.
+  add_test(NAME kestrel_vio_export
+           COMMAND kestrel vio export --out vio_smoke --world town --alt 10 --speed 3
+                   --trip "0,-25;-25,-25;-25,0" --frames 160)
+  add_test(NAME kestrel_vio_eval
+           COMMAND kestrel vio eval --truth vio_smoke --est vio_smoke/est_kestrel_plane.tum
+                   --est vio_smoke/est_kestrel_fused.tum --plot vio_smoke_eval.png)
+  set_tests_properties(kestrel_vio_eval PROPERTIES DEPENDS kestrel_vio_export)
   add_test(NAME kestrel_gcs_detect_map
            COMMAND kestrel gcs --detect-map gcs_synth_town --box all --shot gcs_detect.png)
   set_tests_properties(kestrel_gcs_synth_map PROPERTIES FIXTURES_SETUP gcs_synth)

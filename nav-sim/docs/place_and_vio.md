@@ -262,3 +262,35 @@ What is left, plane + compass, real sensors:
 - plane depth's scale over the canopy on the last leg (x1.07-1.18);
 - that canopy scale is what fused depth fixes, and where its own real-sensor
   problems sit.
+
+## 6. A bad frame: hold the last speed, let the IMU change it
+
+**The rule:** when the VIO's frame is bad, the position moves on the last
+good velocity plus the accelerometer's change since
+(`DownVio::CoastParams`, mode 1). Until now, plane depth coasted a lost
+frame on the VIO's own velocity, decaying 15% a frame as if stopping.
+Fused depth already coasts the new way.
+
+Three strictnesses of "bad" were tried on plane depth + compass heading.
+The figures below are with real sensors and wind, four seeds, paired
+against that default. Raw: `downvio_bench_40m_real_wind5_coast.csv`.
+
+| bad = | frames called bad | end | end vs default | mean vs default |
+|---|---|---|---|---|
+| (default: the VIO's decaying coast) | -- | 4.35 m | -- | -- |
+| **a lost frame** | 23-29 (the lost ones) | 4.36 m | +0.01 +/- 0.19 | **-0.21 +/- 0.04** |
+| ... or fewer than 40 inliers | the same 23-29 | 4.36 m | identical | identical |
+| ... or 2.5 m/s off the last speed + the IMU | 581-612 | 22.25 m | +17.90 +/- 4.49 | +17.03 +/- 2.67 |
+
+- **On lost frames, it is a small, consistent win:** the mean is lower on
+  every seed. In summer only ~2.5% of frames are lost, so it has little to
+  act on.
+- **The inlier threshold never fires.** Every frame the VIO accepts has at
+  least 40 inliers.
+- **The IMU check fails, as the IMU gate did before.** A frame's own velocity
+  from 40 m is noisy by 1-3 m/s, so the check refuses half the good frames,
+  and coasting through them stretched every leg by 16-37%. A jump the IMU did
+  not feel is mostly camera noise, not a glitch.
+- **Where the rule should matter is a field of snow,** where tracking goes for
+  seconds at a time. `--snow` buries the open ground (`snow_40m.png`); that
+  bench follows.

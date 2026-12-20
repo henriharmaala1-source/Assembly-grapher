@@ -80,6 +80,7 @@
 
 #include "depth_camera.hpp"
 #include "dock_video.hpp"
+#include <deque>
 #include "footage.hpp"
 #include "geo_memory.hpp"
 #include <opencv2/imgproc.hpp>
@@ -120,6 +121,12 @@ struct Arm {
     // against the satellite map once a second, through geo::GeoFusion.
     bool fixes = false;
     std::unique_ptr<geo::GeoFusion> fus;
+    // ... and places THIS flight saw: learned while the estimate was trusted
+    // (sigma under 4 m), into the arm's own memory only once 30 s old -- a
+    // place seen a second ago would only confirm the drift since.
+    std::unique_ptr<geo::Memory> mem;
+    std::deque<std::pair<double, geo::GroundPatch>> pending;
+    int learned = 0;
     int fxTried = 0, fxOk = 0, fxAcc = 0, fxWrong = 0, fxWrongAcc = 0;
     double estE() const { if (fus && fus->initialised()) { double a, b; fus->world(v->e(), v->n(), a, b); return a; } return v->e(); }
     double estN() const { if (fus && fus->initialised()) { double a, b; fus->world(v->e(), v->n(), a, b); return b; } return v->n(); }
@@ -342,6 +349,8 @@ int main(int argc, char** argv) {
             for (Arm& A : arms) {
                 A.v->reset(a0, alt, w);
                 if (A.fixes) {
+                    A.mem.reset(new geo::Memory(sat));
+                    A.pending.clear();
                     A.fus.reset(new geo::GeoFusion);
                     A.fus->predict(A.v->e(), A.v->n(), 0);
                     A.fus->absolute(sp.sx, sp.sy, 0.5f);   // the dock: known exactly
@@ -428,13 +437,29 @@ int main(int argc, char** argv) {
                             const geo::CamPose prior = geo::CamPose::fromAttitude(
                                 pe, pn, agl, a.rollDeg, a.pitchDeg, a.yawDeg + (realSens ? 1.5f : 0.f));
                             ++A.fxTried;
-                            const geo::Fix fx = geo::localise(cam.grey(), cam.cam(), prior, radius, sat, geo::LocaliseParams{});
+                            // the places 30 s old or more join the memory now
+                            while (!A.pending.empty() && A.pending.front().first < t - 30.0) {
+                                A.mem->learn(A.pending.front().second, 2, float(A.pending.front().first));
+                                A.pending.pop_front();
+                            }
+                            const geo::Fix fx = geo::localise(cam.grey(), cam.cam(), prior, radius, *A.mem, geo::LocaliseParams{});
                             if (fx.ok) {
                                 ++A.fxOk;
                                 const double ferr = std::hypot(fx.e - e, fx.n - n);
                                 const bool wrong = ferr > std::max(5.0, 3.0 * double(fx.sigmaM));
                                 const bool acc = A.fus->fix(fx, A.v->e(), A.v->n());
                                 A.fxAcc += acc; A.fxWrong += wrong; A.fxWrongAcc += acc && wrong;
+                            }
+                            // LEARN this view where the estimate is trusted.
+                            if (A.fus->sigmaM() < 4.f) {
+                                double le = 0, ln = 0;
+                                A.fus->world(A.v->e(), A.v->n(), le, ln);
+                                const geo::CamPose lp = geo::CamPose::fromAttitude(
+                                    le, ln, agl, a.rollDeg, a.pitchDeg, a.yawDeg + (realSens ? 1.5f : 0.f));
+                                const int l0 = geo::levelFor(agl / float(cam.cam().fx));
+                                for (int L = l0; L >= 0 && L <= l0 + 1 && L < geo::kLevels; ++L)
+                                    A.pending.push_back({t, geo::orthorectify(cam.grey(), cam.cam(), lp, L)});
+                                ++A.learned;
                             }
                         }
                     }
@@ -576,8 +601,8 @@ int main(int argc, char** argv) {
                 }
                 std::printf("  %-13s legs:%s\n", A.name.c_str(), legsS.c_str());
                 if (A.fixes) {
-                    std::printf("  %-13s place fixes: %d tried, %d found, %d accepted; WRONG %d (%d accepted)\n", A.name.c_str(),
-                                A.fxTried, A.fxOk, A.fxAcc, A.fxWrong, A.fxWrongAcc);
+                    std::printf("  %-13s place fixes: %d tried, %d found, %d accepted; WRONG %d (%d accepted); %d views learned\n",
+                                A.name.c_str(), A.fxTried, A.fxOk, A.fxAcc, A.fxWrong, A.fxWrongAcc, A.learned);
                     if (out)
                         std::fprintf(out, "# fixes %d %s %d %d %d %d %d\n", seed, A.name.c_str(), A.fxTried, A.fxOk, A.fxAcc,
                                      A.fxWrong, A.fxWrongAcc);

@@ -372,3 +372,51 @@ blackout. Raw: `downvio_bench_40m_blackout_imureal_flythrough.csv`.
   the aircraft banks round a corner while the estimate flies straight on.
 
 **It is the revisit's default now** (`kestrel_sortie.cpp`, mode 3).
+
+## 7. Mid-trip place fixes: correct the position when the camera knows where it is
+
+**The idea.** Dead reckoning slows the drift but never removes it. A
+position fix removes it: once a second the downward camera is localised
+(`geo::localise`) around where the aircraft thinks it is, and an accepted
+fix moves the estimate (`geo::GeoFusion`: the VIO's offset from the world,
+gated, its uncertainty growing 3% of the distance flown). This is "offset
+the point and recalculate when proper data comes back".
+
+**Against a satellite map: almost nothing.** The map here is the world
+drawn from straight above (`sim::renderOrtho`: another renderer than the
+camera's, as a satellite is another sensor).
+
+- 200 tries over four seeds found **one** fix, and it was wrong.
+- The camera and the map look too different. It is the same lesson as the
+  geoloc bench, where real satellite imagery matched 4-12 frames in 80.
+
+**Against places THIS flight saw: it works.** The downward camera's
+footprint is ~95 m wide at 40 m, so the trip's legs overlap, and the way
+back re-sees the way out.
+
+- Views are learned only while the estimate is trusted (GeoFusion sigma
+  under 4 m).
+- A view joins the memory only once it is 30 s old: matching a view from a
+  second ago would only confirm the drift since, and make the filter
+  overconfident.
+
+Four seeds, real sensors and wind, the realistic IMU, banked turns, plane
+depth + compass heading + the IMU coast (the defaults); paired differences
+in brackets. Raw: `downvio_bench_40m_place_fixes.csv`.
+
+| | without fixes | with learned-place fixes | fixes taken (wrong ones accepted) |
+|---|---|---|---|
+| no blackout: error back at the spot | 6.26 m | **2.03 m** (-4.24 +/- 1.02, every seed) | 26-39 a flight (5 of 128) |
+| no blackout: mean over the trip | 5.44 m | **2.58 m** (-2.86 +/- 0.53) | |
+| 30 s blackout: error back at the spot | 19.09 m | **1.87 m** (-17.23 +/- 1.81, every seed) | 14-22 a flight (2 of 66) |
+| 30 s blackout: mean over the trip | 10.76 m | **6.33 m** (-4.43 +/- 0.38) | |
+| 30 s blackout: the worst moment | 19.63 m | 18.34 m (-1.29 +/- 0.72) | |
+
+- **While blind there are no fixes,** so the worst moment (the end of the
+  blackout) barely moves. The IMU coast is what bounds that.
+- **Within seconds of seeing known ground again the estimate snaps back:**
+  19 m off at the spot becomes 2 m.
+- **Without any blackout the fixes still halve the error,** by closing the
+  loop on the trip's own drift.
+- **A few wrong fixes get through** (7 of 194 accepted). The gate keeps them
+  small, and no run was spoiled by one. Tightening it is the next refinement.

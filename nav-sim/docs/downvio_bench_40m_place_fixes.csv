@@ -1,0 +1,76 @@
+seed,arm,alt_m,flown_m,end_err_m,max_err_m,mean_err_m,coasts,imu_rejects,surface_steps,lost
+# blackout 1 plane 1 30.0 72.233
+# legs 1 plane  85m x0.911 +5.4deg  47m x0.001 -72.3deg  86m x0.204 +15.6deg  62m x1.053 +7.0deg
+1,plane,40,302.0,78.378,78.759,43.140,0,0,0,322
+# blackout 1 plane-hdg-imub 1 30.0 22.812
+# legs 1 plane-hdg-imub  85m x1.044 +0.2deg  47m x0.861 -7.2deg  86m x0.901 +6.3deg  62m x1.058 -2.3deg
+1,plane-hdg-imub,40,302.0,23.018,23.421,13.271,0,0,0,322
+# fixes 1 plane-hdg-imub-fix 50 15 15 0 0
+# blackout 1 plane-hdg-imub-fix 1 30.0 22.812
+# legs 1 plane-hdg-imub-fix  85m x1.044 +0.2deg  47m x0.861 -7.2deg  86m x0.901 +6.3deg  62m x0.822 -21.6deg
+1,plane-hdg-imub-fix,40,302.0,0.497,23.237,8.240,0,0,0,322
+seed,arm,alt_m,flown_m,end_err_m,max_err_m,mean_err_m,coasts,imu_rejects,surface_steps,lost
+# blackout 2 plane 1 30.0 72.127
+# legs 2 plane  85m x0.906 +6.7deg  47m x0.001 -71.7deg  86m x0.204 +17.1deg  62m x1.089 +8.9deg
+2,plane,40,302.0,80.161,80.525,43.188,0,0,0,319
+# blackout 2 plane-hdg-imub 1 30.0 16.619
+# legs 2 plane-hdg-imub  85m x1.034 +0.6deg  47m x0.878 -3.4deg  86m x0.948 +5.0deg  62m x1.089 -0.8deg
+2,plane-hdg-imub,40,302.0,18.683,19.110,9.636,0,0,0,319
+# fixes 2 plane-hdg-imub-fix 50 14 14 0 0
+# blackout 2 plane-hdg-imub-fix 1 30.0 16.619
+# legs 2 plane-hdg-imub-fix  85m x1.034 +0.6deg  47m x0.878 -3.4deg  86m x0.948 +5.0deg  62m x0.805 -11.0deg
+2,plane-hdg-imub-fix,40,302.0,2.141,15.976,6.161,0,0,0,319
+seed,arm,alt_m,flown_m,end_err_m,max_err_m,mean_err_m,coasts,imu_rejects,surface_steps,lost
+# blackout 3 plane 1 30.0 72.226
+# legs 3 plane  85m x0.916 +6.5deg  47m x0.001 -72.3deg  86m x0.245 +16.4deg  62m x1.088 +5.9deg
+3,plane,40,302.0,76.172,76.478,42.029,0,0,0,322
+# blackout 3 plane-hdg-imub 1 30.0 18.288
+# legs 3 plane-hdg-imub  85m x1.049 +0.5deg  47m x0.886 -5.8deg  86m x0.983 +5.3deg  62m x1.090 -3.5deg
+3,plane-hdg-imub,40,302.0,18.071,18.504,10.490,0,0,0,322
+# fixes 3 plane-hdg-imub-fix 50 17 15 3 1
+# blackout 3 plane-hdg-imub-fix 1 30.0 18.288
+# legs 3 plane-hdg-imub-fix  85m x1.026 +0.6deg  47m x0.886 -5.8deg  86m x0.983 +5.3deg  62m x0.774 -9.3deg
+3,plane-hdg-imub-fix,40,302.0,2.782,16.748,6.314,0,0,0,322
+seed,arm,alt_m,flown_m,end_err_m,max_err_m,mean_err_m,coasts,imu_rejects,surface_steps,lost
+# blackout 4 plane 1 30.0 72.164
+# legs 4 plane  85m x0.888 +7.2deg  47m x0.001 -70.5deg  86m x0.208 +18.3deg  62m x1.033 +10.1deg
+4,plane,40,302.0,77.559,77.950,42.384,0,0,0,317
+# blackout 4 plane-hdg-imub 1 30.0 18.420
+# legs 4 plane-hdg-imub  85m x1.024 +1.2deg  47m x0.929 -7.8deg  86m x0.898 +2.8deg  62m x1.033 -1.2deg
+4,plane-hdg-imub,40,302.0,16.599,17.500,9.641,0,0,0,317
+# fixes 4 plane-hdg-imub-fix 50 22 22 1 1
+# blackout 4 plane-hdg-imub-fix 1 30.0 1.278
+# legs 4 plane-hdg-imub-fix  85m x1.024 +1.2deg  47m x0.929 -7.8deg  86m x1.070 -3.8deg  62m x1.067 -2.5deg
+4,plane-hdg-imub-fix,40,302.0,2.047,17.395,4.603,0,0,0,317
+seed,arm,alt_m,flown_m,end_err_m,max_err_m,mean_err_m,coasts,imu_rejects,surface_steps,lost
+# legs 1 plane  85m x1.044 +6.1deg  47m x1.024 +7.5deg  86m x1.027 +5.0deg  62m x1.054 +4.5deg
+1,plane,40,302.0,1.560,12.874,6.694,0,0,0,30
+# legs 1 plane-hdg-imub  85m x1.041 +1.6deg  47m x1.028 -0.5deg  86m x1.027 -3.3deg  62m x1.056 -2.9deg
+1,plane-hdg-imub,40,302.0,6.598,9.858,5.821,0,0,0,30
+# fixes 1 plane-hdg-imub-fix 80 39 35 4 0
+# legs 1 plane-hdg-imub-fix  85m x0.994 -0.5deg  47m x1.021 +0.5deg  86m x1.014 -2.4deg  62m x1.052 +0.2deg
+1,plane-hdg-imub-fix,40,302.0,1.726,6.749,2.228,0,0,0,30
+seed,arm,alt_m,flown_m,end_err_m,max_err_m,mean_err_m,coasts,imu_rejects,surface_steps,lost
+# legs 2 plane  85m x1.035 +7.3deg  47m x1.003 +8.5deg  86m x1.046 +7.3deg  62m x1.089 +7.4deg
+2,plane,40,302.0,4.963,14.266,7.800,0,0,0,27
+# legs 2 plane-hdg-imub  85m x1.031 +1.9deg  47m x1.007 -0.6deg  86m x1.046 -2.1deg  62m x1.088 -1.0deg
+2,plane-hdg-imub,40,302.0,3.162,7.221,4.139,0,0,0,27
+# fixes 2 plane-hdg-imub-fix 80 30 30 0 0
+# legs 2 plane-hdg-imub-fix  85m x1.031 +1.9deg  47m x0.933 +2.3deg  86m x1.066 -1.6deg  62m x1.009 +5.9deg
+2,plane-hdg-imub-fix,40,302.0,1.909,7.894,2.838,0,0,0,27
+seed,arm,alt_m,flown_m,end_err_m,max_err_m,mean_err_m,coasts,imu_rejects,surface_steps,lost
+# legs 3 plane  85m x1.049 +7.1deg  47m x1.016 +7.9deg  86m x1.078 +7.5deg  62m x1.088 +4.9deg
+3,plane,40,302.0,7.183,14.218,8.859,0,0,0,29
+# legs 3 plane-hdg-imub  85m x1.046 +1.9deg  47m x1.020 -0.7deg  86m x1.078 -1.6deg  62m x1.089 -3.7deg
+3,plane-hdg-imub,40,302.0,7.421,9.698,5.913,0,0,0,29
+# fixes 3 plane-hdg-imub-fix 80 26 26 1 1
+# legs 3 plane-hdg-imub-fix  85m x1.023 +2.0deg  47m x0.916 +3.3deg  86m x1.041 -1.0deg  62m x0.992 +4.6deg
+3,plane-hdg-imub-fix,40,302.0,2.511,10.193,2.743,0,0,0,29
+seed,arm,alt_m,flown_m,end_err_m,max_err_m,mean_err_m,coasts,imu_rejects,surface_steps,lost
+# legs 4 plane  85m x1.018 +7.9deg  47m x1.034 +9.1deg  86m x1.005 +7.6deg  62m x1.033 +7.3deg
+4,plane,40,302.0,0.679,17.034,7.736,0,0,0,24
+# legs 4 plane-hdg-imub  85m x1.015 +2.6deg  47m x1.038 -0.8deg  86m x1.005 -2.5deg  62m x1.032 -1.6deg
+4,plane-hdg-imub,40,302.0,7.867,10.122,5.886,0,0,0,24
+# fixes 4 plane-hdg-imub-fix 80 37 37 4 4
+# legs 4 plane-hdg-imub-fix  85m x1.015 +2.6deg  47m x0.920 +0.6deg  86m x1.013 -2.6deg  62m x1.060 -0.4deg
+4,plane-hdg-imub-fix,40,302.0,1.957,7.877,2.515,0,0,0,24

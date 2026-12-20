@@ -420,3 +420,38 @@ in brackets. Raw: `downvio_bench_40m_place_fixes.csv`.
   loop on the trip's own drift.
 - **A few wrong fixes get through** (7 of 194 accepted). The gate keeps them
   small, and no run was spoiled by one. Tightening it is the next refinement.
+
+### In SITL, with ArduPilot flying on it
+
+The revisit sortie now runs the place fixes on the trip and the way back
+(`kestrel_sortie.cpp`):
+
+- the correction goes into ODOMETRY slewed at 1 m/s, so the EKF sees a
+  drift, not a jump;
+- each fix is logged against SITL's truth (`sitl_revisit_place_fixes_log.txt`).
+
+Region seed 1, real sensors, the defaults (plane depth, compass heading, the
+IMU coast):
+
+| take | the estimate back at the spot | the aircraft's true distance from the spot |
+|---|---|---|
+| no place fixes | 10.5 m off | 15.7 m |
+| fixes localised at the FC's ATTITUDE telemetry | 15.2 m off (the fixes made it WORSE) | 10.1 m |
+| **fixes localised at the companion IMU's attitude** | **0.45 m off** (the VIO alone: 7.9 m) | 5.1 m (the slew was still catching up) |
+
+**The second row was a bug.** The bench localised each frame at the
+attitude it was taken at. The sortie used the FC's ATTITUDE, which arrives
+late. In a 10 deg lean at 40 m, a degree of stale tilt is 0.7 m on the
+ground, biased the same way while the aircraft manoeuvres. With the
+frame's own IMU attitude (`DownVio::imuRoll/imuPitch/imuYaw`, the one the
+VIO uses):
+
+- 55 fixes were found, 44 accepted, each within 0.3-1.7 m of the truth;
+- a run of false matches 30-41 m off later in the trip (repeating texture)
+  was refused by the gate, every one.
+
+**What is left is not the fixes.** Settling over the spot for the camera's
+final search needs a still hover (0.6 m, under 0.3 m/s for 2 s). With
+real sensors the EKF swaps cores and the aircraft never quite settles: one
+find, then no more. The same happened without place fixes. That is the
+next problem.

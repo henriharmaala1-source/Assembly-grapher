@@ -1,0 +1,225 @@
+[sitl] STARTING ArduPilot SITL: /tmp/claude-0/s/077558028698/scratchpad/bundle/ardupilot/arducopter --model + --speedup 1 -I0 -w --defaults copter.parm,kestrel_sitl.parm,kestrel_dock.parm,kestrel_vio.parm
+[sitl]   in /tmp/claude-0/s/077558028698/scratchpad/bundle/ardupilot, its output in /tmp/claude-0/s/077558028698/scratchpad/bundle/ardupilot/arducopter.log
+[sitl] connecting to tcp:127.0.0.1:5760 ...
+[link] tcp connect to 127.0.0.1:5760 failed
+[mavlink] cannot open tcp:127.0.0.1:5760 @ 115200
+[sitl] waiting for SITL at tcp:127.0.0.1:5760 ...
+[mavlink] link: tcp
+[mavlink] connected on tcp:127.0.0.1:5760 @ 115200, sysid 255 -> target 1/1
+[mavlink] ArduPilot must have SYSID_MYGCS (MAV_GCS_SYSID on 4.5+) = 255 or it will ignore RC override and mode changes
+[region] loaded from the world cache (/tmp/claude-0/s/077558028698/scratchpad/wcache) in 1.4 s
+[sitl] REVISIT: GNSS-denied (no GPS at all); ArduPilot's position is the downward camera's VIO.
+[sitl]   up to 40 m over the dock, learn the ground there, a trip of 3 legs, back, find the spot by camera, land in the box
+[sitl] downward camera and sensors: REAL (rolling shutter, blur, swaying canopy; the rangefinder's cone and dropouts; IMU and compass biases, latency)
+[sitl] downward VIO heading: the compass's (10 s low-pass)
+[sitl] downward VIO depth: plane (the rangefinder's height, gated)
+[mavlink] FC in STABILIZE -> control: none (reading parameters)
+[sitl] FC: Calibrating barometer
+[sitl] FC: Barometer 2 calibration complete
+[sitl] FC: AHRS: DCM active
+[sitl] FC: RC7: SaveWaypoint LOW
+[sitl]          tilt in 10 s: mean 0.0 deg, over 10 deg 0 % of the time | largest: truth roll 0.0 pitch 0.0 deg, FC ATTITUDE roll 0.0 pitch 0.0 deg
+[sitl] t=  0.0 s  ON THE PAD                   up  39.8 m  flown     0 m  VIO err 0.00 m  ODOMETRY 1  FC link + parameters
+[sitl] FC: AHRS: EKF3 active
+[mavlink] ArduPilot parameters: 46 of 48 answered (4.7 SI names: LOIT_SPEED_MS, PILOT_SPD_*, WP_SPD* converted)
+  GCS sysid 255 matches ours: RC overrides accepted -- and our heartbeat is what ArduPilot's GCS failsafe times (GCS_PLAN section 2)
+  GUID_TIMEOUT 1.0 s: a stalled companion link stops the aircraft within it
+  RC_OVERRIDE_TIME 3.0 s
+  a full stick here means 4.0 m/s, 0.8 m/s climb, 90 deg/s yaw (fc.stick_mps / stick_climb_mps / stick_yaw_dps)
+  LOITER: full stick = LOIT_SPEED 12.5 m/s -> horizontal rescaled x0.32
+  ALT_HOLD / POSHOLD / FLOWHOLD / GUIDED_NOGPS: horizontal stick is a LEAN ANGLE, not a speed -- uncalibrated
+  climb: PILOT_SPEED_UP 2.5 / DN 2.5 m/s, THR_DZ 100 -> deadband skipped, rescaled to 0.8 m/s
+  yaw: full stick = 202 deg/s -> rescaled x0.44
+  GUIDED_NOGPS climb: WPNAV_SPEED_UP 2.5 / DN 1.5 m/s
+  VISO_TYPE 3: VIO re-anchored and yaw-aligned by the FC, attitude pre-arm check on
+  EK3_SRC1_YAW 1: VIO heading is held to the FC's (slewed, 2 deg/s max)
+  FS_EKF_ACTION 1 (Land)
+  EKF origin: none yet (needed for GUIDED / LOITER without GPS)
+[mavlink] FC in STABILIZE -> control: none (not a mode this program flies in)
+[mavlink] ArduPilot parameters: 46 of 48 answered (4.7 SI names: LOIT_SPEED_MS, PILOT_SPD_*, WP_SPD* converted)
+  GCS sysid 255 matches ours: RC overrides accepted -- and our heartbeat is what ArduPilot's GCS failsafe times (GCS_PLAN section 2)
+  GUID_TIMEOUT 1.0 s: a stalled companion link stops the aircraft within it
+  RC_OVERRIDE_TIME 3.0 s
+  a full stick here means 4.0 m/s, 0.8 m/s climb, 90 deg/s yaw (fc.stick_mps / stick_climb_mps / stick_yaw_dps)
+  LOITER: full stick = LOIT_SPEED 12.5 m/s -> horizontal rescaled x0.32
+  ALT_HOLD / POSHOLD / FLOWHOLD / GUIDED_NOGPS: horizontal stick is a LEAN ANGLE, not a speed -- uncalibrated
+  climb: PILOT_SPEED_UP 2.5 / DN 2.5 m/s, THR_DZ 100 -> deadband skipped, rescaled to 0.8 m/s
+  yaw: full stick = 202 deg/s -> rescaled x0.44
+  GUIDED_NOGPS climb: WPNAV_SPEED_UP 2.5 / DN 1.5 m/s
+  VISO_TYPE 3: VIO re-anchored and yaw-aligned by the FC, attitude pre-arm check on
+  EK3_SRC1_YAW 1: VIO heading is held to the FC's (slewed, 2 deg/s max)
+  FS_EKF_ACTION 1 (Land)
+  EKF origin: not yet -- setting the configured one
+[sitl] 2.0 s (SITL time): GUIDED
+[mavlink] FC in GUIDED -> control: velocity setpoint
+[sitl] 2.2 s (SITL time): arming
+[sitl] FC: Arm: AHRS: EKF3 still initialising
+[mavlink] FC has no EKF origin: setting -35.3632621 149.1652374 584.1 m
+[mavlink] EKF origin -35.3632621 149.1652374 584.1 m
+[sitl] FC: EKF3 IMU1 origin set
+[sitl] FC: EKF3 IMU1 tilt alignment complete
+[sitl] FC: EKF3 IMU1 MAG0 initial yaw alignment complete
+[sitl] FC: Arm: Accels inconsistent
+[sitl] FC: Arm: Accels inconsistent
+[sitl] FC: Arm: Accels inconsistent
+[sitl]          tilt in 10 s: mean 0.0 deg, over 10 deg 0 % of the time | largest: truth roll 0.0 pitch 0.0 deg, FC ATTITUDE roll 0.0 pitch 0.0 deg
+[sitl] t= 10.0 s  ON THE PAD                   up   0.0 m  flown     0 m  VIO err 0.00 m  ODOMETRY 85  FC arming
+[sitl] FC: Arm: Gyros inconsistent
+[sitl] FC: Arm: Gyros inconsistent
+[sitl] FC: Arm: Gyros inconsistent
+[sitl] FC: Arm: Gyros inconsistent
+[sitl] FC: Arm: Gyros inconsistent
+[sitl] FC: VisOdom: yaw shifted 359 to 352 deg
+[sitl]          tilt in 10 s: mean 0.0 deg, over 10 deg 0 % of the time | largest: truth roll 0.0 pitch 0.0 deg, FC ATTITUDE roll 0.0 pitch 0.0 deg
+[sitl] t= 20.0 s  ON THE PAD                   up   0.0 m  flown     0 m  VIO err 0.00 m  ODOMETRY 171  FC arming
+[sitl] FC: Arming motors
+[sitl] 20.9 s (SITL time): taking off
+[sitl] t=24.9 s  CLIMB OUT OF THE DOCK
+[sitl] FC: EKF3 IMU1 MAG0 in-flight yaw alignment complete
+[sitl]          tilt in 10 s: mean 0.1 deg, over 10 deg 0 % of the time | largest: truth roll 0.5 pitch 0.8 deg, FC ATTITUDE roll 0.5 pitch 0.7 deg
+[sitl] t= 30.0 s  CLIMB OUT OF THE DOCK        up  12.1 m  flown     0 m  VIO err 0.18 m  ODOMETRY 240  FC taking off
+[sitl] 38.8 s (SITL time): flying
+[sitl] t=38.8 s  LEARNING THE SPOT
+[sitl]          tilt in 10 s: mean 1.5 deg, over 10 deg 0 % of the time | largest: truth roll 7.5 pitch 3.6 deg, FC ATTITUDE roll 7.0 pitch 3.4 deg
+[sitl] t= 40.1 s  LEARNING THE SPOT            up  37.2 m  flown     1 m  VIO err 0.45 m  ODOMETRY 324  FC flying
+[sitl]          tilt in 10 s: mean 8.6 deg, over 10 deg 36 % of the time | largest: truth roll 12.7 pitch 10.8 deg, FC ATTITUDE roll 11.8 pitch 10.1 deg
+[sitl] t= 50.1 s  LEARNING THE SPOT            up  39.9 m  flown     8 m  VIO err 0.46 m  ODOMETRY 404  FC flying
+[sitl] t=54.7 s  LEARNED the spot: 6906 memory entries from 10 frames at 40.7 m; the VIO puts it 0.28 m from the truth
+[sitl] t=54.7 s  THE TRIP
+[sitl] t=54.7 s  place fix ACCEPTED: 0.3 m from the truth (sigma 1.4, 143 inliers: 0 sat 143 learned, level 3); the estimate 0.4 -> 0.2 m off
+[sitl] t=55.7 s  place fix ACCEPTED: 0.7 m from the truth (sigma 1.4, 179 inliers: 0 sat 179 learned, level 3); the estimate 0.1 -> 0.3 m off
+[sitl] t=56.7 s  place fix ACCEPTED: 0.6 m from the truth (sigma 1.4, 169 inliers: 0 sat 169 learned, level 3); the estimate 0.7 -> 0.7 m off
+[sitl] FC: EKF primary changed:1
+[sitl] t=57.7 s  place fix ACCEPTED: 0.3 m from the truth (sigma 1.4, 144 inliers: 0 sat 144 learned, level 3); the estimate 0.2 -> 0.1 m off
+[sitl] t=58.7 s  place fix ACCEPTED: 1.7 m from the truth (sigma 1.4, 127 inliers: 0 sat 127 learned, level 3); the estimate 0.7 -> 0.8 m off
+[sitl] t=59.7 s  place fix ACCEPTED: 1.4 m from the truth (sigma 1.4, 97 inliers: 0 sat 97 learned, level 3); the estimate 0.6 -> 0.6 m off
+[sitl]          tilt in 10 s: mean 9.0 deg, over 10 deg 40 % of the time | largest: truth roll 15.4 pitch 9.2 deg, FC ATTITUDE roll 15.0 pitch 8.8 deg
+[sitl] t= 60.1 s  THE TRIP                     up  40.0 m  flown    23 m  VIO err 0.83 m  ODOMETRY 482  FC flying
+[sitl] t=60.7 s  place fix ACCEPTED: 1.6 m from the truth (sigma 1.4, 88 inliers: 0 sat 88 learned, level 3); the estimate 0.9 -> 1.1 m off
+[sitl] FC: EKF primary changed:0
+[sitl] t=61.8 s  place fix ACCEPTED: 1.0 m from the truth (sigma 1.4, 75 inliers: 0 sat 75 learned, level 3); the estimate 2.0 -> 1.5 m off
+[sitl] t=63.8 s  place fix ACCEPTED: 0.8 m from the truth (sigma 1.4, 74 inliers: 0 sat 74 learned, level 3); the estimate 1.6 -> 0.8 m off
+[sitl] t=64.8 s  place fix ACCEPTED: 0.4 m from the truth (sigma 2.5, 22 inliers: 0 sat 22 learned, level 4); the estimate 1.6 -> 1.4 m off
+[sitl] FC: EKF primary changed:1
+[sitl]          tilt in 10 s: mean 13.5 deg, over 10 deg 100 % of the time | largest: truth roll 15.1 pitch 16.1 deg, FC ATTITUDE roll 14.6 pitch 16.2 deg
+[sitl] t= 70.1 s  THE TRIP                     up  39.9 m  flown    70 m  VIO err 1.48 m  ODOMETRY 577  FC flying
+[sitl] FC: EKF primary changed:0
+[sitl] t=79.8 s  place fix refused: 30.4 m from the truth (sigma 0.9, 14 inliers: 0 sat 14 learned, level 2); the estimate 1.5 -> 1.5 m off
+[sitl]          tilt in 10 s: mean 12.4 deg, over 10 deg 80 % of the time | largest: truth roll 14.2 pitch 15.7 deg, FC ATTITUDE roll 14.0 pitch 15.1 deg
+[sitl] t= 80.1 s  THE TRIP                     up  39.9 m  flown   112 m  VIO err 1.13 m  ODOMETRY 673  FC flying
+[sitl] FC: EKF primary changed:1
+[sitl]          tilt in 10 s: mean 11.0 deg, over 10 deg 58 % of the time | largest: truth roll 12.0 pitch 14.4 deg, FC ATTITUDE roll 11.4 pitch 14.4 deg
+[sitl] t= 90.1 s  THE TRIP                     up  40.0 m  flown   142 m  VIO err 2.78 m  ODOMETRY 773  FC flying
+[sitl] FC: EKF primary changed:0
+[sitl] FC: EKF primary changed:1
+[sitl]          tilt in 10 s: mean 12.3 deg, over 10 deg 68 % of the time | largest: truth roll 15.6 pitch 15.6 deg, FC ATTITUDE roll 15.1 pitch 14.7 deg
+[sitl] t=100.1 s  THE TRIP                     up  40.0 m  flown   186 m  VIO err 2.79 m  ODOMETRY 869  FC flying
+[sitl] FC: EKF primary changed:0
+[sitl] t=108.8 s  place fix refused: 38.6 m from the truth (sigma 1.4, 39 inliers: 0 sat 39 learned, level 3); the estimate 4.4 -> 4.4 m off
+[sitl] t=109.8 s  place fix refused: 39.9 m from the truth (sigma 1.4, 86 inliers: 0 sat 86 learned, level 3); the estimate 4.3 -> 4.3 m off
+[sitl] FC: EKF primary changed:1
+[sitl]          tilt in 10 s: mean 12.6 deg, over 10 deg 82 % of the time | largest: truth roll 15.5 pitch 14.9 deg, FC ATTITUDE roll 15.3 pitch 14.8 deg
+[sitl] t=110.1 s  THE TRIP                     up  40.0 m  flown   228 m  VIO err 4.65 m  ODOMETRY 964  FC flying
+[sitl] t=110.9 s  place fix refused: 38.1 m from the truth (sigma 1.4, 68 inliers: 0 sat 68 learned, level 3); the estimate 5.0 -> 5.0 m off
+[sitl] t=111.9 s  place fix refused: 38.7 m from the truth (sigma 1.4, 81 inliers: 0 sat 81 learned, level 3); the estimate 4.5 -> 4.5 m off
+[sitl] FC: EKF primary changed:0
+[sitl] t=114.9 s  place fix refused: 36.4 m from the truth (sigma 2.5, 21 inliers: 0 sat 21 learned, level 4); the estimate 3.4 -> 3.4 m off
+[sitl] t=115.9 s  place fix refused: 35.5 m from the truth (sigma 1.3, 23 inliers: 0 sat 23 learned, level 3); the estimate 2.5 -> 2.5 m off
+[sitl] t=116.9 s  place fix refused: 34.1 m from the truth (sigma 1.3, 34 inliers: 0 sat 34 learned, level 3); the estimate 1.9 -> 1.9 m off
+[sitl] t=118.9 s  place fix refused: 39.1 m from the truth (sigma 1.3, 41 inliers: 0 sat 41 learned, level 3); the estimate 2.7 -> 2.7 m off
+[sitl] t=119.9 s  place fix refused: 37.4 m from the truth (sigma 1.4, 41 inliers: 0 sat 41 learned, level 3); the estimate 3.4 -> 3.4 m off
+[sitl]          tilt in 10 s: mean 10.7 deg, over 10 deg 58 % of the time | largest: truth roll 15.6 pitch 13.6 deg, FC ATTITUDE roll 15.2 pitch 12.9 deg
+[sitl] t=120.1 s  THE TRIP                     up  39.8 m  flown   270 m  VIO err 3.65 m  ODOMETRY 1062  FC flying
+[sitl] FC: EKF primary changed:1
+[sitl] t=122.9 s  place fix refused: 41.2 m from the truth (sigma 2.5, 12 inliers: 0 sat 12 learned, level 4); the estimate 6.1 -> 6.1 m off
+[sitl] t=124.7 s  BACK ON THE VIO ALONE
+[sitl]          tilt in 10 s: mean 10.1 deg, over 10 deg 53 % of the time | largest: truth roll 15.0 pitch 15.0 deg, FC ATTITUDE roll 14.9 pitch 14.8 deg
+[sitl] t=130.2 s  BACK ON THE VIO ALONE        up  39.9 m  flown   298 m  VIO err 7.05 m  ODOMETRY 1163  FC flying
+[sitl] FC: EKF primary changed:0
+[sitl] t=137.0 s  place fix ACCEPTED: 3.5 m from the truth (sigma 1.4, 45 inliers: 0 sat 45 learned, level 3); the estimate 8.8 -> 3.3 m off
+[sitl] t=138.0 s  place fix ACCEPTED: 2.2 m from the truth (sigma 1.4, 70 inliers: 0 sat 70 learned, level 3); the estimate 2.3 -> 2.1 m off
+[sitl] FC: EKF primary changed:1
+[sitl] t=139.0 s  place fix ACCEPTED: 1.3 m from the truth (sigma 1.4, 73 inliers: 0 sat 73 learned, level 3); the estimate 1.4 -> 1.4 m off
+[sitl] t=140.0 s  place fix ACCEPTED: 0.7 m from the truth (sigma 1.4, 76 inliers: 0 sat 76 learned, level 3); the estimate 0.7 -> 0.7 m off
+[sitl]          tilt in 10 s: mean 12.5 deg, over 10 deg 80 % of the time | largest: truth roll 16.2 pitch 15.3 deg, FC ATTITUDE roll 14.8 pitch 14.9 deg
+[sitl] t=140.2 s  BACK ON THE VIO ALONE        up  39.9 m  flown   346 m  VIO err 6.42 m  ODOMETRY 1255  FC flying
+[sitl] t=142.0 s  place fix ACCEPTED: 1.0 m from the truth (sigma 2.5, 22 inliers: 0 sat 22 learned, level 4); the estimate 1.0 -> 0.8 m off
+[sitl] t=143.0 s  place fix ACCEPTED: 4.6 m from the truth (sigma 2.5, 15 inliers: 0 sat 15 learned, level 4); the estimate 0.8 -> 1.5 m off
+[sitl] FC: EKF primary changed:0
+[sitl] t=147.0 s  place fix ACCEPTED: 6.1 m from the truth (sigma 2.5, 13 inliers: 0 sat 13 learned, level 4); the estimate 3.1 -> 3.5 m off
+[sitl] t=148.0 s  place fix ACCEPTED: 3.6 m from the truth (sigma 2.5, 19 inliers: 0 sat 19 learned, level 4); the estimate 2.2 -> 1.1 m off
+[sitl] FC: EKF primary changed:1
+[sitl] t=149.0 s  place fix ACCEPTED: 2.4 m from the truth (sigma 1.4, 79 inliers: 0 sat 79 learned, level 3); the estimate 1.5 -> 0.7 m off
+[sitl] t=150.0 s  place fix ACCEPTED: 3.2 m from the truth (sigma 1.4, 51 inliers: 0 sat 51 learned, level 3); the estimate 0.4 -> 1.0 m off
+[sitl]          tilt in 10 s: mean 7.5 deg, over 10 deg 42 % of the time | largest: truth roll 15.9 pitch 13.2 deg, FC ATTITUDE roll 14.6 pitch 12.6 deg
+[sitl] t=150.2 s  BACK ON THE VIO ALONE        up  40.1 m  flown   361 m  VIO err 0.72 m  ODOMETRY 1355  FC flying
+[sitl] t=152.0 s  place fix ACCEPTED: 2.1 m from the truth (sigma 1.4, 63 inliers: 0 sat 63 learned, level 3); the estimate 1.5 -> 1.6 m off
+[sitl] t=153.0 s  place fix ACCEPTED: 2.0 m from the truth (sigma 2.5, 18 inliers: 0 sat 18 learned, level 4); the estimate 2.0 -> 1.5 m off
+[sitl] t=154.0 s  place fix ACCEPTED: 0.9 m from the truth (sigma 1.4, 90 inliers: 0 sat 90 learned, level 3); the estimate 1.7 -> 1.3 m off
+[sitl] t=155.0 s  place fix ACCEPTED: 4.3 m from the truth (sigma 2.5, 21 inliers: 0 sat 21 learned, level 4); the estimate 1.8 -> 1.6 m off
+[sitl] t=156.0 s  place fix ACCEPTED: 2.0 m from the truth (sigma 2.5, 18 inliers: 0 sat 18 learned, level 4); the estimate 1.8 -> 1.8 m off
+[sitl] t=157.0 s  place fix ACCEPTED: 0.8 m from the truth (sigma 1.4, 67 inliers: 0 sat 67 learned, level 3); the estimate 1.3 -> 0.7 m off
+[sitl] FC: EKF primary changed:0
+[sitl] t=158.0 s  place fix ACCEPTED: 0.9 m from the truth (sigma 2.5, 19 inliers: 0 sat 19 learned, level 4); the estimate 1.2 -> 1.1 m off
+[sitl] FC: EKF primary changed:1
+[sitl] t=159.0 s  place fix ACCEPTED: 1.8 m from the truth (sigma 1.4, 61 inliers: 0 sat 61 learned, level 3); the estimate 0.1 -> 0.7 m off
+[sitl] t=160.0 s  place fix ACCEPTED: 3.3 m from the truth (sigma 1.4, 45 inliers: 0 sat 45 learned, level 3); the estimate 1.2 -> 1.8 m off
+[sitl]          tilt in 10 s: mean 10.3 deg, over 10 deg 58 % of the time | largest: truth roll 15.9 pitch 14.6 deg, FC ATTITUDE roll 14.3 pitch 15.1 deg
+[sitl] t=160.2 s  BACK ON THE VIO ALONE        up  39.8 m  flown   381 m  VIO err 1.40 m  ODOMETRY 1454  FC flying
+[sitl] t=161.0 s  place fix ACCEPTED: 2.2 m from the truth (sigma 2.5, 17 inliers: 0 sat 17 learned, level 4); the estimate 1.4 -> 1.4 m off
+[sitl] t=162.0 s  place fix ACCEPTED: 4.1 m from the truth (sigma 2.5, 26 inliers: 0 sat 26 learned, level 4); the estimate 0.9 -> 0.4 m off
+[sitl] t=163.0 s  place fix ACCEPTED: 1.9 m from the truth (sigma 1.4, 109 inliers: 0 sat 109 learned, level 3); the estimate 0.7 -> 0.2 m off
+[sitl] t=165.0 s  place fix ACCEPTED: 2.4 m from the truth (sigma 1.4, 72 inliers: 0 sat 72 learned, level 3); the estimate 0.8 -> 1.0 m off
+[sitl] t=166.0 s  place fix ACCEPTED: 1.0 m from the truth (sigma 2.5, 24 inliers: 0 sat 24 learned, level 4); the estimate 1.1 -> 1.1 m off
+[sitl] t=167.0 s  place fix ACCEPTED: 3.0 m from the truth (sigma 2.5, 21 inliers: 0 sat 21 learned, level 4); the estimate 0.8 -> 0.3 m off
+[sitl] FC: EKF primary changed:0
+[sitl] t=168.0 s  place fix ACCEPTED: 2.8 m from the truth (sigma 2.5, 17 inliers: 0 sat 17 learned, level 4); the estimate 0.6 -> 0.4 m off
+[sitl] t=169.0 s  place fix ACCEPTED: 0.5 m from the truth (sigma 2.5, 29 inliers: 0 sat 29 learned, level 4); the estimate 0.7 -> 0.6 m off
+[sitl] t=170.0 s  place fix ACCEPTED: 2.8 m from the truth (sigma 1.4, 92 inliers: 0 sat 92 learned, level 3); the estimate 0.2 -> 1.1 m off
+[sitl]          tilt in 10 s: mean 10.5 deg, over 10 deg 52 % of the time | largest: truth roll 15.7 pitch 14.0 deg, FC ATTITUDE roll 14.4 pitch 13.5 deg
+[sitl] t=170.2 s  BACK ON THE VIO ALONE        up  39.8 m  flown   393 m  VIO err 0.64 m  ODOMETRY 1554  FC flying
+[sitl] t=172.0 s  place fix ACCEPTED: 1.9 m from the truth (sigma 1.4, 81 inliers: 0 sat 81 learned, level 3); the estimate 0.7 -> 1.1 m off
+[sitl] FC: EKF primary changed:1
+[sitl] t=173.0 s  place fix ACCEPTED: 2.0 m from the truth (sigma 1.4, 108 inliers: 0 sat 108 learned, level 3); the estimate 1.0 -> 0.5 m off
+[sitl] t=174.0 s  place fix ACCEPTED: 3.3 m from the truth (sigma 1.4, 173 inliers: 0 sat 173 learned, level 3); the estimate 1.0 -> 1.3 m off
+[sitl] t=175.0 s  place fix ACCEPTED: 1.5 m from the truth (sigma 1.4, 100 inliers: 0 sat 100 learned, level 3); the estimate 0.7 -> 0.3 m off
+[sitl] t=176.0 s  place fix ACCEPTED: 0.9 m from the truth (sigma 1.4, 191 inliers: 0 sat 191 learned, level 3); the estimate 0.3 -> 0.5 m off
+[sitl] t=177.0 s  place fix ACCEPTED: 2.2 m from the truth (sigma 1.4, 119 inliers: 0 sat 119 learned, level 3); the estimate 0.2 -> 0.5 m off
+[sitl] FC: EKF primary changed:0
+[sitl] t=177.9 s  PLACE FIXES on the way: 123 tried, 55 found, 44 accepted, 73 views learned; the correction 8.18 m (the VIO alone 7.93 m off)
+[sitl] t=177.9 s  BACK where the VIO says the spot is: truly 5.10 m off it (VIO error 0.45 m after 404 m)
+[sitl] t=177.9 s  FINDING THE SPOT BY CAMERA
+[sitl] t=178.9 s  FOUND: the camera says 5.32 m off the spot (173 inliers, level 3); truly 6.86 m
+[sitl]          tilt in 10 s: mean 6.7 deg, over 10 deg 29 % of the time | largest: truth roll 11.9 pitch 15.0 deg, FC ATTITUDE roll 11.5 pitch 14.2 deg
+[sitl] t=180.2 s  FINDING THE SPOT BY CAMERA   up  39.7 m  flown   408 m  VIO err 1.07 m  ODOMETRY 1653  FC flying
+[sitl] FC: EKF primary changed:1
+[sitl] FC: EKF primary changed:0
+[sitl]          tilt in 10 s: mean 9.1 deg, over 10 deg 47 % of the time | largest: truth roll 14.8 pitch 11.8 deg, FC ATTITUDE roll 13.8 pitch 11.8 deg
+[sitl] t=190.2 s  FINDING THE SPOT BY CAMERA   up  39.9 m  flown   425 m  VIO err 2.02 m  ODOMETRY 1752  FC flying
+[sitl] FC: EKF primary changed:1
+[sitl]          tilt in 10 s: mean 8.8 deg, over 10 deg 42 % of the time | largest: truth roll 14.7 pitch 15.2 deg, FC ATTITUDE roll 14.0 pitch 14.8 deg
+[sitl] t=200.2 s  FINDING THE SPOT BY CAMERA   up  39.9 m  flown   432 m  VIO err 1.58 m  ODOMETRY 1852  FC flying
+[sitl] FC: EKF primary changed:0
+[sitl] FC: EKF primary changed:1
+[sitl]          tilt in 10 s: mean 7.6 deg, over 10 deg 23 % of the time | largest: truth roll 15.6 pitch 10.6 deg, FC ATTITUDE roll 14.5 pitch 9.7 deg
+[sitl] t=210.2 s  FINDING THE SPOT BY CAMERA   up  39.8 m  flown   437 m  VIO err 1.82 m  ODOMETRY 1952  FC flying
+[sitl] FC: EKF primary changed:0
+[sitl] FC: EKF primary changed:1
+[sitl]          tilt in 10 s: mean 10.0 deg, over 10 deg 48 % of the time | largest: truth roll 11.0 pitch 15.3 deg, FC ATTITUDE roll 10.5 pitch 14.3 deg
+[sitl] t=220.2 s  FINDING THE SPOT BY CAMERA   up  39.7 m  flown   445 m  VIO err 0.90 m  ODOMETRY 2052  FC flying
+[sitl] FC: EKF primary changed:0
+[sitl] FC: EKF primary changed:1
+[sitl]          tilt in 10 s: mean 8.7 deg, over 10 deg 35 % of the time | largest: truth roll 13.7 pitch 10.5 deg, FC ATTITUDE roll 13.1 pitch 10.2 deg
+[sitl] t=230.2 s  FINDING THE SPOT BY CAMERA   up  39.7 m  flown   452 m  VIO err 1.32 m  ODOMETRY 2152  FC flying
+[sitl] FC: EKF primary changed:0
+[sitl] FC: EKF primary changed:1
+[sitl]          tilt in 10 s: mean 9.9 deg, over 10 deg 52 % of the time | largest: truth roll 15.3 pitch 14.8 deg, FC ATTITUDE roll 14.5 pitch 14.3 deg
+[sitl] t=240.2 s  FINDING THE SPOT BY CAMERA   up  39.7 m  flown   459 m  VIO err 1.73 m  ODOMETRY 2252  FC flying
+[sitl] FC: EKF primary changed:0
+[sitl] FC: EKF primary changed:1
+[sitl]          tilt in 10 s: mean 10.5 deg, over 10 deg 62 % of the time | largest: truth roll 15.0 pitch 15.3 deg, FC ATTITUDE roll 14.6 pitch 14.7 deg
+[sitl] t=250.2 s  FINDING THE SPOT BY CAMERA   up  39.7 m  flown   467 m  VIO err 1.20 m  ODOMETRY 2352  FC flying
+[sitl]          tilt in 10 s: mean 8.0 deg, over 10 deg 36 % of the time | largest: truth roll 14.4 pitch 12.5 deg, FC ATTITUDE roll 13.7 pitch 12.2 deg
+[sitl] t=260.2 s  FINDING THE SPOT BY CAMERA   up  39.8 m  flown   473 m  VIO err 0.84 m  ODOMETRY 2438  FC flying
+[sitl] FC: EKF primary changed:0
+[sitl] FC: EKF primary changed:1

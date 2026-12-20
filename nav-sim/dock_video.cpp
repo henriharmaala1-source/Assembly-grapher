@@ -843,6 +843,7 @@ sim::CamPose DownVio::imuPose(const sim::CamPose& a, double t, float& rollOut, f
         lastAttT_ = t; lastRoll_ = a.rollDeg; lastPitch_ = a.pitchDeg; lastYaw_ = a.yawDeg;
     }
     rollOut = roll; pitchOut = pitch;
+    imuRoll_ = roll; imuPitch_ = pitch; imuYaw_ = yaw;
     sim::CamPose b = a;
     b.yawDeg = yaw;
     return downPose(b, roll, pitch);

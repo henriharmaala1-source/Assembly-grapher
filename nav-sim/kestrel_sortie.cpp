@@ -728,6 +728,18 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
     }
     geo::Memory mem;
     geo::LocaliseParams lp;
+    // MID-TRIP PLACE FIXES (docs/place_and_vio.md, section 7): on the trip and
+    // the way back, once a second, the camera localised against the spot and
+    // the views this flight learned on the way (learned while trusted, used
+    // once 30 s old), held against the VIO by GeoFusion. The correction goes
+    // into ODOMETRY slewed at 1 m/s, so the EKF sees a drift, not a jump.
+    // test/downvio_bench -fix, 4 seeds: back at the spot 6.26 -> 2.03 m, and
+    // 19.09 -> 1.87 m after a 30 s blackout.
+    geo::GeoFusion pf;
+    bool pfInit = false;
+    double pfLastT = 0, pfTryT = -1e9, pfOffE = 0, pfOffN = 0;
+    std::deque<std::pair<double, geo::GroundPatch>> pfPending;
+    int pfTried = 0, pfFound = 0, pfAcc = 0, pfLearned = 0;
     kvid::Video vid;
     if (!a.video.empty() && !vid.open(a.video, 10.0, {1920, 1080})) {
         std::fprintf(stderr, "[sitl] cannot write %s\n", a.video.c_str());
@@ -976,6 +988,65 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                     dvio.reset(an, ekfH, f.world());
                 }
                 if (dvio.started() && !anchored && ph != DOWN) dvio.step(down, tp, ekfH, f.world(), simT);
+                if (dvio.started() && (ph == TRIP || ph == RETURN)) {
+                    if (!pfInit) {
+                        // the trip starts over the spot the camera just learned: trusted
+                        pf.predict(dvio.e(), dvio.n(), 0);
+                        pf.absolute(dvio.e(), dvio.n(), 1.0f);
+                        pfInit = true;
+                        pfLastT = simT;
+                    }
+                    pf.predict(dvio.e(), dvio.n(), simT - pfLastT);
+                    const double frameDt = simT - pfLastT;
+                    pfLastT = simT;
+                    if (simT - pfTryT >= 1.0 && dvio.valid()) {
+                        pfTryT = simT;
+                        while (!pfPending.empty() && pfPending.front().first < simT - 30.0) {
+                            mem.learn(pfPending.front().second, 2, float(pfPending.front().first - simStart));
+                            pfPending.pop_front();
+                        }
+                        double we, wn;
+                        pf.world(dvio.e(), dvio.n(), we, wn);
+                        const float agl = float(std::max(1.0, dvio.rangefinder()));
+                        // The attitude the frame was TAKEN at (the companion's IMU, as the
+                        // VIO uses it): the FC's ATTITUDE arrives late, and 1 deg of a
+                        // 10 deg lean at 40 m is 0.7 m on the ground.
+                        const geo::CamPose pp =
+                            geo::CamPose::fromAttitude(we, wn, agl, dvio.imuRoll(), dvio.imuPitch(), dvio.imuYaw());
+                        const double radius = std::clamp(3.0 * double(pf.sigmaM()) + 10.0, 20.0, 200.0);
+                        ++pfTried;
+                        const geo::Fix fx = geo::localise(down.grey(), down.cam(), pp, radius, mem, lp);
+                        if (fx.ok) {
+                            ++pfFound;
+                            double be, bn;
+                            pf.world(dvio.e(), dvio.n(), be, bn);
+                            const bool acc = pf.fix(fx, dvio.e(), dvio.n());
+                            if (acc) ++pfAcc;
+                            double ae, an;
+                            pf.world(dvio.e(), dvio.n(), ae, an);
+                            // Judged on SITL's truth (the camera's ground point is the airframe's
+                            // here, to the lean): the fix's own error, and the estimate's before and after.
+                            std::printf("[sitl] t=%.1f s  place fix %s: %.1f m from the truth (sigma %.1f, %d inliers: %d sat %d "
+                                        "learned, level %d); the estimate %.1f -> %.1f m off\n",
+                                        simT - simStart, acc ? "ACCEPTED" : "refused", std::hypot(fx.e - tp.e, fx.n - tp.n),
+                                        double(fx.sigmaM), fx.inliers, fx.satInliers, fx.flightInliers, fx.level,
+                                        std::hypot(be - tp.e, bn - tp.n), std::hypot(ae - tp.e, an - tp.n));
+                        }
+                        if (pf.sigmaM() < 4.f) {
+                            const int l0 = geo::levelFor(agl / float(down.cam().fx));
+                            for (int L = l0; L >= 0 && L <= l0 + 1 && L < geo::kLevels; ++L)
+                                pfPending.push_back({simT, geo::orthorectify(down.grey(), down.cam(), pp, L)});
+                            ++pfLearned;
+                        }
+                    }
+                    // The correction, slewed into what is sent at 1 m/s at most.
+                    double we, wn;
+                    pf.world(dvio.e(), dvio.n(), we, wn);
+                    const double dE = (we - dvio.e()) - pfOffE, dN = (wn - dvio.n()) - pfOffN, dd = std::hypot(dE, dN);
+                    const double mx = 1.0 * std::max(0.0, frameDt);
+                    const double k = dd > mx ? mx / dd : 1.0;
+                    pfOffE += k * dE; pfOffN += k * dN;
+                }
                 VisionOdom v;
                 v.rollDeg = tel.rollDeg; v.pitchDeg = tel.pitchDeg; v.yawDeg = tel.yawDeg;
                 v.quality = 80;
@@ -1013,7 +1084,7 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                     v.u = float(ekfH);
                 } else if (dvio.started() && ph != DOWN) {
                     if (!dvio.valid() && !anchored) send = false;
-                    v.e = float(dvio.e() - f.spawnE()); v.n = float(dvio.n() - f.spawnN()); v.u = float(ekfH);
+                    v.e = float(dvio.e() + pfOffE - f.spawnE()); v.n = float(dvio.n() + pfOffN - f.spawnN()); v.u = float(ekfH);
                     v.ve = float(dvio.ve()); v.vn = float(dvio.vn());
                 }
                 if (send) { plant.vision(v); ++odomSent; }
@@ -1039,7 +1110,7 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                 return simT - slowSince > 2.0;
             };
             auto prior = [&]() {
-                return geo::CamPose::fromAttitude(dvio.e(), dvio.n(), float(std::max(1.0, dvio.rangefinder())),
+                return geo::CamPose::fromAttitude(dvio.e() + pfOffE, dvio.n() + pfOffN, float(std::max(1.0, dvio.rangefinder())),
                                                   tel.rollDeg, tel.pitchDeg, tel.yawDeg);
             };
             if (ph == CLIMB && h > 8.f && simT - lastLearnT >= 1.0 && dvio.started()) {
@@ -1092,7 +1163,10 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                 }
             } else if (ph == RETURN && arrived(0.6)) {
                 errReturn = std::hypot(tp.e - spotTrueE, tp.n - spotTrueN);
-                vioErrReturn = std::hypot(dvio.e() - tp.e, dvio.n() - tp.n);
+                vioErrReturn = std::hypot(dvio.e() + pfOffE - tp.e, dvio.n() + pfOffN - tp.n);
+                std::printf("[sitl] t=%.1f s  PLACE FIXES on the way: %d tried, %d found, %d accepted, %d views learned; "
+                            "the correction %.2f m (the VIO alone %.2f m off)\n", simT - simStart, pfTried, pfFound, pfAcc,
+                            pfLearned, std::hypot(pfOffE, pfOffN), std::hypot(dvio.e() - tp.e, dvio.n() - tp.n));
                 std::printf("[sitl] t=%.1f s  BACK where the VIO says the spot is: truly %.2f m off it (VIO error %.2f m "
                             "after %.0f m)\n", simT - simStart, errReturn, vioErrReturn, flownM);
                 setPh(FIND, simT);
@@ -1250,7 +1324,7 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                 lastPrint = simT;
                 std::printf("[sitl] t=%5.1f s  %-28s up %5.1f m  flown %5.0f m  VIO err %.2f m  ODOMETRY %ld  FC %s\n",
                             simT - simStart, kPh[ph], double(h), flownM,
-                            dvio.started() ? std::hypot(dvio.e() - tp.e, dvio.n() - tp.n) : 0.0, odomSent,
+                            dvio.started() ? std::hypot(dvio.e() + pfOffE - tp.e, dvio.n() + pfOffN - tp.n) : 0.0, odomSent,
                             plant.stageName());
             }
             if (vid.isOpen() && simT >= nextVideoT && liftedOff) {

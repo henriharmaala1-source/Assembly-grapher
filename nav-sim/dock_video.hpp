@@ -363,6 +363,12 @@ public:
     const cv::Mat& lastDepth() const { return lastDepth_; }
     // The camera pose that depth image was cut with (the IMU's attitude).
     const sim::CamPose& lastImuPose() const { return lastImu_; }
+    // The IMU's AIRFRAME attitude at the last step (degrees: roll, pitch,
+    // compass yaw), errors and all -- what the frame was taken at, as the
+    // companion knows it (the FC's ATTITUDE telemetry arrives late).
+    float imuRoll() const { return imuRoll_; }
+    float imuPitch() const { return imuPitch_; }
+    float imuYaw() const { return imuYaw_; }
     long parallaxPoints() const { return pxPoints_; }
     int parallaxSolves() const { return pxSolves_; }
 
@@ -408,6 +414,7 @@ private:
     struct PxFrame { cv::Mat grey; sim::CamPose imu; double e, n, h, t; };
     std::deque<PxFrame> pxHist_;
     cv::Mat lastDepth_;
+    float imuRoll_ = 0, imuPitch_ = 0, imuYaw_ = 0;
     sim::CamPose lastImu_;
     bool pxGet(double e, double n, float& elev, float& sigma) const;
     void parallaxUpdate(const DownCam& dc, const sim::CamPose& imu, double ekfH, double t);

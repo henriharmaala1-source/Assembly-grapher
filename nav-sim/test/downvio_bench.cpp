@@ -23,6 +23,10 @@
 //   plane-hdg-imuq ... and a frame with fewer than 40 inliers counts as bad too
 //   plane-hdg-imug ... and one 2.5 m/s off the last speed + the IMU's change
 //   plane-hdg-hold plane-hdg; a lost frame holds the last speed, the IMU not asked
+//   <arm>-fix     that arm + MID-TRIP PLACE FIXES: once a second the camera is
+//                 localised (geo::localise) against a satellite map of the area
+//                 (the world from straight above, sim::renderOrtho), and the
+//                 fixes held against the VIO by geo::GeoFusion
 //
 //   plane-hdg-imub plane-hdg; a lost frame: the last speed + the IMU less its
 //                 offset, measured while the camera works, kept in the
@@ -76,7 +80,9 @@
 
 #include "depth_camera.hpp"
 #include "dock_video.hpp"
+#include "footage.hpp"
 #include "geo_memory.hpp"
+#include <opencv2/imgproc.hpp>
 #include "voxel_world.hpp"
 
 namespace katr {
@@ -110,6 +116,13 @@ struct Arm {
     // and how much it grew by the time it saw again.
     double boE = 0, boN = 0;
     std::vector<double> boGrowth;
+    // MID-TRIP PLACE FIXES (an arm named ...-fix): the camera localised
+    // against the satellite map once a second, through geo::GeoFusion.
+    bool fixes = false;
+    std::unique_ptr<geo::GeoFusion> fus;
+    int fxTried = 0, fxOk = 0, fxAcc = 0, fxWrong = 0, fxWrongAcc = 0;
+    double estE() const { if (fus && fus->initialised()) { double a, b; fus->world(v->e(), v->n(), a, b); return a; } return v->e(); }
+    double estN() const { if (fus && fus->initialised()) { double a, b; fus->world(v->e(), v->n(), a, b); return b; } return v->n(); }
 };
 
 // The downward camera's TRUE pose (DownVio's own construction, with the true
@@ -131,7 +144,11 @@ sim::CamPose trueDown(const sim::CamPose& a) {
 }
 
 // Each arm's settings. Returns false for a name it does not know.
-bool armConfig(const std::string& name, Arm* A) {
+bool armConfig(const std::string& name0, Arm* A) {
+    // "<arm>-fix": that arm, and mid-trip place fixes on top.
+    const bool fixes = name0.size() > 4 && name0.compare(name0.size() - 4, 4, "-fix") == 0;
+    const std::string name = fixes ? name0.substr(0, name0.size() - 4) : name0;
+    if (A) A->fixes = fixes;
     kvid::DownVio::FusedParams fp;
     fp.on = true;
     bool sa = false;
@@ -257,6 +274,36 @@ int main(int argc, char** argv) {
             cam.setRealism(r);
             cam.setSnow(snow);
         }
+        // THE SATELLITE MAP, for the arms with place fixes: the world drawn from
+        // straight above (sim::renderOrtho -- another renderer than the
+        // camera's, as a satellite is another sensor) over the trip and 150 m
+        // round it, at 0.5 m and coarser (levels 3-6).
+        geo::Memory sat;
+        if (std::any_of(names.begin(), names.end(), [](const std::string& x) {
+                return x.size() > 4 && x.compare(x.size() - 4, 4, "-fix") == 0; })) {
+            double e0 = sp.sx, e1 = sp.sx, n0 = sp.sy, n1 = sp.sy;
+            for (const auto& L : runLegs) {
+                e0 = std::min(e0, sp.sx + L.second); e1 = std::max(e1, sp.sx + L.second);
+                n0 = std::min(n0, sp.sy + L.first); n1 = std::max(n1, sp.sy + L.first);
+            }
+            e0 -= 150; e1 += 150; n0 -= 150; n1 += 150;
+            const int W = int((e1 - e0) / 0.5), Hh = int((n1 - n0) / 0.5);
+            const cv::Mat rgb = sim::renderOrtho(w, float(e0), float(n1), W, Hh, 0.5f);
+            cv::Mat lv;
+            cv::cvtColor(rgb, lv, cv::COLOR_BGR2GRAY);
+            lv.convertTo(lv, CV_32F, 1.0 / 255.0);
+            sat.setOrigin(sp.sx, sp.sy);
+            double pe = e0 + 0.25, pn = n1 - 0.25;
+            for (int level = 3; level <= 6; ++level) {
+                sat.addSatellite(geo::fromRaster(lv, pe, pn, level), 1);
+                cv::Mat next;
+                cv::resize(lv, next, cv::Size(lv.cols / 2, lv.rows / 2), 0, 0, cv::INTER_AREA);
+                const double g = geo::levelGsd(level);
+                pe += 0.5 * g; pn -= 0.5 * g;
+                lv = next;
+            }
+            std::printf("seed %d: the satellite map, %.0f x %.0f m, %zu entries\n", seed, e1 - e0, n1 - n0, sat.size());
+        }
         std::vector<Arm> arms(nArms);
         for (int k = 0; k < nArms; ++k) {
             arms[k].name = names[k];
@@ -292,7 +339,14 @@ int main(int argc, char** argv) {
         {
             const sim::CamPose a0 = pose(0, 0);
             cam.render(w, a0, floorZ, sp.sx, sp.sy, 1);
-            for (Arm& A : arms) A.v->reset(a0, alt, w);
+            for (Arm& A : arms) {
+                A.v->reset(a0, alt, w);
+                if (A.fixes) {
+                    A.fus.reset(new geo::GeoFusion);
+                    A.fus->predict(A.v->e(), A.v->n(), 0);
+                    A.fus->absolute(sp.sx, sp.sy, 0.5f);   // the dock: known exactly
+                }
+            }
         }
         long frame = 0;
         bool wasBlind = false;
@@ -304,7 +358,7 @@ int main(int argc, char** argv) {
             bF = 0.08 * std::cos(th); bR = 0.08 * std::sin(th);
         }
         auto markLegs = [&]() {
-            for (Arm& A : arms) A.legMarks.push_back({e, n, A.v->e(), A.v->n()});
+            for (Arm& A : arms) A.legMarks.push_back({e, n, A.estE(), A.estN()});
         };
         double fwdAcc = 0, latAcc = 0;
         auto tick = [&](double ae, double an) {
@@ -363,12 +417,33 @@ int main(int argc, char** argv) {
                     const auto c0 = std::chrono::steady_clock::now();
                     A.v->step(cam, a, ekfH, w, t);
                     A.ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
-                    const double err = std::hypot(A.v->e() - e, A.v->n() - n);
+                    if (A.fus) {
+                        A.fus->predict(A.v->e(), A.v->n(), 0.1);
+                        // once a second, if the camera can see
+                        if (frame % 10 == 0 && !blindNow && sat.size() > 0) {
+                            double pe = 0, pn = 0;
+                            A.fus->world(A.v->e(), A.v->n(), pe, pn);
+                            const double radius = std::clamp(3.0 * double(A.fus->sigmaM()) + 10.0, 20.0, 200.0);
+                            const float agl = float(std::max(1.0, A.v->rangefinder()));
+                            const geo::CamPose prior = geo::CamPose::fromAttitude(
+                                pe, pn, agl, a.rollDeg, a.pitchDeg, a.yawDeg + (realSens ? 1.5f : 0.f));
+                            ++A.fxTried;
+                            const geo::Fix fx = geo::localise(cam.grey(), cam.cam(), prior, radius, sat, geo::LocaliseParams{});
+                            if (fx.ok) {
+                                ++A.fxOk;
+                                const double ferr = std::hypot(fx.e - e, fx.n - n);
+                                const bool wrong = ferr > std::max(5.0, 3.0 * double(fx.sigmaM));
+                                const bool acc = A.fus->fix(fx, A.v->e(), A.v->n());
+                                A.fxAcc += acc; A.fxWrong += wrong; A.fxWrongAcc += acc && wrong;
+                            }
+                        }
+                    }
+                    const double err = std::hypot(A.estE() - e, A.estN() - n);
                     A.maxErr = std::max(A.maxErr, err);
                     A.sumErr += err; ++A.n;
                     A.endErr = err;
-                    if (boStart) { A.boE = A.v->e() - e; A.boN = A.v->n() - n; }
-                    if (boEnd) A.boGrowth.push_back(std::hypot(A.v->e() - e - A.boE, A.v->n() - n - A.boN));
+                    if (boStart) { A.boE = A.estE() - e; A.boN = A.estN() - n; }
+                    if (boEnd) A.boGrowth.push_back(std::hypot(A.estE() - e - A.boE, A.estN() - n - A.boN));
                     if (frame % 10 == 0) {
                         // The ray each pixel stands for, from the TRUE lens, against the world.
                         const cv::Mat& D = A.v->lastDepth();
@@ -500,6 +575,13 @@ int main(int argc, char** argv) {
                     legsS += b;
                 }
                 std::printf("  %-13s legs:%s\n", A.name.c_str(), legsS.c_str());
+                if (A.fixes) {
+                    std::printf("  %-13s place fixes: %d tried, %d found, %d accepted; WRONG %d (%d accepted)\n", A.name.c_str(),
+                                A.fxTried, A.fxOk, A.fxAcc, A.fxWrong, A.fxWrongAcc);
+                    if (out)
+                        std::fprintf(out, "# fixes %d %s %d %d %d %d %d\n", seed, A.name.c_str(), A.fxTried, A.fxOk, A.fxAcc,
+                                     A.fxWrong, A.fxWrongAcc);
+                }
                 if (!A.boGrowth.empty()) {
                     double sg = 0;
                     for (double g : A.boGrowth) sg += g;

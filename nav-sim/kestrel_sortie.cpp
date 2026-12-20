@@ -700,9 +700,14 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
     // 5.29 m, a 3 s one 8.05 -> 2.23 m; holding the speed WITHOUT the IMU
     // barely helped over 8 s (18.97 m) -- the stops and turns are the IMU's.
     // In summer, with few frames lost: mean -0.21 +/- 0.04 m, every seed.
+    // AND THE IMU'S OFFSET IS MEASURED WHILE THE CAMERA WORKS, kept in the
+    // airframe's frame, with a deadband (mode 3). --blackout --fly-through
+    // --imu-real, 4 seeds, the error a 30 s blind stretch with banked turns
+    // adds: raw IMU 29.3 m -> 19.0 m (-10.3 +/- 4.5, every seed); the offset
+    // kept in north/east instead: 33.8 m (a turn points it the wrong way).
     {
         kvid::DownVio::CoastParams cp;
-        cp.mode = 1;
+        cp.mode = 3;
         dvio.setCoast(cp);
     }
     std::printf("[sitl] downward VIO heading: %s\n", a.vioCompass ? "the compass's (10 s low-pass)" : "its own");

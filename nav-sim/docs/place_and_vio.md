@@ -328,3 +328,47 @@ The other "bad frame" rules stay off:
 - **Fewer than 40 inliers** never fires.
 - **A velocity jump the IMU did not feel** refuses good frames: the frame
   velocity's own noise is 1-3 m/s from 40 m.
+
+### A realistic IMU, turns at speed, and the offset measured in the airframe's frame
+
+The first blackout bench gave the IMU a tiny fixed north/east bias, which
+flattered it. `--imu-real` gives the accelerometer an offset FIXED TO THE
+AIRFRAME:
+
+- ~0.08 m/s², a bias plus gravity through a 0.3 deg tilt error, in a direction of its own per seed;
+- wandering 0.002 m/s²/sqrt(s);
+- turning with the heading.
+
+`--fly-through` banks round the corners at 5 m/s instead of stopping in them.
+
+Two refinements (`CoastParams` mode 3):
+
+- **The offset is measured while the camera works.** Over 3 s windows, the
+  velocity change the IMU integrated is set against the one the camera saw;
+  windows across a turn are skipped.
+- **It is kept in the airframe's frame** (forward, right) and turned into
+  north/east by the heading at the time. While blind the IMU is used less that
+  offset, and below a 0.15 m/s² deadband not at all.
+- Mode 4 keeps the same offset in north/east, to show what a turn does to it.
+
+Four seeds, real sensors and wind; the first column is the error added per
+blackout. Raw: `downvio_bench_40m_blackout_imureal_flythrough.csv`.
+
+| on a lost frame | 8 s blackouts | 30 s blackouts | 30 s: mean over the trip |
+|---|---|---|---|
+| decaying coast (the old default) | 22.5 m | 72.5 m | 42.6 m |
+| the last speed held | 13.6 m | 208.2 m | 108.6 m |
+| last speed + the raw IMU | 6.7 m (4.1-8.9) | 29.3 m (19.8-38.4) | 15.7 m |
+| **+ the offset measured, airframe frame, deadband** | **6.1 m (5.9-6.3)** | **19.0 m (16.6-22.8)** | **10.8 m** |
+| + the offset measured, north/east frame | 6.6 m | 33.8 m (16.7-48.4) | 17.3 m |
+
+- **Over 8 s the offset hardly matters.** 0.08 m/s² is worth ~2.6 m in that
+  time; the airframe-frame version is merely the most consistent.
+- **Over 30 s it is worth ~36 m.** Measured and kept in the airframe's frame,
+  it is better on every seed (-10.3 +/- 4.5 m against the raw IMU).
+- **Kept in north/east it is worse than no correction on three seeds of
+  four:** after a turn it points the wrong way.
+- **Holding the speed alone is a disaster over a long blackout with turns:**
+  the aircraft banks round a corner while the estimate flies straight on.
+
+**It is the revisit's default now** (`kestrel_sortie.cpp`, mode 3).

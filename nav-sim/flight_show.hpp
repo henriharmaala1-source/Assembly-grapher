@@ -277,6 +277,7 @@ private:
     FlightStats stats_;
     std::vector<char> visited_;
     std::vector<cv::Point3f> trail_;
+    bool missionHandedOff_ = false;    // the mission asked the FC for LAND / RTL
     std::vector<Leg> legs_;
 };
 

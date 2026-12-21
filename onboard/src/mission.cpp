@@ -135,17 +135,24 @@ ControlCmd MissionController::update(WorldState& s, float dt) {
         return c;                   // all-zero = hover
     }
 
-    // GNSS LOST, while flying on it: no new legs. ArduPilot's EKF_STATUS
-    // says nothing for 7-8 s after a position source goes (measured in SITL,
-    // kestrel sitl --fault gps-lost: variances ~0 and flags unchanged until
-    // its own timeout), and in that window the mission committed fresh legs on
-    // dead reckoning. GPS_RAW_INT's fix type drops within a second. Only once
-    // there HAS been a 3D fix: a GNSS-denied aircraft never has one.
+    // GNSS LOST, while flying on it: no new legs, and DOWN. ArduPilot's
+    // EKF_STATUS says nothing for 7-8 s after a position source goes
+    // (measured in SITL, kestrel sitl --fault gps-lost: variances ~0 and flags
+    // unchanged until its own timeout), and in that window the mission
+    // committed fresh legs on dead reckoning. GPS_RAW_INT's fix type drops
+    // within a second. Only once there HAS been a 3D fix: a GNSS-denied
+    // aircraft never has one.
+    // HOLDING IS NOT HOLDING without a position: it used to hover here and
+    // leave the landing to the FC's EKF failsafe, ~14 s later, and in that
+    // time the aircraft dead-reckoned 3.5-6 m (SITL truth, 4 runs) -- into a
+    // wall of the gallery 2 times in 7 in CI. So it asks the FC to LAND now,
+    // what that failsafe would do, without the wait.
     hadGnss_ = hadGnss_ || s.vehFix >= 3;
     if (hadGnss_ && s.vehFix < 3) {
         phase_ = Phase::SETTLE; tPhase_ = 0.f;
-        s.missionPhase = "SETTLE(gnss)";
-        return c;                   // hover; the FC's failsafe takes it from here
+        s.missionPhase = "LAND(gnss)";
+        s.fcRequest = WorldState::FcRequest::LAND;
+        return c;                   // hover until the FC is in LAND
     }
 
     // THE FC'S ESTIMATOR IS FAILING (Params::maxFcEkfVar): whatever this

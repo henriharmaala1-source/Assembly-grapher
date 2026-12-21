@@ -797,6 +797,7 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
     // The fault, its window, and the verdict.
     bool faultOn = false, faultCleared = false, faultContact = false;
     double faultT0 = -1, safeT = -1, stillSince = -1, movedAgainT = -1, lastEkfLogT = -1e9;
+    double faultE0 = 0, faultN0 = 0, driftM = 0;   // where the fault struck; how far from it, at most, airborne
     size_t legsAtFault = 0;
     std::string safeHow;
     float movedAgainV = 0.f;
@@ -1280,6 +1281,7 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
                     setFault(true);
                     faultOn = true;
                     faultT0 = st.timeS;
+                    faultE0 = f.truth().e; faultN0 = f.truth().n;
                     legsAtFault = f.legs().size();
                     std::printf("[sitl] t=%.1f s  FAULT %s injected at %.2f m/s\n", double(st.timeS),
                                 o.fault.c_str(), double(v0));
@@ -1339,6 +1341,8 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
                                     double(st.timeS), double(worstSpeed), double(kGustMax));
                     }
                 }
+                if (faultOn && f.truth().u - f.floorZ() > 0.3f)
+                    driftM = std::max(driftM, std::hypot(double(f.truth().e) - faultE0, double(f.truth().n) - faultN0));
                 if (faultOn && o.fault != "gust" && safeT < 0) {
                     const MavlinkBackend::SimTruth& tr = plant->fc().simTruth();
                     const float hs = std::hypot(tr.vN, tr.vE);
@@ -1359,7 +1363,11 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
                     // failsafe knows; hovering first is timing luck, so for this
                     // fault the safe state is that failsafe (LAND / RTL /
                     // disarmed), not holding still.
-                    if (how.empty() && stillSince >= 0 && st.timeS - stillSince >= 2.0 && o.fault != "vio-lost")
+                    // GPS LOST likewise: "still" on an estimate with no position
+                    // source is drift under 0.3 m/s -- 3.5-6 m of it before the
+                    // FC's failsafe landed, into a wall 2 runs in 7.
+                    if (how.empty() && stillSince >= 0 && st.timeS - stillSince >= 2.0 && o.fault != "vio-lost" &&
+                        o.fault != "gps-lost")
                         how = "holding still";
                     if (!how.empty()) {
                         safeT = (how == "holding still" ? stillSince : st.timeS) - faultT0;
@@ -1588,6 +1596,10 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
                     : safeT < 0 ? "never reached a safe state"
                     : ("safe after " + std::to_string(safeT).substr(0, 4) + " s (" + safeHow + ")").c_str(),
                     double(worstSpeed), faultContact ? ", and it TOUCHED something" : "");
+        // (only where the safe state is the FC putting it down: the others fly
+        // on once the fault clears, and their "drift" would be the flight)
+        if (faultOn && (o.fault == "gps-lost" || o.fault == "vio-lost"))
+            std::printf("[sitl] ... and drifted up to %.2f m from where the fault struck while airborne\n", driftM);
         if (movedAgainT >= 0)
             std::printf("[sitl] ... but it flew on at %.2f m/s at %.1f s with the fault still there\n",
                         double(movedAgainV), movedAgainT);

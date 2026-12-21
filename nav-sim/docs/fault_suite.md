@@ -155,11 +155,28 @@ see it, and the mission's `SETTLE(fc-ekf)` hold trips only when the flags
 change, 7-8 s late.
 
 - **gps-lost: fixed at the source.** GPS_RAW_INT's fix type drops within a
-  second. `MissionController` holds (`SETTLE(gnss)`) the moment a 3D fix it
-  has had is lost. A GNSS-denied aircraft, which never had one, is
-  unaffected. In the simulator, `Plant::gnssFix()` carries the fix to
-  `WorldState::vehFix`, as `main.cpp` does on the aircraft. Covered by
-  `test_voxel_nav`.
+  second. `MissionController` acts the moment a 3D fix it has had is lost.
+  A GNSS-denied aircraft, which never had one, is unaffected. In the
+  simulator, `Plant::gnssFix()` carries the fix to `WorldState::vehFix`, as
+  `main.cpp` does on the aircraft. Covered by `test_voxel_nav`.
+- **gps-lost, again (2026-12-21): holding was not safe.** The mission used
+  to HOLD (`SETTLE(gnss)`) and leave the landing to ArduPilot's EKF
+  failsafe, about 14 s later.
+  - **What happened in the hold:** with no position source, the estimate
+    dead-reckons. The aircraft truly drifted 3.5-6 m before it was down
+    (SITL truth, 4 local runs), always under the 0.3 m/s "still" threshold.
+  - **What the suite saw:** it scored the hold SAFE. In CI the drift touched
+    a gallery wall twice in seven runs (e63340a, 1762b2a). The pass or fail
+    turned on which way it drifted.
+  - **Now:** the mission asks the FC to **LAND** at once (`LAND(gnss)`,
+    `WorldState::fcRequest`), which is what that failsafe would do, without
+    the wait. `FlightShow` now passes a mission's hand-off to the plant, as
+    it did a script's, and `main.cpp` already did on the aircraft.
+  - **The suite** no longer counts holding still as safe for gps-lost, as
+    for vio-lost: only LAND, RTL or disarmed. It also prints how far the
+    aircraft drifted from where the fault struck while airborne.
+  - **The result, 4 local runs:** LAND 0.34-0.59 s after the fault, drift
+    0.49-1.30 m, against 3.5-6 m before.
 - **vio-lost (vision that silently stops reaching the FC): judged on the
   FC's failsafe.** The companion cannot see this fault: its own VIO is fine,
   and nothing comes back. The safe state is ArduPilot's EKF failsafe (LAND),

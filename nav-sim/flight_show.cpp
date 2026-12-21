@@ -360,7 +360,15 @@ void FlightShow::tick() {
         if (!c.valid) c = ControlCmd();                // released: hover
         if (script_->finished()) scriptEnded_ = true;
     } else {
-        wm_.with([&](WorldState& s) { c = mission_->update(s, dt); });
+        wm_.with([&](WorldState& s) {
+            c = mission_->update(s, dt);
+            // THE MISSION CAN HAND OFF TOO (GNSS lost: LAND), once -- as
+            // main.cpp does on the aircraft for whoever set the request.
+            if (s.fcRequest != WorldState::FcRequest::NONE && !missionHandedOff_) {
+                missionHandedOff_ = true;
+                if (p_.plant) p_.plant->handOff(s.fcRequest);
+            }
+        });
     }
     const WorldState s = wm_.snapshot();
     if (s.missionPhase == "MOVE" && phase_ != "MOVE") {

@@ -331,6 +331,12 @@ public:
     // 10.2 -> 13.1 m): one number does not describe the ground a leg crosses.
     // Over maxSpeedMps it is neither measured nor applied, and starts afresh
     // when the aircraft slows -- the hover, the approach: where it was proven.
+    // TRAVELLING IS SUSTAINED SPEED: the velocity averaged over travelTauS.
+    // Gated on the instant speed, a hover already ringing (swings past
+    // 2.5 m/s as the VIO reads them, 1.4x too large) reset the estimate on
+    // every swing and could never settle: the trip's film arrived 10 m off,
+    // swung in, and hovered for a minute without one look. A ringing hover
+    // averages to nothing; a cruise does not.
     struct ScaleParams {
         bool on = false;
         float tauS = 6.f;            // the regression's memory
@@ -338,7 +344,8 @@ public:
         float lo = 0.6f, hi = 1.7f;  // the camera's scale (raw / true) believed within
         float slewS = 2.f;           // the correction follows the estimate this fast
         float groundFrac = 0.5f;     // the correction fades over this much of the height, flown
-        float maxSpeedMps = 2.5f;    // faster: none of it
+        float maxSpeedMps = 2.5f;    // faster (averaged over travelTauS): none of it
+        float travelTauS = 3.f;
     };
     void setScale(const ScaleParams& p) { scp_ = p; }
     double scaleRaw() const { return scK_; }          // the camera's scale (raw / true), last measured
@@ -483,6 +490,7 @@ private:
     ScaleParams scp_;
     double sc_ = 1.0, scK_ = 1.0, scLastT_ = -1;
     double scApplied_ = 1.0, scSinceM_ = 0.0;            // the faded correction; metres since measured
+    double scVe_ = 0, scVn_ = 0, scVt_ = -1;              // the velocity, averaged over travelTauS
     int scN_ = 0;
     double scRawE_ = 0, scRawN_ = 0;                      // the camera's raw track (good frames, unscaled)
     struct ScS { double t, cE, cN, iE, iN; };

@@ -1361,7 +1361,13 @@ bool DownVio::step(const DownCam& dc, const sim::CamPose& a, double ekfHeightM, 
         if (hdgOn_ && r.valid) headingUpdate(imu, r.pose, t);
         double dE = r.pose.e - plE_, dN = r.pose.n - plN_;
         turn(dE, dN);
-        if (scp_.on && std::hypot(ve_, vn_) > scp_.maxSpeedMps) {
+        if (scp_.on) {
+            const double dtv = scVt_ >= 0 ? std::max(0.0, t - scVt_) : 0.0;
+            const double kv = std::min(1.0, dtv / std::max(0.1, double(scp_.travelTauS)));
+            scVe_ += (ve_ - scVe_) * kv; scVn_ += (vn_ - scVn_) * kv;
+            scVt_ = t;
+        }
+        if (scp_.on && std::hypot(scVe_, scVn_) > scp_.maxSpeedMps) {
             // TRAVELLING: none of it, and the measurement starts afresh.
             scH_.clear();
             scW_ = scXX_ = scXY_ = 0; scX_[0] = scX_[1] = scY_[0] = scY_[1] = 0;

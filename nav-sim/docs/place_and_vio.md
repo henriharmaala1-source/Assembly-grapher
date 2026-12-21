@@ -557,7 +557,8 @@ measured a number that did not describe the ground that leg then crossed:
 |---|---|---|---|---|
 | plane + compass + IMU coast | 16.02 m | 5.91 m | 7.02 m | 10.17 m |
 | + scale, at any speed (faded by distance) | 21.48 m | 17.96 m | 15.97 m | 13.09 m |
-| **+ scale, only below 2.5 m/s** (`ScaleParams::maxSpeedMps`) | **15.42 m** | **5.57 m** | **6.44 m** | **9.89 m** |
+| + scale, only below 2.5 m/s (instant speed) | 15.42 m | 5.57 m | 6.44 m | 9.89 m |
+| **+ scale, only below 2.5 m/s averaged over 3 s** (the default; below) | **13.02 m** | **2.66 m** | **4.19 m** | **8.35 m** |
 
 **So it is only for flying slowly:** the hover, the find, and the approach
 into the spot. Above 2.5 m/s it is neither measured nor applied, and it
@@ -565,6 +566,30 @@ starts afresh when the aircraft slows. There it is a little better on every
 seed, from the slow approach over the dock's canopy. The SITL hover on seed
 101 was re-run with this version: FOUND THE SPOT AND DOCKED (found from 40 m
 5.5 s after arriving; touchdown 0.02 m from the pad's centre).
+
+**"Slowly" means a sustained speed, not an instant one.** Gated on the VIO's
+0.5 s velocity, a hover that was already ringing fell into a trap:
+
+- its swings, which the VIO reads 1.4x too large, crossed 2.5 m/s;
+- each crossing reset the estimate, so it never converged;
+- and the hover went on ringing.
+
+The first full-trip film on that version arrived 10.5 m off and swung into
+the spot. In 150 s it settled for only 5 looks, never got close enough to
+confirm, and touched down 17.4 m from the pad. **NEVER FOUND THE SPOT.**
+The gate now uses the velocity averaged over 3 s
+(`ScaleParams::travelTauS`): a ringing hover averages to almost nothing,
+and a cruise does not.
+
+Over the whole trip this gate is better than the baseline on every seed:
+-2.73 m at the spot on average (the last row of the table above). The
+full-trip film with it: **FOUND THE SPOT AND DOCKED** (below, section 9).
+
+The four-dock hover A/B at the top of this section was flown on the first
+version, which applied the correction at any speed. On the hover alone that
+version and this one behave the same, since the hover never averages 2.5
+m/s. Only seed 101 has been re-flown since, on the instant-speed version:
+found the spot and docked.
 
 ## 9. The aircraft's own map, and the path in 3D
 
@@ -639,3 +664,18 @@ camera sees.** The route ahead is drawn on the ground in both.
 the VIO in place of the rangefinder's flat plane. The plane is the root of
 the clearing error that section 8 had to measure out against the IMU. That
 step is not taken here.
+
+### The film, a whole sortie
+
+`kestrel sitl --world region --seed 101 --revisit --alt 40 --trip
+"0,-60;-40,-60;-40,0" --video ...`, real sensors, everything above on:
+
+- **The map:** 787k points from 80 stereo pairs.
+- **The trip:** back on the VIO alone 2.32 m off the spot, after 449 m.
+- **The find:** found from 40 m (truly 1.96 m off), then over the spot from
+  15 m, truly 0.71 m off. 12 of 12 looks matched.
+- **The landing:** touched down 0.01-0.02 m from the pad's centre.
+  **FOUND THE SPOT AND DOCKED.**
+- **The insets agree:** the spot's ring sits on the dock both in the map
+  drawn from the estimated camera and in the live frame.
+

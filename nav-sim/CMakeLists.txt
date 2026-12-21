@@ -290,6 +290,18 @@ target_link_libraries(flow_velocity_check PRIVATE navcore)
 add_executable(world_hd_check test/world_hd_check.cpp)
 target_link_libraries(world_hd_check PRIVATE navcore)
 add_test(NAME world_hd_check COMMAND world_hd_check)
+# The same viewpoints under one look or the other, to judge the renderer by eye.
+if(NOT MSVC)      # errno and FP traps, which nothing here reads: sqrt inlines
+  set_source_files_properties(film.cpp PROPERTIES COMPILE_OPTIONS "-fno-math-errno;-fno-trapping-math")
+endif()
+add_executable(look_shots test/look_shots.cpp film.cpp)
+target_include_directories(look_shots PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(look_shots PRIVATE navcore)
+# The film look against the voxels it is a picture of.
+add_executable(film_check test/film_check.cpp film.cpp)
+target_include_directories(film_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(film_check PRIVATE navcore)
+add_test(NAME film_check COMMAND film_check)
 
 # VoxelWorld's two storage layouts -- dense, and sparse 2 m bricks for worlds
 # too big for it -- built from the same generators: every cell and every ray
@@ -518,6 +530,7 @@ add_executable(kestrel
   ${KESTREL_SERIAL_SRC}
   # ... and its pictures, drawn from snapshots of it; read-only.
   flight_view.cpp
+  film.cpp
   ${KESTREL_AUTONOMY_SRC}
 
   rl_env.cpp
@@ -595,7 +608,7 @@ if(BUILD_TESTS)
   # kestrel sitl --revisit's camera half: learn the dock from 25 m, find it
   # again from up to 15 m off (dock_video's DownCam, navcore's place memory).
   add_executable(revisit_check test/revisit_check.cpp dock_video.cpp geo_world.cpp atr.cpp flight_show.cpp
-                 flight_view.cpp ${KESTREL_AUTONOMY_SRC}
+                 flight_view.cpp film.cpp ${KESTREL_AUTONOMY_SRC}
                  ../onboard/src/lock_tracker_fused.cpp ../onboard/src/crop_filters.cpp
                  ../onboard/src/gray_frame.cpp ../onboard/src/optical_flow.cpp)
   target_include_directories(revisit_check PRIVATE
@@ -606,7 +619,7 @@ if(BUILD_TESTS)
   # The downward VIO's depth models, arm against arm on the same frames, over
   # the revisit trip (docs/sorties.md). A bench, not a test: minutes a seed.
   add_executable(downvio_bench test/downvio_bench.cpp dock_video.cpp geo_world.cpp atr.cpp flight_show.cpp
-                 flight_view.cpp ${KESTREL_AUTONOMY_SRC}
+                 flight_view.cpp film.cpp ${KESTREL_AUTONOMY_SRC}
                  ../onboard/src/lock_tracker_fused.cpp ../onboard/src/crop_filters.cpp
                  ../onboard/src/gray_frame.cpp ../onboard/src/optical_flow.cpp)
   target_include_directories(downvio_bench PRIVATE
@@ -618,7 +631,7 @@ if(BUILD_TESTS)
   # region's woods at 40 m, motion stereo on the true poses, every point's
   # height against the true surface under it.
   add_executable(point_map_check test/point_map_check.cpp point_map.cpp dock_video.cpp geo_world.cpp atr.cpp
-                 flight_show.cpp flight_view.cpp ${KESTREL_AUTONOMY_SRC}
+                 flight_show.cpp flight_view.cpp film.cpp ${KESTREL_AUTONOMY_SRC}
                  ../onboard/src/lock_tracker_fused.cpp ../onboard/src/crop_filters.cpp
                  ../onboard/src/gray_frame.cpp ../onboard/src/optical_flow.cpp)
   target_include_directories(point_map_check PRIVATE

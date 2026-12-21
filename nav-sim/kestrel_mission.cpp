@@ -161,6 +161,8 @@ int sim(const std::vector<std::string>& a) {
     if (!shot.empty()) {
         const kshow::ShowSnap snap = kshow::ShowSnap::of(f, nullptr);
         kshow::FlightView view;
+        view.setLook(kshow::FlightView::Look::FILM);
+        view.setChaseScale(1.f);
         view.update(snap);
         const bool a1 = cv::imwrite(shot + "_mission.png", view.mission(snap, 720, 720));
         const bool a2 = cv::imwrite(shot + "_chase.png", view.chase(snap, 960, 540));

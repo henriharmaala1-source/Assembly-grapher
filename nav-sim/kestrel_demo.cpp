@@ -1282,6 +1282,7 @@ int shotShowcase(const Options& o, const std::string& prefix) {
         if (f.stats().legs >= 4 && f.phase() == "MOVE" && f.speed() > 0.6f) break;
     }
     kshow::FlightView v;
+    v.setLook(kshow::FlightView::Look::FILM);
     const ShowPanes p = renderShow(v, snap, L);
     // THE CAMERA ROW headless. A recording needs no device, so --replay
     // fills it from the file -- depth, its map through the aircraft's
@@ -1570,6 +1571,7 @@ int runShowcase(const Options& o) {
     });
 
     Slot<ShowPanes> paneSlot;
+    std::atomic<bool> filmLook{false};       // L: the film look, for a world with materials
     std::thread render([&] {
         kshow::FlightView view;
         kshow::ShowSnap s;
@@ -1580,6 +1582,7 @@ int runShowcase(const Options& o) {
                 continue;
             }
             const auto t0 = std::chrono::steady_clock::now();
+            view.setLook(filmLook.load() ? kshow::FlightView::Look::FILM : kshow::FlightView::Look::FAST);
             paneSlot.publish(renderShow(view, s, showLayoutFor(unit.load())));
             const double ms = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - t0).count();
@@ -1747,7 +1750,9 @@ int runShowcase(const Options& o) {
             row.peopleWarn = !det.available() || ppl.warn;
             const std::string note = "the aircraft's own autonomy, flying a simulated " +
                                      panes.snap.worldName +
-                                     (live.ok() ? "   |   camera row: " + camName : "");
+                                     (live.ok() ? "   |   camera row: " + camName : "") +
+                                     (panes.snap.world && panes.snap.world->hasMaterials()
+                                          ? filmLook.load() ? "   |   L: fast look" : "   |   L: film look (slower)" : "");
             composeShow(canvas, showLayoutFor(panes.unit > 0 ? panes.unit : L.unit), panes, row,
                         note);
         }
@@ -1755,6 +1760,7 @@ int runShowcase(const Options& o) {
         const int k = cv::waitKey(15);
         if (k == 'q' || k == 27) break;
         if (k == 'r' || k == 'R') nextMap.store(true);
+        if (k == 'l' || k == 'L') filmLook.store(!filmLook.load());
         if (k == 'f' || k == 'F') {
             fullScreen = !fullScreen;
             cv::setWindowProperty(WIN, cv::WND_PROP_FULLSCREEN,

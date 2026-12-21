@@ -123,3 +123,33 @@ depth, four seeds per world. Raw: [hd_worlds_3000.txt](hd_worlds_3000.txt).
   with frontier_bench.md, not resolved here.
 - Four seeds per world is the minimum (CLAUDE.md); the crash column needs
   more before it says anything precise.
+
+## How they are drawn (`nav-sim/film.hpp`)
+
+The world stays 12.5 cm voxels. Two looks draw it for the views people watch,
+in the same light: a south-west sun, sky light, haze, linear light, exposure
+and a film curve.
+
+| look | where | what is drawn | 640x360 on 4 cores |
+|---|---|---|---|
+| fast | the live window | the voxels: one ray to the face, one to the sun, corners shaded from the cells round them | 86-161 ms (the old one: 60-145 ms, before the aircraft was painted on) |
+| film | `--video`, `--shot`, L in the live window | what the voxels stand for: the smooth surface through them, a ground without terraces, a leaf in every part of a leaf voxel, grass blades near by, cables at their real thickness, soft shadows | about 600 ms |
+
+**Neither is an input.** The sensors, the planner and the collision test use
+the voxels, so a run without a picture costs what it did. The vehicle
+detectors were trained on `sim::renderFootage` and are still fed by it; the
+maps from above, the downward camera and the stereo pair are untouched.
+
+**The film look is held to the world it is a picture of** (`film_check`, ctest).
+On a street and in a wood, 99 % of the surface points it draws lie in or
+against a solid voxel and none is over two cells from one; 1.5-2.6 % of the
+solid voxels a ray would meet are not drawn there (rounded edges, gaps between
+leaves). The same call gives the same picture.
+
+**Past the world's edge** fields, a tree line and clouds are painted. They are
+scenery: nothing measures them and nothing can fly there.
+
+**Known.** Spruces look sawn off at the top. That is the world, not the
+picture: `genWoodland` runs the trunk at full width to the top. The aircraft's
+sensors see the same stump. Changing it would change every woodland and region
+the benches were measured on, so it has been left.

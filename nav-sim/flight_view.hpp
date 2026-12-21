@@ -32,6 +32,8 @@
 #include "bearing_field.hpp"
 #include "voxel_map.hpp"
 
+namespace kfilm { class Film; }
+
 namespace kshow {
 
 // One bearing of the module's leg search: how far a straight leg is certified.
@@ -110,6 +112,8 @@ struct ShowSnap {
 
 class FlightView {
 public:
+    FlightView();
+    ~FlightView();
     // Call once per rendered frame, before the pictures: moves the chase
     // camera (smoothed) so all the pictures agree on one viewpoint.
     void update(const ShowSnap& s);
@@ -120,6 +124,15 @@ public:
     // the frame rate. 0.75 by default; the demo lowers it when it falls behind.
     void  setChaseScale(float k) { chaseScale_ = std::max(0.3f, std::min(1.f, k)); }
     float chaseScale() const { return chaseScale_; }
+    // THE LOOK of the chase view, for a world built with materials (film.hpp
+    // draws both, in the same light). FAST: the voxels as they are, ~0.1 s a
+    // frame -- a window that has to keep up with a flight. FILM: the world
+    // they stand for (leaves, grass, soft shadows), about five times slower --
+    // films and screenshots. A world without materials (gallery,
+    // hall) has the one look either way.
+    enum class Look { FAST, FILM };
+    void  setLook(Look l) { look_ = l; }
+    Look  look() const { return look_; }
     // The same for the voxel pane (fpv): its IR backdrop and its voxels are
     // cast at this fraction and scaled up. 1 (full) by default.
     void  setPaneScale(float k) { paneScale_ = std::max(0.3f, std::min(1.f, k)); }
@@ -151,6 +164,9 @@ private:
     bool   dockSet_ = false;
     float  dockE_ = 0.f, dockN_ = 0.f, dockYaw_ = 0.f, dockNear_ = 0.f;
     float  chaseScale_ = 0.75f;
+    Look   look_ = Look::FAST;
+    std::shared_ptr<kfilm::Film> film_;         // keeps what it has worked out of the world
+    std::shared_ptr<const sim::VoxelWorld> filmOf_;   // ... of this world, held so its address stays its own
     float  paneScale_ = 1.f;
     const sim::VoxelWorld* planOf_ = nullptr;   // which world plan_ was drawn from
     cv::Mat plan_;        // the true world at flight altitude, 1 px per cell

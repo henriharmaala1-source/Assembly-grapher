@@ -861,7 +861,8 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
     // composed frame was 355 ms of every 0.1 s of flight -- 60 % of the work
     // lockstep slows SITL to -- and the chase view most of it. 0.45 casts 20 %
     // of the chase's pixels (0.6: 36 %); the voxel pane 0.6.
-    vview.setChaseScale(0.45f);
+    vview.setChaseScale(0.55f);
+    vview.setLook(kshow::FlightView::Look::FILM);
     vview.setPaneScale(0.75f);
 
     kshow::ShowSnap vsnap;
@@ -1598,6 +1599,8 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
     if (!o.shot.empty()) {
         const kshow::ShowSnap snap = kshow::ShowSnap::of(f, nullptr);
         kshow::FlightView view;
+        view.setLook(kshow::FlightView::Look::FILM);
+        view.setChaseScale(1.f);
         view.update(snap);
         bool ok = cv::imwrite(o.shot + "_mission.png", view.mission(snap, 720, 720));
         ok = cv::imwrite(o.shot + "_chase.png", view.chase(snap, 960, 540)) && ok;

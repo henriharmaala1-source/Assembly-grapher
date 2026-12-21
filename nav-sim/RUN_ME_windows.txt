@@ -1110,6 +1110,16 @@ columns as the classical ones, on seeds it never trained on.
                      the aircraft's own stack flies them as it flies the
                      gallery. Not in the tour: chosen by name.
 
+                     THE FILM LOOK: in those worlds, and --world region and
+                     --place, films (--video) and screenshots (--shot) draw
+                     what the voxels stand for -- leaves, grass, tiles, soft
+                     light, the aircraft lit in the scene. The live window
+                     draws the voxels themselves in the same light, to keep
+                     up; press L there for the film look (about five times
+                     slower). Either is a picture only: the
+                     sensors, the planner and the collision test keep the
+                     voxels, and past the world's edge it is scenery.
+
                      THERE IS NO OPEN GROUND, and that is structural
                      rather than a matter of turning a density up. A
                      free-standing obstacle has to be smaller than its

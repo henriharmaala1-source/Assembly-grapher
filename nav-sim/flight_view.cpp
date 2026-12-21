@@ -7,6 +7,7 @@
 
 #include <opencv2/imgproc.hpp>
 
+#include "film.hpp"
 #include "footage.hpp"
 #include "voxel_map.hpp"
 
@@ -432,7 +433,12 @@ sim::CamPose FlightView::chasePose(const ShowSnap& s) const {
     return c;
 }
 
+FlightView::FlightView() = default;
+FlightView::~FlightView() = default;
+
 void FlightView::update(const ShowSnap& s) {
+    if (!film_) film_ = std::make_shared<kfilm::Film>();
+    if (filmOf_ != s.world) { film_->reset(); filmOf_ = s.world; }
     // THE PLAN of the true world, once per world: a slab 0.5 m either side of
     // flight altitude, so a lintel or a low block shows as the wall it is to
     // the aircraft. 1 px per cell.
@@ -548,11 +554,20 @@ cv::Mat FlightView::chase(const ShowSnap& s, int w, int h) const {
     // overlays are drawn after, at full resolution, through the same
     // projection (focal length and centre scale with the image).
     cv::Mat im;
-    cv::resize(sim::renderFootage((*s.world), cam, std::max(16, int(w * chaseScale_)),
-                                  std::max(12, int(h * chaseScale_)), fov, 70.f,
-                                  s.floorZ + 0.3f,
-                                  s.world->hasMaterials() ? sim::materialStyle() : showStyle()),
-               im, {w, h}, 0, 0, cv::INTER_LINEAR);
+    const int cw = std::max(16, int(w * chaseScale_)), ch = std::max(12, int(h * chaseScale_));
+    const bool filmed = film_ && s.world->hasMaterials();
+    if (filmed) {
+        kfilm::Params fp;
+        fp.cubes = look_ != Look::FILM;
+        fp.spp = 2;
+        fp.skyRays = 1;
+        fp.drone = true;
+        fp.dronePose = s.truth;
+        cv::resize(film_->render(*s.world, cam, cw, ch, fov, fp), im, {w, h}, 0, 0, cv::INTER_CUBIC);
+    } else {
+        cv::resize(sim::renderFootage((*s.world), cam, cw, ch, fov, 70.f, s.floorZ + 0.3f, showStyle()),
+                   im, {w, h}, 0, 0, cv::INTER_LINEAR);
+    }
     // WHAT THIS STOP'S MAP KNOWS, laid over the true scene: air it has
     // CONFIRMED free at flight height as a blue sheet, and every cell it has
     // marked OCCUPIED as a red point. Everything untinted is unknown to the
@@ -631,7 +646,7 @@ cv::Mat FlightView::chase(const ShowSnap& s, int w, int h) const {
         }
         drawPath3d(im, s.world.get(), cam, fov, ring, kLeg, 2, false);
     }
-    drawDrone(im, s.world.get(), cam, fov, s.truth, s.floorZ, true);
+    if (!filmed) drawDrone(im, s.world.get(), cam, fov, s.truth, s.floorZ, true);   // there it is in the scene
 
     // HUD: the mission's phase, what it means, and the airframe's numbers.
     const cv::Scalar pc = phaseColour(ph);

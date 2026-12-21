@@ -80,6 +80,7 @@ void SimFcBackend::integrate_(float dt) {
     tel_.altM           = alt_;
     tel_.baroAltM       = alt_;
     tel_.fixType        = 3;
+    tel_.posSource      = 3;
     tel_.sats           = 12;
     tel_.groundspeedMs  = std::hypot(velN_, velE_);
     tel_.groundCourseDeg = course;

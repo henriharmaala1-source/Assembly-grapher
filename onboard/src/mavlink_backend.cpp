@@ -354,6 +354,9 @@ std::string MavlinkBackend::paramReport() const {
          renamedSeen_ ? " (4.7 SI names: LOIT_SPEED_MS, PILOT_SPD_*, WP_SPD* converted)" : "");
 
     float v;
+    if (!param("EK3_SRC1_POSXY", v))
+        line("  !! EK3_SRC1_POSXY not read: treated as NOT flying on GPS (its GPS is not fused, losing it "
+             "does not land)\n");
     // The rules the ground station checks too live in ap_param_rules.hpp, so
     // both sides say the same thing in the same words.
     const aprules::Lookup look = [this](const char* n, float& out) { return param(n, out); };

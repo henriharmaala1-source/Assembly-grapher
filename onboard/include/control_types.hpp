@@ -57,6 +57,14 @@ inline void vioQualityFromTracked(int tracked, VisionOdom& v, int minTracked = 2
 }
 
 // Telemetry read back from the flight controller.
+// Does the FC NAVIGATE on GPS? (FcTelemetry::posSource, EK3_SRC1_POSXY.) ONE
+// rule for everything that would act on a GPS: a receiver fitted only to be
+// LOGGED must steer nothing. UNKNOWN IS NOT GPS: with the parameter unread, a
+// VIO aircraft must not start following its logger, and a GPS aircraft loses
+// nothing -- the mission falls back to the FC's own position (fc_odometry.hpp)
+// and the FC's EKF failsafe still lands it.
+inline bool fcFliesOnGps(int posSource) { return posSource == 3; }
+
 struct FcTelemetry {
     bool   armed        = false;
     float  battV        = 0.f;     // volts
@@ -71,9 +79,8 @@ struct FcTelemetry {
     int    sats         = 0;
     int    fixType      = 0;       // 0 none, 2 = 2D, 3 = 3D
     // WHAT THE FC NAVIGATES ON, horizontally: ArduPilot's EK3_SRC1_POSXY
-    // (3 GPS, 6 ExternalNav = our VIO, 0 none), -1 unknown (iNAV; no
-    // parameters read yet). A GPS fitted only to be LOGGED, for comparison,
-    // is not 3: losing its fix must change nothing.
+    // (3 GPS, 6 ExternalNav = our VIO, 0 none), -1 not read. iNAV flies on
+    // GPS and its backend says 3. A GPS fitted only to be LOGGED is not 3.
     int    posSource    = -1;
     float  groundspeedMs = 0.f;
     float  groundCourseDeg = 0.f;  // GPS course over ground, deg (0 = North)

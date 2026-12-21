@@ -98,6 +98,28 @@ int main() {
         CHECK(s.modeReason == "no obstacle perception");
     }
 
+    { // GNSS lost in flight, the FC flying on it: AUTONOMY asks for LAND, and
+      // the request GOES WITH THE MODE; SHADOW (the pilot flies) never asks.
+        ModeManager mgr; register_standard_modes(mgr);
+        WorldState s = healthyState(); s.estValid = true; s.fcPosSource = 3; s.vehFix = 3;
+        bool rth = false;
+        CHECK(mgr.select("SHADOW", s));
+        mgr.tick(s, ctx, rth);
+        s.vehFix = 0;
+        for (int i = 0; i < 5; ++i) CHECK(!mgr.tick(s, ctx, rth).valid);
+        CHECK(s.fcRequest == WorldState::FcRequest::NONE);
+        CHECK(s.missionPhase == "LAND(gnss)");           // what it WOULD do, shown
+        s.vehFix = 3;
+        CHECK(mgr.select("AUTONOMY", s));
+        mgr.tick(s, ctx, rth);
+        s.vehFix = 0;
+        mgr.tick(s, ctx, rth);
+        CHECK(s.fcRequest == WorldState::FcRequest::LAND);
+        CHECK(mgr.select("HOLD", s));
+        mgr.tick(s, ctx, rth);
+        CHECK(s.fcRequest == WorldState::FcRequest::NONE);
+    }
+
     { // ownsObstacleAvoidance: fresh blocked corridor does NOT pre-empt
         ModeManager mgr;
         mgr.add(std::make_unique<StubMotion>());

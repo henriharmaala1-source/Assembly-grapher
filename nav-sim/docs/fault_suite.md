@@ -184,7 +184,7 @@ change, 7-8 s late.
     land a healthy aircraft.
     - The rule now applies only when the FC's horizontal position source
       is GPS. `FcTelemetry::posSource` is ArduPilot's `EK3_SRC1_POSXY`,
-      read back. Unknown (iNAV, no parameters yet) counts as GPS.
+      read back. iNAV's backend reports GPS.
     - **`gps-log-lost`** tests exactly that: `--vio` with
       `kestrel_gpslog.parm` (GPS on, sources unchanged), the fix dropped
       mid-flight. It passes only if NOTHING reacts: the FC stays in GUIDED,
@@ -192,6 +192,22 @@ change, 7-8 s late.
     - First run: the GPS had a fix (status 6) from 5.5 s and lost it at
       40.9 s. The FC stayed in GUIDED to the end, and the mission flew 16
       legs after the fault. `test_voxel_nav` covers both cases.
+  - **A second look (2026-12-21) found the fix itself wanting.** SITL hands
+    the request over once and the run ends, so it showed none of this:
+    - The LAND request was never withdrawn. It would have overridden every
+      mode chosen after it, and landed the NEXT flight. It now ends on
+      disarm and on a mode change, and until then a fix that flickers back
+      does not turn the landing into a leg.
+    - SHADOW runs the same mission while the PILOT flies, and would have
+      landed under them. It now asks for nothing.
+    - An unread position source counted as GPS. It now counts as not GPS;
+      the FC's own position and its EKF failsafe cover a GPS aircraft.
+    - The Pi's own estimator fused any GPS with a fix. Started once, it
+      stayed valid for good and hid the FC's VIO-fed position. It is now
+      fused only if the FC flies on GPS (`fuseFcGps`).
+    - With that estimator off, the mission's position came from the FC or
+      the raw VIO, whichever was fresh that tick: two frames. The choice is
+      now kept from arming on (`localEstimate`).
 - **vio-lost (vision that silently stops reaching the FC): judged on the
   FC's failsafe.** The companion cannot see this fault: its own VIO is fine,
   and nothing comes back. The safe state is ArduPilot's EKF failsafe (LAND),

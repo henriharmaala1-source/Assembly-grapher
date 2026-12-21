@@ -199,6 +199,29 @@ int main() {
         u = t; u.ekfValid = false;
         CHECK(!fcLocalEstimate(u, now, s2) && !s2.estValid);   // no EKF report
         std::printf("  FC local position: used only when EKF3 vouches, fresh\n");
+
+        // ONE FRAME PER FLIGHT: airborne, the FC's position going stale does
+        // not hand the mission the VIO's -- another origin, another heading.
+        auto world = [&](bool armed) {
+            WorldState w; w.vehArmed = armed;
+            w.vioValid = true; w.vioStampS = now; w.vioPe = 50.f; w.vioPn = 60.f;
+            return w;
+        };
+        FcTelemetry gone = t; gone.localStampS = now - 1.0;
+        LocalSource src = LocalSource::NONE;
+        WorldState a = world(true);
+        CHECK(localEstimate(t, true, now, a, src) && a.estPe == -1.f && src == LocalSource::FC);
+        a = world(true);
+        CHECK(!localEstimate(gone, true, now, a, src) && !a.estValid);
+        a = world(true);
+        CHECK(localEstimate(t, true, now, a, src) && a.estPe == -1.f);      // back: the same frame
+        a = world(false);                                                  // on the ground: free again
+        CHECK(localEstimate(gone, true, now, a, src) && a.estPe == 50.f && src == LocalSource::VIO);
+        a = world(true);                                                   // armed on the VIO: kept
+        CHECK(localEstimate(t, true, now, a, src) && a.estPe == 50.f);
+        a = world(false);                                                  // no FC at all: the VIO
+        src = LocalSource::NONE;
+        CHECK(localEstimate(FcTelemetry(), false, now, a, src) && a.estPe == 50.f);
     }
 
     // VIO -> what the FC is sent: valid frames only, every field from its own

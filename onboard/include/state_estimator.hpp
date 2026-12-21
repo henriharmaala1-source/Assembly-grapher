@@ -111,3 +111,11 @@ private:
     bool     everGps_    = false;
     int      glitchCount_ = 0;     // consecutive rejected fixes → forces re-acquire
 };
+
+// The FC's GPS into the estimator -- ONLY IF THE FC FLIES ON IT
+// (fcFliesOnGps). With a GPS fitted just to be logged, this estimator must not
+// run at all: it starts on a first fix and stays valid for ever after, so it
+// would both pull the mission's position towards the GPS and, once that fix
+// dropped, lock out the FC's own (VIO-fed) position that main.cpp falls back
+// to when it is not valid (fc_odometry.hpp).
+void fuseFcGps(StateEstimator& est, const FcTelemetry& t);

@@ -221,3 +221,11 @@ bool StateEstimator::makeExtGps(ExtGps& out) const {
     out.sats    = 12;
     return true;
 }
+
+// ------------------------------------------------------ the FC's GPS, or not
+void fuseFcGps(StateEstimator& est, const FcTelemetry& t) {
+    if (!fcFliesOnGps(t.posSource) || t.fixType < 3) return;
+    const float course = t.groundCourseDeg * (float)kDeg2Rad;   // GPS velocity from course+speed
+    est.updateGps(t.lat, t.lon, t.altM, t.fixType, true, t.groundspeedMs * std::cos(course),
+                  t.groundspeedMs * std::sin(course), 0.f, 2.5f, 3.0f);
+}

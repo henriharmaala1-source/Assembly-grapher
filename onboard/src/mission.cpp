@@ -52,6 +52,7 @@ void MissionController::enable(bool on) {
     scanDir_ = 0.f;
     scanFails_ = 0;
     haveAnchor_ = false;
+    landing_ = false;            // (hadGnss_ stays: a script enables this per step)
     if (on) {                          // fresh occupancy grid per mission (P5b)
         p_.map.robotR = p_.planBerthM; // route with a wider berth than live safety
         map_ = LocalMap(p_.map);
@@ -128,37 +129,43 @@ ControlCmd MissionController::update(WorldState& s, float dt) {
     tPhase_ += dt;
     s.missionActive = true;
 
-    // Without a position estimate we cannot do waypoint nav — hold a safe hover.
-    if (!s.estValid) {
-        phase_ = Phase::SETTLE; tPhase_ = 0.f;
-        s.missionPhase = "SETTLE(no-est)";
-        return c;                   // all-zero = hover
-    }
-
     // GNSS LOST, while flying on it: no new legs, and DOWN. ArduPilot's
     // EKF_STATUS says nothing for 7-8 s after a position source goes
     // (measured in SITL, kestrel sitl --fault gps-lost: variances ~0 and flags
     // unchanged until its own timeout), and in that window the mission
     // committed fresh legs on dead reckoning. GPS_RAW_INT's fix type drops
-    // within a second. Only once there HAS been a 3D fix: a GNSS-denied
-    // aircraft never has one.
+    // within a second. Only once there HAS been a 3D fix.
     // HOLDING IS NOT HOLDING without a position: it used to hover here and
     // leave the landing to the FC's EKF failsafe, ~14 s later, and in that
     // time the aircraft dead-reckoned 3.5-6 m (SITL truth, 4 runs) -- into a
     // wall of the gallery 2 times in 7 in CI. So it asks the FC to LAND now,
     // what that failsafe would do, without the wait.
-    // ONLY IF THE FC FLIES ON IT. A GPS fitted to be logged, for comparison
-    // with the VIO (EK3_SRC1_POSXY 6), loses its fix under trees and near
-    // walls while the aircraft's position is fine: that must change nothing,
-    // or it would land a healthy aircraft. Unknown (iNAV, no parameters yet)
-    // counts as flying on GPS.
-    const bool onGnss = s.fcPosSource < 0 || s.fcPosSource == 3;
+    // ONLY IF THE FC FLIES ON IT (fcFliesOnGps): a GPS fitted to be logged
+    // loses its fix under trees while the VIO's position is fine.
+    // COMMITTED ONCE BEGUN, until disarmed or a mode change (enable()): a fix
+    // that flickers back must not turn a landing into a leg. And withdrawn
+    // when disarmed: left standing, it would land the NEXT flight.
+    // Before the estimate check: losing both at once is still a lost GPS.
+    if (landing_ && !s.vehArmed) {
+        landing_ = hadGnss_ = false;
+        s.fcRequest = WorldState::FcRequest::NONE;
+    }
+    const bool onGnss = fcFliesOnGps(s.fcPosSource);
     hadGnss_ = hadGnss_ || (onGnss && s.vehFix >= 3);
-    if (onGnss && hadGnss_ && s.vehFix < 3) {
+    const bool lostGnss = onGnss && hadGnss_ && s.vehFix < 3;
+    landing_ = landing_ || (lostGnss && s.vehArmed);
+    if (landing_ || lostGnss) {
         phase_ = Phase::SETTLE; tPhase_ = 0.f;
-        s.missionPhase = "LAND(gnss)";
-        s.fcRequest = WorldState::FcRequest::LAND;
+        s.missionPhase = landing_ ? "LAND(gnss)" : "SETTLE(gnss)";
+        if (landing_) s.fcRequest = WorldState::FcRequest::LAND;
         return c;                   // hover until the FC is in LAND
+    }
+
+    // Without a position estimate we cannot do waypoint nav — hold a safe hover.
+    if (!s.estValid) {
+        phase_ = Phase::SETTLE; tPhase_ = 0.f;
+        s.missionPhase = "SETTLE(no-est)";
+        return c;                   // all-zero = hover
     }
 
     // THE FC'S ESTIMATOR IS FAILING (Params::maxFcEkfVar): whatever this

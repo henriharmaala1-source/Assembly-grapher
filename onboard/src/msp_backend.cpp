@@ -275,6 +275,7 @@ void MspBackend::onMessage(uint8_t cmd, const std::vector<uint8_t>& p) {
             break;
         case MSP_RAW_GPS:
             if (p.size() >= 16) {
+                tel_.posSource     = 3;               // iNAV navigates on its GPS
                 tel_.fixType       = p[0];
                 tel_.sats          = p[1];
                 tel_.lat           = rdS32(p, 2) / 1e7;

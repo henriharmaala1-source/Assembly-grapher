@@ -245,6 +245,7 @@ void FlightShow::telemetry() {
         if (p_.plant) s.fcEkfValid = p_.plant->fcEkf(s.fcEkfVelVar, s.fcEkfPosVar, s.fcEkfFlags);
         if (p_.plant && p_.plant->gnssFix() >= 0) s.vehFix = p_.plant->gnssFix();
         if (p_.plant) s.fcPosSource = p_.plant->fcPosSource();
+        s.vehArmed = true;                 // it only runs airborne
     });
 }
 

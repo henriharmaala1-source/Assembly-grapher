@@ -11,6 +11,9 @@ bool ModeManager::select(const std::string& name, WorldState& s) {
         if (name == m->name()) {
             if (active_ == m.get()) return true;
             if (active_) active_->onExit(s);
+            // What the old mode asked of the FC goes with it: a LAND left
+            // standing would override every mode chosen after it.
+            s.fcRequest = WorldState::FcRequest::NONE;
             active_ = m.get();
             active_->onEnter(s);
             return true;

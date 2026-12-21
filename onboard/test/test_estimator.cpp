@@ -81,6 +81,25 @@ int main() {
         CHECK(s.ephM > 3.0f);                              // crosses maxEphM in 10 s
     }
 
+    { // THE FC'S GPS IS FUSED ONLY IF THE FC FLIES ON IT: a receiver fitted to
+      // be logged (6: the VIO), or a source not read (-1), never starts the
+      // estimator -- which would then hide the VIO's position for good.
+        for (int src : {6, 0, -1, 3}) {
+            StateEstimator est;
+            FcTelemetry t;
+            t.posSource = src; t.fixType = 3; t.lat = kLat0; t.lon = kLon0; t.altM = 100.f;
+            for (int i = 0; i < 50; ++i) {
+                est.predict(0.02f);
+                t.lon = kLon0 + i * 0.1 * mLon; t.groundspeedMs = 5.f; t.groundCourseDeg = 90.f;
+                fuseFcGps(est, t);
+                est.updateBaro(100.f);
+            }
+            CHECK(est.state().valid == (src == 3));
+            CHECK(est.hasOrigin() == (src == 3));
+            if (src == 3) CHECK(std::fabs(est.state().ve - 5.f) < 0.5f);   // course 90 = east
+        }
+    }
+
     std::printf("test_estimator: %s (%d failures)\n", fails ? "FAIL" : "OK", fails);
     return fails ? 1 : 0;
 }

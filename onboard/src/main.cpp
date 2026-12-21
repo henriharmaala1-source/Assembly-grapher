@@ -453,6 +453,7 @@ int main(int argc, char** argv) {
 
     Controller       controller(tune.gains);
     StateEstimator   est;
+    LocalSource      localSrc = LocalSource::NONE;   // the mission's frame when est is not running
     ModeManager      modes(tune.mode);
     RcCommandSource  rc(tune.rc);   // radio as a command source (mode/GO/steer)
     if (rc.enabled()) std::printf("[rc] command source active (mode/go/steer via AUX)\n");
@@ -660,12 +661,7 @@ int main(int argc, char** argv) {
         if (haveTel) {
             est.setHeading(t.yawDeg);
             est.predict((float)dt);
-            if (t.fixType >= 3) {                       // GPS velocity from course+speed
-                const float course = t.groundCourseDeg * kDeg2Rad;
-                const float vN = t.groundspeedMs * std::cos(course);
-                const float vE = t.groundspeedMs * std::sin(course);
-                est.updateGps(t.lat, t.lon, t.altM, t.fixType, true, vN, vE, 0.f, 2.5f, 3.0f);
-            }
+            fuseFcGps(est, t);          // only if the FC flies on GPS; a logged one is not fused
             est.updateBaro(t.baroAltM);
 
             // Inject the fused estimate back as synthetic GPS, rate-limited.
@@ -685,16 +681,13 @@ int main(int argc, char** argv) {
             s.estGpsDenied = es.gpsDenied; s.estFeedingFc = feeding;
         });
 
-        // GNSS-DENIED THE PI-SIDE ESTIMATOR NEVER STARTS (it initialises from a
-        // GPS fix only), so without this the mission hovers in SETTLE(no-est)
+        // UNLESS THE FC FLIES ON GPS THE PI-SIDE ESTIMATOR NEVER STARTS (it
+        // initialises from a GPS fix only, and a logged GPS is not fused), so without this the mission hovers in SETTLE(no-est)
         // for ever. The FC's own flow-aided position is the displacement, when
         // EKF3 vouches for it -- see fc_odometry.hpp.
         // And with neither, VIO from the voxel layer (fc_odometry.hpp).
         if (!es.valid)
-            wm.with([&](WorldState& s) {
-                if (!(haveTel && fcLocalEstimate(t, monoNowS(), s)))
-                    vioLocalEstimate(monoNowS(), s);
-            });
+            wm.with([&](WorldState& s) { localEstimate(t, haveTel, monoNowS(), s, localSrc); });
 
         // Single control arbiter: safety layers (failsafe → iNAV RTH; obstacle →
         // HOLD) then the active mode module. Writes opMode/behavior/modeReason

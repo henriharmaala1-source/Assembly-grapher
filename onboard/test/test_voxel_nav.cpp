@@ -776,6 +776,7 @@ int main() {
         // A fix never had (GNSS-denied) is no fault.
         MissionController m4(mp); m4.enable(true);
         WorldState s4; s4.estValid = true; s4.missionGo = true; s4.tickMonoS = 50.0; s4.vehFix = 0;
+        s4.vehArmed = true; s4.fcPosSource = 3;
         for (int i = 0; i < 5; ++i) m4.update(s4, 0.05f);
         CHECK(m4.phase() == MissionController::Phase::THINK);    // never had a fix: flies on
         s4.vehFix = 3;
@@ -786,11 +787,33 @@ int main() {
         CHECK(s4.missionPhase == "LAND(gnss)");
         CHECK(s4.fcRequest == WorldState::FcRequest::LAND);
         CHECK(m4.phase() == MissionController::Phase::SETTLE);
+        s4.vehFix = 3;                                           // flickers back: still landing
+        for (int i = 0; i < 40; ++i) m4.update(s4, 0.05f);
+        CHECK(s4.missionPhase == "LAND(gnss)" && s4.fcRequest == WorldState::FcRequest::LAND);
+        s4.vehArmed = false;                                     // down: withdrawn, or it would
+        m4.update(s4, 0.05f);                                    // land the next flight
+        CHECK(s4.fcRequest == WorldState::FcRequest::NONE);
+        s4.vehArmed = true;
+        for (int i = 0; i < 5; ++i) m4.update(s4, 0.05f);
+        CHECK(s4.fcRequest == WorldState::FcRequest::NONE && s4.missionPhase != "LAND(gnss)");
+        s4.vehFix = 0; s4.estValid = false;                      // both gone at once: still LAND
+        m4.update(s4, 0.05f);
+        CHECK(s4.fcRequest == WorldState::FcRequest::LAND);
+        // On the ground: nothing to land.
+        MissionController m6(mp); m6.enable(true);
+        WorldState s6; s6.estValid = true; s6.fcPosSource = 3; s6.vehFix = 3;
+        m6.update(s6, 0.05f);
+        s6.vehFix = 0;
+        m6.update(s6, 0.05f);
+        CHECK(s6.fcRequest == WorldState::FcRequest::NONE && s6.missionPhase == "SETTLE(gnss)");
 
-        // A GPS ONLY LOGGED (the FC navigates on ExternalNav, the VIO): its
-        // fix coming and going changes nothing -- no hold, no landing.
+        // A GPS ONLY LOGGED (the FC navigates on ExternalNav, the VIO), or a
+        // source that could not be read: its fix coming and going changes
+        // nothing -- no hold, no landing.
+        for (int src : {6, -1}) {
         MissionController m5(mp); m5.enable(true);
-        WorldState s5; s5.estValid = true; s5.missionGo = true; s5.tickMonoS = 50.0; s5.fcPosSource = 6;
+        WorldState s5; s5.estValid = true; s5.missionGo = true; s5.tickMonoS = 50.0; s5.fcPosSource = src;
+        s5.vehArmed = true;
         s5.vehFix = 3;
         m5.update(s5, 0.05f);
         s5.vehFix = 1;                                           // lost under the trees
@@ -798,6 +821,7 @@ int main() {
         for (int i = 0; i < 5; ++i) m5.update(s5, 0.05f);
         CHECK(s5.missionPhase.rfind("LAND", 0) != 0 && s5.missionPhase != "SETTLE(gnss)");
         CHECK(s5.fcRequest == WorldState::FcRequest::NONE);
+        }
         std::printf("  ok\n");
     }
 

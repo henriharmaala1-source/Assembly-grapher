@@ -109,7 +109,9 @@ public:
         s.missionGo = false; s.missionActive = false; s.shadowActive = false;
     }
     ControlCmd update(WorldState& s, const ControlCtx& c) override {
+        const WorldState::FcRequest asked = s.fcRequest;
         s.shadowCmd    = mission_.update(s, c.dt);   // compute what we WOULD do…
+        s.fcRequest    = asked;                      // (a LAND it would ask for included)
         s.shadowActive = true;
         return {};                                   // …but never take control
     }

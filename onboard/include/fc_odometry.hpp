@@ -70,6 +70,28 @@ inline bool vioLocalEstimate(double nowS, WorldState& s, double maxAgeS = 0.5) {
     return true;
 }
 
+// WHICH OF THE TWO, when the Pi's own estimator is not running (it is not,
+// unless the FC flies on GPS): the FC's local position, else the raw VIO.
+// ONE FRAME PER FLIGHT. They have different origins and headings, and the
+// mission's leg starts and a script's places are kept in whichever it was
+// given: swapping when one goes stale for half a second would move them all.
+// So the choice is free on the ground and kept from arming on; if the chosen
+// one goes, there is no estimate, and the mission hovers.
+enum class LocalSource { NONE, FC, VIO };
+inline bool localEstimate(const FcTelemetry& t, bool haveTel, double nowS, WorldState& s,
+                          LocalSource& src) {
+    if (!s.vehArmed) src = LocalSource::NONE;
+    if (src != LocalSource::VIO && haveTel && fcLocalEstimate(t, nowS, s)) {
+        src = LocalSource::FC;
+        return true;
+    }
+    if (src != LocalSource::FC && vioLocalEstimate(nowS, s)) {
+        src = LocalSource::VIO;
+        return true;
+    }
+    return false;
+}
+
 // VIO as the FC gets it (ODOMETRY via sendVisionOdometry): WorldState's
 // vio* -> VisionOdom. VALID frames only -- a coasting pose is a guess, and an
 // EKF fed guesses as measurements is the failure this avoids -- so false, and

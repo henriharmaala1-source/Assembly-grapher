@@ -232,6 +232,7 @@ struct WorldState {
     double      vehLon       = 0.0;
     int         vehSats      = 0;
     int         vehFix       = 0;     // 0 none, 2 = 2D, 3 = 3D
+    int         fcPosSource  = -1;    // FcTelemetry::posSource: 3 GPS, 6 ExternalNav, -1 unknown
     float       vehGroundspeed = 0.f; // m/s
     bool        vehLink      = false; // FC serial link alive
     // THE FC'S OWN ESTIMATOR, from EKF_STATUS_REPORT: its velocity and

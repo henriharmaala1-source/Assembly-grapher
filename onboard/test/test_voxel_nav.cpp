@@ -786,6 +786,18 @@ int main() {
         CHECK(s4.missionPhase == "LAND(gnss)");
         CHECK(s4.fcRequest == WorldState::FcRequest::LAND);
         CHECK(m4.phase() == MissionController::Phase::SETTLE);
+
+        // A GPS ONLY LOGGED (the FC navigates on ExternalNav, the VIO): its
+        // fix coming and going changes nothing -- no hold, no landing.
+        MissionController m5(mp); m5.enable(true);
+        WorldState s5; s5.estValid = true; s5.missionGo = true; s5.tickMonoS = 50.0; s5.fcPosSource = 6;
+        s5.vehFix = 3;
+        m5.update(s5, 0.05f);
+        s5.vehFix = 1;                                           // lost under the trees
+        s5.voxValid = true; s5.voxFrames = 9; s5.voxLegFreeM = 3.f; s5.voxStampS = s5.tickMonoS;
+        for (int i = 0; i < 5; ++i) m5.update(s5, 0.05f);
+        CHECK(s5.missionPhase.rfind("LAND", 0) != 0 && s5.missionPhase != "SETTLE(gnss)");
+        CHECK(s5.fcRequest == WorldState::FcRequest::NONE);
         std::printf("  ok\n");
     }
 

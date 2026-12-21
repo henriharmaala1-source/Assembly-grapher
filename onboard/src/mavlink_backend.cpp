@@ -585,6 +585,7 @@ void MavlinkBackend::onMessage(const mav::Msg& m) {
 
 bool MavlinkBackend::poll(FcTelemetry& out) {
     out = tel_;
+    out.posSource = paramsDone_ ? int(pv("EK3_SRC1_POSXY", -1.f)) : -1;
     return linkUp_;
 }
 

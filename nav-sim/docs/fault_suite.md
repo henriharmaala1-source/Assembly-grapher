@@ -17,7 +17,8 @@ nav-sim/sitl/ci_faults.sh [KIND...]                     (all seven, fresh SITL e
 | `camera-stop` | depth frames stop arriving | FlightShow stops handing frames to the stack |
 | `depth-freeze` | the camera hands back the SAME frame forever | the last frame repeated, its driver time frozen |
 | `vio-lost` | GNSS-denied (`--vio`): the VIO stops reaching the FC | vision messages muted |
-| `gps-lost` | GNSS gone | `SIM_GPS1_ENABLE 0` |
+| `gps-lost` | GNSS gone, the FC flying on it | `SIM_GPS1_ENABLE 0` |
+| `gps-log-lost` | the aircraft as it will fly (`--vio`): a GPS fitted only to be LOGGED loses its fix | `kestrel_gpslog.parm`, then `SIM_GPS1_ENABLE 0` |
 | `companion-crash` | nothing the Pi sends reaches the FC | the backend's send muted, for good |
 | `link-stall` | the same, for D s (default 5), then back | |
 | `gust` | 8 m/s side wind with turbulence, for D s | `SIM_WIND_SPD/DIR/TURB` |
@@ -177,6 +178,20 @@ change, 7-8 s late.
     aircraft drifted from where the fault struck while airborne.
   - **The result, 4 local runs:** LAND 0.34-0.59 s after the fault, drift
     0.49-1.30 m, against 3.5-6 m before.
+  - **But only if the FC flies on it.** The real aircraft flies on the VIO
+    and carries a GPS only to be logged, for comparison afterwards. That
+    GPS loses its fix under trees and near walls. Landing on that would
+    land a healthy aircraft.
+    - The rule now applies only when the FC's horizontal position source
+      is GPS. `FcTelemetry::posSource` is ArduPilot's `EK3_SRC1_POSXY`,
+      read back. Unknown (iNAV, no parameters yet) counts as GPS.
+    - **`gps-log-lost`** tests exactly that: `--vio` with
+      `kestrel_gpslog.parm` (GPS on, sources unchanged), the fix dropped
+      mid-flight. It passes only if NOTHING reacts: the FC stays in GUIDED,
+      the mission flies new legs, and there is no contact.
+    - First run: the GPS had a fix (status 6) from 5.5 s and lost it at
+      40.9 s. The FC stayed in GUIDED to the end, and the mission flew 16
+      legs after the fault. `test_voxel_nav` covers both cases.
 - **vio-lost (vision that silently stops reaching the FC): judged on the
   FC's failsafe.** The companion cannot see this fault: its own VIO is fine,
   and nothing comes back. The safe state is ArduPilot's EKF failsafe (LAND),

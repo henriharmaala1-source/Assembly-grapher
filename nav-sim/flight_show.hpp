@@ -95,6 +95,7 @@ public:
     // The FC's GNSS fix type (0 none, 3 3D), as GPS_RAW_INT reports it; < 0
     // where there is no FC to ask (the kinematic plant).
     virtual int gnssFix() const { return -1; }
+    virtual int fcPosSource() const { return -1; }   // FcTelemetry::posSource
 };
 
 // WORLD "place" (kestrel sitl --place DIR) is built from a map folder by

@@ -581,7 +581,7 @@ int main(int argc, char** argv) {
                 s.vehArmed = t.armed; s.vehBattery = t.battPct; s.vehBattV = t.battV;
                 s.vehAltM = t.altM;   s.vehRollDeg = t.rollDeg; s.vehPitchDeg = t.pitchDeg;
                 s.vehYawDeg = t.yawDeg; s.vehLat = t.lat; s.vehLon = t.lon;
-                s.vehSats = t.sats; s.vehFix = t.fixType;
+                s.vehSats = t.sats; s.vehFix = t.fixType; s.fcPosSource = t.posSource;
                 s.vehGroundspeed = t.groundspeedMs; s.vehLink = t.linkUp;
                 s.fcEkfValid = t.ekfValid; s.fcEkfVelVar = t.ekfVelVar;
                 s.fcEkfPosVar = t.ekfPosHorizVar; s.fcEkfFlags = t.ekfFlags;

@@ -243,6 +243,12 @@ bool SitlPlant::fcEkf(float& velVar, float& posVar, uint16_t& flags) const {
     return true;
 }
 
+int SitlPlant::fcPosSource() const {
+    FcTelemetry tel;
+    const_cast<MavlinkBackend&>(fc_).poll(tel);
+    return tel.posSource;
+}
+
 int SitlPlant::gnssFix() const {
     FcTelemetry tel;
     const_cast<MavlinkBackend&>(fc_).poll(tel);
@@ -250,7 +256,7 @@ int SitlPlant::gnssFix() const {
 }
 
 void SitlPlant::fault(const std::string& kind, bool on) {
-    if (kind == "gps-lost") fc_.setParam("SIM_GPS1_ENABLE", on ? 0.f : 1.f);
+    if (kind == "gps-lost" || kind == "gps-log-lost") fc_.setParam("SIM_GPS1_ENABLE", on ? 0.f : 1.f);
     else if (kind == "gust") {
         fc_.setParam("SIM_WIND_DIR", 90.f);
         fc_.setParam("SIM_WIND_TURB", on ? 2.f : 0.f);

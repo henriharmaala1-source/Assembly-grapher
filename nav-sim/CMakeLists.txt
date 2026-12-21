@@ -652,7 +652,7 @@ target_sources(kestrel PRIVATE atr.cpp ${ATR_CPP} ${ATR_AERIAL_CPP})
 # kestrel's own SITL parameter files (sitl/kestrel_*.parm), compiled in:
 # `kestrel sitl --ardupilot` writes them beside an ArduPilot SITL that has
 # none (the one --get-ardupilot fetches), so the exe alone is enough.
-foreach(P sitl dock vio oa)
+foreach(P sitl dock vio oa gpslog)
   set(_parm ${CMAKE_CURRENT_SOURCE_DIR}/sitl/kestrel_${P}.parm)
   set(_cpp ${CMAKE_CURRENT_BINARY_DIR}/embedded_parm_${P}.cpp)
   add_custom_command(OUTPUT ${_cpp}

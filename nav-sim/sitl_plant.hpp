@@ -101,6 +101,7 @@ public:
     void fault(const std::string& kind, bool on);
     bool fcEkf(float& velVar, float& posVar, uint16_t& flags) const override;
     int gnssFix() const override;
+    int fcPosSource() const override;
     long proximitySent() const { return proxSent_; }
     bool moduleWhileIdle() const override { return !p_.passenger && !p_.handsOff; }
     long proximityHeld() const { return proxHeld_; }

@@ -147,8 +147,14 @@ ControlCmd MissionController::update(WorldState& s, float dt) {
     // time the aircraft dead-reckoned 3.5-6 m (SITL truth, 4 runs) -- into a
     // wall of the gallery 2 times in 7 in CI. So it asks the FC to LAND now,
     // what that failsafe would do, without the wait.
-    hadGnss_ = hadGnss_ || s.vehFix >= 3;
-    if (hadGnss_ && s.vehFix < 3) {
+    // ONLY IF THE FC FLIES ON IT. A GPS fitted to be logged, for comparison
+    // with the VIO (EK3_SRC1_POSXY 6), loses its fix under trees and near
+    // walls while the aircraft's position is fine: that must change nothing,
+    // or it would land a healthy aircraft. Unknown (iNAV, no parameters yet)
+    // counts as flying on GPS.
+    const bool onGnss = s.fcPosSource < 0 || s.fcPosSource == 3;
+    hadGnss_ = hadGnss_ || (onGnss && s.vehFix >= 3);
+    if (onGnss && hadGnss_ && s.vehFix < 3) {
         phase_ = Phase::SETTLE; tPhase_ = 0.f;
         s.missionPhase = "LAND(gnss)";
         s.fcRequest = WorldState::FcRequest::LAND;

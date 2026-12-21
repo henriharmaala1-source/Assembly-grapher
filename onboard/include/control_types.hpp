@@ -70,6 +70,11 @@ struct FcTelemetry {
     float  baroAltM     = 0.f;     // baro/estimated altitude, m (MSP_ALTITUDE, cm res)
     int    sats         = 0;
     int    fixType      = 0;       // 0 none, 2 = 2D, 3 = 3D
+    // WHAT THE FC NAVIGATES ON, horizontally: ArduPilot's EK3_SRC1_POSXY
+    // (3 GPS, 6 ExternalNav = our VIO, 0 none), -1 unknown (iNAV; no
+    // parameters read yet). A GPS fitted only to be LOGGED, for comparison,
+    // is not 3: losing its fix must change nothing.
+    int    posSource    = -1;
     float  groundspeedMs = 0.f;
     float  groundCourseDeg = 0.f;  // GPS course over ground, deg (0 = North)
     uint16_t rc[18]{};             // current RC channel values, µs (from MSP_RC)

@@ -852,8 +852,8 @@ const char* SITL_SPEED[] = {"1", "2", "4"};
 // --fault: what to break mid-flight (kestrel_sitl.cpp FAULTS), and how long
 // the aircraft has to be safe.
 const char* SITL_FAULT[] = {"", "camera-stop", "depth-freeze", "gps-lost", "vio-lost", "companion-crash",
-                            "link-stall", "gust"};
-constexpr int NSITL_FAULT = 8;
+                            "link-stall", "gust", "gps-log-lost"};
+constexpr int NSITL_FAULT = 9;
 const char* SITL_FLIMIT[] = {"5", "10", "15"};
 const char* SITL_FWHEN[] = {"", "moving", "still"};
 const char* SITL_GPS[] = {"", "0", "1", "2.5"};
@@ -1388,6 +1388,8 @@ std::string blocker(const Cfg& c, const std::vector<TrackInput>& inputs,
         return "learned only needs a teach flight to learn from";
     if (c.mode == SITL && c.sFault == 4 && c.sEst == 0)
         return "vio-lost needs no GPS: pick the VIO (or SLAM) estimator";
+    if (c.mode == SITL && c.sFault == 8 && c.sEst == 0)
+        return "gps-log-lost: the GPS is only logged - pick the VIO (or SLAM) estimator";
     if (c.mode == SITL && c.sSortie && std::string(MISSION_WORLD[c.sWorld]) != "region" &&
         std::string(MISSION_WORLD[c.sWorld]) != "place")
         return std::string(SITL_SORTIE[c.sSortie]) + " flies the kilometre of country: pick world: region or place";

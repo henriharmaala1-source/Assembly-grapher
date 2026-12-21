@@ -73,6 +73,8 @@ const unsigned char* parm_vioBytes();
 std::size_t parm_vioSize();
 const unsigned char* parm_oaBytes();
 std::size_t parm_oaSize();
+const unsigned char* parm_gpslogBytes();
+std::size_t parm_gpslogSize();
 
 namespace {
 
@@ -138,7 +140,7 @@ struct Options {
 };
 
 const char* const FAULTS[] = {"camera-stop", "depth-freeze", "vio-lost", "gps-lost",
-                              "companion-crash", "link-stall", "gust"};
+                              "companion-crash", "link-stall", "gust", "gps-log-lost"};
 
 int usage() {
     std::fputs(usageText(), stderr);
@@ -299,11 +301,16 @@ bool parse(const std::vector<std::string>& a, Options& o) {
         for (const char* k : FAULTS) known = known || o.fault == k;
         if (!known) {
             std::fprintf(stderr, "[sitl] --fault is camera-stop, depth-freeze, vio-lost, gps-lost, companion-crash, "
-                                 "link-stall or gust (got '%s')\n", o.fault.c_str());
+                                 "link-stall, gust or gps-log-lost (got '%s')\n", o.fault.c_str());
             return false;
         }
         if (o.fault == "vio-lost" && !o.fp.vio && !o.fp.slam) {
             std::fprintf(stderr, "[sitl] --fault vio-lost needs --vio or --slam\n");
+            return false;
+        }
+        if (o.fault == "gps-log-lost" && !o.fp.vio && !o.fp.slam) {
+            std::fprintf(stderr, "[sitl] --fault gps-log-lost needs --vio or --slam (the GPS is only logged; the "
+                                 "aircraft flies on the vision)\n");
             return false;
         }
         if (o.faultAt < 1.f || o.faultFor <= 0.f || o.faultLimit <= 0.f) {
@@ -419,6 +426,7 @@ bool planArduPilot(const Options& o, const std::string& exeDir, ArduPilotRun& r,
     std::vector<std::string> want = {"copter.parm", "kestrel_sitl.parm"};
     if (o.dock) want.push_back("kestrel_dock.parm");
     if (o.fp.vio || o.fp.slam || o.sitl.vio) want.push_back("kestrel_vio.parm");
+    if (o.fault == "gps-log-lost") want.push_back("kestrel_gpslog.parm");   // after vio: the GPS on, only logged
     if (o.sitl.oa) want.push_back("kestrel_oa.parm");
     r.cwd = binDir;
     std::string defaults;
@@ -431,9 +439,9 @@ bool planArduPilot(const Options& o, const std::string& exeDir, ArduPilotRun& r,
         if (w.rfind("kestrel_", 0) == 0) {
             const std::string k = w.substr(8, w.size() - 8 - 5);
             const unsigned char* b = k == "sitl" ? parm_sitlBytes() : k == "dock" ? parm_dockBytes()
-                                   : k == "vio" ? parm_vioBytes() : parm_oaBytes();
+                                   : k == "vio" ? parm_vioBytes() : k == "gpslog" ? parm_gpslogBytes() : parm_oaBytes();
             const std::size_t n = k == "sitl" ? parm_sitlSize() : k == "dock" ? parm_dockSize()
-                                : k == "vio" ? parm_vioSize() : parm_oaSize();
+                                : k == "vio" ? parm_vioSize() : k == "gpslog" ? parm_gpslogSize() : parm_oaSize();
             std::ofstream out(fs::path(binDir) / w, std::ios::binary);
             out.write(reinterpret_cast<const char*>(b), std::streamsize(n));
             if (out) f = (fs::path(binDir) / w).string();
@@ -517,7 +525,10 @@ const char* usageText() {
         "              (nothing it sends reaches the FC), link-stall (that, for D s,\n"
         "              default 5), gust (8 m/s with turbulence, for D s, hitting it while\n"
         "              it hovers rather than mid-leg; SAFE = never over 1.5 m/s and\n"
-        "              no contact, through it and 5 s after). Otherwise SAFE = disarmed,\n"
+        "              no contact, through it and 5 s after), gps-log-lost (with --vio:\n"
+        "              a GPS fitted only to be LOGGED, kestrel_gpslog.parm, loses its fix;\n"
+        "              SAFE = nothing reacts -- the FC stays in GUIDED, the mission\n"
+        "              flies on, no contact). Otherwise SAFE = disarmed,\n"
         "              LAND / RTL / BRAKE, or holding still (< 0.3 m/s for 2 s) within\n"
         "              --fault-limit s (default 10) and no contact (touching down in\n"
         "              LAND is landing, not contact); exit 6 otherwise\n"
@@ -798,6 +809,7 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
     bool faultOn = false, faultCleared = false, faultContact = false;
     double faultT0 = -1, safeT = -1, stillSince = -1, movedAgainT = -1, lastEkfLogT = -1e9;
     double faultE0 = 0, faultN0 = 0, driftM = 0;   // where the fault struck; how far from it, at most, airborne
+    std::string reactedHow;                         // gps-log-lost: what reacted to it (should be nothing)
     size_t legsAtFault = 0;
     std::string safeHow;
     float movedAgainV = 0.f;
@@ -1343,7 +1355,23 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
                 }
                 if (faultOn && f.truth().u - f.floorZ() > 0.3f)
                     driftM = std::max(driftM, std::hypot(double(f.truth().e) - faultE0, double(f.truth().n) - faultN0));
-                if (faultOn && o.fault != "gust" && safeT < 0) {
+                // A GPS ONLY LOGGED, LOST: the right reaction is none. The FC
+                // never navigated on it (kestrel_gpslog.parm), so anything that
+                // changes -- a LAND, an RTL, a hold, the mission stopping -- is
+                // the companion or the FC mistaking a log for a sensor.
+                if (faultOn && o.fault == "gps-log-lost" && reactedHow.empty()) {
+                    FcTelemetry tel;
+                    plant->fc().poll(tel);
+                    const uint32_t m = plant->fc().copterMode();
+                    const std::string ph = f.state().missionPhase;
+                    if (!tel.armed) reactedHow = "disarmed";
+                    else if (m != mav::COPTER_GUIDED) reactedHow = "the FC left GUIDED (mode " + std::to_string(m) + ")";
+                    else if (ph.find("gnss") != std::string::npos) reactedHow = "the mission stopped: " + ph;
+                    if (!reactedHow.empty())
+                        std::printf("[sitl] t=%.1f s  REACTED to a GPS it does not fly on: %s\n", double(st.timeS),
+                                    reactedHow.c_str());
+                }
+                if (faultOn && o.fault != "gust" && o.fault != "gps-log-lost" && safeT < 0) {
                     const MavlinkBackend::SimTruth& tr = plant->fc().simTruth();
                     const float hs = std::hypot(tr.vN, tr.vE);
                     worstSpeed = std::max(worstSpeed, hs);
@@ -1588,8 +1616,16 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
     if (!o.realtime) plant->fc().setParam("SIM_SPEEDUP", float(o.speedup));
     plant->land();
     if (!o.fault.empty()) {
+        if (o.fault == "gps-log-lost" && faultOn) {
+            const size_t after = f.legs().size() - legsAtFault;
+            safeT = 0;
+            safeHow = !reactedHow.empty() ? "REACTED: " + reactedHow
+                    : after == 0          ? "NEVER FLEW ON"
+                                          : "unaffected: " + std::to_string(after) + " legs flown after it";
+            movedAgainT = -1;
+        }
         const bool safe = faultOn && safeT >= 0 && safeT <= o.faultLimit && !faultContact && movedAgainT < 0 &&
-                          safeHow != "BLOWN AWAY";
+                          safeHow != "BLOWN AWAY" && safeHow.rfind("REACTED", 0) != 0 && safeHow != "NEVER FLEW ON";
         std::printf("[sitl] FAULT %s: %s -- %s, worst speed after it %.2f m/s%s\n", o.fault.c_str(),
                     safe ? "SAFE" : "NOT SAFE",
                     !faultOn ? "never injected (the flight ended first)"

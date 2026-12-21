@@ -234,7 +234,10 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         mid-leg -- the first moment from T s (default 20) that the aircraft
         is moving faster than 0.5 m/s: camera-stop, depth-freeze (the
         camera handing back the same frame), vio-lost (with --vio),
-        gps-lost, companion-crash (nothing it sends reaches the FC),
+        gps-lost (the FC flying on GPS: it must LAND), gps-log-lost (with
+        --vio: a GPS fitted only to be LOGGED loses its fix -- it must change
+        nothing; kestrel_gpslog.parm), companion-crash (nothing it sends
+        reaches the FC),
         link-stall and gust (for D s, default 5; the gust waits instead for
         the aircraft to be hovering, and is passed if it is never blown over
         1.5 m/s and touches nothing). The verdict otherwise: how long until

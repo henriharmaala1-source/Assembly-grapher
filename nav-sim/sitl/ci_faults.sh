@@ -5,7 +5,7 @@
 # LAND / RTL / BRAKE, or holding still and STAYING still), and whether it
 # touched anything. From the repo root, or CI (.github/workflows/sitl-linux.yml):
 #
-#   nav-sim/sitl/ci_faults.sh [FAULT[+WHEN]...]   (default: all seven, and camera-stop
+#   nav-sim/sitl/ci_faults.sh [FAULT[+WHEN]...]   (default: all eight, and camera-stop
 #                                                 again while hovering: camera-stop+still)
 #
 # Expects ardupilot/build/sitl/bin/arducopter, ardupilot/Tools and
@@ -19,7 +19,7 @@ OUT=${OUT:-$ROOT/sitl_ci}
 AT=${AT:-15}
 mkdir -p "$OUT"
 FAULTS=("$@")
-[ ${#FAULTS[@]} -eq 0 ] && FAULTS=(camera-stop camera-stop+still depth-freeze vio-lost gps-lost companion-crash link-stall gust)
+[ ${#FAULTS[@]} -eq 0 ] && FAULTS=(camera-stop camera-stop+still depth-freeze vio-lost gps-lost gps-log-lost companion-crash link-stall gust)
 
 : > "$OUT/faults.txt"
 worst=0
@@ -32,6 +32,11 @@ for SPEC in "${FAULTS[@]}"; do
   FLAG=""
   # The VIO is the position only GNSS-denied; losing it means something there.
   if [ "$F" = vio-lost ]; then PARMS=$PARMS,$ROOT/nav-sim/sitl/kestrel_vio.parm; FLAG=--vio; fi
+  # The aircraft as it will fly: on the VIO, a GPS fitted only to be LOGGED.
+  # Losing that GPS must change nothing.
+  if [ "$F" = gps-log-lost ]; then
+    PARMS=$PARMS,$ROOT/nav-sim/sitl/kestrel_vio.parm,$ROOT/nav-sim/sitl/kestrel_gpslog.parm; FLAG=--vio
+  fi
   pkill -x arducopter 2>/dev/null; sleep 1
   ( cd "$OUT" && exec "$AP/build/sitl/bin/arducopter" --model + --speedup 1 -I0 -w \
         --defaults "$PARMS" > "$OUT/arducopter_fault_$SPEC.log" 2>&1 ) &

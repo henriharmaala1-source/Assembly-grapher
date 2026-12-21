@@ -916,7 +916,9 @@ void DownVio::scaleUpdate(double rawE, double rawN, bool good, double t) {
                          0.5 * (n1->iN + n0->iN) - 0.5 * (o1->iN + o0->iN)};
     const double dt = scLastT_ >= 0 ? std::max(0.0, t - scLastT_) : 0.1;
     scLastT_ = t;
-    const double d = std::exp(-dt / std::max(0.5, double(scp_.tauS)));
+    // forgetting by time AND by ground covered: another ground, another scale
+    const double L = std::max(5.0, double(scp_.groundFrac) * std::max(1.0, hUsed_));
+    const double d = std::exp(-dt / std::max(0.5, double(scp_.tauS)) - std::hypot(rawE, rawN) / L);
     scW_ = scW_ * d + 1.0;
     scXX_ *= d; scXY_ *= d;
     for (int a = 0; a < 2; ++a) {
@@ -932,6 +934,7 @@ void DownVio::scaleUpdate(double rawE, double rawN, bool good, double t) {
     if (varX < double(scp_.minExciteMps) * double(scp_.minExciteMps)) return;   // nothing to measure: hold
     scK_ = std::max(double(scp_.lo), std::min(double(scp_.hi), cov / varX));
     ++scN_;
+    scSinceM_ = 0.0;                           // measured here, over this ground
     sc_ += (1.0 / scK_ - sc_) * std::min(1.0, dt / std::max(0.1, double(scp_.slewS)));
 }
 
@@ -1358,11 +1361,20 @@ bool DownVio::step(const DownCam& dc, const sim::CamPose& a, double ekfHeightM, 
         if (hdgOn_ && r.valid) headingUpdate(imu, r.pose, t);
         double dE = r.pose.e - plE_, dN = r.pose.n - plN_;
         turn(dE, dN);
-        if (scp_.on) {
+        if (scp_.on && std::hypot(ve_, vn_) > scp_.maxSpeedMps) {
+            // TRAVELLING: none of it, and the measurement starts afresh.
+            scH_.clear();
+            scW_ = scXX_ = scXY_ = 0; scX_[0] = scX_[1] = scY_[0] = scY_[1] = 0;
+            sc_ = scApplied_ = 1.0;
+            scLastT_ = -1;
+        } else if (scp_.on) {
             // THE CAMERA'S SCALE (ScaleParams): measured on the raw motion,
             // applied to it -- the coast and everything after see true metres.
             scaleUpdate(dE, dN, r.valid, t);
-            if (r.valid) { dE *= sc_; dN *= sc_; }
+            const double L = std::max(5.0, double(scp_.groundFrac) * std::max(1.0, hUsed_));
+            scApplied_ = 1.0 + (sc_ - 1.0) * std::exp(-scSinceM_ / L);
+            if (r.valid) { dE *= scApplied_; dN *= scApplied_; }
+            scSinceM_ += std::hypot(dE, dN);
         }
         if (coast_.mode >= 1 && coast_.mode <= 4) {
             // THE LAST SPEED, AS THE IMU SAYS IT CHANGED.

@@ -541,6 +541,101 @@ needed, so the attitude is the likelier cause. How a stale attitude reads
 as missing texture is **not understood yet**. It may have been that run's
 own luck.
 
-**Not yet run:** the full trip (rv7's 3 legs, about 400 m) with the scale
-on. These four flew no trip, and the place fixes and the scale estimate
-have not yet been seen working together over a long flight.
+### And on a trip, as first built, it did harm
+
+None of the four A/B runs above flew a trip. The first film with one did, and
+**the VIO was 9.6 m off after 57 m** where rv7 had been 0.8 m off. The
+estimate measured the dock's x1.4 correctly, then held it while cruising,
+where there is nothing to measure. Every metre over fields and forest, where
+the plane model was right, was shrunk by a quarter.
+
+Fading the correction with the distance flown was not enough either. On the
+bench over the whole revisit trip (4 seeds), each leg's start and stop
+measured a number that did not describe the ground that leg then crossed:
+
+| back at the spot, whole trip, bench | seed 101 | 102 | 103 | 104 |
+|---|---|---|---|---|
+| plane + compass + IMU coast | 16.02 m | 5.91 m | 7.02 m | 10.17 m |
+| + scale, at any speed (faded by distance) | 21.48 m | 17.96 m | 15.97 m | 13.09 m |
+| **+ scale, only below 2.5 m/s** (`ScaleParams::maxSpeedMps`) | **15.42 m** | **5.57 m** | **6.44 m** | **9.89 m** |
+
+**So it is only for flying slowly:** the hover, the find, and the approach
+into the spot. Above 2.5 m/s it is neither measured nor applied, and it
+starts afresh when the aircraft slows. There it is a little better on every
+seed, from the slow approach over the dock's canopy. The SITL hover on seed
+101 was re-run with this version: FOUND THE SPOT AND DOCKED (found from 40 m
+5.5 s after arriving; touchdown 0.02 m from the pad's centre).
+
+## 9. The aircraft's own map, and the path in 3D
+
+The revisit film's main view used to be the chase camera, 4.5 m behind the
+aircraft and looking the way it flies. Its trail lay behind that camera, so
+all that ever showed of it was a stub. The main view is now a map, drawn the
+way ground-robot SLAM pictures are.
+
+### The map: motion stereo on the downward camera (`nav-sim/point_map.hpp`)
+
+A downward camera that has moved B metres sideways is a stereo pair with a
+B-metre baseline.
+
+1. **A new keyframe** is taken each time the aircraft has moved 12% of its
+   height (4.8 m at 40 m).
+2. **The pair is rectified.** The last keyframe and the new frame are both
+   turned by the IMU's attitude (a pure-rotation homography) to look
+   straight down, with the image's x axis along the move.
+3. **Semi-global matching** gives a disparity d per pixel, and the depth is
+   f·B/d.
+4. **Every third pixel goes into the world** with its grey level, one point
+   per 0.3 m cell.
+
+**It is built at the ESTIMATED poses:** the VIO's position (with the place
+fixes), the IMU's attitude and the baro's height, never the truth. A scale
+error stretches the map, a drift shears it, and ground seen twice lands
+twice.
+
+`point_map_check` (ctest) flies a straight pass over a region at 40 m on the
+true poses, which tests the stereo alone. It got 17 pairs and 201k points.
+Each point's distance to the nearest true surface: **median 0.22 m, p90
+1.81 m, 91% within 2 m.** The trees stand up in 3D: crowns, gaps, the
+forest's edge. It costs one SGBM run per pair, about every 5 m, and only
+while a film is being made.
+
+### The views
+
+- **Splats.** Each point is a square sized and faded by distance, the
+  nearest winning.
+- **Fog for the unknown.** The background is a grey fog, so what nothing
+  saw is never drawn as open ground.
+- **Paths clipped at the near plane.** A path running past the eye is drawn
+  up to the eye instead of vanishing.
+
+The main view is that map seen from behind and above: 0.9H + 25 m back, 0.5H +
+20 m up, following the direction of travel. On it are:
+
+- black: where the aircraft believes it flew;
+- orange: where it truly flew;
+- green, dashed: the route ahead, from the target now through the legs
+  still to fly and back to the spot;
+- the ground tracks of both, and the spot as a ring with a pole.
+
+Two insets sit at the bottom, as in the ground-robot pictures. Left: **the
+map drawn from where the VIO thinks the camera is.** Right: **what the
+camera sees.** The route ahead is drawn on the ground in both.
+
+### What it is for
+
+- **A check on the estimate that needs no truth.** The two insets line up
+  only if the pose and the scale are right. Drift slides one against the
+  other; a scale error makes the map breathe in and out against the live
+  frame. Section 8's x1.57 would have been plain to see. On real hardware
+  there is no orange line, and this comparison is what is left.
+- **The gap between belief and truth** shows as black against orange.
+- **Intent.** The route ahead, in 3D and on the camera's own picture, says
+  where it is going next.
+
+**What it is not:** a better estimate. Nothing in the flight reads the map.
+
+**The step that would change that:** the same motion-stereo depth handed to
+the VIO in place of the rangefinder's flat plane. The plane is the root of
+the clearing error that section 8 had to measure out against the IMU. That
+step is not taken here.

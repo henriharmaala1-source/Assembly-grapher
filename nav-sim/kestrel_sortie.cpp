@@ -23,6 +23,7 @@
 #include "flight_view.hpp"
 #include "footage.hpp"
 #include "geo_memory.hpp"
+#include "point_map.hpp"
 #include "kestrel_gcs.hpp"
 #include "mavlink_msgs.hpp"
 
@@ -818,6 +819,16 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
     cv::Point2f lastTrue(0, 0);
     bool haveLastTrue = false;
     std::vector<cv::Point2f> pathTrue, pathEst;
+    // THE AIRCRAFT'S OWN MAP (point_map.hpp), for the film: motion stereo on
+    // the downward camera at the ESTIMATED poses, and the paths in 3D -- the
+    // estimate, the truth, the route ahead -- drawn from behind and above and
+    // from where the VIO thinks the camera is (docs/place_and_vio.md s. 9).
+    kpm::PointMap pmap;
+    kpm::View camEst;                       // the downward camera, as estimated, last frame
+    bool haveCamEst = false;
+    std::vector<cv::Point3f> est3, true3;   // world ENU
+    double ovYaw = 0;                       // the overview's heading, smoothed
+    bool ovInit = false;
     kvid::Series sErr{{}, {}, cv::Scalar(255, 255, 255), "off the spot (truth)", 3},
         sVio{{}, {}, cv::Scalar(255, 220, 60), "VIO error"};
     int rc = 0;
@@ -842,9 +853,114 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
         }
         vview.update(vsnap);
         vsnap.phase = kPh[ph];
-        put(vview.chase(vsnap, 1280, 720), 0, 0);
         const sim::CamPose& tp = f.truth();
         const float h = tp.u - f.floorZ() - 0.15f;
+        // THE MAP FROM BEHIND AND ABOVE, with the paths in 3D, and two insets
+        // as one reads such a map: the map from where the VIO thinks the
+        // camera is, and what the camera sees -- they line up only if the
+        // estimate is right.
+        {
+            const double gU = f.floorZ();
+            const double aE = haveCamEst ? camEst.e : tp.e, aN = haveCamEst ? camEst.n : tp.n;
+            const double aU = haveCamEst ? camEst.u + 0.08 : tp.u;
+            const double H = std::max(5.0, aU - gU);
+            // the heading: the way the estimate is moving, held while hovering
+            if (est3.size() >= 2) {
+                const cv::Point3f& b = est3.back();
+                const cv::Point3f& q = est3[est3.size() >= 6 ? est3.size() - 6 : 0];
+                const double de = b.x - q.x, dn = b.y - q.y;
+                if (std::hypot(de, dn) > 1.5) {
+                    const double want = std::atan2(de, dn);
+                    if (!ovInit) { ovYaw = want; ovInit = true; }
+                    ovYaw += std::remainder(want - ovYaw, 2.0 * kPi) * 0.05;
+                }
+            }
+            if (!ovInit) { ovYaw = padYawRad; ovInit = true; }
+            const double fe = std::sin(ovYaw), fn = std::cos(ovYaw);
+            const double back = 0.9 * H + 25.0, up = 0.5 * H + 20.0;
+            // aimed between the aircraft and the ground ahead: both in frame,
+            // and the route ahead with them (at the ground ahead, the aircraft
+            // 40 m above it sat at the top edge and the route ran off it)
+            const kpm::View ov = kpm::lookAt(aE - fe * back, aN - fn * back, aU + up, aE + fe * 0.5 * H,
+                                             aN + fn * 0.5 * H, gU + 0.35 * H, 1280, 720, 70.f);
+            // THE ROUTE AHEAD, as the aircraft will fly it: the target now, the
+            // legs still to fly, back to the spot -- in the frame it flies in.
+            std::vector<cv::Point3f> ahead;
+            auto via = [&](double e, double n) {
+                if (ahead.empty()) { ahead.push_back({float(aE), float(aN), float(aU)}); }
+                const cv::Point3f a0 = ahead.back();
+                const cv::Point3f a1{float(e), float(n), float(aU)};
+                const int k = std::max(1, int(cv::norm(a1 - a0) / 2.0));
+                for (int i = 1; i <= k; ++i) ahead.push_back(a0 + (a1 - a0) * (float(i) / float(k)));
+            };
+            if (haveTgt && (ph == TRIP || ph == RETURN || ph == FIND)) {
+                via(f.spawnE() + tgtE, f.spawnN() + tgtN);
+                if (ph == TRIP)
+                    for (size_t k = leg + 1; k < legs.size(); ++k) via(spotE + legs[k].y, spotN + legs[k].x);
+                if (ph == TRIP || ph == RETURN) via(spotE, spotN);
+            }
+            auto ground = [&](const std::vector<cv::Point3f>& v) {
+                std::vector<cv::Point3f> g = v;
+                for (cv::Point3f& q : g) q.z = float(gU);
+                return g;
+            };
+            std::vector<cv::Point3f> ring;
+            for (int k = 0; k <= 36; ++k)
+                ring.push_back({float(spotE + 4.0 * std::sin(k * kPi / 18)), float(spotN + 4.0 * std::cos(k * kPi / 18)), float(gU)});
+            std::vector<kpm::Path> paths;
+            paths.push_back({ground(est3), cv::Scalar(170, 170, 170), 1, false});
+            paths.push_back({ground(ahead), cv::Scalar(120, 190, 120), 1, true});
+            if (learnN > 0) {
+                paths.push_back({ring, cv::Scalar(40, 150, 40), 2, false});
+                paths.push_back({{{float(spotE), float(spotN), float(gU)}, {float(spotE), float(spotN), float(aU)}},
+                                 cv::Scalar(40, 150, 40), 1, true});
+            }
+            paths.push_back({true3, cv::Scalar(40, 110, 235), 2, false});
+            paths.push_back({est3, cv::Scalar(25, 25, 25), 3, false});
+            paths.push_back({ahead, cv::Scalar(40, 150, 40), 3, true});
+            // the aircraft, where it believes it is
+            const float c = float(0.06 * H);
+            paths.push_back({{{float(aE - c), float(aN), float(aU)}, {float(aE + c), float(aN), float(aU)}}, cv::Scalar(0, 0, 0), 3, false});
+            paths.push_back({{{float(aE), float(aN - c), float(aU)}, {float(aE), float(aN + c), float(aU)}}, cv::Scalar(0, 0, 0), 3, false});
+            cv::Mat main = kpm::render(pmap.points(), ov, paths);
+            {
+                cv::Mat band = main(cv::Rect(0, 0, 1280, 84));
+                cv::Mat white(band.size(), band.type(), cv::Scalar(240, 240, 240));
+                cv::addWeighted(band, 0.25, white, 0.75, 0.0, band);
+            }
+            cv::putText(main, "THE AIRCRAFT'S OWN MAP (downward camera, motion stereo, at its ESTIMATED poses)", {14, 28},
+                        cv::FONT_HERSHEY_SIMPLEX, 0.6, cv::Scalar(30, 30, 30), 1, cv::LINE_AA);
+            cv::putText(main, "black: where it believes it flew   orange: where it truly flew   green, dashed: the route ahead   "
+                              "green ring: the spot", {14, 52}, cv::FONT_HERSHEY_SIMPLEX, 0.45, cv::Scalar(60, 60, 60), 1, cv::LINE_AA);
+            char b[160];
+            std::snprintf(b, sizeof b, "%zu points from %d stereo pairs", pmap.points().size(), pmap.pairs());
+            cv::putText(main, b, {14, 74}, cv::FONT_HERSHEY_SIMPLEX, 0.45, cv::Scalar(60, 60, 60), 1, cv::LINE_AA);
+            // THE INSETS: the map from the estimated camera | the live frame,
+            // the route ahead on the ground in both.
+            if (haveCamEst) {
+                std::vector<kpm::Path> fp{{ground(ahead), cv::Scalar(40, 150, 40), 3, true}};
+                if (learnN > 0) fp.push_back({ring, cv::Scalar(40, 150, 40), 2, false});
+                cv::Mat fm = kpm::render(pmap.points(), camEst, fp, 0.5f, 7);
+                cv::Mat live;
+                cv::cvtColor(down.grey(), live, cv::COLOR_GRAY2BGR);
+                for (const kpm::Path& q : fp) kpm::drawPath(live, camEst, q);
+                const cv::Size is(360, 270);
+                cv::Mat a, bb;
+                cv::resize(fm, a, is, 0, 0, cv::INTER_AREA);
+                cv::resize(live, bb, is, 0, 0, cv::INTER_AREA);
+                cv::rectangle(a, {0, 0}, {is.width - 1, is.height - 1}, cv::Scalar(90, 90, 90), 2);
+                cv::rectangle(bb, {0, 0}, {is.width - 1, is.height - 1}, cv::Scalar(90, 90, 90), 2);
+                cv::rectangle(a, {2, 2}, {is.width - 3, 28}, cv::Scalar(245, 245, 245), cv::FILLED);
+                cv::rectangle(bb, {2, 2}, {is.width - 3, 28}, cv::Scalar(30, 30, 30), cv::FILLED);
+                cv::putText(a, "the map, from where the VIO puts the camera", {8, 20}, cv::FONT_HERSHEY_SIMPLEX, 0.45,
+                            cv::Scalar(30, 30, 30), 1, cv::LINE_AA);
+                cv::putText(bb, "what the camera sees", {8, 20}, cv::FONT_HERSHEY_SIMPLEX, 0.45, cv::Scalar(240, 240, 240), 1,
+                            cv::LINE_AA);
+                a.copyTo(main(cv::Rect(30, 720 - 30 - is.height, is.width, is.height)));
+                bb.copyTo(main(cv::Rect(1280 - 30 - is.width, 720 - 30 - is.height, is.width, is.height)));
+            }
+            put(main, 0, 0);
+        }
         // STATUS.
         {
             cv::Mat hud(200, 640, CV_8UC3, cv::Scalar(26, 30, 34));
@@ -917,10 +1033,9 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
         }
         // BOTTOM: the downward camera, the error plot, the dock.
         {
-            cv::Mat d;
-            cv::resize(down.annotated(), d, {480, 360}, 0, 0, cv::INTER_AREA);
-            put(d, 0, 720);
-            caption(fr, "DOWNWARD CAMERA  yellow: VIO tracks  magenta: the pad", 8, 740);
+            // the true world, from behind the aircraft (the downward camera is
+            // in the main view's inset now)
+            put(vview.chase(vsnap, 480, 360), 0, 720);
         }
         {
             double top = 2.0;
@@ -1008,8 +1123,13 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                             aN += imuBF * std::cos(hy) - imuBR * std::sin(hy) + 0.05 * imuNorm(imuRng);
                         }
                         dvio.imuAccel(aE, aN, simT);
+                        imuT = simT; imuVE = st.vE; imuVN = st.vN;
+                    } else if (imuT < 0) {
+                        imuT = simT; imuVE = st.vE; imuVN = st.vN;
                     }
-                    imuT = simT; imuVE = st.vE; imuVN = st.vN;
+                    // (SITL's clock not moved on since the last one: the
+                    // reference is kept, so this change is in the next sample
+                    // -- overwriting it here lost it from the integral.)
                 }
             }
 
@@ -1041,6 +1161,25 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                     dvio.reset(an, ekfH, f.world());
                 }
                 if (dvio.started() && !anchored && ph != DOWN) dvio.step(down, tp, ekfH, f.world(), simT);
+                // THE MAP, for the film only: the frame at the pose the aircraft
+                // BELIEVES -- the VIO's position (and the place fixes'), the IMU's
+                // attitude, the baro's height -- never the truth.
+                if (vid.isOpen() && dvio.started() && liftedOff && h > 3.f) {
+                    kpm::View v;
+                    v.e = dvio.e() + pfOffE; v.n = dvio.n() + pfOffN;
+                    v.u = f.floorZ() + 0.15 + ekfH - 0.08;
+                    const geo::CamPose gp = geo::CamPose::fromAttitude(v.e, v.n, 1.f, dvio.imuRoll(), dvio.imuPitch(),
+                                                                       dvio.imuYaw());
+                    std::copy(gp.R, gp.R + 9, v.R);
+                    v.cam = down.cam();
+                    camEst = v;
+                    haveCamEst = true;
+                    pmap.add(down.grey(), v, float(std::max(1.0, dvio.rangefinder())), simT);
+                    const cv::Point3f pe(float(v.e), float(v.n), float(v.u + 0.08));
+                    if (est3.empty() || cv::norm(pe - est3.back()) > 0.5) est3.push_back(pe);
+                    const cv::Point3f pt(tp.e, tp.n, tp.u);
+                    if (true3.empty() || cv::norm(pt - true3.back()) > 0.5) true3.push_back(pt);
+                }
                 if (dvio.started() && (ph == TRIP || ph == RETURN)) {
                     if (!pfInit) {
                         // the trip starts over the spot the camera just learned: trusted
@@ -1387,10 +1526,11 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                 attMax[0] = attMax[1] = attMax[2] = attMax[3] = 0;
                 attSum = 0; attN = 0; attOver10 = 0;
                 lastPrint = simT;
-                std::printf("[sitl] t=%5.1f s  %-28s up %5.1f m  flown %5.0f m  VIO err %.2f m  ODOMETRY %ld  FC %s\n",
+                std::printf("[sitl] t=%5.1f s  %-28s up %5.1f m  flown %5.0f m  VIO err %.2f m  ODOMETRY %ld  FC %s"
+                            "  scale x%.2f (%d)\n",
                             simT - simStart, kPh[ph], double(h), flownM,
                             dvio.started() ? std::hypot(dvio.e() + pfOffE - tp.e, dvio.n() + pfOffN - tp.n) : 0.0, odomSent,
-                            plant.stageName());
+                            plant.stageName(), dvio.scaleCorr(), dvio.scaleUpdates());
             }
             if (vid.isOpen() && simT >= nextVideoT && liftedOff) {
                 nextVideoT = simT + 0.1;

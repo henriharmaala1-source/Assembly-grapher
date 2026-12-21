@@ -316,18 +316,33 @@ public:
     // exponentially weighted over tauS; the slope is the camera's scale, and
     // each frame's motion is divided by it. Only while there is something to
     // measure: the IMU's velocity changes must spread at least minExciteMps
-    // (a hover's own sway, a leg's start or stop) -- otherwise the last value
-    // is held, which is right in steady cruise over the same ground.
+    // (a hover's own sway, a leg's start or stop).
+    // THE SCALE BELONGS TO THE GROUND, NOT TO THE AIRCRAFT. Held at its last
+    // value it was right over the dock and WRONG on the trip: measured x1.4
+    // over the clearing, it went on shrinking every metre by a quarter over
+    // fields and forest where the plane model was right, at 5 m/s with nothing
+    // to measure -- 9.6 m off after 57 m (SITL). So the correction fades back
+    // to none with the distance flown since it was last measured, over
+    // groundFrac of the height (a footprint): in a hover it all applies, a
+    // footprint away none of it does.
+    // AND ONLY SLOW. Even faded, measured at each leg's start and stop it
+    // spoiled the legs between (downvio_bench, the whole revisit trip, 4
+    // seeds: back at the spot 16.0 -> 21.5, 5.9 -> 18.0, 7.0 -> 16.0,
+    // 10.2 -> 13.1 m): one number does not describe the ground a leg crosses.
+    // Over maxSpeedMps it is neither measured nor applied, and starts afresh
+    // when the aircraft slows -- the hover, the approach: where it was proven.
     struct ScaleParams {
         bool on = false;
         float tauS = 6.f;            // the regression's memory
         float minExciteMps = 0.3f;   // the IMU's velocity changes: rms at least this
         float lo = 0.6f, hi = 1.7f;  // the camera's scale (raw / true) believed within
         float slewS = 2.f;           // the correction follows the estimate this fast
+        float groundFrac = 0.5f;     // the correction fades over this much of the height, flown
+        float maxSpeedMps = 2.5f;    // faster: none of it
     };
     void setScale(const ScaleParams& p) { scp_ = p; }
     double scaleRaw() const { return scK_; }          // the camera's scale (raw / true), last measured
-    double scaleCorr() const { return sc_; }          // what each frame's motion is multiplied by
+    double scaleCorr() const { return scApplied_; }   // what each frame's motion is multiplied by now
     int scaleUpdates() const { return scN_; }
 
     // FUSED DEPTH AND MOTION (kestrel sitl --vio-depth fused; measured by
@@ -467,6 +482,7 @@ private:
     // the camera's scale (ScaleParams)
     ScaleParams scp_;
     double sc_ = 1.0, scK_ = 1.0, scLastT_ = -1;
+    double scApplied_ = 1.0, scSinceM_ = 0.0;            // the faded correction; metres since measured
     int scN_ = 0;
     double scRawE_ = 0, scRawN_ = 0;                      // the camera's raw track (good frames, unscaled)
     struct ScS { double t, cE, cN, iE, iN; };

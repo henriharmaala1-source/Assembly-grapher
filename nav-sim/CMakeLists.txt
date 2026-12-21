@@ -13,7 +13,8 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs)
+# calib3d: point_map's motion stereo (StereoSGBM).
+find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs calib3d)
 find_package(OpenCV QUIET COMPONENTS highgui)
 find_package(OpenCV QUIET OPTIONAL_COMPONENTS videoio)
 
@@ -495,6 +496,8 @@ add_executable(kestrel
   kestrel_dock.cpp
   dock_world.cpp
   dock_video.cpp
+  # the downward camera's own 3D map (motion stereo) and its views
+  point_map.cpp
   # `kestrel gcs`: a ground station on the same codec and links
   # (onboard/docs/GCS_PLAN.md). The core has no OpenCV; the views do.
   kestrel_gcs_core.cpp
@@ -611,6 +614,19 @@ if(BUILD_TESTS)
   target_link_libraries(downvio_bench PRIVATE navcore ${OpenCV_LIBS})
   target_compile_definitions(downvio_bench PRIVATE KESTREL_HAVE_OBJDETECT=1)
   set_tests_properties(revisit_check PROPERTIES TIMEOUT 300)
+  # The downward camera's own map (point_map.cpp): a straight pass over a
+  # region's woods at 40 m, motion stereo on the true poses, every point's
+  # height against the true surface under it.
+  add_executable(point_map_check test/point_map_check.cpp point_map.cpp dock_video.cpp geo_world.cpp atr.cpp
+                 flight_show.cpp flight_view.cpp ${KESTREL_AUTONOMY_SRC}
+                 ../onboard/src/lock_tracker_fused.cpp ../onboard/src/crop_filters.cpp
+                 ../onboard/src/gray_frame.cpp ../onboard/src/optical_flow.cpp)
+  target_include_directories(point_map_check PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../onboard/include ${OpenCV_INCLUDE_DIRS})
+  target_link_libraries(point_map_check PRIVATE navcore ${OpenCV_LIBS})
+  target_compile_definitions(point_map_check PRIVATE KESTREL_HAVE_OBJDETECT=1)
+  add_test(NAME point_map_check COMMAND point_map_check)
+  set_tests_properties(point_map_check PROPERTIES TIMEOUT 300)
   set_tests_properties(flight_show_check PROPERTIES ENVIRONMENT "FLIGHT_LOWRES=1")
 endif()
 # THE VEHICLE ATR's model (atr.hpp; trained by test/atr_train on simulated

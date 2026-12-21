@@ -16,6 +16,10 @@ namespace {
 
 using sim::VoxelWorld;
 constexpr float kPi = 3.14159265358979f;
+// The tone table's size, and the square root of its brightest entry. Out here
+// because MSVC will not let a lambda without captures use a local constexpr.
+constexpr int kCurveN = 4096;
+constexpr float kCurveTop = 4.f;
 
 struct V3 {
     float x = 0, y = 0, z = 0;
@@ -1277,12 +1281,12 @@ cv::Mat Film::Impl::develop(const cv::Mat& pic) {
 
     // The ACES curve (Narkowicz's fit) and the display's, tabled on the square
     // root: fine where it is dark.
-    constexpr int N = 4096;
-    constexpr float TOP = 4.f;                    // sqrt of the brightest entry
+    constexpr int N = kCurveN;
+    constexpr float TOP = kCurveTop;
     static const std::vector<uchar> curve = [] {
-        std::vector<uchar> t(N + 1);
-        for (int i = 0; i <= N; ++i) {
-            const float r = TOP * float(i) / float(N), q = r * r;
+        std::vector<uchar> t(kCurveN + 1);
+        for (int i = 0; i <= kCurveN; ++i) {
+            const float r = kCurveTop * float(i) / float(kCurveN), q = r * r;
             const float a = clamp01((q * (2.51f * q + 0.03f)) / (q * (2.43f * q + 0.59f) + 0.14f));
             t[size_t(i)] = cv::saturate_cast<uchar>(255.f * (a <= 0.0031308f ? 12.92f * a : 1.055f * std::pow(a, 1.f / 2.4f) - 0.055f));
         }

@@ -455,3 +455,92 @@ final search needs a still hover (0.6 m, under 0.3 m/s for 2 s). With
 real sensors the EKF swaps cores and the aircraft never quite settles: one
 find, then no more. The same happened without place fixes. That is the
 next problem.
+**(Solved below, section 8: the cause was the VIO's scale, not the EKF.)**
+
+## 8. The hover over the spot: the VIO's scale, measured against the IMU
+
+### What was wrong
+
+rv7's find stage hovered for two minutes at about 10 deg of tilt. The tilt
+was often pinned at ATC_ANGLE_MAX's 15 deg, at 0.6-0.9 m/s of true speed,
+and the 2 s settle needed to look never came. ArduPilot's own log
+(`SIM2` truth against `VISP` and `XKF*`) said why:
+
+- **The lane swaps did not matter here.** During the find, the two EKF
+  cores agreed to within 0.1 m. The swaps came from the trip.
+- **Attitude was not leaking into position.** The VIO's error had a
+  correlation of 0.03 with the tilt.
+- **The VIO read the hover's motion 1.57x too large**, and about 0.3 s early.
+  The position loop was being driven at about 1.5 times its gain, and it
+  rang.
+
+The 1.57 comes from the dock's clearing:
+
+- the rangefinder sees the clearing's ground, 40 m down;
+- most of what the camera tracks is the canopy round it, about 25 m down;
+- the plane model scales every pixel by the rangefinder's 40 m.
+
+`downvio_bench` on short legs over four docks at 40 m confirms it. The
+plane model's legs read **x1.07 to x1.33, on every leg of every dock**.
+
+### The fix
+
+What a VIO is for: the accelerometer feels the true change of velocity and
+the camera sees a scaled one (`DownVio::ScaleParams`).
+
+- **The fit.** Over 1 s windows the camera's velocity change is regressed
+  on the IMU's, over both axes. An intercept takes out the IMU's offset.
+  The fit is exponentially weighted over 6 s.
+- **The correction.** The slope is the camera's scale. Each frame's motion
+  is divided by it, slewed over 2 s.
+- **When it measures.** Only while the IMU's velocity changes spread at
+  least 0.3 m/s. Otherwise the last value is held, which is right in a
+  steady cruise over the same ground.
+
+| bench, 4 docks x 6 legs | mean leg scale error |
+|---|---|
+| plane + compass + IMU coast (the sortie's defaults) | 22% |
+| **the same, scale measured against the IMU** (`-sc`) | **6%** (measured x1.21, x1.12, x1.19, x1.03) |
+| fused depth | 5.5% (but only 16% of rays anchored, and no better over the whole trip: section 4) |
+
+Raw: [downvio_bench_dock_scale.csv](downvio_bench_dock_scale.csv).
+
+**The sortie never fed the VIO an IMU.** `kestrel_sortie.cpp` never
+called `DownVio::imuAccel`. Section 6's "last speed + IMU" coast (mode 3)
+had been running in SITL on the last speed alone. The companion's IMU is
+now built from SITL's truth: the velocity change between truth frames. With
+`--sensors real` it adds the bench's airframe-fixed ~0.08 m/s^2 offset
+(wandering) and noise.
+
+### In SITL, 4 docks
+
+The revisit runs with no trip (`--trip 0,0`), so it goes straight to the
+find stage. Real sensors, 40 m, `--vio-scale imu` against `off`. The truth
+is SITL's own.
+
+| | the 40 m hover at the spot: true speed rms / mean tilt | result |
+|---|---|---|
+| **scale measured (4 docks)** | **0.12-0.32 m/s / 1.3-2.7 deg** | **FOUND THE SPOT AND DOCKED on all 4**: found from 40 m 4-18 s after arriving, truly 0.12-0.45 m off; over the spot from 15 m, truly 0.15-0.78 m off; touched down 0.01-0.02 m from the pad's centre |
+| scale off (4 docks) | 0.83-1.71 m/s / 8.4-9.7 deg | none in 90-100 s of hovering; stopped at 150 s. Seeds 101 and 102 never finished the return stage, which needs the same 2 s of stillness. Seed 103 got one look in, truly 6.9 m off. |
+
+Once the estimate has converged, seed 101's hover was 0.05-0.09 m/s at
+0.5 deg. Raw: [sitl_revisit_hover_ab.csv](sitl_revisit_hover_ab.csv); one
+whole run: [sitl_revisit_hover_scale_log.txt](sitl_revisit_hover_scale_log.txt).
+
+**Two smaller changes went in with it.**
+
+- **The find's prior uses the frame's own IMU attitude**, as the place fixes
+  do, instead of the FC's late ATTITUDE.
+- **`LocaliseParams::flatLevelsUp`** (the find uses 2) tries coarser levels
+  past one too flat to describe.
+
+On the first take with the scale fix, the look from 15 m was refused as
+"too little texture" 271 times in 275. With these two changes it matched
+every time, at level 1 with 57-163 inliers. The coarser levels were never
+needed, so the attitude is the likelier cause. How a stale attitude reads
+as missing texture is **not understood yet**. It may have been that run's
+own luck.
+
+**Not yet run:** the full trip (rv7's 3 legs, about 400 m) with the scale
+on. These four flew no trip, and the place fixes and the scale estimate
+have not yet been seen working together over a long flight.

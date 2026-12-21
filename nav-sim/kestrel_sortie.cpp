@@ -9,6 +9,7 @@
 #include <deque>
 #include <filesystem>
 #include <map>
+#include <random>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -710,6 +711,17 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
         cp.mode = 3;
         dvio.setCoast(cp);
     }
+    // THE CAMERA'S SCALE, MEASURED AGAINST THE IMU (DownVio::ScaleParams):
+    // over the dock's clearing the plane model read every metre as 1.2-1.6,
+    // and the hover over the spot rang at 10 deg of tilt for minutes -- it
+    // never settled to look (docs/place_and_vio.md, "the hover").
+    {
+        kvid::DownVio::ScaleParams sp;
+        sp.on = a.vioScale;
+        dvio.setScale(sp);
+    }
+    std::printf("[sitl] downward VIO scale: %s\n", a.vioScale ? "measured against the IMU (the clearing's canopy)"
+                                                               : "the rangefinder's plane as it is");
     std::printf("[sitl] downward VIO heading: %s\n", a.vioCompass ? "the compass's (10 s low-pass)" : "its own");
     {
         // --vio-depth fused: the surface filter and the beam's remembered track.
@@ -728,6 +740,12 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
     }
     geo::Memory mem;
     geo::LocaliseParams lp;
+    // FINDING THE SPOT: from 15 m over the dock's clearing the finest level
+    // was too flat 271 times in 275 and nothing coarser was tried
+    // (LocaliseParams::flatLevelsUp).
+    geo::LocaliseParams lpFind = lp;
+    lpFind.flatLevelsUp = 2;
+    double findLogT = -1e9;
     // MID-TRIP PLACE FIXES (docs/place_and_vio.md, section 7): on the trip and
     // the way back, once a second, the camera localised against the spot and
     // the views this flight learned on the way (learned while trusted, used
@@ -929,6 +947,16 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
         return fr;
     };
 
+    // the companion's IMU (fed below): its own noise, seeded by the world's seed
+    std::mt19937 imuRng(fp.seed * 7919u + 13u);
+    std::normal_distribution<double> imuNorm(0.0, 1.0);
+    double imuT = -1, imuVE = 0, imuVN = 0;
+    long imuCount = -1;
+    double imuBF = 0, imuBR = 0;
+    {
+        const double th = std::uniform_real_distribution<double>(0.0, 2.0 * kPi)(imuRng);
+        imuBF = 0.08 * std::cos(th); imuBR = 0.08 * std::sin(th);
+    }
     while (true) {
         const double t0 = wallS();
         f.tick();
@@ -959,6 +987,31 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
             if (ph == PAD && liftedOff) setPh(CLIMB, simT);
             // The height the companion knows: the EKF's (baro), from where it armed.
             const double ekfH = tel.localValid && ekfD0Set ? -(tel.localD - ekfD0) : 0.0;
+
+            // THE COMPANION'S IMU: the true change of velocity between SITL's
+            // truth frames (an IMU integrated between them), with --sensors
+            // real an offset fixed to the airframe (~0.08 m/s^2, wandering --
+            // downvio_bench --imu-real's) and noise. Until this the VIO's coast
+            // (mode 3) ran here with no IMU at all: the last speed, held.
+            {
+                const MavlinkBackend::SimTruth& st = plant.fc().simTruth();
+                if (st.valid && st.count != imuCount) {
+                    imuCount = st.count;
+                    if (imuT >= 0 && simT - imuT > 1e-3) {
+                        const double dt = simT - imuT;
+                        double aE = (double(st.vE) - imuVE) / dt, aN = (double(st.vN) - imuVN) / dt;
+                        if (a.realSensors) {
+                            imuBF += 0.002 * std::sqrt(dt) * imuNorm(imuRng);
+                            imuBR += 0.002 * std::sqrt(dt) * imuNorm(imuRng);
+                            const double hy = double(st.yawRad);
+                            aE += imuBF * std::sin(hy) + imuBR * std::cos(hy) + 0.05 * imuNorm(imuRng);
+                            aN += imuBF * std::cos(hy) - imuBR * std::sin(hy) + 0.05 * imuNorm(imuRng);
+                        }
+                        dvio.imuAccel(aE, aN, simT);
+                    }
+                    imuT = simT; imuVE = st.vE; imuVN = st.vN;
+                }
+            }
 
             // THE DOWNWARD CAMERA, 10 Hz: the VIO, the marker, and ODOMETRY to the FC.
             if (simT >= nextDownT) {
@@ -1110,6 +1163,13 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                 return simT - slowSince > 2.0;
             };
             auto prior = [&]() {
+                // The attitude the frame was TAKEN at, the companion's IMU's (as
+                // the place fixes do): the FC's ATTITUDE arrives late, and 1 deg
+                // of a lean at 40 m is 0.7 m on the ground.
+                if (dvio.started())
+                    return geo::CamPose::fromAttitude(dvio.e() + pfOffE, dvio.n() + pfOffN,
+                                                      float(std::max(1.0, dvio.rangefinder())), dvio.imuRoll(),
+                                                      dvio.imuPitch(), dvio.imuYaw());
                 return geo::CamPose::fromAttitude(dvio.e() + pfOffE, dvio.n() + pfOffN, float(std::max(1.0, dvio.rangefinder())),
                                                   tel.rollDeg, tel.pitchDeg, tel.yawDeg);
             };
@@ -1185,8 +1245,13 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                 // level-3, 4.7 m for a true 1.5) walked it from 1.1 m to 2.9.
                 lastFindT = simT;
                 ++finds;
-                const geo::Fix fx = geo::localise(down.grey(), down.cam(), prior(), 40.0, mem, lp);
+                const geo::Fix fx = geo::localise(down.grey(), down.cam(), prior(), 40.0, mem, lpFind);
                 lastFix = fx;
+                if (!fx.ok && simT - findLogT >= 10.0) {
+                    findLogT = simT;
+                    std::printf("[sitl] t=%.1f s  looking (%d of %d matched): level %d, %d textured cells -- %s\n",
+                                simT - simStart, findOk, finds, fx.level, fx.cells, fx.why.c_str());
+                }
                 if (fx.ok) {
                     ++findOk;
                     // The fix is the camera's ground point; the spot was too.

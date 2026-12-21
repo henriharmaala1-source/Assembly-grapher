@@ -300,6 +300,36 @@ public:
     int badFrames() const { return badFrames_; }
     bool onSurface() const { return onSurface_; }
 
+    // THE CAMERA'S SCALE, MEASURED AGAINST THE IMU (plane mode, with the
+    // compass or a coast mode on). The plane model scales every pixel by the
+    // ground under the rangefinder's beam -- right over a field, wrong over a
+    // CLEARING: the beam sees the ground 40 m down, the camera tracks the
+    // canopy round it 25 m down, and every metre the aircraft moves reads as
+    // 1.2-1.6 (downvio_bench at the revisit dock: legs x1.19-1.32; SITL's own
+    // log of the hover: x1.57). Fed to ArduPilot as ODOMETRY, that is the
+    // position loop's gain times 1.5, and the hover over the spot RANG at
+    // 10 deg of tilt and never settled.
+    // The fix is what a VIO is for: the accelerometer feels the true change of
+    // velocity, the camera sees a scaled one. Over 1 s windows the two are
+    // compared (the camera's velocity change against the IMU's, both axes,
+    // with an intercept so the IMU's offset does not bias the slope),
+    // exponentially weighted over tauS; the slope is the camera's scale, and
+    // each frame's motion is divided by it. Only while there is something to
+    // measure: the IMU's velocity changes must spread at least minExciteMps
+    // (a hover's own sway, a leg's start or stop) -- otherwise the last value
+    // is held, which is right in steady cruise over the same ground.
+    struct ScaleParams {
+        bool on = false;
+        float tauS = 6.f;            // the regression's memory
+        float minExciteMps = 0.3f;   // the IMU's velocity changes: rms at least this
+        float lo = 0.6f, hi = 1.7f;  // the camera's scale (raw / true) believed within
+        float slewS = 2.f;           // the correction follows the estimate this fast
+    };
+    void setScale(const ScaleParams& p) { scp_ = p; }
+    double scaleRaw() const { return scK_; }          // the camera's scale (raw / true), last measured
+    double scaleCorr() const { return sc_; }          // what each frame's motion is multiplied by
+    int scaleUpdates() const { return scN_; }
+
     // FUSED DEPTH AND MOTION (kestrel sitl --vio-depth fused; measured by
     // test/downvio_bench against the plane model above). Three things:
     //  1. THE SURFACE UNDER THE BEAM, filtered: the baro's height minus the
@@ -434,6 +464,15 @@ private:
     std::deque<Calib> calib_;
     double off_[2] = {0, 0};
     int offN_ = 0;
+    // the camera's scale (ScaleParams)
+    ScaleParams scp_;
+    double sc_ = 1.0, scK_ = 1.0, scLastT_ = -1;
+    int scN_ = 0;
+    double scRawE_ = 0, scRawN_ = 0;                      // the camera's raw track (good frames, unscaled)
+    struct ScS { double t, cE, cN, iE, iN; };
+    std::deque<ScS> scH_;
+    double scW_ = 0, scX_[2] = {0, 0}, scY_[2] = {0, 0}, scXX_ = 0, scXY_ = 0;   // the weighted sums
+    void scaleUpdate(double rawE, double rawN, bool good, double t);
     void headingUpdate(const sim::CamPose& imu, const sim::CamPose& vio, double t);
     void turn(double& dE, double& dN) const;
     double vfE_ = 0, vfN_ = 0;               // the fused velocity

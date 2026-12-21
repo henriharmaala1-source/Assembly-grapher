@@ -896,6 +896,45 @@ void DownVio::headingUpdate(const sim::CamPose& imu, const sim::CamPose& vio, do
     hdgF_ += k * std::remainder(d - hdgF_, 360.0);
 }
 
+void DownVio::scaleUpdate(double rawE, double rawN, bool good, double t) {
+    if (!good) { scH_.clear(); return; }       // a gap: the camera's velocity across it is unknown
+    scRawE_ += rawE; scRawN_ += rawN;
+    scH_.push_back({t, scRawE_, scRawN_, imuIntE_, imuIntN_});
+    while (!scH_.empty() && scH_.front().t < t - 2.0) scH_.pop_front();
+    if (!haveImu_) return;
+    auto at = [&](double tt) -> const ScS* {
+        const ScS* best = nullptr;
+        for (const ScS& c : scH_) if (!best || std::fabs(c.t - tt) < std::fabs(best->t - tt)) best = &c;
+        return best && std::fabs(best->t - tt) < 0.08 ? best : nullptr;
+    };
+    const ScS *n1 = &scH_.back(), *n0 = at(t - 0.5), *o1 = at(t - 1.0), *o0 = at(t - 1.5);
+    if (!n0 || !o1 || !o0 || n1->t - n0->t < 0.2 || o1->t - o0->t < 0.2) return;
+    // y: the camera's velocity change over ~1 s; x: the IMU's over the same.
+    const double y[2] = {(n1->cE - n0->cE) / (n1->t - n0->t) - (o1->cE - o0->cE) / (o1->t - o0->t),
+                         (n1->cN - n0->cN) / (n1->t - n0->t) - (o1->cN - o0->cN) / (o1->t - o0->t)};
+    const double x[2] = {0.5 * (n1->iE + n0->iE) - 0.5 * (o1->iE + o0->iE),
+                         0.5 * (n1->iN + n0->iN) - 0.5 * (o1->iN + o0->iN)};
+    const double dt = scLastT_ >= 0 ? std::max(0.0, t - scLastT_) : 0.1;
+    scLastT_ = t;
+    const double d = std::exp(-dt / std::max(0.5, double(scp_.tauS)));
+    scW_ = scW_ * d + 1.0;
+    scXX_ *= d; scXY_ *= d;
+    for (int a = 0; a < 2; ++a) {
+        scX_[a] = scX_[a] * d + x[a]; scY_[a] = scY_[a] * d + y[a];
+        scXX_ += x[a] * x[a]; scXY_ += x[a] * y[a];
+    }
+    if (scW_ < 5.0) return;
+    double varX = scXX_ / scW_, cov = scXY_ / scW_;
+    for (int a = 0; a < 2; ++a) {
+        varX -= (scX_[a] / scW_) * (scX_[a] / scW_);
+        cov -= (scX_[a] / scW_) * (scY_[a] / scW_);
+    }
+    if (varX < double(scp_.minExciteMps) * double(scp_.minExciteMps)) return;   // nothing to measure: hold
+    scK_ = std::max(double(scp_.lo), std::min(double(scp_.hi), cov / varX));
+    ++scN_;
+    sc_ += (1.0 / scK_ - sc_) * std::min(1.0, dt / std::max(0.1, double(scp_.slewS)));
+}
+
 void DownVio::turn(double& dE, double& dN) const {
     if (!hdgOn_ || !hdgInit_) return;
     const double c = std::cos(hdgF_ * kPi / 180.0), s = std::sin(hdgF_ * kPi / 180.0);
@@ -1319,6 +1358,12 @@ bool DownVio::step(const DownCam& dc, const sim::CamPose& a, double ekfHeightM, 
         if (hdgOn_ && r.valid) headingUpdate(imu, r.pose, t);
         double dE = r.pose.e - plE_, dN = r.pose.n - plN_;
         turn(dE, dN);
+        if (scp_.on) {
+            // THE CAMERA'S SCALE (ScaleParams): measured on the raw motion,
+            // applied to it -- the coast and everything after see true metres.
+            scaleUpdate(dE, dN, r.valid, t);
+            if (r.valid) { dE *= sc_; dN *= sc_; }
+        }
         if (coast_.mode >= 1 && coast_.mode <= 4) {
             // THE LAST SPEED, AS THE IMU SAYS IT CHANGED.
             const double dt = cT_ >= 0 ? std::max(1e-3, t - cT_) : 0.1;

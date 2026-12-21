@@ -161,7 +161,7 @@ text menu rather than dying. A build without OpenCV highgui does the same.
                [--dock [--tour [--intruder]]] [--gps-error M] [--video FILE]
                [--gcs-mission STEPS|default [--photos DIR]]
                [--revisit [--trip N,E;N,E...] [--vio-depth plane|fused]
-                [--vio-heading compass|vio]]
+                [--vio-heading compass|vio] [--vio-scale imu|off]]
                [--sensors real|ideal] [--wind M/S]
                [--gcs-map DIR] [--csv FILE] [--shot PREFIX]
         THE SAME AUTONOMY FLYING ARDUPILOT. Everything `mission sim` flies --
@@ -299,6 +299,13 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         heading to the IMU's compass-referenced one: its own drifted +5 to
         +10 deg over the trip, and back at the spot that was the whole error
         (4 seeds, real sensors: 11.25 -> 4.35 m). vio: its own heading.
+        --vio-scale (the window: "scale", beside "heading") imu, the default,
+        measures the downward VIO's scale against the accelerometer and
+        divides it out: over the dock's clearing the rangefinder sees the
+        ground 40 m down while the camera tracks the canopy round it, every
+        metre read as 1.2-1.6, and ArduPilot's hover over the spot rang at
+        10 deg of tilt and never settled to look (4 docks on the bench: leg
+        scale error 22% -> 6%). off: the scale as the rangefinder gives it.
         --vio-depth (the window: "VIO depth", in the GNSS button's place):
         plane (default) is a single flat plane at the rangefinder's height;
         fused takes each pixel's depth from the surface under the rangefinder

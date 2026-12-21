@@ -230,6 +230,14 @@ struct LocaliseParams {
     // fixes 5-12 m off; at half, wrong fixes went 5 -> 1 of 60 frames.
     float inlierStrides = 0.5f;
     double maxPairs = 6e7;        // cells x window entries a level may cost
+    // A level TOO FLAT to describe (fewer textured cells than minInliers):
+    // by default the search stops there -- coarser levels have fewer cells.
+    // But fewer is not flatter: a soft frame (motion blur, a rolling shutter,
+    // grass 15 m down) has more gradient per pixel at a coarser gsd, and the
+    // revisit's look from 15 m over the dock's clearing was refused 271 times
+    // in 275 at level 1 ("too little texture") with level 2 never tried.
+    // This many coarser levels are tried past a flat one.
+    int flatLevelsUp = 0;
     int   ransacIters = 300;
     unsigned seed = 1;
     DescribeParams describe;

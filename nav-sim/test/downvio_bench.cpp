@@ -23,6 +23,8 @@
 //   plane-hdg-imuq ... and a frame with fewer than 40 inliers counts as bad too
 //   plane-hdg-imug ... and one 2.5 m/s off the last speed + the IMU's change
 //   plane-hdg-hold plane-hdg; a lost frame holds the last speed, the IMU not asked
+//   <arm>-sc      that arm (a plane-hdg one) + the camera's SCALE measured
+//                 against the IMU and divided out (DownVio::ScaleParams)
 //   <arm>-fix     that arm + MID-TRIP PLACE FIXES: once a second the camera is
 //                 localised (geo::localise) against a satellite map of the area
 //                 (the world from straight above, sim::renderOrtho), and the
@@ -101,6 +103,7 @@ struct Arm {
     kvid::DownVio::FusedParams fp;
     bool surfaceAware = true;
     bool compass = false;
+    bool scale = false;
     kvid::DownVio::CoastParams coast;
     std::unique_ptr<kvid::DownVio> v;
     double maxErr = 0, sumErr = 0, endErr = 0, ms = 0;
@@ -154,8 +157,13 @@ sim::CamPose trueDown(const sim::CamPose& a) {
 bool armConfig(const std::string& name0, Arm* A) {
     // "<arm>-fix": that arm, and mid-trip place fixes on top.
     const bool fixes = name0.size() > 4 && name0.compare(name0.size() - 4, 4, "-fix") == 0;
-    const std::string name = fixes ? name0.substr(0, name0.size() - 4) : name0;
+    std::string name = fixes ? name0.substr(0, name0.size() - 4) : name0;
     if (A) A->fixes = fixes;
+    // "<arm>-sc": that arm, its motion rescaled by the scale it measures
+    // against the IMU (DownVio::ScaleParams; plane arms with -hdg only).
+    const bool scaled = name.size() > 3 && name.compare(name.size() - 3, 3, "-sc") == 0;
+    if (scaled) name = name.substr(0, name.size() - 3);
+    if (A) A->scale = scaled;
     kvid::DownVio::FusedParams fp;
     fp.on = true;
     bool sa = false;
@@ -321,6 +329,11 @@ int main(int argc, char** argv) {
             arms[k].v->setSurfaceAware(arms[k].surfaceAware);
             arms[k].v->setCompassHeading(arms[k].compass);
             arms[k].v->setCoast(arms[k].coast);
+            {
+                kvid::DownVio::ScaleParams sp;
+                sp.on = arms[k].scale;
+                arms[k].v->setScale(sp);
+            }
             kvid::DownVio::Sensors sn;
             sn.on = realSens;
             arms[k].v->setSensors(sn);
@@ -585,6 +598,9 @@ int main(int argc, char** argv) {
                         A.name.c_str(), A.endErr, A.maxErr, A.sumErr / std::max(1L, A.n), A.v->coasts(),
                         A.v->imuRejects() + A.v->badFrames(), A.v->surfaceSteps(), A.v->lost(), A.v->parallaxSolves(), A.v->parallaxPoints(),
                         A.ms / std::max(1L, A.n));
+            if (A.scale)
+                std::printf("  %-13s scale: the camera's x%.3f (raw / true), %d measurements; applied x%.3f\n",
+                            A.name.c_str(), A.v->scaleRaw(), A.v->scaleUpdates(), A.v->scaleCorr());
             {
                 std::string legsS;
                 for (size_t q = 1; q < A.legMarks.size(); ++q) {

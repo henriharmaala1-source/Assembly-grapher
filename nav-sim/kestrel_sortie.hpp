@@ -70,6 +70,7 @@ struct SortieArgs {
     std::string vioDepth = "plane";   // --vio-depth: plane | fused (DownVio::FusedParams; docs/sorties.md)
     bool vioCompass = true;           // --vio-heading compass|vio (DownVio::setCompassHeading)
     bool realSensors = true;          // --sensors real|ideal: DownCam::Realism and DownVio::Sensors
+    bool vioScale = true;             // --vio-scale imu|off (DownVio::ScaleParams)
     float windMps = 0.f;              // --wind: SITL's own wind (SIM_WIND_*), with gusts
 };
 

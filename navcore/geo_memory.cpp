@@ -755,6 +755,7 @@ Fix localise(const cv::Mat& frame, const Pinhole& cam, const CamPose& pose, doub
     last.why = "no level fits this height";
     const int l0 = levelFor(pose.agl / cam.fx);
     if (l0 < 0) return last;
+    int flatLeft = lp.flatLevelsUp;
     for (int L = l0; L < kLevels; ++L) {
         if (!mem.hasLevel(L)) continue;
         GroundPatch p = orthorectify(frame, cam, pose, L);
@@ -762,7 +763,7 @@ Fix localise(const cv::Mat& frame, const Pinhole& cam, const CamPose& pose, doub
         Fix f = localisePatch(p, radiusM, mem, lp);
         if (!f.ok) {
             last = f;
-            if (f.cells < lp.minInliers) break;   // coarser has even fewer cells
+            if (f.cells < lp.minInliers && flatLeft-- <= 0) break;   // coarser has fewer cells (LocaliseParams)
             continue;
         }
         // Refine a coarse fix at the finer levels that were too costly to search.

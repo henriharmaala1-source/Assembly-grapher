@@ -1,0 +1,17 @@
+p10|p10|{}
+mk4s|mk4s|{}
+mk4|mk4|{}
+mk4|mk4_nobrace|dict(brace=False)
+p10|p10_fine|dict(kw=dict(h=5.2),static=False)
+mk4s|mk4s_fine|dict(kw=dict(h=5.2),static=False)
+p10|p10_fullbond|dict(kw=dict(joint=0),static=False)
+p10|p10_tensileE|dict(mat=dict(E1=13100.,Et=1470.),static=False)
+p10|p10_G400|dict(mat=dict(G=400.),static=False)
+p10|p10_hot|dict(mat=dict(E1=6180.,Et=624.,G=360.),static=False)
+p10|p10_skin0|dict(s45=0.,static=False)
+p10|p10_nopay|dict(kw=dict(pay=0),static=False)
+mk4s|mk4s_nopay|dict(kw=dict(pay=0),static=False)
+mk4s|mk4s_weave45|dict(pa=45.,static=False)
+mk4|mk4_nopay|dict(kw=dict(pay=0),static=False)
+mk4|mk4_brace_out|dict(rb=165.,static=False)
+mk4|mk4_arm20|dict(w0=30.,w1=20.,static=False)

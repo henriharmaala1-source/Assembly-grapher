@@ -1064,14 +1064,27 @@ struct Film::Impl {
             const float v = noise2(p.x * 130.f, p.y * 130.f, 52u);
             a = a * mix(1.f, 0.72f + 0.56f * v, fine);
             // Cracks: where two noises agree; tar-dark.
-            const float cr = std::fabs(fbm2(p.x * 0.9f, p.y * 0.9f, 53u, 4) - 0.5f);
-            a = a * mix(1.f, 0.55f, mid * smooth(0.006f, 0.001f, cr));
+            // Hairlines, that come and go: a crack is not a contour line.
+            const float cr = std::fabs(fbm2(p.x * 0.9f, p.y * 0.9f, 53u, 5) - 0.5f);
+            const float here = smooth(0.50f, 0.62f, noise2(p.x * 0.55f, p.y * 0.55f, 56u)) * (0.4f + 0.6f * noise2(p.x * 9.f, p.y * 9.f, 57u));
+            a = a * mix(1.f, 0.45f, mid * here * smooth(0.0028f, 0.0006f, cr));
             bump(70.f, 0.35f * fine, 54u);
             s.gloss = 0.22f;
             break;
         }
         case sim::M_PAINT: {
-            const float worn = fbm2(p.x * 7.f, p.y * 7.f, 55u, 4);
+            // Worn by tyres: only what is painted ON a road (a dock's floor is not).
+            int x, y, z;
+            w->worldToCell(p.x, p.y, p.z - 0.5f * c, x, y, z);
+            bool road = false;
+            for (const auto& q : {std::array<int, 2>{1, 0}, {-1, 0}, {0, 1}, {0, -1}})
+                for (int k = 1; k <= 5 && !road; ++k) {
+                    const int X = x + k * q[0], Y = y + k * q[1];
+                    if (w->matAt(X, Y, z) == sim::M_PAINT) continue;
+                    road = w->matAt(X, Y, z) == sim::M_ASPHALT && !w->solid(X, Y, z + 1);
+                    break;
+                }
+            const float worn = road ? fbm2(p.x * 7.f, p.y * 7.f, 55u, 4) : 0.f;
             a = mix(a, baseColour(sim::M_ASPHALT) * 1.3f, 0.85f * smooth(0.66f, 0.80f, worn));
             break;
         }

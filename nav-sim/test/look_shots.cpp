@@ -87,6 +87,11 @@ int main(int argc, char** argv) {
         sim::TownParams p; p.seed = 3;
         sim::VoxelWorld w; sim::WorldSpawn s;
         sim::genTown(w, p, &s);
+        if (only == "town_dock") {              // the dock from the chase view's height
+            sim::carveDock(w, s.sx, s.sy, s.sGround);
+            shot(w, "town_dock", s.sx, s.sy - 1.9f, 3.2f, 0.f, -58.f, 62.f);
+            return 0;
+        }
         shot(w, "town_street", s.sx, s.sy - 1.f, 2.2f, 0.f, -4.f, 80.f);
         shot(w, "town_over", s.sx - 14.f, s.sy - 14.f, 13.f, 45.f, -28.f, 80.f);
         shot(w, "town_garden", s.sx + 9.f, s.sy - 14.f, 1.8f, 90.f, 0.f, 80.f);

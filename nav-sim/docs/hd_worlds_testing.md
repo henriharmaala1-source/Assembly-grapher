@@ -222,7 +222,7 @@ the differences are paired, new minus old. Raw:
 | ideal sensors | plane + compass | 6.90 -> 6.51 m | -0.39 +/- 0.30 | -0.14 +/- 0.11 |
 | | fused, no compass | 7.59 -> 7.04 m | -0.55 +/- 0.23 | -0.38 +/- 0.09 |
 
-- **No change that matters.** Seventeen arms were compared. One stands out,
+- **No change that matters.** Sixteen arms were compared. One stands out,
   fused without the compass on ideal sensors, better by 0.38 m; the same arm
   on real sensors went the other way (+0.49 +/- 0.32), so nothing is claimed.
 - The old arm reproduced every row recorded here before, 56 of 56; the

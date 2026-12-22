@@ -98,7 +98,7 @@ def mk_core(p, inset=None):
     return o.cut(c.cut(cq.Workplane('XY').pushPoints([(28, 0), (108, 0), (150, 0), (R-6.72, 0)]).rect(1.6, 60).extrude(T)))
 def mk_arm(p):
     R = np.hypot(p['X'], p['Y']); a, b = p['w0']/2, p['w1']/2
-    s = hull([(p['r0'], -a*.6), (p['r0']+14, -a), (p['rc']+10, -a), (R*.62, -b), (R, -b), (R, b), (R*.62, b), (p['rc']+10, a), (p['r0']+14, a), (p['r0'], a*.6)]).extrude(p['t'])
+    s = hull([(p['r0'], -a*.6), (p['r0']+14, -a), (p['rc']+10, -a), (R*p.get('xt', .62), -b), (R, -b), (R, b), (R*p.get('xt', .62), b), (p['rc']+10, a), (p['r0']+14, a), (p['r0'], a*.6)]).extrude(p['t'])
     s = s.union(cq.Workplane('XY').center(R, 0).circle(p.get('tip', 16.5)).extrude(p['t'])); 
     if p.get('rib'):                                           # printed / bonded stiffening rib under the arm
         rw, rh = p['rib']; s = s
@@ -107,11 +107,11 @@ def mk_angles(p): q = np.arctan2(p['Y'], p['X']); return [q, np.pi-q, np.pi+q, -
 def mk_plate(p, t, which='mid'):
     a = cq.Workplane('XY').rect(*(p.get('body_b', p['body']) if which == 'bot' else p['body'])).extrude(t).edges('|Z').fillet(8)
     for q in mk_angles(p): a = a.union(cq.Workplane('XY').center(p['rc']/2, 0).rect(p['rc'], p['w0']+2).extrude(t).edges('|Z and >X').fillet(5).rotate((0, 0, 0), (0, 0, 1), np.rad2deg(q)))
-    if p.get('win') and which == 'mid': a = a.cut(cq.Workplane('XY').pushPoints([(45, 0), (-45, 0)]).rect(20, 28).extrude(t).edges('|Z').fillet(5))
+    if p.get('win') and which == 'mid': a = a.cut(cq.Workplane('XY').pushPoints([(45, 0), (-45, 0)]).rect(20, p.get('ywin', 28)).extrude(t).edges('|Z').fillet(5))
     return a
 def mk_top(p):
     a = cq.Workplane('XY').rect(p['body'][0], p.get('ytop', 56)).extrude(p['tt']).edges('|Z').fillet(8)
-    return a.cut(cq.Workplane('XY').rect(46, 28).extrude(p['tt']).edges('|Z').fillet(6)) if p.get('win') else a
+    return a.cut(cq.Workplane('XY').rect(*p.get('wtop', (46, 28))).extrude(p['tt']).edges('|Z').fillet(6)) if p.get('win') else a
 def mk_so(p): return [(sx*x, sy*p.get('yso', 22)) for x in p.get('xin', (25,))+(p.get('xso', 66),) for sx in (1, -1) for sy in (1, -1)]
 HB = [(sx*66, sy*22) for sx in (1, -1) for sy in (1, -1)]
 def mk_hub(p, _=True):
@@ -159,7 +159,9 @@ def build_mk4(p=MK4, h=5., joint=8., pay=PAY, batt=BATT):
 
 MK4S = dict(MK4, pads=True, pa=0., brace=False, t=20., skin=1.5, cw=1.8, hw=1.6, tb=3., tm=3., tt=1.5, w0=33., w1=30., bolts=[(28, 0), (68, 9), (68, -9)], rc=77., hub=True, paybolts=True, body=(144., 76.))
 # solid one-sheet version: 8 mm arms, 3 mm plates, no braces, three-bolt root, payload on the arm bolts
-MK4F = dict(MK4, pads=True, brace=False, w0=26., w1=16., tip=14.5, xin=(30,), bolts=[(33, 0), (61, 7), (61, -7)], rc=70., paybolts=True, body=(128., 52.), body_b=(60., 52.), xso=58., yso=21., ytop=52., win=True)
+MK4F = dict(MK4, pads=True, brace=False, w0=20., w1=13., xt=.8, tip=13.8, r0=24., rc=70., bolts=[(33, 0), (61, 5.5), (61, -5.5)], paybolts=True, body=(122., 51.), body_b=(44., 40.), ytop=51., xin=(30,), xso=55.5, yso=21., win=True, ywin=33, wtop=(46, 31))
+# stock MK4 slimmed until the model weighs what the real frame does (270 g given); widths are inferred, not measured
+MK4R = dict(MK4, w0=17., w1=12., tip=13.8, rc=57., body=(132., 42.), body_b=(90., 42.), win=True, ytop=42., xso=60., yso=17., ywin=22, wtop=(50, 20))
 def describe(m, n=16):
     f, U = m.modes(n)
     Mx = [m.refdof(f'M{k}') for k in range(4)]; out = []

@@ -188,7 +188,8 @@ same seeds. The old arm reproduced the truth-depth rows recorded above, 72 of
 | **freeM, truth, seeds 113-136** | 24 | **10 -> 10** | +0.2 +/- 12.1 m | +3.6 +/- 14.9 |
 | egoM, truth | 12 | 8 -> 9 | -9.2 +/- 9.2 m | -5.3 +/- 5.3 |
 | random / goal / novelG / cover | 12 each | 3 / 6 / 2 / 3, unchanged | within noise | within noise |
-| freeM, stereo | 12 | 4 -> 2 | -36.0 +/- 31.7 m | -59.2 +/- 19.5 |
+| freeM, stereo, seeds 101-112 | 12 | 4 -> 2 | -36.0 +/- 31.7 m | -59.2 +/- 19.5 |
+| **freeM, stereo, seeds 113-136** | 24 | **12 -> 9** | +0.2 +/- 20.8 m | -6.5 +/- 22.0 |
 | egoM, stereo | 12 | 7 -> 5 | +5.1 +/- 26.8 m | +13.2 +/- 24.5 |
 | freeM / egoM, brake mask | 12 each | 5 -> 5 / 7 -> 6 | within noise | within noise |
 | freeM, corefrac 0.5 | 12 | 1 -> 3 | -17.4 +/- 9.1 m | -4.8 +/- 6.8 |
@@ -198,8 +199,11 @@ same seeds. The old arm reproduced the truth-depth rows recorded above, 72 of
   (p = 0.12), so it got 24 fresh seeds: 10 -> 10. Pooled over 36, 14 -> 18
   (p = 0.22), and 17 flights are identical in every column. No effect was
   found; an effect of a few crashes in 36 could not have been seen.
-- Stereo freeM's drop in coverage is one of about forty comparisons here, and
-  the only one to stand out.
+- **Stereo freeM's drop in coverage did not repeat either.** It was the one
+  comparison of about forty to stand out, so it got the same 24 fresh seeds:
+  -6.5 +/- 22.0 cells. Pooled over 36: -24.1 +/- 16.4 cells, crashes 16 -> 11
+  (p = 0.33). On stereo no flight came out the same on both generators,
+  against 17 of 36 on truth depth, so there is more noise to see through.
 - The generator sweep (40 seeds) is the same: every goal reachable, the same
   stray voxels. So is perception on seed 3: 1.060 % -> 1.053 % of the map's
   FREE cells truly solid.

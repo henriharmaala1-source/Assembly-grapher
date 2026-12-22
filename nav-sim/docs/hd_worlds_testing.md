@@ -206,6 +206,28 @@ same seeds. The old arm reproduced the truth-depth rows recorded above, 72 of
 - `flight_show_check`, seeds 101-104: no contact in any of the 8. On the new
   trees seed 103 stopped after 65 s, STUCK and clear of everything.
 
+**The downward VIO**, 40 m up over the region world, seeds 1-4 (its forests
+grow the same spruces). Error back at the spot, and the mean over the trip;
+the differences are paired, new minus old. Raw:
+[downvio_bench_40m_spruce_tops_ab.csv](downvio_bench_40m_spruce_tops_ab.csv).
+
+| flight | method | end, old -> new | difference | mean, difference |
+|---|---|---|---|---|
+| real sensors, wind 5 | plane + compass | 4.35 -> 4.50 m | +0.14 +/- 0.10 | -0.02 +/- 0.12 |
+| | plane + compass + IMU | 4.36 -> 4.50 m | +0.13 +/- 0.11 | -0.02 +/- 0.12 |
+| | fused + compass | 7.59 -> 7.72 m | +0.14 +/- 0.42 | +0.11 +/- 0.28 |
+| real IMU, turns at speed | + mid-trip place fixes | 2.03 -> 2.09 m | +0.06 +/- 0.55 | +0.07 +/- 0.23 |
+| the same, 30 s blind | plane + compass + IMU | 19.09 -> 19.00 m | -0.09 +/- 0.97 | +0.06 +/- 0.57 |
+| | + mid-trip place fixes | 1.87 -> 2.19 m | +0.32 +/- 0.40 | +0.04 +/- 0.74 |
+| ideal sensors | plane + compass | 6.90 -> 6.51 m | -0.39 +/- 0.30 | -0.14 +/- 0.11 |
+| | fused, no compass | 7.59 -> 7.04 m | -0.55 +/- 0.23 | -0.38 +/- 0.09 |
+
+- **No change that matters.** Seventeen arms were compared. One stands out,
+  fused without the compass on ideal sensors, better by 0.38 m; the same arm
+  on real sensors went the other way (+0.49 +/- 0.32), so nothing is claimed.
+- The old arm reproduced every row recorded here before, 56 of 56; the
+  other 8 are two methods that had no recorded row for this flight.
+
 So the older woodland numbers in this directory still stand for comparing
 planners, but they were measured on the old trees, and a single flight from
 them will not always reproduce.

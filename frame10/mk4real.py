@@ -29,29 +29,62 @@ def place(s, p): return s.rotate((0, 0, 0), (0, 0, 1), axis(p)[0]).translate((AX
 def new_arm(p, holes=False):
     """front right arm. Local x along the arm from the stock bolt pair; flared to 21 mm around the two stock bolts."""
     a, L = axis(p); e = p['ear']; w0, w1 = p['w0']/2, p['w1']/2
-    f = 10.5; s = hull([(-9, -f), (5, -f), (13, -w0), (e+9, -w0), (L*.85, -w1), (L, -w1), (L, w1), (L*.85, w1), (e+9, w0), (13, w0), (5, f), (-9, f)]).extrude(p['t']).union(cq.Workplane('XY').center(L, 0).circle(p['tip']).extrude(p['t']))
+    f = max(10.5, w0); c = 3.5 if f < 11 else 4.5; s = hull([(-9, c-f), (c-9, -f), (5, -f), (13, -w0), (e+9, -w0), (L*.85, -w1), (L, -w1), (L, w1), (L*.85, w1), (e+9, w0), (13, w0), (5, f), (c-9, f), (-9, f-c)]).extrude(p['t']).union(cq.Workplane('XY').center(L, 0).circle(p['tip']).extrude(p['t']))
     if holes: s = s.cut(cq.Workplane('XY').center(L, 0).polarArray(9.5, 45, 360, 4).circle(1.6).extrude(p['t'])).cut(cq.Workplane('XY').center(L, 0).circle(3.5).extrude(p['t']))
     s = place(s, p).cut(cq.Workplane('XY').center(-49.95, 0).rect(100, 200).extrude(p['t']))       # 0.05 mm clear of the centreline
     if holes: s = s.cut(cq.Workplane('XY').pushPoints(bolts(p)).circle(1.6).extrude(p['t']))
     return s
+def new_core(p, holes=False):
+    """hollow printed core between the two carbon skins: side walls, screw bosses, cross ribs. Open top and bottom."""
+    T = p['t']-2*p['skin']; a, L = axis(p); o = new_arm(dict(p, t=T)); w = p['cw']; e = p['ear']
+    c = cq.Workplane('XY').add(o.faces('<Z').wires().val()).toPending().offset2D(-w).extrude(T)
+    loc = cq.Workplane('XY').pushPoints([(0, 5.6), (0, -5.6)]).circle(6).extrude(T).union(cq.Workplane('XY').center(L, 0).polarArray(9.5, 45, 360, 4).circle(5.2).extrude(T))
+    ap = [L*f for f in p.get('ap', (.42, .66))]
+    if e: loc = loc.union(cq.Workplane('XY').center(e, 0).circle(5.6).extrude(T))
+    loc = loc.union(cq.Workplane('XY').pushPoints([(x, 0) for x in ap]).circle(4).extrude(T)).union(cq.Workplane('XY').pushPoints([(x, 0) for x in ap+[L-6.72]+([e] if e else [])]).rect(1.6, 80).extrude(T))
+    o = o.cut(c.cut(place(loc, p)))
+    if holes:
+        o = o.cut(cq.Workplane('XY').pushPoints(bolts(p)).circle(2.6).extrude(T)).cut(place(cq.Workplane('XY').center(L, 0).polarArray(9.5, 45, 360, 4).circle(2.6).extrude(T).union(cq.Workplane('XY').pushPoints([(x, 0) for x in ap]).circle(1.6).extrude(T)), p))
+    return o
+def new_hub(p):
+    """printed spacer that fills the gap between lower and belly plate around the arm roots"""
+    s = plain(eared('belly', dict(p, tp=p['t'], bwin=False)))
+    A = new_arm(dict(p, w0=p['w0']+1.2, w1=p['w1']+1.2)); big = A
+    for a in (A, A.mirror('XZ'), A.mirror('YZ'), A.mirror('XZ').mirror('YZ')): s = s.cut(a)
+    n = place(cq.Workplane('XY').center(-8.3, -11.8).rect(8.8, 10.4).extrude(p['t']).edges('|Z').fillet(2.5), p)      # open notch for each FC screw head
+    for a in (n, n.mirror('XZ'), n.mirror('YZ'), n.mirror('XZ').mirror('YZ')): s = s.cut(a)
+    v = sorted(s.solids().vals(), key=lambda q: -q.Volume())[0]; s = cq.Workplane(obj=v)
+    c = cq.Workplane('XY').add(s.faces('<Z').wires().val()).toPending().offset2D(-p['hw']).extrude(p['t'])
+    return s.cut(c.cut(cq.Workplane('XY').rect(1.6, 200).extrude(p['t'])).cut(cq.Workplane('XY').rect(200, 1.6).extrude(p['t'])))
 def bolts(p):                                                              # front right arm root bolts in frame axes
     b = [tuple(B1), tuple(B2)]
     if p['ear']: a = np.radians(axis(p)[0]); b.append(tuple(AX0+p['ear']*np.array([np.cos(a), np.sin(a)])))
     return b
 def mir(P): return [(sx*x, sy*y) for sx, sy in SD for x, y in P]
+def stock_holes(n):
+    """(x, y, cutter) for every small hole and slot of the original plate"""
+    out = []
+    for w in RAW[n].faces('<Z').val().innerWires():
+        f = cq.Face.makeFromWires(w); c = f.Center()
+        if f.Area() < 100: out.append((c.x, c.y, lambda t, f=f.translate(cq.Vector(0, 0, -c.z)): cq.Workplane(obj=cq.Solid.extrudeLinear(f, cq.Vector(0, 0, t)))))
+    return out
 def eared(n, p, holes=False):
     """stock lower / belly plate + four ears reaching the outer arm bolt"""
     s = flat(n, p['tp'])
     if p['ear']:
+        if p.get('waist'): s = s.union(cq.Workplane('XY').rect(p['waist'], 74).extrude(p['tp']).edges('|Z').fillet(4))
         L = p['ear']+8; w = p.get('wear', 13.)
         for sx, sy in SD:
             e = place(cq.Workplane('XY').center(L/2-3, 0).rect(L+6, w).extrude(p['tp']).edges('|Z and >X').fillet(4), p)
             if sx < 0: e = e.mirror('YZ')
             if sy < 0: e = e.mirror('XZ')
             s = s.union(e)
-        if n == 'belly' and p.get('bwin', True): s = s.cut(cq.Workplane('XY').rect(14, 44).extrude(p['tp']).edges('|Z').fillet(5))
+        if n == 'belly' and p.get('bwin', not p.get('waist')): s = s.cut(cq.Workplane('XY').rect(14, 44).extrude(p['tp']).edges('|Z').fillet(5))
         if holes: s = s.cut(cq.Workplane('XY').pushPoints(mir([bolts(p)[2]])).circle(1.6).extrude(p['tp']))
-        s = s.cut(cq.Workplane('XY').pushPoints(mir([bolts(p)[0]])).circle(1.6).extrude(p['tp'])).cut(cq.Workplane('XY').pushPoints(mir([bolts(p)[1]])).circle(3. if n == 'low' else 1.6).extrude(p['tp']))   # the ears cover the stock holes: re-cut
+        if p.get('skin'): s = s.union(cq.Workplane('XY').pushPoints(mir([bolts(p)[1]])).circle(3.05).extrude(p['tp']))
+        s = s.cut(cq.Workplane('XY').pushPoints(mir([bolts(p)[0]])).circle(1.6).extrude(p['tp'])).cut(cq.Workplane('XY').pushPoints(mir([bolts(p)[1]])).circle(3. if n == 'low' and not p.get('skin') else 1.6).extrude(p['tp']))   # the ears cover the stock holes: re-cut
+        for q in stock_holes(n):                                   # ears and waist cover original holes: cut them all again
+            if not any(np.hypot(q[0]-x, q[1]-y) < 2 for x, y in mir(bolts(p)[:2])): s = s.cut(q[2](p['tp']))
     return s
 def meshes(p, h):
     k = str(sorted(p.items())); sa = p['stockarm']
@@ -64,15 +97,24 @@ def flip(mesh, sx, sy):                                                    # mir
     return x, e
 def build(p, h=6.5, joint=8., pay=PAY, batt=BATT):
     m = Model(); A, lo, be, to, S = meshes(p, h); t, tp = p['t'], p['tp']; M = np.array(MSTOCK if p['stockarm'] else p['M']); bl = bolts(p)[:2 if p['stockarm'] else 3]; ang = np.radians(axis(dict(p, M=tuple(M)))[0])
+    sk = p.get('skin')
+    if sk:
+        k = str(sorted(p.items())); A = cached('sk'+k, lambda: new_arm(dict(p, t=sk)), h); Co = cached('co'+k, lambda: new_core(p), h)
     at = lambda z: (lambda x: abs(x[:, 2]-z) < 1e-4)
     m.add('low', lo, CF, RHO_CF); m.add('belly', be, CF, RHO_CF, xf=lambda x: x-[0, 0, t+tp]); m.add('top', to, CF, RHO_CF, xf=lambda x: x+[0, 0, tp+35])
     for i, (a, b) in enumerate(SO_):
         m.add(f's{i}', S, AL, 2.7e-9, xf=lambda x: x+[a, b, tp]); m.tie(m.nodes_in(f's{i}', at(tp)), 'low'); m.tie(m.nodes_in(f's{i}', at(tp+35)), 'top')
     mot = []
     for i, (sx, sy) in enumerate(SD):
-        m.add(f'arm{i}', flip(A, sx, sy), CF, RHO_CF, ang*sx*sy, xf=lambda x: x-[0, 0, t]); sel = near([(sx*x, sy*y) for x, y in bl], joint) if joint else (lambda x: (abs(x[:, 0]) < 24)&(abs(x[:, 1]) < 42))
-        m.tie(m.nodes_in(f'arm{i}', lambda x: at(0)(x)&sel(x)), 'low'); m.tie(m.nodes_in(f'arm{i}', lambda x: at(-t)(x)&sel(x)), 'belly')
+        m.add(f'arm{i}', flip(A, sx, sy), CF, RHO_CF, ang*sx*sy, xf=lambda x: x-[0, 0, sk or t]); bt = f'arm{i}'
+        if sk:
+            bt = f'sk{i}'; m.add(bt, flip(A, sx, sy), CF, RHO_CF, ang*sx*sy, xf=lambda x: x-[0, 0, t]); m.add(f'co{i}', flip(Co, sx, sy), PETG*p.get('ks', 1.), RHO_PETG, ang*sx*sy, xf=lambda x: x-[0, 0, t-sk])
+            m.tie(m.nodes_in(f'co{i}', at(-sk)), f'arm{i}'); m.tie(m.nodes_in(f'co{i}', at(-t+sk)), bt)
+        sel = near([(sx*x, sy*y) for x, y in bl], joint) if joint else (lambda x: (abs(x[:, 0]) < 24)&(abs(x[:, 1]) < 42))
+        m.tie(m.nodes_in(f'arm{i}', lambda x: at(0)(x)&sel(x)), 'low'); m.tie(m.nodes_in(bt, lambda x: at(-t)(x)&sel(x)), 'belly')
         o = M*[sx, sy]; mot.append((o, m.nodes_in(f'arm{i}', lambda x: at(0)(x)&(np.hypot(x[:, 0]-o[0], x[:, 1]-o[1]) < 12.5))))
+    if p.get('hub'):
+        m.add('hub', cached('hub'+str(sorted(p.items())), lambda: new_hub(p), h), quasi_iso(PETG)*p.get('ks', 1.), RHO_PETG, xf=lambda x: x-[0, 0, t]); m.tie(m.nodes_in('hub', at(0)), 'low'); m.tie(m.nodes_in('hub', at(-t)), 'belly')
     if p['brace']:
         B = cached('brace', lambda: plain(z0(RAW['brace'])[0]), h); bh = [(132.54, 80.13+Y0), (125.43, 75.26+Y0)]
         for j, sx in enumerate((1, -1)):
@@ -83,6 +125,7 @@ def build(p, h=6.5, joint=8., pay=PAY, batt=BATT):
     m.info = dict(motors=[o for o, _ in mot], bolts=mir(bl)+SO_, zmot=0)
     m.frame_mass = sum(q['rho']*np.linalg.det(q['x'][q['e'][:, 1:4]-q['off']]-q['x'][q['e'][:, :1]-q['off']]).sum()/6 for q in m.parts.values())
     return m.build()
+SAND = dict(NEW, t=20., skin=1.5, cw=1.8, hw=1.6, hub=True, w0=26., w1=22., tip=14.5, ear=24., wear=16., waist=60.)
 STOCK = dict(t=8., tp=3., tt=3., M=tuple(MSTOCK), ear=0, brace=True, stockarm=True)
 if __name__ == '__main__':
-    base = dict(stock=STOCK, new=NEW)[sys.argv[1]]; an.MODEL = lambda kw, ov: build(dict(base, **({**ov, 'M': tuple(MSTOCK)} if ov.get('M') == 'stock' else ov)), **kw); sys.argv = [sys.argv[0], 'real']+sys.argv[2:]; an.main()
+    base = dict(stock=STOCK, new=NEW, sand=SAND)[sys.argv[1]]; an.MODEL = lambda kw, ov: build(dict(base, **({**ov, 'M': tuple(MSTOCK)} if ov.get('M') == 'stock' else ov)), **kw); sys.argv = [sys.argv[0], 'real']+sys.argv[2:]; an.main()

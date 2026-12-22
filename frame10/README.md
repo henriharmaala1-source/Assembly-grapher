@@ -2,7 +2,8 @@
 
 | Frame | What it is | Status |
 |---|---|---|
-| **MK4 light** (`cad/mk4_light/`) | Real MK4 V2 plates, new 8 mm arms, no braces | **Use this one.** Built from the real MK4 STEP |
+| **MK4 light** (`cad/mk4_light/`) | Real MK4 V2 plates, new 8 mm arms, no braces | Lightest. Built from the real MK4 STEP |
+| **MK4 100 Hz** (`cad/mk4_100hz/`) | MK4 hole pattern, sandwich arms, widened 3 mm plates, no braces | Stiff version, 333 g before standoffs and screws |
 | Sandwich-arm frame (`cad/mk4_modified/`) | 1.5 mm carbon skins on a printed core, own plates | Stiffest, 472 g. **Its plates do not match a real MK4**: they were drawn before the STEP was found |
 | Printed frame (`cad/p10_printed/`) | PP-CF, all parts fit a Bambu P2S | 429 g |
 
@@ -35,6 +36,34 @@ Lower, belly and top plate are the original outlines and holes at 3 mm (top plat
 
 ![light](fig/cad_mk4_light.png)
 ![nest](fig/nesting_mk4_light.png)
+
+## MK4 100 Hz: sandwich arms on the MK4 hole pattern
+
+| | Stock MK4 with braces | MK4 light | **MK4 100 Hz** |
+|---|---|---|---|
+| Carbon + printed parts | 233 g | 234 g | 333 g |
+| First natural frequency | 36 Hz | 42 Hz | **102 Hz** |
+| Arm-tip bend at full thrust | 3.6 mm | 2.6 mm | 0.33 mm |
+| Sideways bend, 200 N side hit | 4.6 mm | 5.3 mm | 2.3 mm |
+| Safety factor, 200 N landing / side hit | 2.4 / 2.8 | 2.7 / 3.2 | 5.5 / 4.9 |
+| Gyro shake near hover, 3 kg / empty | 18 / 99 °/s | 9 / 100 °/s | 15 / 2 °/s |
+| Worst gyro shake to 2x hover thrust, 3 kg | 61 °/s | 24 °/s | 63 °/s |
+
+Sensitivity of the first mode: finer mesh 102 Hz, smaller bolt clamp area 101 Hz, printed parts 30 % softer than assumed 95 Hz.
+
+- **Arms:** 20 mm thick. Two 1.5 mm carbon skins bonded to a hollow printed core (17 mm, 1.8 mm walls), 26 to 22 mm wide.
+- **Plates:** lower and belly plate keep every original hole but are widened to 60 mm between the arms and get four ears for a third bolt per arm. Top plate is the original. Four press-nut holes at the arm roots become 3.2 mm holes for nyloc nuts.
+- **Hub spacer:** printed, fills the gap between the plates and makes the hub a closed box. Bond or screw it to both plates: without it the first mode drops by about 9 Hz.
+- **Cutting:** 8 skins in 252 x 216 mm of 1.5 mm sheet, three plates in 299 x 139 mm of 3 mm sheet.
+- **Printing:** PETG-CF or PA-CF, 100 % solid. Not PP-CF: epoxy does not hold on it. Four cores (206 mm long) and one spacer fit the P2S.
+- **Assembly:** sand and degrease, bond with epoxy, clamp with the two M3x25 through each arm. 3x5 mm sleeves, 17 mm long, in the root and motor holes. M3x30 from below into the four middle standoffs, 8x M3x35 + nyloc for the other arm bolts, M3x25 at the motors (check thread depth).
+- The glue line sees about 3 MPa in a 200 N landing; epoxy on sanded PETG-CF is good for roughly 5-8 MPa.
+- Belly sits 12 mm lower than on the 8 mm version, and the payload hangs from the four outer arm bolts.
+- Prop rotation crosses the arm modes (102-173 Hz) from just below loaded hover upwards: keep RPM filtering on.
+
+![100](fig/cad_mk4_100hz.png)
+![100 exploded](fig/cad_mk4_100hz_exploded.png)
+![100 nest](fig/nesting_mk4_100hz.png)
 
 ## Sandwich-arm and printed frames
 
@@ -125,4 +154,4 @@ Sandwich-arm frame: finer mesh 131 / 18 / 25; no payload 131 / 0.6 / 2. MK4 ligh
 
 ## Re-run
 
-`pip install cadquery gmsh pypardiso scipy matplotlib pyvista shapely ezdxf`, then `python test_fem.py` (solver against beam theory and CalculiX), `python analyse.py p10|mk4s`, `python mk4real.py stock|new TAG`, `python export.py`, `python nest.py`, `python export_mk4.py`. Parameters are the `P10` and `MK4S` in `frames.py` and `NEW` in `mk4real.py`. `jobs.txt` lists every sensitivity case.
+`pip install cadquery gmsh pypardiso scipy matplotlib pyvista shapely ezdxf`, then `python test_fem.py` (solver against beam theory and CalculiX), `python analyse.py p10|mk4s`, `python mk4real.py stock|new|sand TAG`, `python export.py`, `python nest.py`, `python export_mk4.py`, `python export_mk4_100.py`. Parameters are the `P10` and `MK4S` in `frames.py` and `NEW` in `mk4real.py`. `jobs.txt` lists every sensitivity case.

@@ -1,18 +1,54 @@
-# 10" frames: printed PP-CF frame and brace-free MK4
+# 10" frames for 3115 900KV motors and 3 kg payload
 
-Three frames (two heavy and stiff, one light 270 g version with solid 8 mm arms, further down) for 10" props, 3115 900KV motors and a 3 kg payload, each modelled in CAD and analysed with 3D FEM (static, modal, prop-imbalance response).
+| Frame | What it is | Status |
+|---|---|---|
+| **MK4 light** (`cad/mk4_light/`) | Real MK4 V2 plates, new 8 mm arms, no braces | **Use this one.** Built from the real MK4 STEP |
+| Sandwich-arm frame (`cad/mk4_modified/`) | 1.5 mm carbon skins on a printed core, own plates | Stiffest, 472 g. **Its plates do not match a real MK4**: they were drawn before the STEP was found |
+| Printed frame (`cad/p10_printed/`) | PP-CF, all parts fit a Bambu P2S | 429 g |
 
-| | Stock MK4 (baseline) | **Modified MK4, no braces** | **Printed frame** |
+Everything here is simulation. Nothing has been tested on hardware.
+
+## MK4 light: real plates, 8 mm arms, no braces
+
+Lower, belly and top plate are the original outlines and holes at 3 mm (top plate 200.3 x 40.5 mm). Camera, chin and tail plates and all 8 standoffs stay where they were. Only the arms are new.
+
+| | Stock MK4 with braces | Stock, braces removed | **MK4 light** |
 |---|---|---|---|
-| Frame mass, no screws | 270 g | 472 g | 429 g |
-| First natural frequency | 52 Hz | 131 Hz | 140 Hz |
-| Arm-tip deflection at full thrust | 2.1 mm | 0.24 mm | 0.26 mm |
-| Safety factor, full thrust | 6 | 22 | 16 |
-| Safety factor, 200 N landing hit on one arm tip | 1.7 | 4.4 | 4.5 (washers), 5.0 (arm) |
-| Safety factor, 200 N side hit at motor | 1.6 | 5.5 | 3.6 |
-| Gyro shake near hover, 3 kg payload | 34 °/s | 18 °/s | 36 °/s |
-| Worst gyro shake, up to 2x hover thrust | 34 °/s | 25 °/s | **157 °/s** |
-| Worst gyro shake, whole throttle range | 49 °/s | 86 °/s | 157 °/s |
+| Carbon, all plates 3 mm, arms 8 mm | 233 g | 219 g | 234 g |
+| First natural frequency | 36 Hz | 35 Hz | 42 Hz |
+| Arm-tip bend at full thrust | 3.6 mm | 3.7 mm | 2.6 mm |
+| Sideways bend, 200 N side hit | 4.6 mm | **10.2 mm** | 5.3 mm |
+| Safety factor, full thrust | 7.9 | 7.8 | 12 |
+| Safety factor, 200 N landing on one arm | 2.4 | 2.5 | 2.7 |
+| Safety factor, 200 N side hit | 2.8 | 2.8 | 3.2 |
+| Gyro shake near hover, 3 kg / empty | 18 / 99 °/s | 12 / - | 9 / 100 °/s |
+| Worst gyro shake to 2x hover thrust, 3 kg | 61 °/s | 67 °/s | 24 °/s |
+
+- **What the braces do:** nothing for up-down bending, but they halve sideways flex. The new arm replaces that with width: 17 mm at the root to 11.5 mm at the motor, flared to 21 mm around the two root bolts.
+- **Motor spacing is 332.1 x 268.2 mm (427 mm diagonal, the RJX listing).** The STEP has 346.7 x 277.0 mm (443.8 mm). Keeping that spacing gives 40 Hz, 2.9 mm and 5.8 mm sideways: set `M='stock'` in `mk4real.py`.
+- **A third bolt on plate ears was tried and dropped:** +10 g for 0.2 mm less sideways bend.
+- **8 mm sheet:** 4 arms in 215 x 119 mm. **3 mm sheet:** all plates in 266 x 98 mm. 3 mm gaps, arms parallel to the weave.
+- One arm part for all corners: flip it over for front-left and rear-right.
+- **Longer screws than stock**, because the arms are 8 mm: M3x20 through belly, arm and lower plate into the four middle standoffs, M3x14 into the four press nuts, M3x12 at the motors (check thread depth). The brace screws and nuts go away.
+- Run RPM filtering. Empty hover (86 Hz) lands on arm modes, as on the stock frame.
+- Every 0.1 mm matters at the root holes: 3.3 mm of carbon is left beside them.
+
+![light](fig/cad_mk4_light.png)
+![nest](fig/nesting_mk4_light.png)
+
+## Sandwich-arm and printed frames
+
+| | Sandwich-arm frame | Printed frame |
+|---|---|---|
+| Frame mass, no screws | 472 g | 429 g |
+| First natural frequency | 131 Hz | 140 Hz |
+| Arm-tip deflection at full thrust | 0.24 mm | 0.26 mm |
+| Safety factor, full thrust | 22 | 16 |
+| Safety factor, 200 N landing hit on one arm tip | 4.4 | 4.5 (washers), 5.0 (arm) |
+| Safety factor, 200 N side hit at motor | 5.5 | 3.6 |
+| Gyro shake near hover, 3 kg payload | 18 °/s | 36 °/s |
+| Worst gyro shake, up to 2x hover thrust | 25 °/s | **157 °/s** |
+| Worst gyro shake, whole throttle range | 86 °/s | 157 °/s |
 
 "Near hover" is +-10 % around 136 Hz (8 200 rpm). Shake is for 5 g mm residual imbalance on every rotor and 2 % damping, before any gyro filter; it scales linearly with imbalance.
 
@@ -20,8 +56,7 @@ Three frames (two heavy and stiff, one light 270 g version with solid 8 mm arms,
 
 ## What to know before building
 
-- **The braces are not what makes the MK4 stiff.** Removing them from the stock frame changes the first mode from 52 to 51 Hz. Its soft modes are vertical arm bending and arm twist, which a thin strip between arms does not resist. In a side hit the brace is the most stressed part.
-- **The printed frame needs RPM filtering.** Between hover and 2x hover thrust the props cross its arm modes at 140-180 Hz. Use bidirectional DShot with the RPM filter, and balance the props. The modified MK4 is the better flyer.
+- **The printed frame needs RPM filtering.** Between hover and 2x hover thrust the props cross its arm modes at 140-180 Hz. Use bidirectional DShot with the RPM filter, and balance the props. 
 - **The printed frame needs 12 mm washers** on all 16 arm bolts. With 7 mm washers the safety factor in the 200 N landing drops from 4.5 to 1.3.
 - **Heat is the printed frame's weak point.** With the material 40 % softer (assumed for a hot frame) the first mode falls to 108 Hz and hover shake rises to 122 °/s. PP also creeps, so every clamped screw runs through a metal sleeve.
 
@@ -36,9 +71,9 @@ Three frames (two heavy and stiff, one light 270 g version with solid 8 mm arms,
 - **Battery** sits on two pads at x = ±53 mm, over the webs, not on the middle of the plate. This halves the hover shake.
 - **Payload** hangs from the 8 outer arm bolts, not from the plate.
 
-## Modified MK4 (`cad/mk4_modified/`)
+## Sandwich-arm frame (`cad/mk4_modified/`)
 
-Same motor positions (268.18 x 332.07 mm), 3 mm hub plates and standoffs. Each 8 mm arm becomes a 20 mm sandwich: two 1.5 mm carbon skins on a hollow printed core. A printed spacer fills the hub.
+MK4 motor positions (268.18 x 332.07 mm), its own 3 mm plates. Each arm is a 20 mm sandwich: two 1.5 mm carbon skins on a hollow printed core. A printed spacer fills the hub.
 
 - **Sheet 1:** 300 x 400 x 1.5 mm: 8 identical arm skins, top plate, 3 spare skins (`nest_1.5mm_300x400.dxf`).
 - **Sheet 2:** 300 x 200 x 3 mm: bottom and mid plate (`nest_3mm_300x200.dxf`). Cutting these at 45° to the weave gives 144 instead of 131 Hz but no less gyro shake, and needs a 323 x 165 mm blank.
@@ -49,28 +84,6 @@ Same motor positions (268.18 x 332.07 mm), 3 mm hub plates and standoffs. Each 8
 ![mk4](fig/cad_mk4s.png)
 ![printed](fig/cad_p10.png)
 
-## MK4 with solid 8 mm arms, no braces (`cad/mk4_solid8/`)
-
-The light, easy-to-cut version: four 8 mm arms and three 3 mm plates, nothing printed or glued.
-
-| | Stock MK4 with braces | **Solid 8 mm, no braces** |
-|---|---|---|
-| Frame mass, no screws | 270 g | 270 g |
-| First natural frequency | 52 Hz | 55 Hz |
-| Arm-tip deflection at full thrust | 2.1 mm | 1.7 mm |
-| Safety factor, 200 N landing on one arm | 1.7 (bottom plate) | 1.7 (standoff; arm 6) |
-| Safety factor, 200 N side hit | 1.6 (brace) | 4.2 |
-| Gyro shake near hover, 3 kg / empty | 34 / 67 °/s | 8 / 66 °/s |
-| Worst gyro shake to 2x hover thrust, 3 kg / empty | 34 / 108 °/s | 40 / 102 °/s |
-
-- Stiffness comes from a longer root clamp: three bolts out to 61 mm. Arm taper is 20 to 13 mm.
-- Keep the inner standoffs and the 42 mm standoff width: narrowing to 35 mm drops the landing safety factor from 1.7 to 1.2.
-- **8 mm sheet:** 4 arms in 213 x 118 mm (`nest_8mm_300x150.dxf`); a 300 x 200 sheet takes 6, so 2 spares. **3 mm sheet:** all three plates in 279 x 132 mm (`nest_3mm_300x150.dxf`). 3 mm gaps, arms parallel to the weave.
-- Screws: 12x M3x20 + nyloc arm bolts, 16x M3x12 motor screws (check thread depth), 8x 35 mm standoffs. Countersink the inner standoff screws from below: they pass over the arm roots. Hang the payload from the 8 outer arm bolts.
-- Run RPM filtering: arm modes (55-108 Hz) sit below loaded hover (134 Hz) but on top of empty hover (86 Hz).
-
-![solid](fig/cad_mk4_solid8.png)
-
 ## Inputs
 
 | Input | Value | Source |
@@ -79,9 +92,7 @@ The light, easy-to-cut version: four 8 mm arms and three 3 mm plates, nothing pr
 | PP-CF shear modulus and strength, ±45° strength | 0.6 GPa, 12 MPa, 28 MPa | **assumed** |
 | MK4 plates 3 mm, arms 8 mm | | given |
 | MK4 motor spacing | 268.18 x 332.07 mm | seller listings |
-| MK4 frame mass | 270 g | given |
-| MK4 arm width (17 to 12 mm) | | **inferred from the 270 g; not measured** |
-| MK4 bolt pattern, brace size (10 x 3 mm) and position | | **assumed** |
+| MK4 geometry | STEP in `mk4_source/` | copied from `frames/mark4-v2-10` on the `cad-software-connection` branch |
 | Carbon plate | E 55 GPa, G 4.5 GPa, 1.55 g/cm3 | typical 3K twill |
 | Printed core (PETG-CF) | E 4.5 GPa, G 1.0 GPa | **assumed** |
 | Motor + prop + screws | 141 g | 3115 listings 110-125 g |
@@ -104,7 +115,7 @@ First mode / hover shake / worst shake to 2x hover thrust:
 | Skins along the arm instead of ±45° | 128 / 23 / 127 |
 | No payload (hover at 89 Hz) | 140 / 2 / 6 |
 
-Modified MK4: finer mesh 131 / 18 / 25; no payload 131 / 0.6 / 2. The stock curve in the response plot and the `mk4*` results use an earlier 394 g stock model; `mk4r*` is the 270 g one.
+Sandwich-arm frame: finer mesh 131 / 18 / 25; no payload 131 / 0.6 / 2. MK4 light: finer mesh 42 / 9 / 26. The `mk4*.json` results (not `real_*`) use a guessed stock frame and are superseded.
 
 ## Limits
 
@@ -114,4 +125,4 @@ Modified MK4: finer mesh 131 / 18 / 25; no payload 131 / 0.6 / 2. The stock curv
 
 ## Re-run
 
-`pip install cadquery gmsh pypardiso scipy matplotlib pyvista shapely ezdxf`, then `python test_fem.py` (solver against beam theory and CalculiX), `python analyse.py p10|mk4s|mk4f|mk4`, `python export.py`, `python nest.py`, `python export_solid.py`. Parameters are the `P10`, `MK4`, `MK4R` (stock), `MK4S` and `MK4F` dicts in `frames.py`; put measured MK4 dimensions there. `jobs.txt` lists every sensitivity case.
+`pip install cadquery gmsh pypardiso scipy matplotlib pyvista shapely ezdxf`, then `python test_fem.py` (solver against beam theory and CalculiX), `python analyse.py p10|mk4s`, `python mk4real.py stock|new TAG`, `python export.py`, `python nest.py`, `python export_mk4.py`. Parameters are the `P10` and `MK4S` in `frames.py` and `NEW` in `mk4real.py`. `jobs.txt` lists every sensitivity case.

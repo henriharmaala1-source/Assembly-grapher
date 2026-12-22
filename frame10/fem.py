@@ -32,6 +32,7 @@ def quasi_iso(C): return np.mean([turn(C, a) for a in np.deg2rad([0, 45, 90, 135
 
 # ---------- mesh ------------------------------------------------------------
 EDG = [(0, 1), (1, 2), (0, 2), (0, 3), (2, 3), (1, 3)]    # gmsh tet10 midside order
+CURV = 10                    # elements per full circle
 def quality(x, e):
     """normalised tet quality: 1 = regular, 0 = flat."""
     p = x[e[:, :4]]; V = np.linalg.det(p[:, 1:]-p[:, :1])/6
@@ -52,7 +53,7 @@ def _mesh(shape, h, hmin=None):
     gmsh.model.occ.importShapes(f); gmsh.model.occ.synchronize()
     o = gmsh.option.setNumber
     o("Mesh.MeshSizeMax", h); o("Mesh.MeshSizeMin", hmin or h/2.5)
-    o("Mesh.MeshSizeFromCurvature", 10); o("Mesh.Algorithm3D", 10); o("General.NumThreads", 4)
+    o("Mesh.MeshSizeFromCurvature", CURV); o("Mesh.Algorithm3D", 10); o("General.NumThreads", 4)
     o("Mesh.SecondOrderLinear", 1)
     gmsh.model.mesh.generate(3); gmsh.model.mesh.optimize(""); gmsh.model.mesh.optimize("Netgen"); gmsh.model.mesh.setOrder(2)
     t, x, _ = gmsh.model.mesh.getNodes(); x = x.reshape(-1, 3)
@@ -126,7 +127,9 @@ class Model:
             if n in s.rows: continue
             c = t.query(X[n], k)[1]
             L = np.einsum('nkd,nd->nk', G[c], X[n]-x0[c]); L[:, 0] += 1
-            j = np.argmax(L.min(1)); l = np.clip(L[j], 0, None); l /= l.sum(); worst = min(worst, L[j].min())
+            j = np.argmax(L.min(1)); worst = min(worst, L[j].min())
+            if L[j].min() < -.03: s.skipped = getattr(s, 'skipped', 0)+1; continue      # no master material there: leave it free
+            l = np.clip(L[j], 0, None); l /= l.sum()
             w = shape_N(l)[0]; s.rows[n] = [(m, v) for m, v in zip(e[c[j]], w) if abs(v) > 1e-12]
         return worst
     def ref(s, name, pos, mass, I, nodes, rigid):
@@ -195,7 +198,9 @@ class Model:
         phi = np.zeros((len(s.free), k)); phi[keep] = v; o = np.argsort(w)
         s.res = max(np.linalg.norm(K@v[:, i]-w[i]*(M@v[:, i]))/np.linalg.norm(M@v[:, i])/max(w[i], 1e4) for i in range(k))
         assert s.res < 1e-3 and w.min() > -1e3, f'bad eigen-solution: residual {s.res:.1e}, min {w.min():.1e}'
-        return np.sqrt(np.maximum(w[o], 0))/2/np.pi, s.T@phi[:, o]
+        f = np.sqrt(np.maximum(w[o], 0))/2/np.pi
+        if fixed is None and k > 6: assert f[5] < 1.5, f'false stiffness: rigid-body modes at {np.round(f[:6], 1)}'
+        return f, s.T@phi[:, o]
     def static(s, F, fixed=None):
         """F: {('ref',name): 6-vector or ('node',n): 3-vector}. No fixed nodes -> free flight, inertia balances the load."""
         b = np.zeros(s.tot)

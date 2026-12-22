@@ -173,7 +173,44 @@ woodland crash at low resolution, not the hold), and 25.0 m, 15 legs, no
 contact, closest 0.52 m. What it costs is ArduPilot's refusal to arm with
 something within 0.6 m.
 
-## 5. Still to note
+## 5. The spruce tops, old trees against new (2026-12-22)
+
+Spruce trunks used to run at full width to a flat top; they now taper to one
+cell. The change removes about 40-55k solid voxels a wood, none of them lower
+than 3.88 m, and takes no random draw, so the rest of each wood is identical.
+Everything measured in the woodland was run again on both generators with the
+same seeds. The old arm reproduced the truth-depth rows recorded above, 72 of
+72. Raw: [hd_spruce_tops_ab.txt](hd_spruce_tops_ab.txt).
+
+| woodland | runs | crashes old -> new | travel, paired | cells, paired |
+|---|---|---|---|---|
+| freeM, truth, seeds 101-112 | 12 | 4 -> 8 | -4.2 +/- 24.2 m | +9.8 +/- 21.7 |
+| **freeM, truth, seeds 113-136** | 24 | **10 -> 10** | +0.2 +/- 12.1 m | +3.6 +/- 14.9 |
+| egoM, truth | 12 | 8 -> 9 | -9.2 +/- 9.2 m | -5.3 +/- 5.3 |
+| random / goal / novelG / cover | 12 each | 3 / 6 / 2 / 3, unchanged | within noise | within noise |
+| freeM, stereo | 12 | 4 -> 2 | -36.0 +/- 31.7 m | -59.2 +/- 19.5 |
+| egoM, stereo | 12 | 7 -> 5 | +5.1 +/- 26.8 m | +13.2 +/- 24.5 |
+| freeM / egoM, brake mask | 12 each | 5 -> 5 / 7 -> 6 | within noise | within noise |
+| freeM, corefrac 0.5 | 12 | 1 -> 3 | -17.4 +/- 9.1 m | -4.8 +/- 6.8 |
+| freeM, backup 0.5 | 12 | 4 -> 1 | +13.0 +/- 14.7 m | -12.5 +/- 16.4 |
+
+- **freeM's 4 -> 8 did not repeat.** All four changes went the wrong way
+  (p = 0.12), so it got 24 fresh seeds: 10 -> 10. Pooled over 36, 14 -> 18
+  (p = 0.22), and 17 flights are identical in every column. No effect was
+  found; an effect of a few crashes in 36 could not have been seen.
+- Stereo freeM's drop in coverage is one of about forty comparisons here, and
+  the only one to stand out.
+- The generator sweep (40 seeds) is the same: every goal reachable, the same
+  stray voxels. So is perception on seed 3: 1.060 % -> 1.053 % of the map's
+  FREE cells truly solid.
+- `flight_show_check`, seeds 101-104: no contact in any of the 8. On the new
+  trees seed 103 stopped after 65 s, STUCK and clear of everything.
+
+So the older woodland numbers in this directory still stand for comparing
+planners, but they were measured on the old trees, and a single flight from
+them will not always reproduce.
+
+## 6. Still to note
 
 - Service drops sag to 3.06 m over gardens on 28 of 40 town seeds -- real
   (they land on a one-storey eave), and inside the band the aircraft flies.

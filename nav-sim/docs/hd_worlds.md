@@ -149,7 +149,9 @@ leaves). The same call gives the same picture.
 **Past the world's edge** fields, a tree line and clouds are painted. They are
 scenery: nothing measures them and nothing can fly there.
 
-**Known.** Spruces look sawn off at the top. That is the world, not the
-picture: `genWoodland` runs the trunk at full width to the top. The aircraft's
-sensors see the same stump. Changing it would change every woodland and region
-the benches were measured on, so it has been left.
+**Spruce tops.** Until 2026-12-22 a spruce looked sawn off: `genWoodland` ran
+the trunk at full width to the top, and the aircraft's sensors saw the same
+stump. The trunk now keeps its full width for the lowest 35 % and tapers to
+one cell at the tip. Nothing below 3.9 m changed and no other tree moved. The
+planner benches were run again on both; the comparison is in
+[hd_worlds_testing.md](hd_worlds_testing.md), part 5.

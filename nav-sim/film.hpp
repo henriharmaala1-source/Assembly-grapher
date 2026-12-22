@@ -53,6 +53,10 @@ struct Params {
     // THE AIRCRAFT, in the scene (lit, shadowed, behind what is in front of it).
     bool  drone = false;
     sim::CamPose dronePose;
+    // A DOCK'S PAD, centred here with its floor at padU: the marker the
+    // downward camera lands on (fid::defaultPad) is drawn on it.
+    bool  pad = false;
+    float padE = 0.f, padN = 0.f, padU = 0.f;
 };
 
 // Holds what is worth keeping between frames: the smoothed ground (built tile

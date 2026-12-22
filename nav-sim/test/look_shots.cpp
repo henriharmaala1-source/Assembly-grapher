@@ -2,7 +2,7 @@
 // renderer by eye and by the clock. Not a test: world_hd_check is.
 //
 //   look_shots PREFIX [--look material|cubes|film] [--w 1280] [--h 720] [--only NAME]
-//              [--spp N] [--region]     (region: ~1 km, slow unless cached)
+//              [--spp N] [--region [--seed N]]     (region: ~1 km, slow unless cached)
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -40,6 +40,8 @@ int main(int argc, char** argv) {
     std::string look = "material", only;
     int W = 1280, H = 720, spp = 0, fly = 0;
     bool region = false, drone = false;
+    unsigned regionSeed = 101;
+    kfilm::Params dock;                     // its pad, when a view has one
     for (int i = 2; i < argc; ++i) {
         const std::string a = argv[i];
         const bool more = i + 1 < argc;
@@ -50,6 +52,7 @@ int main(int argc, char** argv) {
         else if (a == "--spp" && more) spp = std::atoi(argv[++i]);
         else if (a == "--fly" && more) fly = std::atoi(argv[++i]);
         else if (a == "--region") region = true;
+        else if (a == "--seed" && more) regionSeed = unsigned(std::atoi(argv[++i]));
         else if (a == "--drone") drone = true;
     }
     auto shot = [&](const sim::VoxelWorld& w, const std::string& name, float e, float n, float up, float yaw, float pitch,
@@ -61,7 +64,7 @@ int main(int argc, char** argv) {
         cv::Mat im;
         if (look != "material") {
             kfilm::Film film;
-            kfilm::Params fp;
+            kfilm::Params fp = dock;
             if (spp > 0) fp.spp = spp;
             fp.cubes = look == "cubes";
             if (drone) {
@@ -130,9 +133,15 @@ int main(int argc, char** argv) {
         std::printf("fly: %d frames, %.0f ms each\n", fly, 1e3 * (nowS() - t0) / fly);
     }
     if (region) {
-        sim::RegionParams p; p.seed = 101;
+        sim::RegionParams p; p.seed = regionSeed;
         sim::WorldSpawn s; sim::RegionLayout L;
         const std::shared_ptr<sim::VoxelWorld> w = sim::regionShared(p, &s, &L);
+        // The dock tour's own views: over the box, and in among the trees.
+        sim::carveDock(*w, s.sx, s.sy, s.sGround);
+        dock.pad = true; dock.padE = s.sx; dock.padN = s.sy; dock.padU = s.sGround;
+        shot(*w, "region_pad", s.sx, s.sy - 1.6f, 3.6f, 0.f, -64.f, 60.f);
+        shot(*w, "region_wood", s.sx - 38.f, s.sy - 28.f, 4.6f, 196.f, -8.f, 60.f);
+        shot(*w, "region_street", s.sx - 58.f, s.sy - 76.f, 5.5f, 205.f, -14.f, 60.f);
         shot(*w, "region_dock", s.sx - 25.f, s.sy - 25.f, 22.f, 45.f, -25.f, 80.f);
         shot(*w, "region_town", L.townX0 - 30.f, L.townY0 - 30.f, 35.f, 45.f, -22.f, 80.f);
     }

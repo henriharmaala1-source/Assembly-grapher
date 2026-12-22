@@ -563,6 +563,8 @@ cv::Mat FlightView::chase(const ShowSnap& s, int w, int h) const {
         fp.skyRays = 1;
         fp.drone = true;
         fp.dronePose = s.truth;
+        fp.pad = dockSet_;
+        fp.padE = dockE_; fp.padN = dockN_; fp.padU = s.floorZ;
         cv::resize(film_->render(*s.world, cam, cw, ch, fov, fp), im, {w, h}, 0, 0, cv::INTER_CUBIC);
     } else {
         cv::resize(sim::renderFootage((*s.world), cam, cw, ch, fov, 70.f, s.floorZ + 0.3f, showStyle()),

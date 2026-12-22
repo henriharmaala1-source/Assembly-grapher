@@ -647,6 +647,229 @@ bool planTour(const kshow::FlightShow& f, float altM, float targetM, Tour& out, 
 }
 
 // ---------------------------------------------------------------------------
+// THE WOODS AND THE TOWN
+// ---------------------------------------------------------------------------
+bool planWoodsTour(const kshow::FlightShow& f, float maxM, Tour& out, float& woodM, float& altM, std::string& why) {
+    const sim::VoxelWorld& w = f.world();
+    const cv::Point2f home(f.spawnE(), f.spawnN());
+    const float g = 0.25f, c = w.cell(), half = 140.f;
+    const int N = int(2 * half / g), per = std::max(1, int(std::lround(g / c)));
+    int cx0, cy0, tmp;
+    w.worldToCell(home.x - half + 0.5f * c, home.y - half + 0.5f * c, f.floorZ(), cx0, cy0, tmp);
+    const cv::Point2f org(w.ox() + cx0 * c, w.oy() + cy0 * c);
+    auto toWorld = [&](cv::Point q) { return cv::Point2f(org.x + (q.x + 0.5f) * g, org.y + (q.y + 0.5f) * g); };
+    const cv::Point hc(int((home.x - org.x) / g), int((home.y - org.y) / g));
+    auto leafy = [](uint8_t m) { return m == sim::M_LEAF || m == sim::M_LEAF2 || m == sim::M_CONIFER; };
+    auto built = [](uint8_t m) { return m >= sim::M_BRICK && m <= sim::M_ROOF2; };
+    auto cellZ = [&](float z) { int a, b, k; w.worldToCell(home.x, home.y, z, a, b, k); return k; };
+
+    // WHERE IS WOOD: columns with a canopy over 5 m, more than a third of
+    // those within 6 m. WHERE IS TOWN: a house within 12 m.
+    cv::Mat canopy(N, N, CV_32F, cv::Scalar(0)), house(N, N, CV_32F, cv::Scalar(0));
+    {
+        const int k0 = cellZ(f.floorZ() + 5.f), k1 = cellZ(f.floorZ() + 24.f), kb = cellZ(f.floorZ() + 2.5f);
+        parallelRows(N, [&](int y) {
+            for (int x = 0; x < N; ++x) {
+                const int i = cx0 + x * per, j = cy0 + y * per;
+                if (i < 0 || j < 0 || i >= w.nx() || j >= w.ny()) continue;
+                for (int k = k0; k <= k1; k += 2)
+                    if (leafy(w.matAt(i, j, k))) { canopy.at<float>(y, x) = 1.f; break; }
+                if (built(w.matAt(i, j, kb))) house.at<float>(y, x) = 1.f;
+            }
+        });
+    }
+    cv::Mat share, near;
+    cv::blur(canopy, share, {49, 49});
+    cv::blur(house, near, {97, 97});
+    const cv::Mat town = near > 0.01f;
+    cv::Mat wood = (share > 0.35f) & ~town;
+
+    struct Best { double score = -1; std::vector<cv::Point2f> pts; std::vector<uchar> inWood; float len = 0, wood = 0, alt = 0; } best;
+    size_t tried = 0;
+    for (const float alt : {2.f, 2.25f, 2.5f, 2.75f, 3.f, 3.25f, 3.5f, 3.75f, 4.f}) {
+        const float z = f.floorZ() + alt;
+        // What stands within 0.7 m of this height, and the room round it (the
+        // exact ball of clearance is checked on every segment below).
+        const int z0 = cellZ(z - 0.7f), z1 = cellZ(z + 0.7f);
+        cv::Mat freeImg(N, N, CV_8U, cv::Scalar(255));
+        parallelRows(N, [&](int gy) {
+            for (int gx = 0; gx < N; ++gx) {
+                const int i0 = cx0 + gx * per, j0 = cy0 + gy * per;
+                bool solid = gx == 0 || gy == 0 || gx == N - 1 || gy == N - 1 || i0 < 0 || j0 < 0 ||
+                             i0 + per >= w.nx() || j0 + per >= w.ny();
+                for (int y = j0; y < j0 + per && !solid; ++y)
+                    for (int x = i0; x < i0 + per && !solid; ++x)
+                        for (int k = z0; k <= z1 && !solid; ++k) solid = w.solid(x, y, k);
+                if (solid) freeImg.at<uchar>(gy, gx) = 0;
+            }
+        });
+        cv::Mat dist;
+        cv::distanceTransform(freeImg, dist, cv::DIST_L2, 5);
+        dist *= g;
+        auto need = [&](int x, int y) { return wood.at<uchar>(y, x) ? 1.3f : 2.0f; };
+        auto pass = [&](int x, int y) {
+            if (x < 0 || y < 0 || x >= N || y >= N) return false;
+            if (std::hypot(x - hc.x, y - hc.y) * g < 2.5f) return true;      // out of / into the dock
+            return dist.at<float>(y, x) >= need(x, y);
+        };
+        // `open`: what a metre outside the wood costs against one inside it.
+        auto dijkstra = [&](cv::Point src, float open, std::vector<float>& D, std::vector<int>& par) {
+            D.assign(size_t(N) * N, 1e30f);
+            par.assign(size_t(N) * N, -1);
+            using QE = std::pair<float, int>;
+            std::priority_queue<QE, std::vector<QE>, std::greater<QE>> q;
+            const int s0 = src.y * N + src.x;
+            D[size_t(s0)] = 0; q.push({0.f, s0});
+            static const int ddx[8] = {1, -1, 0, 0, 1, 1, -1, -1}, ddy[8] = {0, 0, 1, -1, 1, -1, 1, -1};
+            while (!q.empty()) {
+                const auto [d, i] = q.top(); q.pop();
+                if (d > D[size_t(i)]) continue;
+                const int x = i % N, y = i / N;
+                for (int k = 0; k < 8; ++k) {
+                    const int nx = x + ddx[k], ny = y + ddy[k];
+                    if (!pass(nx, ny)) continue;
+                    const bool in = wood.at<uchar>(ny, nx) != 0;
+                    const float room = in ? 2.f : 4.f, cl = dist.at<float>(ny, nx);
+                    const float step = (k < 4 ? 1.f : 1.4142f) * g * (in ? 1.f : open) *
+                                       (1.f + 1.5f * std::max(0.f, room - cl) / room);
+                    const int j = ny * N + nx;
+                    if (d + step < D[size_t(j)]) { D[size_t(j)] = d + step; par[size_t(j)] = i; q.push({d + step, j}); }
+                }
+            }
+        };
+        auto pathTo = [&](const std::vector<int>& par, int dst) {
+            std::vector<cv::Point> p;
+            for (int i = dst; i >= 0; i = par[size_t(i)]) p.push_back({i % N, i / N});
+            std::reverse(p.begin(), p.end());
+            return p;
+        };
+        auto lengths = [&](const std::vector<cv::Point>& p, float& in) {
+            float L = 0; in = 0;
+            for (size_t k = 1; k < p.size(); ++k) {
+                const float s = float(cv::norm(p[k] - p[k - 1])) * g;
+                L += s;
+                if (wood.at<uchar>(p[k])) in += s;
+            }
+            return L;
+        };
+        auto segClear = [&](cv::Point2f a, cv::Point2f b) {
+            const float L = float(cv::norm(b - a));
+            for (float s = 0.f; s <= L; s += 0.2f) {
+                const cv::Point2f p = a + (b - a) * (s / std::max(L, 1e-3f));
+                if (cv::norm(p - home) < 2.5f) continue;
+                const cv::Point q(int((p.x - org.x) / g), int((p.y - org.y) / g));
+                if (!pass(q.x, q.y) || f.clearance(p.x, p.y, z, 2.f) < need(q.x, q.y) - 0.15f) return false;
+            }
+            return true;
+        };
+        auto simplify = [&](const std::vector<cv::Point>& p, std::vector<cv::Point2f>& o) {
+            size_t i = 0;
+            while (i + 1 < p.size()) {
+                size_t j = std::min(p.size() - 1, i + size_t(30.f / g));
+                while (j > i + 1 && !segClear(toWorld(p[i]), toWorld(p[j]))) j -= std::max<size_t>(1, (j - i) / 12);
+                if (!segClear(toWorld(p[i]), toWorld(p[j]))) return false;
+                o.push_back(toWorld(p[j]));
+                i = j;
+            }
+            return true;
+        };
+        // OUT THROUGH THE WOOD (open ground costs eight times as much), HOME BY
+        // THE STREETS AND THE ROAD (the wood closed to it by the same rule).
+        std::vector<float> Dw, Dh;
+        std::vector<int> Pw, Ph;
+        dijkstra(hc, 8.f, Dw, Pw);
+        dijkstra(hc, 1.f, Dh, Ph);
+        struct Cand { double score; int a; float wood; };
+        std::vector<Cand> cands;
+        for (int y = 16; y < N - 16; y += 16)
+            for (int x = 16; x < N - 16; x += 16) {
+                const int i = y * N + x;
+                if (!town.at<uchar>(y, x) || dist.at<float>(y, x) < 3.f || Dw[size_t(i)] > 1e29f || Dh[size_t(i)] > 1e29f) continue;
+                float in = 0;
+                const float L = lengths(pathTo(Pw, i), in);
+                if (in < 15.f || L > 0.6f * maxM) continue;
+                cands.push_back({double(in) - 0.1 * double(L - in), i, in});
+            }
+        std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
+        // Not six neighbours of one place: each at least 20 m from the others.
+        std::vector<Cand> far;
+        for (const Cand& k : cands) {
+            bool apart = true;
+            for (const Cand& o : far) apart = apart && std::hypot(k.a % N - o.a % N, k.a / N - o.a / N) * g >= 20.0;
+            if (apart) far.push_back(k);
+            if (far.size() == 6) break;
+        }
+        cands.swap(far);
+        tried += cands.size();
+        for (const Cand& k : cands) {
+            const cv::Point A(k.a % N, k.a / N);
+            std::vector<float> Da; std::vector<int> Pa;
+            dijkstra(A, 1.f, Da, Pa);
+            // The far corner of the loop through the town: the point farthest
+            // from both ends that the length still allows.
+            float inA = 0;
+            const float La = lengths(pathTo(Pw, k.a), inA);
+            int B = -1; float bv = -1;
+            for (int y = 8; y < N - 8; y += 8)
+                for (int x = 8; x < N - 8; x += 8) {
+                    const int i = y * N + x;
+                    if (!town.at<uchar>(y, x) || dist.at<float>(y, x) < 3.f || Da[size_t(i)] > 1e29f) continue;
+                    if (La + Da[size_t(i)] + Dh[size_t(i)] > maxM) continue;
+                    const float v = std::min(Da[size_t(i)], Dh[size_t(i)]);
+                    if (v > bv) { bv = v; B = i; }
+                }
+            if (B < 0) continue;
+            std::vector<cv::Point> back = pathTo(Ph, B);
+            std::reverse(back.begin(), back.end());
+            std::vector<cv::Point2f> pts;
+            if (!simplify(pathTo(Pw, k.a), pts) || !simplify(pathTo(Pa, B), pts) || !simplify(back, pts)) continue;
+            pts.back() = home;
+            Best b;
+            cv::Point2f prev = home;
+            for (const cv::Point2f& p : pts) {
+                const cv::Point q(int((p.x - org.x) / g), int((p.y - org.y) / g));
+                const float s = float(cv::norm(p - prev));
+                const cv::Point2f mid = (p + prev) * 0.5f;
+                const cv::Point qm(int((mid.x - org.x) / g), int((mid.y - org.y) / g));
+                if (wood.at<uchar>(qm)) b.wood += s;
+                b.inWood.push_back(wood.at<uchar>(q) || wood.at<uchar>(qm));
+                b.len += s;
+                prev = p;
+            }
+            b.pts = pts; b.alt = alt;
+            b.score = double(b.wood) - 1.0 * double(pts.size());    // wood to fly through, but not a turn every metre
+            if (b.score > best.score) best = b;
+        }
+    }
+    if (best.score < 0) {
+        why = tried ? "no loop from the dock through the wood to the town and back could be cut into clear straights"
+                    : "no way through the wood to the town keeps 1.3 m from the trees";
+        return false;
+    }
+    out.wps.assign(best.pts.begin(), best.pts.end() - 1);
+    out.lengthM = best.len;
+    out.haveCross = false;
+    woodM = best.wood;
+    altM = best.alt;
+    float far = 0.f;
+    for (const cv::Point2f& p : out.wps) far = std::max(far, float(cv::norm(p - home)));
+    char b[220];
+    std::snprintf(b, sizeof b, "mission \"dock: the woods and the town\"\nfence %.0f m\ntimeout 30 min\nlet home = here\n"
+                               "nav direct\nyaw to 0\nhold 2 s\n", double(far + 15.f));
+    std::string s = b;
+    for (size_t k = 0; k < out.wps.size(); ++k) {
+        const float dx = out.wps[k].x - home.x, dy = out.wps[k].y - home.y;
+        std::snprintf(b, sizeof b, "goto home + (%s %.1f, %s %.1f) height %.1f m radius %.1f m\n",
+                      dx >= 0 ? "east" : "west", std::fabs(dx), dy >= 0 ? "north" : "south", std::fabs(dy),
+                      double(altM), best.inWood[k] ? 0.6 : 1.2);
+        s += b;
+    }
+    std::snprintf(b, sizeof b, "goto home height %.1f m radius 0.6 m\nyaw to 0\nhold 3 s\nland\n", double(altM));
+    out.kms = s + b;
+    return true;
+}
+
+// ---------------------------------------------------------------------------
 // THE INTRUDER
 // ---------------------------------------------------------------------------
 void Intruder::setup(cv::Point2f at, cv::Point2f from, float z, float triggerM, float hoverS) {

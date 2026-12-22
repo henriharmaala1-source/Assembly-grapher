@@ -173,6 +173,38 @@ int main() {
                   b);
     }
 
+    // ...and it looks no farther than it is going. A post 2.5 m past a TURN is
+    // not in the way (the route bends before it); one 0.6 m past the place is,
+    // since the aircraft needs that room to stop.
+    for (const double past : {2.5, 0.6}) {
+        ScriptMode m(params());
+        std::string err;
+        m.load(compileOk("nav direct\nlet a = enu(0, 12)\nlet b = enu(12, 12)\ngoto a radius 0.6 m\ngoto b radius 1 m\nend\n"), &err);
+        Sim sim; sim.init();
+        m.onEnter(sim.s); sim.s.missionGo = true;
+        double closest = 1e9;
+        for (int i = 0; i < 20 * 90 && !m.finished(); ++i) {
+            const double dx = -sim.s.estPe, dy = 12.0 + past - sim.s.estPn, dist = std::hypot(dx, dy);
+            const double rel = std::fmod(std::atan2(dx, dy) * 180.0 / 3.14159265358979 - sim.s.vehYawDeg + 720.0, 360.0);
+            sim.s.voxProxN = WorldState::kProxBins;
+            sim.s.voxProxStampS = sim.t;
+            for (int k = 0; k < WorldState::kProxBins; ++k) {
+                const double a = std::fmod(k * 5.0 + 180.0, 360.0) - 180.0;
+                sim.s.voxProx[k] = std::fabs(a) <= 43.5 ? 20.f : -1.f;
+            }
+            const double seen = std::fmod(rel + 180.0, 360.0) - 180.0;
+            if (std::fabs(seen) <= 43.5) sim.s.voxProx[int(std::lround(rel / 5.0)) % WorldState::kProxBins] = float(dist - 0.1);
+            sim.step(m);
+            closest = std::min(closest, dist - 0.1);
+        }
+        const double d = std::hypot(sim.s.estPe - 12.0, sim.s.estPn - 12.0);
+        char b[200];
+        std::snprintf(b, sizeof b, "a post %.1f m past the turn: nearest %.2f m, ends %.2f m off at %.0f s; %s", past, closest,
+                      d, sim.t, m.status().c_str());
+        if (past > 2.0) check("nav direct: a post well past the turn does not stop it short", m.finished() && d < 1.6, b);
+        else check("nav direct: one just past the place still does", !m.finished() && closest > 0.6, b);
+    }
+
     // --------------------------------------------- seen -> a path around it
     {
         ScriptMode m(params());

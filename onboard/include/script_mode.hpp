@@ -62,12 +62,14 @@ public:
         // ...and its ONE check: a DEPTH BRAKE on the live proximity scan
         // (WorldState::voxProx, valid while moving). Anything inside the
         // corridor the aircraft is about to sweep -- directHalfWidthM either
-        // side of the track, nearer than directBrakeM along it -- stops it
+        // side of the track, nearer than directBrakeM along it, and no farther
+        // than directStopM past where it is going -- stops it
         // where it is; it goes on once that corridor has been clear for
         // directClearS. A stale scan brakes nothing (there is nothing to go
         // on), as the ModeManager's reflex does.
         float directBrakeM     = 4.f;
         float directHalfWidthM = 0.8f;
+        float directStopM      = 1.2f;   // the corridor's end: this far past the place it is going to
         float directClearS     = 1.0f;
         float directProxStaleS = 0.5f;
         float newRadiusM   = 3.f;      // `new`: farther than this from anything visited
@@ -197,7 +199,9 @@ private:
     float yawTo_(float errDeg) const;
     // One tick of a mission-cycle leg toward `bearing` capped at `capM`
     // (capM <= 0, goal off: explore).
-    ControlCmd fly_(WorldState& s, float dt, bool goal, float bearing, float capM);
+    // `endM` > 0: the leg ENDS there (a goto's place), so DIRECT's brake looks
+    // no farther; a leg cap that is not a destination leaves it at 0.
+    ControlCmd fly_(WorldState& s, float dt, bool goal, float bearing, float capM, float endM = 0.f);
     // Turn onto `bearing` first, if it is outside what the camera can certify
     // -- but only BETWEEN legs (op start, or the cycle settling after one),
     // never mid-leg and never while the cycle is looking round (THINK/SCAN):

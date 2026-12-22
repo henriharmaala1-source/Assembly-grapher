@@ -158,7 +158,7 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
     }
     kshow::FlightView vview;
     vview.setChaseScale(0.55f);
-    vview.setLook(kshow::FlightView::Look::FILM);
+    vview.setLook(a.blocks ? kshow::FlightView::Look::FAST : kshow::FlightView::Look::FILM);
     vview.setPaneScale(0.75f);
     vview.setDock(f.spawnE(), f.spawnN(), 0.f);
     kshow::ShowSnap vsnap;
@@ -767,7 +767,7 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
     }
     kshow::FlightView vview;
     vview.setChaseScale(0.55f);
-    vview.setLook(kshow::FlightView::Look::FILM);
+    vview.setLook(a.blocks ? kshow::FlightView::Look::FAST : kshow::FlightView::Look::FILM);
     vview.setPaneScale(0.75f);
     vview.setDock(f.spawnE(), f.spawnN(), 0.f);
     kshow::ShowSnap vsnap;

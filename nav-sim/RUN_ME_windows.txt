@@ -158,7 +158,7 @@ text menu rather than dying. A build without OpenCV highgui does the same.
                [--vio | --slam | --slam-inertial] [--slam-socket PATH]
                [--oa [--oa-leg M]] [--prx-hold] [--fault KIND[@T[:D]]]
                [--fault-limit S] [--fault-when moving|still]
-               [--dock [--tour [--intruder]]] [--gps-error M] [--video FILE]
+               [--dock [--tour [--intruder]] [--belly-vio]] [--gps-error M] [--video FILE [--look film|blocks|both]]
                [--gcs-mission STEPS|default [--photos DIR]]
                [--revisit [--trip N,E;N,E...] [--vio-depth plane|fused]
                 [--vio-heading compass|vio] [--vio-scale imu|off]]
@@ -255,9 +255,17 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         the true world with 2 m of room and flown `nav direct`. --intruder (its
         fourth): a delivery drone flies into the track on the tour's longest
         straight and hovers there -- nav direct's depth brake must stop for it
-        and go on when it has gone. --gps-error M: GNSS drifts this far over
-        the first minute (default 1). --video FILE (the window: "record
-        sitl.mp4"): the sortie filmed -- the chase view, the voxel map, the
+        and go on when it has gone. In --world region the tour is THE WOODS AND
+        THE TOWN: out between the trees, under the canopy, round a few streets
+        and home (about 280 m; no intruder there). --belly-vio (the window: "no
+        GPS: belly VIO"): no GPS at all, ArduPilot flies on the downward
+        camera's VIO, corrected by the dock's marker as it comes home; start
+        SITL with kestrel_vio.parm as well (--ardupilot auto does).
+        --gps-error M: GNSS drifts this far over the first minute (default 1).
+        --video FILE (the window: "record: ..."), --look film, blocks or both:
+        the world behind the aircraft with leaves, grass and soft shadows
+        (film), as the voxels themselves (blocks), or two files of the same
+        flight (both: FILE and FILE_blocks). The sortie filmed -- the chase view, the voxel map, the
         downward camera with its VIO tracks, the downward VIO's speed and
         position error against the truth and the FC's GNSS, the forward RGB
         camera with the vehicle ATR's boxes (HOG + SVM trained on simulated
@@ -267,7 +275,8 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         ATR's boxes on the way home. The dock's positioning. --gcs-map DIR:
         this flight's map folder for the ground station (see THE GCS ON THE
         SIMULATOR, under kestrel gcs). Rendering every frame on the CPU slows
-        SITL to ~0.1x: a 3-minute tour takes ~30-40 minutes to film.
+        SITL to ~0.1x: a 3-minute tour takes ~30-40 minutes to film, the woods and
+        the town with --look both about 2 hours on 4 cores.
         SORTIES ARDUPILOT FLIES ITSELF (the window: the "sortie" button, in
         the fault's place; both fly --world region unless told otherwise):
         --gcs-mission STEPS: THE MISSION FROM THE GROUND STATION. A ground

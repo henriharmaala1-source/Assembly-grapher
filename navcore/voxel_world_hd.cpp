@@ -199,8 +199,15 @@ void carveDock(VoxelWorld& w, float sx, float sy, float floorZ, float a, float w
                     const bool wall = m >= a && m < a + t && wz < floorZ + wallM;
                     w.set(x, y, z, wall);
                     if (wall) { w.setMat(x, y, z, M_METAL); w.setTex(x, y, z, 0.5f); }
-                } else if (m < a && w.solid(x, y, z)) {
-                    w.setMat(x, y, z, M_PAINT);
+                } else if (m < a + t && wz > floorZ - c) {
+                    // THE FLOOR: one whole layer, its top at floorZ, under the
+                    // walls too. Painting only what was solid there left the
+                    // ground's own tufts standing on the pad, white, wherever
+                    // floorZ is a cell over the ground (the region's is), and a
+                    // gap under the walls.
+                    w.set(x, y, z, true);
+                    w.setMat(x, y, z, m < a ? M_PAINT : M_METAL);
+                    w.setTex(x, y, z, m < a ? texOf(M_PAINT) : 0.5f);
                 }
             }
 }
@@ -703,7 +710,16 @@ void genWoodland(VoxelWorld& w, const WoodlandParams& p, WorldSpawn* spawn) {
     auto conifer = [&](float x, float y) {
         const float g = ground(x, y);
         const float H = u(10.f, 19.f), r = 0.09f + 0.011f * H;
-        P.cylZ(x, y, g - 0.2f, g + H, r, M_BARK);
+        // The trunk TAPERS to a cell's width at the tip. At full width to the
+        // top, with the leader inside it, every spruce ended in a bare stump
+        // above its crown (seen from the air: a wood of sawn-off poles). The
+        // lowest third keeps its width: what flies through the wood at 1.5-3 m
+        // meets the trunks it always did. No draws are taken here, so every
+        // other tree, twig and stone stays where it was.
+        const float straight = 0.35f * H;
+        P.cylZ(x, y, g - 0.2f, g + straight, r, M_BARK);
+        for (float z = straight; z < H; z += w.cell())
+            P.cylZ(x, y, g + z - 0.5f * w.cell(), g + std::min(H, z + w.cell()), r * (H - z) / (H - straight), M_BARK);
         const float cb = u(1.6f, 3.6f), rmax = u(1.6f, 2.5f);
         // Dead twigs on the bare lower trunk: thin, grey, hard to see.
         for (int k = 0; k < 6; ++k) {

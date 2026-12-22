@@ -751,7 +751,7 @@ struct Cfg {
     int   sFault = 0, sFaultLimit = 1;   // --fault (SITL_FAULT), --fault-limit (SITL_FLIMIT)
     int   sFaultWhen = 0;                // --fault-when: 0 the fault's own, 1 moving, 2 still
     int   sDock = 0;                     // 0 none, 1 --dock, 2 + --tour, 3 + --intruder
-    bool  sVideo = false;                // --video sitl.mp4
+    int   sVideo = 0;                    // --video sitl.mp4: 1 the film look, 2 both (--look), 3 the blocks
     bool  sGcsMap = false;               // --gcs-map sitl_map: the flight's map, for the GCS tab
     // --ardupilot auto: kestrel starts ArduPilot SITL itself (the one in
     // ardupilot\ beside it), else connects to one already running.
@@ -1105,6 +1105,7 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.sEst == 1) a.push_back("--vio");
             if (c.sEst == 2) a.push_back("--slam");
             if (c.sEst == 3) a.push_back("--slam-inertial");
+            if (c.sEst == 4) a.push_back("--belly-vio");      // implies --dock
             if (c.sRealtime) a.push_back("--realtime");
             if (c.sOa) a.push_back("--oa");
             if (c.sPrxHold) a.push_back("--prx-hold");
@@ -1127,6 +1128,7 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.sSortie && c.sWind) { a.push_back("--wind"); a.push_back(SITL_WIND[c.sWind]); }
             if (c.sGps) { a.push_back("--gps-error"); a.push_back(SITL_GPS[c.sGps]); }
             if (c.sVideo) { a.push_back("--video"); a.push_back("sitl.mp4"); }
+            if (c.sVideo >= 2) { a.push_back("--look"); a.push_back(c.sVideo == 2 && !c.sSortie ? "both" : "blocks"); }
             if (c.sGcsMap) { a.push_back("--gcs-map"); a.push_back("sitl_map"); }
             if (c.sAp) { a.push_back("--ardupilot"); a.push_back("auto"); }
             if (c.sAp && c.sHome >= 0 && c.sHome < int(g_mapDirs.size()) &&
@@ -1409,6 +1411,10 @@ std::string blocker(const Cfg& c, const std::vector<TrackInput>& inputs,
         (c.sDock >= 2 || c.sEst || c.sOa || c.sFault || (c.sScript >= 0 && c.sScript < int(g_missions.size()))))
         return std::string(SITL_SORTIE[c.sSortie]) +
                " is ArduPilot's own sortie: no tour, script, VIO/SLAM, 'ArduPilot flies legs' or fault";
+    if (c.mode == SITL && c.sEst == 4 && c.sFault)
+        return "the faults are judged on --vio: pick no fault, or another estimate";
+    if (c.mode == SITL && c.sDock == 3 && std::string(MISSION_WORLD[c.sWorld]) == "region")
+        return "the intruder is for the town's tour: no room beside a track among trees";
     if (c.mode == GCS && c.gSrc == 3 && c.gObjAct != 1 && !(c.gMapDir >= 0 && c.gMapDir < int(g_mapDirs.size())))
         return c.gObjAct == 0 ? "detect needs a map folder: fetch one, or make a synthetic one here first"
                               : "pick a map folder: one fetched (with its mapped roads) or synthetic";
@@ -2405,7 +2411,7 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
     bs.push_back({cv::Rect(x + 370, 300, 180, 36), c.sLowres ? "424x240 (sees less)" : "848x480 (as flown)",
                   ID_S_LOWRES, c.sLowres});
     bs.push_back({cv::Rect(x + 560, 300, 200, 36),
-                  c.sEst == 3 ? "no GPS: SLAM + IMU" : c.sEst == 2 ? "no GPS: ORB-SLAM3"
+                  c.sEst == 4 ? "no GPS: belly VIO" : c.sEst == 3 ? "no GPS: SLAM + IMU" : c.sEst == 2 ? "no GPS: ORB-SLAM3"
                   : c.sEst == 1 ? "no GPS: VIO" : "FC on SITL's GPS",
                   ID_S_VIO, c.sEst != 0});
     bs.push_back({cv::Rect(x, 350, 250, 36), c.sKeep ? "fly on through contact" : "first contact ends it",
@@ -2444,8 +2450,10 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
     // whole sortie filmed (--video).
     // Four states: no dock; a short patrol round it; a ~180 m tour of the town
     // (--tour); the tour with a drone flying into its track (--intruder).
-    static const char* const DOCKS[4] = {"no dock", "dock: patrol, land in the box", "dock: a tour of the town",
-                                         "dock: tour + an intruder"};
+    // In the region the tour is the woods and the town.
+    const bool region = std::string(MISSION_WORLD[c.sWorld]) == "region";
+    const char* const DOCKS[4] = {"no dock", "dock: patrol, land in the box",
+                                  region ? "dock: woods and town" : "dock: a tour of the town", "dock: tour + an intruder"};
     // ARDUPILOT ITSELF: started by kestrel (the SITL it carries), or one that
     // is already running; and where it takes off.
     bs.push_back({cv::Rect(x, 446, 260, 36), c.sAp ? "start ArduPilot SITL" : "SITL already running", ID_S_AP,
@@ -2475,8 +2483,10 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
         bs.push_back({cv::Rect(x + 210, 492, 180, 36),
                       c.sGps ? std::string("GNSS drift ") + SITL_GPS[c.sGps] + " m" : std::string("GNSS drift: default"),
                       ID_S_GPS, c.sGps != 0});
-    bs.push_back({cv::Rect(x + 400, 492, 190, 36), c.sVideo ? "record sitl.mp4" : "no video", ID_S_VIDEO,
-                  c.sVideo});
+    bs.push_back({cv::Rect(x + 400, 492, 190, 36), c.sVideo == 0 ? "no video"
+                  : c.sVideo == 1 ? "record: film look" : c.sVideo == 2 && !c.sSortie ? "record: film + blocks"
+                                                                                       : "record: blocks look",
+                  ID_S_VIDEO, c.sVideo != 0});
     // THE FLIGHT'S MAP for the ground station (--gcs-map): the world from above
     // with the dock, take-off at SITL's home -- the GCS tab finds sitl_map.
     bs.push_back({cv::Rect(x + 600, 492, 180, 36), c.sGcsMap ? "map for the GCS" : "no GCS map", ID_S_GCSMAP,
@@ -3107,7 +3117,7 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_S_KEEP)   { c.sKeep = !c.sKeep; return; }
     if (id == ID_S_CSV)    { c.sCsv = !c.sCsv; return; }
     if (id == ID_S_SHOT)   { c.sShot = !c.sShot; return; }
-    if (id == ID_S_VIO)    { c.sEst = (c.sEst + 1) % 4; return; }
+    if (id == ID_S_VIO)    { c.sEst = (c.sEst + 1) % 5; return; }
     if (id == ID_S_RT)     { c.sRealtime = !c.sRealtime; return; }
     if (id == ID_S_OA)     { c.sOa = !c.sOa; return; }
     if (id == ID_S_PRX)    { c.sPrxHold = !c.sPrxHold; return; }
@@ -3115,7 +3125,11 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_S_FLIMIT) { c.sFaultLimit = (c.sFaultLimit + 1) % 3; return; }
     if (id == ID_S_FWHEN)  { c.sFaultWhen = (c.sFaultWhen + 1) % 3; return; }
     if (id == ID_S_DOCK)   { c.sDock = (c.sDock + 1) % 4; return; }
-    if (id == ID_S_VIDEO)  { c.sVideo = !c.sVideo; return; }
+    if (id == ID_S_VIDEO)  {
+        c.sVideo = (c.sVideo + 1) % 4;
+        if (c.sVideo == 2 && c.sSortie) c.sVideo = 3;          // a sortie films one look
+        return;
+    }
     if (id == ID_S_GCSMAP) { c.sGcsMap = !c.sGcsMap; return; }
     if (id == ID_S_SORTIE) { c.sSortie = (c.sSortie + 1) % 3; return; }
     if (id == ID_S_TRIP)   { c.sTrip = (c.sTrip + 1) % 3; return; }

@@ -1,3 +1,4 @@
+#include "fiducial.hpp"
 #include "film.hpp"
 
 #include <algorithm>
@@ -632,9 +633,21 @@ struct Film::Impl {
         return 1;
     }
 
+    // How much of the blades is left where a pixel covers `foot` metres.
+    static float bladeFade(float foot) { return smooth(0.022f, 0.007f, foot); }
+    // GRAIN at the size a pixel can show, at any distance: noise about three
+    // pixels across, blended from octave to octave. What grass past the blades
+    // still looks like: not smooth, and not a pattern that grows as it nears.
+    static float grain(V3 p, float foot, uint32_t sd) {
+        const float l = std::log2(1.f / (3.f * std::max(foot, 0.002f))), f = std::floor(l), k = l - f;
+        const float a = std::exp2(f);
+        return mix(noise2(p.x * a, p.y * a, sd + uint32_t(int(f) + 32)), noise2(p.x * 2.f * a, p.y * 2.f * a, sd + uint32_t(int(f) + 33)), k);
+    }
     // BLADES over the ground hit `h`, for the metre or two of ray above it.
     bool blades(V3 o, V3 d, V3 gn, float foot, Hit& h) const {
-        const float hb = h.mat == sim::M_MOSS ? 0.035f : 0.075f;
+        // They get SHORTER with distance, down to nothing: cut off at a range
+        // they ended in a hard circle round the camera.
+        const float hb = (h.mat == sim::M_MOSS ? 0.035f : 0.075f) * bladeFade(foot);
         const float a = -dot(d, gn);
         const float run = std::min(2.2f, hb / std::max(0.02f, a));
         const float cellW = std::max(0.018f, 3.f * foot);
@@ -646,9 +659,12 @@ struct Film::Impl {
             const float up = (h.t - t) * a;
             const int i = (ifloor(p.x / cellW)), j = (ifloor(p.y / cellW));
             uint32_t r = hashU(i, j, 0, 777u);
-            const float r0 = rnd(r), r1 = rnd(r), r2 = rnd(r), r3 = rnd(r), r4 = rnd(r);
-            const float clump = 0.45f + 0.75f * noise2(p.x * 1.7f, p.y * 1.7f, 55u);
-            const float hh = hb * (0.35f + 0.65f * r0) * clump;
+            const float r0 = rnd(r), h0 = hb * (0.35f + 0.65f * r0);
+            if (up >= 1.2f * h0) continue;                  // over the tallest it could be: most samples
+            const float r1 = rnd(r), r2 = rnd(r), r3 = rnd(r), r4 = rnd(r);
+            const float reach = 0.9f * cellW + 0.17f * cellW + 0.35f * foot;   // ... or nowhere near it across
+            if (std::fabs(p.x - (float(i) + 0.25f + 0.5f * r1) * cellW) > reach || std::fabs(p.y - (float(j) + 0.25f + 0.5f * r2) * cellW) > reach) continue;
+            const float hh = h0 * (0.45f + 0.75f * noise2(p.x * 1.7f, p.y * 1.7f, 55u));
             if (up >= hh) continue;
             const float f = up / hh;
             const float lean = 0.9f * cellW * f * f;
@@ -785,6 +801,17 @@ struct Film::Impl {
         return true;
     }
 
+    // ---- the dock's pad: its marker, finer than any voxel ---------------------
+    fid::PadLayout pad = fid::defaultPad();
+    bool padHit(V3 p) const {
+        const float h = 0.5f * pad.padM;
+        return par.pad && std::fabs(p.z - par.padU) < 0.15f && std::fabs(p.x - par.padE) < h && std::fabs(p.y - par.padN) < h;
+    }
+    V3 padShade(V3 p) const {
+        const float q = std::max(0.03f, fid::padAlbedo(pad, p.x - par.padE, p.y - par.padN));
+        return V3(q, q, q) * 0.9f;
+    }
+
     // ---- the cubes -----------------------------------------------------------
     // One pixel of the cube look, in linear light.
     V3 cube(V3 o, V3 d, float cone, float tmax) {
@@ -818,6 +845,7 @@ struct Film::Impl {
             const float vary = isLeaf(m) ? 0.50f : m == sim::M_PAINT || m == sim::M_GLASS ? 0.f : isSoil(m) || m == sim::M_ROCK || m == sim::M_BARK ? 0.30f : 0.12f;
             alb = alb * (1.f + vary * mix(0.45f, 1.f, near) * (u01(hashU(x, y, z, 7u)) - 0.5f));
             if (isLeaf(m) || isSoil(m)) alb = alb * (0.78f + 0.44f * noise2(p.x * 0.35f + p.z * 0.2f, p.y * 0.35f, 401u));
+            if (m == sim::M_PAINT && n.z > 0.5f && padHit(p)) alb = padShade(p);
             if (m == sim::M_BRICK && std::fabs(n.z) < 0.5f && t < 30.f) {
                 const float cy = (p.z - oz) / 0.125f, al = (a == 0 ? p.y : p.x) / 0.25f + 0.5f * float(ifloor(cy) & 1);
                 const float e = std::min(std::min(fract(cy), 1.f - fract(cy)) * 0.125f, std::min(fract(al), 1.f - fract(al)) * 0.25f);
@@ -852,22 +880,31 @@ struct Film::Impl {
                 const float q = 1.f - std::fabs(dot(d, n));
                 col = mix(V3(0.03f, 0.045f, 0.05f), skyDome(V3(rf.x, rf.y, std::fabs(rf.z))), 0.12f + 0.75f * q * q * q);
             } else {
-                const float nl = dot(n, sun);
+                // A tuft of grass is not a block of it: its sides are lit nearly
+                // as its top is, or they were black boxes scattered on a lawn.
+                const bool tuft = m == sim::M_GRASS && std::fabs(n.z) < 0.5f && !w->solid(x, y, z + 1);
+                const float nl = tuft ? 0.8f * sun.z : dot(n, sun);
                 float lit = 0.f;
                 if (nl > 0.f) {
-                    Walk sh(*this, p + n * 0.012f, sun, 90.f);
+                    // (A tuft's from just above it: its own cube is not in its way.)
+                    Walk sh(*this, tuft ? V3(p.x, p.y, oz + (float(z) + 1.f) * c + 0.012f) : p + n * 0.012f, sun, 90.f);
                     lit = 1.f;
                     while (sh.seek()) {
-                        if (w->matAt(sh.i[0], sh.i[1], sh.i[2]) != sim::M_WIRE) { lit = 0.f; break; }
+                        const uint8_t by = w->matAt(sh.i[0], sh.i[1], sh.i[2]);
+                        // A tuft of grass one cube high lets most of the sun by:
+                        // as a solid block its shadow was a black speck on the
+                        // meadow, darker than anything standing there.
+                        if (by == sim::M_GRASS && isSoil(m) && !w->solid(sh.i[0], sh.i[1], sh.i[2] + 1)) lit = 0.72f;
+                        else if (by != sim::M_WIRE) { lit = 0.f; break; }
                         sh.leave();
                     }
                     if (lit > 0.f) {
                         Hit q;
                         if (droneHit(p + n * 0.012f, sun, 30.f, q)) lit = 0.f;
-                        else lit = 1.f - 0.8f * rotors(p, sun, 30.f);
+                        else lit *= 1.f - 0.8f * rotors(p, sun, 30.f);
                     }
                 }
-                const V3 amb = mix(skyAmb[1], skyAmb[0], 0.5f + 0.5f * n.z) * (ao * open);
+                const V3 amb = mix(skyAmb[1], skyAmb[0], 0.5f + 0.5f * (tuft ? 0.7f : n.z)) * ((tuft ? 0.5f + 0.5f * ao : ao) * open);
                 col = alb * (sunCol * (nl > 0.f ? nl * lit : 0.f) + amb);
                 if (isLeaf(m)) col = col + alb * sunCol * (0.10f * open);                  // light that came through
             }
@@ -905,7 +942,7 @@ struct Film::Impl {
             const float gx = ground(h.p.x + e, h.p.y) - ground(h.p.x - e, h.p.y), gy = ground(h.p.x, h.p.y + e) - ground(h.p.x, h.p.y - e);
             const V3 gn = gx == gx && gy == gy ? norm(V3(-gx, -gy, 2.f * e)) : V3(0, 0, 1);
             h.n = gn;
-            if (par.grass && foot < 0.012f && (h.mat == sim::M_GRASS || h.mat == sim::M_MOSS) && blades(o, d, gn, foot, h)) return;
+            if (par.grass && foot < 0.0215f && (h.mat == sim::M_GRASS || h.mat == sim::M_MOSS) && blades(o, d, gn, foot, h)) return;
         } else if (h.kind == Hit::SOLID) {
             // Built things keep their faces; what grew, roof slopes and car
             // bodies made of steps, take the direction of a wider neighbourhood.
@@ -1032,7 +1069,13 @@ struct Film::Impl {
             if (h.kind == Hit::BLADE) { a = a * h.tint; s.trans = a * V3(0.55f, 0.75f, 0.2f); }
             else {
                 a = a * (0.62f + 0.5f * noise2(p.x * 26.f, p.y * 26.f, 23u) * fine);
-                a = a * mix(1.f, 0.62f + 0.76f * noise2(p.x * 7.f, p.y * 7.f, 25u), mid);           // tussocks
+                a = a * mix(1.f, 0.72f + 0.56f * noise2(p.x * 7.f, p.y * 7.f, 25u), mid);           // tussocks
+                const float far = par.grass ? 1.f - bladeFade(foot) : 0.f;
+                if (far > 0.f) {
+                    const float gr = grain(p, foot, 640u);
+                    a = a * mix(1.f, 0.45f + 1.1f * gr, far * clamp01(1.4f - foot * 4.f));
+                    s.trans = a * V3(0.55f, 0.75f, 0.2f) * (0.5f * far);
+                }
                 bump(6.f, 0.55f * mid, 26u); bump(22.f, 0.5f * fine, 24u);
             }
             break;
@@ -1088,6 +1131,7 @@ struct Film::Impl {
                     road = w->matAt(X, Y, z) == sim::M_ASPHALT && !w->solid(X, Y, z + 1);
                     break;
                 }
+            if (padHit(p)) { a = padShade(p); break; }
             const float worn = road ? fbm2(p.x * 7.f, p.y * 7.f, 55u, 4) : 0.f;
             a = mix(a, baseColour(sim::M_ASPHALT) * 1.3f, 0.85f * smooth(0.66f, 0.80f, worn));
             break;

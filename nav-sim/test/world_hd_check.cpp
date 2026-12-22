@@ -151,6 +151,51 @@ int main(int argc, char** argv) {
                     n[sim::M_LEAF] + n[sim::M_LEAF2], n[sim::M_BARK] + n[sim::M_BIRCH], n[sim::M_WATER]);
         CHECK(roomAt(w, sp.sx, sp.sy, sp.sGround + 1.8f, 0.8f));
         CHECK(sp.gy - sp.sy > 50.f);
+        // NO SAWN-OFF TREES: a flat 2 x 2 of bare bark, open to the sky, 8 m up
+        // or more, is the top of a trunk that does not taper.
+        {
+            const int up = int(8.f / w.cell()), nx = w.nx();
+            std::vector<int> top(size_t(nx) * w.ny(), -1);
+            for (int y = 0; y < w.ny(); ++y)
+                for (int x = 0; x < nx; ++x) {
+                    int k = w.nz() - 1;
+                    while (k > up && !w.solid(x, y, k)) --k;
+                    if (k > up && w.matAt(x, y, k) == sim::M_BARK) top[size_t(y) * nx + x] = k;
+                }
+            long flat = 0;
+            for (int y = 0; y + 1 < w.ny(); ++y)
+                for (int x = 0; x + 1 < nx; ++x) {
+                    const int k = top[size_t(y) * nx + x];
+                    flat += k > 0 && top[size_t(y) * nx + x + 1] == k && top[size_t(y + 1) * nx + x] == k &&
+                            top[size_t(y + 1) * nx + x + 1] == k;
+                }
+            std::printf("  bare flat trunk tops: %ld\n", flat);
+            CHECK(flat < 10);
+        }
+        // A DOCK ON ROUGH GROUND has a level floor: nothing standing on the
+        // pad, no hole in it, and the walls down to it. Its floor is a cell
+        // over the ground's top, as genRegion's and genWoodland's spawns are.
+        for (const float lift : {0.f, w.cell()}) {
+            sim::VoxelWorld d;
+            sim::genWoodland(d, p);
+            const float x = sp.sx + 6.f, y = sp.sy + 20.f, z = std::floor(sp.sGround / d.cell()) * d.cell() + lift;
+            sim::carveDock(d, x, y, z);
+            int k, i, j, holes = 0, bumps = 0, gaps = 0;
+            for (float dx = -0.7f; dx <= 0.7f; dx += 0.1f)
+                for (float dy = -0.7f; dy <= 0.7f; dy += 0.1f) {
+                    d.worldToCell(x + dx, y + dy, z - 0.5f * d.cell(), i, j, k);
+                    holes += !d.solid(i, j, k) || d.matAt(i, j, k) != sim::M_PAINT;
+                    for (int q = 1; q <= 4; ++q) bumps += d.solid(i, j, k + q);
+                }
+            for (float dy = -0.7f; dy <= 0.7f; dy += 0.1f)
+                for (const float side : {-0.86f, 0.86f})
+                    for (int q = 0; q <= 3; ++q) {
+                        d.worldToCell(x + side, y + dy, z + (float(q) - 0.5f) * d.cell(), i, j, k);
+                        gaps += !d.solid(i, j, k);
+                    }
+            std::printf("  dock %.3f m over the grid: %d holes, %d bumps, %d gaps in the walls\n", lift, holes, bumps, gaps);
+            CHECK(holes == 0 && bumps == 0 && gaps == 0);
+        }
         // Rolling ground: the spawn and the goal are not at one height
         // everywhere -- sample the relief.
         float lo = 1e9f, hi = -1e9f;

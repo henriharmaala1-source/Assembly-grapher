@@ -457,7 +457,7 @@ float ScriptMode::yawTo_(float errDeg) const {
     return std::max(-p_.maxYaw, std::min(p_.maxYaw, p_.yawKp * errDeg / 90.f));
 }
 
-ControlCmd ScriptMode::fly_(WorldState& s, float dt, bool goal, float bearing, float capM) {
+ControlCmd ScriptMode::fly_(WorldState& s, float dt, bool goal, float bearing, float capM, float endM) {
     if (direct_ && goal) {
         // DIRECT: no cycle, no certificate -- turn onto the bearing and fly
         // at it, slowing over the last directSlowM metres. Only the
@@ -475,12 +475,16 @@ ControlCmd ScriptMode::fly_(WorldState& s, float dt, bool goal, float bearing, f
         if (proxFresh) {
             const float track = float(wrap180(bearing - s.vehYawDeg));
             const float binDeg = 360.f / float(s.voxProxN);
+            // Only as far as it is going: past the place (and the room to stop
+            // there) is not swept. A tree 3 m beyond a turn held it short of
+            // that turn for good -- nothing it could do would clear it.
+            const float reach = endM > 0.f ? std::min(p_.directBrakeM, endM + p_.directStopM) : p_.directBrakeM;
             for (int i = 0; i < s.voxProxN && i < WorldState::kProxBins; ++i) {
                 const float d = s.voxProx[i];
                 if (!(d > 0.f)) continue;
                 const float rel = float(wrap180(i * binDeg - track)) * float(kD2R);
                 const float along = d * std::cos(rel), across = std::fabs(d * std::sin(rel));
-                if (along > 0.f && along < p_.directBrakeM && across < p_.directHalfWidthM &&
+                if (along > 0.f && along < reach && across < p_.directHalfWidthM &&
                     (brakeAtM_ < 0.f || along < brakeAtM_))
                     brakeAtM_ = along;
             }
@@ -1182,7 +1186,7 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
                     s.missionGlideDeg = float(std::max(-double(p_.maxGlideDeg),
                                                        std::min(double(p_.maxGlideDeg), g)));
                 }
-                ControlCmd c = fly_(s, float(dt), true, float(brg), float(dist));
+                ControlCmd c = fly_(s, float(dt), true, float(brg), float(dist), float(dist));
                 if (hasAlt && direct_) c.throttle = vertTo_(s, wantU);   // DIRECT: together
                 if (hasAlt) status_ += fmt(", height %.1f -> %.1f m", s.vehAltM, wantU);
                 return out(c);

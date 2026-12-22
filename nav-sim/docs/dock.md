@@ -9,6 +9,7 @@ GNSS alone.
 ```
 kestrel dock [--seed N] [--gps-error M] [--wind M/S] [--no-camera] [--sun EL,AZ]   (the window: DOCK)
 kestrel sitl --dock [--video FILE] [--gps-error M]                                 (patrol + dock, the whole stack)
+kestrel sitl --world region --tour --belly-vio [--video FILE --look both]          (the woods and the town, no GPS)
 nav-sim/sitl/ci_dock.sh SEED...                         (camera and no-camera per seed; CI runs seeds 1 2)
 ```
 
@@ -147,6 +148,59 @@ close to buildings.
 
 Seed 101, town: docked 0.02 m from the centre, 4 deg off square, rotors no
 nearer a wall than 0.45 m, with 123 `LANDING_TARGET`s sent.
+
+## The woods and the town, with no GPS
+
+`kestrel sitl --world region --seed 2 --tour --belly-vio --ardupilot auto`
+(the window: sitl, "region", "dock: woods and town", "no GPS: belly VIO").
+
+**The route** (`kvid::planWoodsTour`). Out of the box, in among the trees
+under the canopy, out at the town's edge, round a few streets, home by the
+road. Nothing is cleared for it. The planner tries nine heights from 2 to 4 m
+and keeps the one with the most wood to fly through, 1.3 m from everything in
+the wood and 2 m outside it. Every segment is then re-checked against the
+exact 3D clearance. It is flown `nav direct`: the lines are planned on the
+true world, and in flight only the depth brake checks them. It is not the
+aircraft finding its own way through a wood it has never seen.
+
+**The position** (`--belly-vio`). ArduPilot has no GPS. It flies on the
+downward camera's VIO, set up as `--revisit` flies it: heading from the
+compass, a lost frame carried by the IMU, the scale measured against the IMU.
+When the dock's marker comes back into view it says where home is, and the
+correction is slewed in at 1 m/s.
+
+The forward stereo VIO (`--vio`) cannot fly this. Over the dock's meadow the
+nearest thing it sees is about 20 m away, too far for a 5 cm baseline: 0
+points tracked, and ArduPilot's EKF failsafe landed it 10 s into the trip.
+
+**Measured**, region seed 2, one flight, ideal sensors, no wind:
+
+| | |
+|---|---|
+| flown | 284 m, 61 m of the route under the trees, 3.8 m up |
+| closest to anything | 1.24 m |
+| belly VIO against the truth | 0.8 m after 77 m, at most 2.7 m, 2.5 m at the end (0.9 %) |
+| what the marker did | the estimate was 2.44 m off home; 0.28 m once it was in view |
+| landing | docked, 0.01 m from the pad's centre, 3 deg off square |
+
+One flight shows that it can be done, not how often. The drift was 1.4 m by
+the end of the wood, more than the 1.3 m of room the route keeps: it held
+because the error lay along the track (a scale error does). Across it the
+aircraft was never more than 0.42 m off its line in the wood, sampled every
+5 s. Wind, a real camera's blur and
+rolling shutter, or another seed could put that error across it.
+
+**Found on the way, and fixed:**
+
+- **The depth brake looked past the turn.** It stopped the aircraft for
+  anything within 4 m ahead, even past the waypoint it was about to turn at.
+  A tree 2.5 m beyond a turn held it 1.4 m short, for good. It now looks no
+  farther than 1.2 m past the place it is going to (`ScriptMode`,
+  `directStopM`; `test_script`).
+- **The region's dock had grass on its pad.** Its floor is a cell above the
+  ground, and only what already stood there was painted: tufts stayed on the
+  pad, with holes between them and gaps under the walls. The floor is now one
+  level layer (`carveDock`; `world_hd_check`).
 
 ## Not modelled
 

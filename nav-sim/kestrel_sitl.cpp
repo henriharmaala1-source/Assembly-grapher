@@ -110,6 +110,16 @@ struct Options {
     // (kvid::planTour); --intruder: something flies into its track on the
     // way, for nav direct's depth brake (kvid::Intruder).
     bool tour = false, intruder = false;
+    // --look: how a --video draws the true world behind the aircraft (film.hpp):
+    // "film" (leaves, grass, soft shadows), "blocks" (the voxels themselves, in
+    // the same light) or "both": two files of ONE flight, FILE and FILE_blocks,
+    // the same frame by frame but for that view.
+    std::string look = "film";
+    // --belly-vio (with --dock): GNSS-DENIED on the DOWNWARD camera's VIO, the
+    // one --revisit flies on. --vio is the forward stereo's: from over a
+    // dock's meadow the nearest thing it sees is 20 m off, too far for a 5 cm
+    // baseline, and it had 0 points to track (SITL: EKF failsafe, LAND).
+    bool bellyVio = false;
     // --gcs-map DIR: write the map folder of THIS flight for the ground station
     // (kmapsynth::writeFlightMap: its world and seed, the dock, the spawn at
     // SITL's home), so `kestrel gcs --tiles DIR` draws the street it flies in.
@@ -189,6 +199,14 @@ bool parse(const std::vector<std::string>& a, Options& o) {
         else if (a[i] == "--dock") o.dock = true;
         else if (a[i] == "--tour") o.tour = o.dock = true;
         else if (a[i] == "--intruder") o.intruder = true;
+        else if (a[i] == "--belly-vio") o.bellyVio = o.sitl.vio = o.dock = true;
+        else if (a[i] == "--look" && more) {
+            o.look = a[++i];
+            if (o.look != "film" && o.look != "blocks" && o.look != "both") {
+                std::fprintf(stderr, "[sitl] --look is film, blocks or both (got '%s')\n", o.look.c_str());
+                return false;
+            }
+        }
         else if (a[i] == "--gcs-map" && more) o.gcsMap = a[++i];
         else if (a[i] == "--gcs-mission" && more) {
             o.gcsMission = a[++i];
@@ -283,8 +301,22 @@ bool parse(const std::vector<std::string>& a, Options& o) {
                              "--tour, --script, --vio, --slam, --oa or --fault\n");
         return false;
     }
+    if (o.look == "both" && (o.revisit || !o.gcsMission.empty())) {
+        std::fprintf(stderr, "[sitl] --look both films a --dock flight; --revisit and --gcs-mission take film or blocks\n");
+        return false;
+    }
+    if (o.intruder && o.fp.world == "region") {
+        std::fprintf(stderr, "[sitl] --intruder is for the town's tour (--world town): among the trees there is no "
+                             "room beside the track for it\n");
+        return false;
+    }
     if (o.intruder && !o.tour) {
         std::fprintf(stderr, "[sitl] --intruder needs --tour (it is placed on the tour's longest straight)\n");
+        return false;
+    }
+    if (o.bellyVio && (o.fp.vio || o.fp.slam || o.revisit || !o.gcsMission.empty() || !o.fault.empty())) {
+        std::fprintf(stderr, "[sitl] --belly-vio is what a --dock flight's FC navigates on: not with --vio, --slam, "
+                             "--fault, --gcs-mission or --revisit (which already flies on it)\n");
         return false;
     }
     if (o.fp.vio && o.fp.slam) {
@@ -469,7 +501,8 @@ const char* usageText() {
         "             [--speedup X] [--realtime] [--vio | --slam | --slam-inertial]\n"
         "             [--slam-socket P] [--oa [--oa-leg M]] [--prx-hold]\n"
         "             [--fault KIND[@T[:D]]] [--fault-limit S] [--fault-when moving|still]\n"
-        "             [--dock [--tour [--intruder]]] [--gps-error M] [--video FILE] [--gcs-map DIR]\n"
+        "             [--dock [--tour [--intruder]] [--belly-vio]] [--gps-error M] [--video FILE [--look film|blocks|both]]\n"
+        "             [--gcs-map DIR]\n"
         "             [--csv FILE] [--shot PREFIX] [--ardupilot auto|none|PATH]\n"
         "             [--home LAT,LON[,ALT,HDG] | --home-map DIR]\n"
         "  The aircraft's own autonomy flying ArduPilot SITL: commands through\n"
@@ -543,6 +576,15 @@ const char* usageText() {
         "              planned on the true world with 2 m of room and flown nav direct\n"
         "  --intruder  (with --tour) a delivery drone flies into the track mid-tour and\n"
         "              hovers there: nav direct's depth brake must stop for it\n"
+        "              With --world region: the woods AND the town -- out under the trees,\n"
+        "              between them (nothing is cleared), a loop of the streets, home\n"
+        "  --look film|blocks|both  how --video draws the world behind the aircraft:\n"
+        "              leaves, grass and soft shadows (default), the voxels themselves in\n"
+        "              the same light, or both: two files of one flight, FILE and\n"
+        "              FILE_blocks\n"
+        "  --belly-vio (implies --dock) no GPS: the FC flies on the downward camera's VIO,\n"
+        "              corrected by the dock's marker when it comes back into view (start\n"
+        "              SITL with kestrel_vio.parm too; --ardupilot auto does)\n"
         "  --gps-error M  GNSS drifts this far over the first minute (default 1 with --dock)\n"
         "  --gcs-map DIR  write this flight's map folder for the ground station first --\n"
         "              the world from above, the dock, take-off at SITL's home -- then\n"
@@ -661,7 +703,17 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
             std::string why;
             if (o.tour) {
                 kvid::Tour tour;
-                if (!kvid::planTour(probe, patrolAlt, 180.f, tour, why)) {
+                float woodM = 0.f, tourAlt = patrolAlt;
+                if (o.fp.world == "region") {
+                    // In the kilometre of country: the woods AND the town.
+                    if (!kvid::planWoodsTour(probe, 300.f, tour, woodM, tourAlt, why)) {
+                        std::fprintf(stderr, "[sitl] --tour: %s\n", why.c_str());
+                        return 2;
+                    }
+                    std::printf("[sitl] TOUR: the woods and the town, %.0f m of it under the trees, %.1f m up\n",
+                                double(woodM), double(tourAlt));
+                    o.fp.altM = o.sitl.takeoffM = tourAlt;
+                } else if (!kvid::planTour(probe, patrolAlt, 180.f, tour, why)) {
                     std::fprintf(stderr, "[sitl] --tour: %s\n", why.c_str());
                     return 2;
                 }
@@ -770,6 +822,7 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
         SortieArgs sa;
         sa.operatorSteps = o.gcsMission;
         sa.video = o.video;
+        sa.blocks = o.look == "blocks";
         sa.gcsMap = o.gcsMap;
         sa.photoDir = o.photos;
         sa.realSensors = o.realSensors;
@@ -782,6 +835,7 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
     if (o.revisit) {
         SortieArgs sa;
         sa.video = o.video;
+        sa.blocks = o.look == "blocks";
         sa.seconds = o.seconds;
         sa.speedup = o.speedup;
         sa.realtime = o.realtime;
@@ -855,15 +909,28 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
     // THE DOCK AND THE VIDEO (--dock, --video).
     kvid::DownCam down;
     kvid::Video vid;
-    std::deque<cv::Mat> padFrames;      // the last 2.5 s on the pad, before arming
+    std::deque<std::pair<cv::Mat, cv::Mat>> padFrames;      // the last 2.5 s on the pad, before arming
     kshow::FlightView vview;
     // THE FILM'S TWO BIG RENDERS, cast small and scaled up: measured, the
     // composed frame was 355 ms of every 0.1 s of flight -- 60 % of the work
-    // lockstep slows SITL to -- and the chase view most of it. 0.45 casts 20 %
-    // of the chase's pixels (0.6: 36 %); the voxel pane 0.6.
-    vview.setChaseScale(0.55f);
-    vview.setLook(kshow::FlightView::Look::FILM);
+    // lockstep slows SITL to -- and the chase view most of it. 0.6 casts 36 %
+    // of the chase's pixels; the voxel pane 0.75.
+    vview.setChaseScale(0.6f);
+    vview.setLook(o.look == "blocks" ? kshow::FlightView::Look::FAST : kshow::FlightView::Look::FILM);
     vview.setPaneScale(0.75f);
+    // --look both: a second view of the same moments, its own exposure and
+    // caches, and a second file.
+    const bool twoLooks = o.look == "both" && !o.video.empty();
+    kshow::FlightView bview;
+    bview.setChaseScale(0.75f);
+    bview.setLook(kshow::FlightView::Look::FAST);
+    kvid::Video vidB;
+    cv::Mat chaseB;                      // the blocks' chase view of the last composed frame
+    std::string videoB;
+    if (twoLooks) {
+        const size_t dot = o.video.rfind('.');
+        videoB = dot == std::string::npos ? o.video + "_blocks" : o.video.substr(0, dot) + "_blocks" + o.video.substr(dot);
+    }
 
     kshow::ShowSnap vsnap;
     bool haveSnap = false;
@@ -871,6 +938,19 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
         std::fprintf(stderr, "[sitl] cannot write %s\n", o.video.c_str());
         return 2;
     }
+    if (twoLooks && !vidB.open(videoB, 10.0, {1920, 1080})) {
+        std::fprintf(stderr, "[sitl] cannot write %s\n", videoB.c_str());
+        return 2;
+    }
+    // One composed frame into the file, or the two: the same frame with the
+    // other look's view in the big pane.
+    auto addFrame = [&](const cv::Mat& fr, const cv::Mat& blocks) {
+        vid.add(fr);
+        if (!vidB.isOpen()) return;
+        cv::Mat b = fr.clone();
+        if (!blocks.empty()) blocks.copyTo(b(cv::Rect(0, 0, blocks.cols, blocks.rows)));
+        vidB.add(b);
+    };
     double nextVideoT = -1e9, nextDownT = -1e9, lastGlitchT = -1e9, flyT0 = -1, lat0 = 0, simStart = -1;
     bool lat0Set = false, liftedOff = false, landStarted = false, touchedDown = false, rimContact = false;
     size_t wpIdx = 0;
@@ -887,10 +967,31 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
     // the VIO's and the FC's (GNSS) speed and position.
     kvid::DownVio dvio;
     dvio.init(down);
+    // As --revisit flies it (kestrel_sortie.cpp has the measurements): the
+    // heading from the compass, a lost frame carried by the IMU, the camera's
+    // scale measured against the IMU.
+    dvio.setCompassHeading(true);
+    {
+        kvid::DownVio::CoastParams cp;
+        cp.mode = 3;
+        dvio.setCoast(cp);
+        kvid::DownVio::ScaleParams sp;
+        sp.on = true;
+        dvio.setScale(sp);
+    }
+    // The IMU it is given: SITL's true change of velocity between frames.
+    long imuCount = -1;
+    double imuT = -1, imuVE = 0, imuVN = 0;
+    // THE DOCK'S MARKER FIXES THE ESTIMATE (--belly-vio): the marker is at home,
+    // so seeing it on the way back says where the aircraft is. The correction
+    // is slewed at 1 m/s: the EKF sees a drift, not a jump.
+    double fixE = 0, fixN = 0, fixErr0 = -1;
+    long odomSent = 0;
     kvid::Intruder intruder;
     if (haveCross) intruder.setup(crossAt, crossFrom, f.floorZ() + patrolAlt + 0.15f);
     // The dock's heading: nose NORTH on the pad (the script's `yaw to 0`).
     vview.setDock(f.spawnE(), f.spawnN(), 0.f);
+    bview.setDock(f.spawnE(), f.spawnN(), 0.f);
     // THE FORWARD RGB CAMERA (the D435i's colour imager) and what runs on it:
     // the vehicle ATR (atr.hpp, trained on simulated towns) and the landmark
     // the aircraft learns at home with its lock-on tracker.
@@ -910,7 +1011,10 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
     // cover it, and it shows as a white edge -- or alone, where they do not.
     kvid::Series spTrue{{}, {}, cv::Scalar(255, 255, 255), "truth", 6}, spVio{{}, {}, cv::Scalar(255, 220, 60), "VIO"},
         spEkf{{}, {}, cv::Scalar(60, 160, 255), "FC EKF"};
-    kvid::Series erVio{{}, {}, cv::Scalar(255, 220, 60), "VIO"}, erEkf{{}, {}, cv::Scalar(60, 160, 255), "FC EKF (GNSS)"};
+    kvid::Series erVio{{}, {}, cv::Scalar(255, 220, 60), "VIO"}, erEkf{{}, {}, cv::Scalar(60, 160, 255),
+                                                                                 o.bellyVio ? "FC EKF (on the belly VIO)" : o.sitl.vio ? "FC EKF (on the stereo VIO)" : "FC EKF (GNSS)"};
+    // What the FC flies on, and so what its error is the error of.
+    const char* const fcOn = o.bellyVio ? "FC (no GPS)" : o.sitl.vio ? "FC (stereo VIO, no GPS)" : "GNSS";
     std::deque<cv::Point3d> truthHist;          // (t, e, n) for the true velocity
     double vioT0 = -1, flownM = 0, vioErrNow = -1, ekfErrNow = -1, trueSp = 0, vioSp = 0, ekfSp = 0;
     double ekfD0 = 0, brakeSeenS = 0, brakeNearest = -1;
@@ -936,11 +1040,16 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
         if (o.dock && touchedDown) vsnap.phase = "DOCKED  on the pad, motors off";
         else if (o.dock && landStarted) vsnap.phase = "LAND  the flight controller's precision landing";
         else if (o.dock && !liftedOff) vsnap.phase = "ON THE PAD  the flight controller arms and lifts";
+        else if (o.dock && f.script() && vsnap.phase == "SCAN") vsnap.phase = "HOLD  over the dock";
         else if (vsnap.phase == "BRAKE") vsnap.phase = "BRAKE  something in the way: stop until it is clear";
         else if (vsnap.phase == "DIRECT") vsnap.phase = "DIRECT  the planned route, the depth brake on";
         {
             const double tc = nowS();
             put(vview.chase(vsnap, 1280, 720), 0, 0);
+            if (twoLooks) {
+                bview.update(vsnap);
+                chaseB = bview.chase(vsnap, 1280, 720);
+            }
             msChase += 1000.0 * (nowS() - tc);
         }
         const sim::CamPose& tp = f.truth();
@@ -962,12 +1071,13 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
             std::snprintf(b, sizeof b, "speed  truth %4.2f   VIO %4.2f   FC EKF %4.2f m/s", trueSp, vioSp, ekfSp);
             line(b, 96, 0.52, cv::Scalar(230, 230, 230));
             if (vioErrNow >= 0)
-                std::snprintf(b, sizeof b, "VIO off by %.2f m (%.1f %% of %.0f m)   GNSS off by %.2f m", vioErrNow,
-                              flownM > 1 ? 100.0 * vioErrNow / flownM : 0.0, flownM, std::max(0.0, ekfErrNow));
+                std::snprintf(b, sizeof b, "%s off by %.2f m (%.1f %% of %.0f m)   %s off by %.2f m",
+                              o.sitl.vio ? "belly VIO" : "VIO", vioErrNow,
+                              flownM > 1 ? 100.0 * vioErrNow / flownM : 0.0, flownM, fcOn, std::max(0.0, ekfErrNow));
             else
-                std::snprintf(b, sizeof b, "VIO starts at liftoff   GNSS drift %.1f m", gnssNow);
+                std::snprintf(b, sizeof b, o.sitl.vio ? "no GPS: the FC flies on the VIO" : "VIO starts at liftoff   GNSS drift %.1f m", gnssNow);
             if (vioOnMarker)
-                std::snprintf(b, sizeof b, "VIO anchored on the pad's marker   GNSS off by %.2f m", std::max(0.0, ekfErrNow));
+                std::snprintf(b, sizeof b, "VIO anchored on the pad's marker   %s off by %.2f m", fcOn, std::max(0.0, ekfErrNow));
             line(b, 122, 0.52, cv::Scalar(255, 220, 60));
             std::snprintf(b, sizeof b, "VIO inliers %d   height %.2f m (%s)   ATR %zu", dvio.inliers(), dvio.heightUsed(),
                           dvio.rangefinderGated() ? "EKF: rangefinder sees a car" : "rangefinder", fwdDets.size());
@@ -1025,6 +1135,7 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
             dm.trueN = tp.n - f.spawnN();
             dm.height = h;
             dm.rotorR = rotorR;
+            if (o.sitl.vio) dm.fcLabel = "FC (no GPS)";
             dm.halfM = o.fp.dockHalfM;
             double ce, cn;
             if (down.aircraftFromPad(tp, std::max(0.1f, dm.height + 0.07f), ce, cn)) { dm.camOk = true; dm.camE = ce; dm.camN = cn; }
@@ -1080,7 +1191,7 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
                             simT - simStart, std::hypot(tp.e - f.spawnE(), tp.n - f.spawnN()));
             }
             // GNSS DRIFT: ramped in over the first minute of flight, then held.
-            if (o.gpsError > 0.f && flyT0 >= 0 && lat0Set && simT - lastGlitchT >= 1.0) {
+            if (o.gpsError > 0.f && !o.sitl.vio && flyT0 >= 0 && lat0Set && simT - lastGlitchT >= 1.0) {
                 lastGlitchT = simT;
                 const double k = std::min(1.0, (simT - flyT0) / 60.0);
                 gnssNow = k * o.gpsError;
@@ -1114,9 +1225,20 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
                 armedSeen = true;
                 ekfD0 = tel.localValid ? tel.localD : 0.0;
             }
+            {
+                const MavlinkBackend::SimTruth& st = plant->fc().simTruth();
+                if (st.valid && st.count != imuCount) {
+                    imuCount = st.count;
+                    if (imuT >= 0 && simT - imuT > 1e-3) {
+                        const double dt = simT - imuT;
+                        dvio.imuAccel((double(st.vE) - imuVE) / dt, (double(st.vN) - imuVN) / dt, simT);
+                    }
+                    if (imuT < 0 || simT - imuT > 1e-3) { imuT = simT; imuVE = st.vE; imuVN = st.vN; }
+                }
+            }
             // THE DOWNWARD CAMERA, 10 Hz: the VIO front end always, the pad's
             // marker -> LANDING_TARGET while landing.
-            if ((dockLanding || vid.isOpen()) && simT >= nextDownT) {
+            if ((dockLanding || vid.isOpen() || o.bellyVio || o.dock) && simT >= nextDownT) {
                 nextDownT = simT + 0.1;
                 const double td0 = nowS();
                 down.render(f.world(), tp, f.floorZ(), f.spawnE(), f.spawnN(), unsigned(simT * 10.0));
@@ -1146,6 +1268,34 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
                 vioOnMarker = anchored;
                 if (liftedOff && !dvio.started()) { dvio.reset(tp, ekfH, f.world()); vioT0 = simT; }
                 if (dvio.started() && !touchedDown && !anchored) dvio.step(down, tp, ekfH, f.world(), simT);
+                if (o.bellyVio) {
+                    // On the pad: at home, still. In the air: the VIO, plus what
+                    // the dock's marker has said since it came back into view.
+                    double me, mn;
+                    if (anchored) { fixE = fixN = 0; }
+                    else if (dvio.started() && down.haveFix() &&
+                             down.aircraftFromPad(tp, float(std::max(0.3, dvio.rangefinder())), me, mn)) {
+                        const double wE = f.spawnE() + me - dvio.e() - fixE, wN = f.spawnN() + mn - dvio.n() - fixN;
+                        const double w = std::hypot(wE, wN), k = w > 0.1 ? 0.1 / w : 1.0;   // 1 m/s at 10 Hz
+                        if (fixErr0 < 0) {
+                            fixErr0 = w;
+                            std::printf("[sitl] t=%.1f s  THE DOCK'S MARKER IN VIEW: the estimate was %.2f m off home\n",
+                                        simT - simStart, w);
+                        }
+                        fixE += k * wE; fixN += k * wN;
+                    }
+                    VisionOdom v;
+                    v.rollDeg = tel.rollDeg; v.pitchDeg = tel.pitchDeg; v.yawDeg = tel.yawDeg;
+                    v.quality = 80;
+                    bool send = true;
+                    if (dvio.started() && !touchedDown) {
+                        send = dvio.valid() || anchored;
+                        v.e = float(dvio.e() + fixE - f.spawnE()); v.n = float(dvio.n() + fixN - f.spawnN());
+                        v.u = float(ekfH);
+                        v.ve = float(dvio.ve()); v.vn = float(dvio.vn());
+                    }
+                    if (send) { plant->vision(v); ++odomSent; }
+                }
                 msDown += 1000.0 * (nowS() - td0); ++nDown;
                 // THE FORWARD RGB CAMERA, the ATR on it, and the landmark.
                 if (vid.isOpen()) {
@@ -1231,12 +1381,14 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
                 // a minute of a motionless box: only its last 2.5 s are kept,
                 // so the film opens just before the lift.
                 if (!tel.armed && !liftedOff) {
-                    padFrames.push_back(composeFrame(simT));
+                    const cv::Mat fr = composeFrame(simT);
+                    padFrames.push_back({fr, chaseB.clone()});
                     if (padFrames.size() > 25) padFrames.pop_front();
                 } else {
-                    for (const cv::Mat& m : padFrames) vid.add(m);
+                    for (const auto& m : padFrames) addFrame(m.first, m.second);
                     padFrames.clear();
-                    vid.add(composeFrame(simT));
+                    const cv::Mat fr = composeFrame(simT);
+                    addFrame(fr, chaseB);
                 }
             }
         }
@@ -1467,6 +1619,9 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
                     std::printf("[sitl]          VIO error %.2f m (%d tracked)  EKF error %.2f m  "
                                 "ODOMETRY sent %ld\n", double(vioErr), w.vioTracked,
                                 double(ekfErr), plant->visionSent());
+                if (o.dock && vioErrNow >= 0)
+                    std::printf("[sitl]          belly VIO off %.2f m after %.0f m (%d inliers)  FC off %.2f m\n",
+                                vioErrNow, flownM, dvio.inliers(), std::max(0.0, ekfErrNow));
                 if (st.timeS - lastPrint >= 5.0) lastPrint = st.timeS;
                 lastPhase = w.missionPhase;
             }
@@ -1530,23 +1685,29 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
         dockPhase = v.substr(0, v.find(':'));
     }
     if (vid.isOpen()) {
-        for (const cv::Mat& m : padFrames) vid.add(m);   // never armed: still film the pad
+        for (const auto& m : padFrames) addFrame(m.first, m.second);   // never armed: still film the pad
         padFrames.clear();
         // Two seconds on the verdict.
         const double t = plant->timeS();
         const cv::Mat last = composeFrame(t);
-        for (int i = 0; i < 20; ++i) vid.add(last);
-        const long n = vid.frames();
+        for (int i = 0; i < 20; ++i) addFrame(last, chaseB);
         std::printf("[sitl] video cost per pass: flight tick %.0f ms (x%ld), downward camera + VIO %.0f ms (x%ld), "
                     "film frame %.0f ms (x%ld: chase %.0f, voxel pane %.0f)\n", nTick ? msTick / nTick : 0.0, nTick,
                     nDown ? msDown / nDown : 0.0, nDown, nFrame ? msFrame / nFrame : 0.0, nFrame,
                     nFrame ? msChase / nFrame : 0.0, nFrame ? msFpv / nFrame : 0.0);
+    }
+    if (o.dock && nDown > 0) {
         if (dvio.started())
             std::printf("[sitl] downward VIO: %.2f m off the truth after %.0f m flown (%.1f %%), %d frames lost; "
                         "the depth brake held it %.1f s\n", vioErrNow, flownM, flownM > 1 ? 100.0 * vioErrNow / flownM : 0.0,
                         dvio.lost(), brakeSeenS);
+        if (o.bellyVio) std::printf("[sitl] GNSS-denied on the belly camera: %ld ODOMETRY sent\n", odomSent);
+    }
+    if (vid.isOpen()) {
+        const long n = vid.frames();
         const std::string path = vid.finish();
         std::printf("[sitl] video: %s (%ld frames, %.0f s)\n", path.c_str(), n, n / 10.0);
+        if (vidB.isOpen()) std::printf("[sitl] video, the same flight in blocks: %s\n", vidB.finish().c_str());
     }
     const bool crashed = travelAtCrash >= 0.f;
     if (crashed && !o.keepGoing) plant->crash();

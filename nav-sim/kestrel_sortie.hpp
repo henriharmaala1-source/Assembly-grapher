@@ -58,6 +58,7 @@ namespace ksitl {
 struct SortieArgs {
     std::string operatorSteps;     // --gcs-mission: the operator's script
     std::string video;             // --video
+    bool blocks = false;           // --look blocks: the voxels themselves behind the aircraft
     std::string gcsMap;            // --gcs-map: the station's map folder
     std::string photoDir = "photos";
     float seconds = 900.f;         // SITL time, at most, from the link

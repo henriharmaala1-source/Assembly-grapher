@@ -154,14 +154,16 @@ nearer a wall than 0.45 m, with 123 `LANDING_TARGET`s sent.
 `kestrel sitl --world region --seed 2 --tour --belly-vio --ardupilot auto`
 (the window: sitl, "region", "dock: woods and town", "no GPS: belly VIO").
 
-**The route** (`kvid::planWoodsTour`). Out of the box, in among the trees
-under the canopy, out at the town's edge, round a few streets, home by the
-road. Nothing is cleared for it. The planner tries nine heights from 2 to 4 m
-and keeps the one with the most wood to fly through, 1.3 m from everything in
-the wood and 2 m outside it. Every segment is then re-checked against the
-exact 3D clearance. It is flown `nav direct`: the lines are planned on the
-true world, and in flight only the depth brake checks them. It is not the
-aircraft finding its own way through a wood it has never seen.
+**The route** (`kvid::planWoodsTour`). Out of the box, in between the trees
+to the deepest place it can reach, out by another gap where there is one,
+round a few streets, home by the road. Nothing is cleared for it. The planner
+measures the free room round every point in 3D, tries heights from 2 to 5 m,
+and keeps the route with the most wood in it: "in the wood" means 7 m or more
+from its edge. It keeps 1.3 m from everything among the trees and 2 m
+elsewhere, and every segment is re-checked against the exact clearance. It is
+flown `nav direct`: the lines are planned on the true world, and in flight
+only the depth brake checks them. It is not the aircraft finding its own way
+through a wood it has never seen.
 
 **The position** (`--belly-vio`). ArduPilot has no GPS. It flies on the
 downward camera's VIO, set up as `--revisit` flies it: heading from the
@@ -173,22 +175,27 @@ The forward stereo VIO (`--vio`) cannot fly this. Over the dock's meadow the
 nearest thing it sees is about 20 m away, too far for a 5 cm baseline: 0
 points tracked, and ArduPilot's EKF failsafe landed it 10 s into the trip.
 
-**Measured**, region seed 2, one flight, ideal sensors, no wind:
+**Measured**, region seed 2, ideal sensors, no wind. An earlier version of the
+planner counted the wood's edge as wood; its route ran beside the trees, and
+was flown twice:
 
-| | |
-|---|---|
-| flown | 284 m, 61 m of the route under the trees, 3.8 m up |
-| closest to anything | 1.24 m |
-| belly VIO against the truth | 0.8 m after 77 m, at most 2.7 m, 2.5 m at the end (0.9 %) |
-| what the marker did | the estimate was 2.44 m off home; 0.28 m once it was in view |
-| landing | docked, 0.01 m from the pad's centre, 3 deg off square |
+| | the wood's edge (2 flights) | through the wood (1 flight) |
+|---|---|---|
+| flown | 284 m, 283 m | 318 m, 47 m of the route 7 m or more inside the wood, 31 m at its deepest |
+| height | 3.8 m | 2.2 m |
+| closest to anything | 1.24 m, 1.27 m | 0.97 m |
+| belly VIO against the truth at the end | 2.47 m, 2.34 m (0.9 %, 0.8 %) | 2.07 m (0.7 %); at most 0.75 m in the wood |
+| off home when the marker came into view | 2.44 m, 2.31 m | 2.19 m |
+| landing | docked, 0.01 m and 0.02 m from the pad's centre | docked, 0.02 m |
 
-One flight shows that it can be done, not how often. The drift was 1.4 m by
-the end of the wood, more than the 1.3 m of room the route keeps: it held
-because the error lay along the track (a scale error does). Across it the
-aircraft was never more than 0.42 m off its line in the wood, sampled every
-5 s. Wind, a real camera's blur and
-rolling shutter, or another seed could put that error across it.
+Three flights on one seed show that it can be done, not how often. The route
+keeps 1.3 m from the trees and the estimate was up to 0.75 m off among them:
+that is what brought it to 0.97 m. Wind, a real camera's blur and rolling
+shutter, or another seed could spend the rest.
+
+From 2.2 m the downward camera sees 1.8-2.6 m to each side, and it came home
+2.19 m off: it found the marker, just. The last leg now climbs to as much as
+4.5 m where the air over it is clear.
 
 **Found on the way, and fixed:**
 

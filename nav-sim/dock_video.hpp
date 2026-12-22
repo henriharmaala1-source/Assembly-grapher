@@ -170,11 +170,12 @@ bool planTour(const kshow::FlightShow& f, float altM, float targetM, Tour& out, 
 // THE WOODS AND THE TOWN (`--tour` in --world region): from the dock in among
 // the trees, UNDER the canopy, out at the town's edge, a loop through a few of
 // its streets and home. Nothing is cleared for it: the route is found between
-// the trees that are there, at whichever height (2 to 3.5 m) leaves the most
+// the trees that are there, at whichever height (2 to 5 m) leaves the most
 // wood to fly through, keeping 1.3 m from everything in the wood and 2 m
 // outside it -- against 0.35 m of rotor -- and every segment is re-checked
 // against the exact 3D clearance. The waypoints in the wood are taken within
-// 0.6 m, so a corner is not cut into a trunk. `woodM`: how much is in the wood.
+// 0.6 m, so a corner is not cut into a trunk. `woodM`: how much of it is IN
+// the wood, 7 m or more from its edge.
 bool planWoodsTour(const kshow::FlightShow& f, float maxM, Tour& out, float& woodM, float& altM, std::string& why);
 
 // THE INTRUDER: a delivery drone (red airframe, a parcel slung under it)

@@ -257,7 +257,7 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         straight and hovers there -- nav direct's depth brake must stop for it
         and go on when it has gone. In --world region the tour is THE WOODS AND
         THE TOWN: out between the trees, under the canopy, round a few streets
-        and home (about 280 m; no intruder there). --belly-vio (the window: "no
+        and home (about 310 m; no intruder there). --belly-vio (the window: "no
         GPS: belly VIO"): no GPS at all, ArduPilot flies on the downward
         camera's VIO, corrected by the dock's marker as it comes home; start
         SITL with kestrel_vio.parm as well (--ardupilot auto does).
@@ -276,7 +276,7 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         this flight's map folder for the ground station (see THE GCS ON THE
         SIMULATOR, under kestrel gcs). Rendering every frame on the CPU slows
         SITL to ~0.1x: a 3-minute tour takes ~30-40 minutes to film, the woods and
-        the town with --look both about 2 hours on 4 cores.
+        the town with --look both about 3 hours on 4 cores.
         SORTIES ARDUPILOT FLIES ITSELF (the window: the "sortie" button, in
         the fault's place; both fly --world region unless told otherwise):
         --gcs-mission STEPS: THE MISSION FROM THE GROUND STATION. A ground

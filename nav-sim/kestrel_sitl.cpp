@@ -706,11 +706,11 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
                 float woodM = 0.f, tourAlt = patrolAlt;
                 if (o.fp.world == "region") {
                     // In the kilometre of country: the woods AND the town.
-                    if (!kvid::planWoodsTour(probe, 300.f, tour, woodM, tourAlt, why)) {
+                    if (!kvid::planWoodsTour(probe, 340.f, tour, woodM, tourAlt, why)) {
                         std::fprintf(stderr, "[sitl] --tour: %s\n", why.c_str());
                         return 2;
                     }
-                    std::printf("[sitl] TOUR: the woods and the town, %.0f m of it under the trees, %.1f m up\n",
+                    std::printf("[sitl] TOUR: the woods and the town, %.0f m of it 7 m or more inside the wood, %.1f m up\n",
                                 double(woodM), double(tourAlt));
                     o.fp.altM = o.sitl.takeoffM = tourAlt;
                 } else if (!kvid::planTour(probe, patrolAlt, 180.f, tour, why)) {
@@ -909,7 +909,7 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
     // THE DOCK AND THE VIDEO (--dock, --video).
     kvid::DownCam down;
     kvid::Video vid;
-    std::deque<std::pair<cv::Mat, cv::Mat>> padFrames;      // the last 2.5 s on the pad, before arming
+    bool padShown = false;              // the pad, as it arms, is in the film
     kshow::FlightView vview;
     // THE FILM'S TWO BIG RENDERS, cast small and scaled up: measured, the
     // composed frame was 355 ms of every 0.1 s of flight -- 60 % of the work
@@ -1378,16 +1378,13 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
             if (vid.isOpen() && simT >= nextVideoT) {
                 nextVideoT = simT + 0.1;
                 // THE WAIT ON THE PAD is the FC's EKF and arming checks, half
-                // a minute of a motionless box: only its last 2.5 s are kept,
-                // so the film opens just before the lift.
-                if (!tel.armed && !liftedOff) {
+                // a minute of a motionless box: not filmed at all. The film
+                // opens on it as it arms, held for 2 s.
+                if (tel.armed || liftedOff) {
                     const cv::Mat fr = composeFrame(simT);
-                    padFrames.push_back({fr, chaseB.clone()});
-                    if (padFrames.size() > 25) padFrames.pop_front();
-                } else {
-                    for (const auto& m : padFrames) addFrame(m.first, m.second);
-                    padFrames.clear();
-                    const cv::Mat fr = composeFrame(simT);
+                    if (!padShown && !liftedOff)
+                        for (int i = 0; i < 20; ++i) addFrame(fr, chaseB);
+                    padShown = true;
                     addFrame(fr, chaseB);
                 }
             }
@@ -1685,8 +1682,6 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
         dockPhase = v.substr(0, v.find(':'));
     }
     if (vid.isOpen()) {
-        for (const auto& m : padFrames) addFrame(m.first, m.second);   // never armed: still film the pad
-        padFrames.clear();
         // Two seconds on the verdict.
         const double t = plant->timeS();
         const cv::Mat last = composeFrame(t);

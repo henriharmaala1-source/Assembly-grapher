@@ -99,15 +99,20 @@ def mk_core(p, inset=None):
 def mk_arm(p):
     R = np.hypot(p['X'], p['Y']); a, b = p['w0']/2, p['w1']/2
     s = hull([(p['r0'], -a*.6), (p['r0']+14, -a), (p['rc']+10, -a), (R*.62, -b), (R, -b), (R, b), (R*.62, b), (p['rc']+10, a), (p['r0']+14, a), (p['r0'], a*.6)]).extrude(p['t'])
-    s = s.union(cq.Workplane('XY').center(R, 0).circle(16.5).extrude(p['t'])); 
+    s = s.union(cq.Workplane('XY').center(R, 0).circle(p.get('tip', 16.5)).extrude(p['t'])); 
     if p.get('rib'):                                           # printed / bonded stiffening rib under the arm
         rw, rh = p['rib']; s = s
     return s
 def mk_angles(p): q = np.arctan2(p['Y'], p['X']); return [q, np.pi-q, np.pi+q, -q]
-def mk_plate(p, t):
-    a = cq.Workplane('XY').rect(*p['body']).extrude(t).edges('|Z').fillet(8)
+def mk_plate(p, t, which='mid'):
+    a = cq.Workplane('XY').rect(*(p.get('body_b', p['body']) if which == 'bot' else p['body'])).extrude(t).edges('|Z').fillet(8)
     for q in mk_angles(p): a = a.union(cq.Workplane('XY').center(p['rc']/2, 0).rect(p['rc'], p['w0']+2).extrude(t).edges('|Z and >X').fillet(5).rotate((0, 0, 0), (0, 0, 1), np.rad2deg(q)))
+    if p.get('win') and which == 'mid': a = a.cut(cq.Workplane('XY').pushPoints([(45, 0), (-45, 0)]).rect(20, 28).extrude(t).edges('|Z').fillet(5))
     return a
+def mk_top(p):
+    a = cq.Workplane('XY').rect(p['body'][0], p.get('ytop', 56)).extrude(p['tt']).edges('|Z').fillet(8)
+    return a.cut(cq.Workplane('XY').rect(46, 28).extrude(p['tt']).edges('|Z').fillet(6)) if p.get('win') else a
+def mk_so(p): return [(sx*x, sy*p.get('yso', 22)) for x in p.get('xin', (25,))+(p.get('xso', 66),) for sx in (1, -1) for sy in (1, -1)]
 HB = [(sx*66, sy*22) for sx in (1, -1) for sy in (1, -1)]
 def mk_hub(p, _=True):
     a = cq.Workplane('XY').rect(p['body'][0]-1, p['body'][1]-1).extrude(p['t']).edges('|Z').fillet(8)
@@ -119,10 +124,10 @@ def mk_hub(p, _=True):
     return a.cut(c)
 def build_mk4(p=MK4, h=5., joint=8., pay=PAY, batt=BATT):
     key = str(sorted(p.items())); m = Model(); T = p['t']; R = np.hypot(p['X'], p['Y'])
-    m.add('bot', cached('mb'+key, lambda: mk_plate(p, p['tb']), h), CF, RHO_CF, np.deg2rad(p.get('pa', 0)), xf=lambda x: x-[0, 0, p['tb']])
+    m.add('bot', cached('mb'+key, lambda: mk_plate(p, p['tb'], 'bot'), h), CF, RHO_CF, np.deg2rad(p.get('pa', 0)), xf=lambda x: x-[0, 0, p['tb']])
     m.add('mid', cached('mm'+key, lambda: mk_plate(p, p['tm']), h), CF, RHO_CF, np.deg2rad(p.get('pa', 0)), xf=lambda x: x+[0, 0, T])
-    so = [(sx*x, sy*22) for x in (25, 66) for sx in (1, -1) for sy in (1, -1)]; z0 = T+p['tm']; z1 = z0+p['zt']
-    m.add('top', cached('mt'+key, lambda: cq.Workplane('XY').rect(p['body'][0], 56).extrude(p['tt']).edges('|Z').fillet(8), h), CF, RHO_CF, xf=lambda x: x+[0, 0, z1])
+    so = mk_so(p); z0 = T+p['tm']; z1 = z0+p['zt']
+    m.add('top', cached('mt'+key, lambda: mk_top(p), h), CF, RHO_CF, xf=lambda x: x+[0, 0, z1])
     S = cached('so', lambda: cq.Workplane('XY').circle(2.5).extrude(p['zt']), 3.)
     for i, (a, b) in enumerate(so):
         m.add(f's{i}', S, AL, 2.7e-9, xf=lambda x: x+[a, b, z0]); m.tie(m.nodes_in(f's{i}', lambda x: abs(x[:, 2]-z0) < 1e-4), 'mid'); m.tie(m.nodes_in(f's{i}', lambda x: abs(x[:, 2]-z1) < 1e-4), 'top')
@@ -147,12 +152,14 @@ def build_mk4(p=MK4, h=5., joint=8., pay=PAY, batt=BATT):
             m.add(f'br{i}', B, CF, RHO_CF, xf=lambda x: x+[0, sy*by, -p['tbr']])
             for (a, b), ar in zip([(bx, sy*by), (-bx, sy*by)], ([0, 1] if sy > 0 else [3, 2])): m.tie(m.nodes_in(f'br{i}', lambda x: (abs(x[:, 2]) < 1e-4)&near([(a, b)], 5)(x)), f'arm{ar}')
     pp = [(np.cos(q)*x-np.sin(q)*y, np.sin(q)*x+np.cos(q)*y) for q in mk_angles(p) for x, y in p['bolts'] if x > 40] if p.get('paybolts') else [(sx*45, sy*18) for sx in (1, -1) for sy in (1, -1)]
-    add_masses(m, mot, T, (m.nodes_in('top', lambda x: (abs(x[:, 2]-z1-p['tt']) < 1e-4)&(abs(x[:, 0]) < 72)&(abs(x[:, 0]) > (58 if p.get('pads') else 0))), batt), (m.nodes_in('bot', lambda x: (x[:, 2] < -p['tb']+1e-4)&near(pp, 7)(x)), pay), m.nodes_in('mid', lambda x: (abs(x[:, 2]-z0) < 1e-4)&near(STK, 6)(x)), (-p['tb'], z1+p['tt'], z0))
+    add_masses(m, mot, T, (m.nodes_in('top', lambda x: (abs(x[:, 2]-z1-p['tt']) < 1e-4)&(abs(x[:, 0]) < p.get('xso', 66)+6)&(abs(x[:, 0]) > (p.get('xso', 66)-8 if p.get('pads') else 0))), batt), (m.nodes_in('bot', lambda x: (x[:, 2] < -p['tb']+1e-4)&near(pp, 7)(x)), pay), m.nodes_in('mid', lambda x: (abs(x[:, 2]-z0) < 1e-4)&near(STK, 6)(x)), (-p['tb'], z1+p['tt'], z0))
     m.info = dict(motors=[o for o, _ in mot], zmot=T, arms=[f'arm{i}' for i in range(4)], bolts=[(np.cos(q)*x-np.sin(q)*y, np.sin(q)*x+np.cos(q)*y) for q in mk_angles(p) for x, y in p['bolts']])
     m.frame_mass = sum(q['rho']*np.linalg.det(q['x'][q['e'][:, 1:4]-q['off']]-q['x'][q['e'][:, :1]-q['off']]).sum()/6 for q in m.parts.values())
     return m.build()
 
 MK4S = dict(MK4, pads=True, pa=0., brace=False, t=20., skin=1.5, cw=1.8, hw=1.6, tb=3., tm=3., tt=1.5, w0=33., w1=30., bolts=[(28, 0), (68, 9), (68, -9)], rc=77., hub=True, paybolts=True, body=(144., 76.))
+# solid one-sheet version: 8 mm arms, 3 mm plates, no braces, three-bolt root, payload on the arm bolts
+MK4F = dict(MK4, pads=True, brace=False, w0=26., w1=16., tip=14.5, xin=(30,), bolts=[(33, 0), (61, 7), (61, -7)], rc=70., paybolts=True, body=(128., 52.), body_b=(60., 52.), xso=58., yso=21., ytop=52., win=True)
 def describe(m, n=16):
     f, U = m.modes(n)
     Mx = [m.refdof(f'M{k}') for k in range(4)]; out = []

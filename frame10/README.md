@@ -49,6 +49,29 @@ Same motor positions (268.18 x 332.07 mm), 3 mm hub plates and standoffs. Each 8
 ![mk4](fig/cad_mk4s.png)
 ![printed](fig/cad_p10.png)
 
+## MK4 with solid 8 mm arms, no braces (`cad/mk4_solid8/`)
+
+The light, easy-to-cut version: four 8 mm arms and three 3 mm plates, nothing printed or glued.
+
+| | Stock MK4 with braces | **Solid 8 mm, no braces** |
+|---|---|---|
+| Frame mass, no screws | 394 g | **334 g** |
+| First natural frequency | 59 Hz | 59 Hz |
+| Arm-tip deflection at full thrust | 1.4 mm | 1.4 mm |
+| Safety factor, 200 N landing on one arm | 2.9 (brace) | 2.2 (standoff; arm 7) |
+| Safety factor, 200 N side hit | 2.3 (brace) | 6.0 |
+| Gyro shake near hover, 3 kg / empty | 43 / 50 °/s | 37 / 43 °/s |
+| Worst gyro shake to 2x hover thrust, 3 kg / empty | 43 / 116 °/s | 44 / 105 °/s |
+
+- Stiffness comes from a longer root clamp: three bolts out to 61 mm instead of two to 52 mm. Arm taper is 26 to 16 mm.
+- Wider arms are poor value: doubling the tip from 16 to 32 mm adds 116 g and only moves the first mode from 61 to 69 Hz (33 mm root).
+- Keep the four inner standoffs. Without them (-7 g) the battery rocks and hover shake doubles to 84 °/s.
+- **8 mm sheet:** 4 arms in 220 x 131 mm (`nest_8mm_300x150.dxf`); a 300 x 200 sheet takes 6, so 2 spares. **3 mm sheet:** all three plates in 291 x 138 mm (`nest_3mm_300x150.dxf`). 3 mm gaps, arms parallel to the weave.
+- Screws: 12x M3x20 + nyloc arm bolts, 16x M3x12 motor screws (check thread depth), 8x 35 mm standoffs. Countersink the FC and standoff screws from below where they pass over an arm root. Hang the payload from the 8 outer arm bolts.
+- Run RPM filtering: arm modes (59-122 Hz) sit below loaded hover (135 Hz) but on top of empty hover (88 Hz).
+
+![solid](fig/cad_mk4_solid8.png)
+
 ## Inputs
 
 | Input | Value | Source |
@@ -90,4 +113,4 @@ Modified MK4: finer mesh 131 / 18 / 25; no payload 131 / 0.6 / 2. Stock MK4: wid
 
 ## Re-run
 
-`pip install cadquery gmsh pypardiso scipy matplotlib pyvista shapely ezdxf`, then `python test_fem.py` (solver against beam theory and CalculiX), `python analyse.py p10|mk4s|mk4`, `python export.py`, `python nest.py`. Parameters are the `P10`, `MK4` and `MK4S` dicts in `frames.py`; put measured MK4 dimensions there. `jobs.txt` lists every sensitivity case.
+`pip install cadquery gmsh pypardiso scipy matplotlib pyvista shapely ezdxf`, then `python test_fem.py` (solver against beam theory and CalculiX), `python analyse.py p10|mk4s|mk4f|mk4`, `python export.py`, `python nest.py`, `python export_solid.py`. Parameters are the `P10`, `MK4`, `MK4S` and `MK4F` dicts in `frames.py`; put measured MK4 dimensions there. `jobs.txt` lists every sensitivity case.

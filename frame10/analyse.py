@@ -39,7 +39,7 @@ def response(m, f, U, fr, zeta=.02, U0=5e-6):        # 5 g mm residual imbalance
     return np.sqrt(tot[:3].sum(0))*w**2/g0, np.rad2deg(np.sqrt(tot[3:].sum(0))*w), mt    # g, deg/s, mm
 if __name__ == '__main__':
     fr = sys.argv[1]; tag = sys.argv[2] if len(sys.argv) > 2 else fr; ov = eval(sys.argv[3]) if len(sys.argv) > 3 else {}; kw = ov.pop('kw', {})
-    st = ov.pop('static', True); base = dict(mk4=MK4, mk4s=MK4S, p10=P10)[fr]; kw.setdefault('h', 6.5)
+    st = ov.pop('static', True); base = dict(mk4=MK4, mk4s=MK4S, mk4f=MK4F, p10=P10)[fr]; kw.setdefault('h', 6.5)
     if 'mat' in ov: kw['mat'] = dict(PP, **ov.pop('mat'))
     m = (build_p10 if fr == 'p10' else build_mk4)(dict(base, **ov), **kw); R = dict(tag=tag, nodes=m.n, frame_g=m.frame_mass*1e6, auw_g=m.mass*1e6)
     n = 22; f, U = m.modes(n); R['modes'] = []
@@ -61,7 +61,7 @@ if __name__ == '__main__':
             rel = max(abs(np.dot([0, 0, 1], u[m.refdof(f'M{k}')][:3]-(fc[:3]+np.cross(fc[3:], m.refs[f'M{k}']['pos']-m.refs['fc']['pos'])))) for k in range(4))
             relh = max(np.linalg.norm((u[m.refdof(f'M{k}')][:3]-(fc[:3]+np.cross(fc[3:], m.refs[f'M{k}']['pos']-m.refs['fc']['pos'])))[:2]) for k in range(4))
             R['static'][nm] = dict(tip_z=rel, tip_h=relh, util=pk[w], part=w, sf=1/pk[w], by=grp); ex['u_'+nm] = u[:3*m.n]; ex['fi_'+nm] = np.concatenate([ut[k] for k in m.parts])
-    if '--save' in sys.argv or tag in ('mk4', 'mk4s', 'p10'):
+    if '--save' in sys.argv or tag in ('mk4', 'mk4s', 'mk4f', 'p10'):
         np.savez_compressed(f'/tmp/{tag}.npz', x=m.x, e=np.vstack([p['e'] for p in m.parts.values()]), pid=np.concatenate([np.full(len(p['e']), i) for i, p in enumerate(m.parts.values())]), names=list(m.parts), f=f, U=U[:3*m.n], ff=ff, acc=a, gyro=r, **ex)
     os.makedirs('results', exist_ok=True); json.dump(R, open(f'results/{tag}.json', 'w'), indent=1, default=float)
     print(tag, 'g', round(R['frame_g']), 'auw', round(R['auw_g']), 'hover1P %.0f max %.0f'%(R['hover_1P'], R['max_1P']), 'modes', [round(q['f']) for q in R['modes']][:9], 'gyro hover/2xhover/max %.2f/%.2f/%.2f dps @%.0f'%(R['gyro_dps_hover'], R['gyro_dps_to2g'], R['gyro_dps_band'], R['f_band_peak']), 'acc %.2f/%.2f/%.2f g'%(R['acc_g_hover'], R['acc_g_to2g'], R['acc_g_band']))

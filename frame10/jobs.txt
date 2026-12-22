@@ -15,3 +15,6 @@ mk4s|mk4s_weave45|dict(pa=45.,static=False)
 mk4|mk4_nopay|dict(kw=dict(pay=0),static=False)
 mk4|mk4_brace_out|dict(rb=165.,static=False)
 mk4|mk4_arm20|dict(w0=30.,w1=20.,static=False)
+mk4f|mk4f|{}
+mk4f|mk4f_fine|dict(static=False,kw=dict(h=5.2))
+mk4f|mk4f_nopay|dict(static=False,kw=dict(pay=0))

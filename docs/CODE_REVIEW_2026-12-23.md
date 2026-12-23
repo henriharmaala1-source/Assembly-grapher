@@ -120,6 +120,13 @@ And, not prototyped:
 - The flight clock stops when a script ends (`flight_show.cpp:352`, T), so "it
   would not land in 20 s" can never fire.
 
+*(All four fixed, with `scoring_check`. One exact clearance for every tool,
+along the whole step; the maze re-run (`CLAUDE.md`): 21 flights that touched
+something became 61 of 108, 46 of them the ground no planner is told of. `kestrel
+sitl` steers on the FC's telemetry and the aircraft's own estimator, and the
+first no-GPS tour flown that way FAILED (`dock.md`). The five faults the
+estimate matters to were flown again on it: all safe.)*
+
 ## 4. The ground station
 
 | Where | What happens | |

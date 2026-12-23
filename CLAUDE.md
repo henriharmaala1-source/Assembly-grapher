@@ -52,8 +52,8 @@ So the columns that matter are:
 The bar is `freeM`, the classical openness-seeking planner, because it is a
 greedy version of half this objective: it picks the primitive with the longest
 confirmed-free path. It is also, measured properly, the best planner in this
-tree on every column named above -- it flies furthest, ends furthest from its
-spawn, covers the most ground and does not collide.
+tree on distance, displacement and ground covered. IT DOES COLLIDE; see the
+table.
 
 THAT IS A CORRECTION. This file used to say freeM "buys that safety by
 circling", looping at 29.5x its own displacement and flying 201 m to finish
@@ -63,21 +63,47 @@ displacement FELL. All of that was a description of a broken collision check
 29.3 m out. The circling was the veto waving through primitives that grazed
 obstacles and walked it into pockets it then had to turn out of.
 
-So quote it honestly. Held-out maze, seeds 101-106 x 2, 3000-step episodes,
-re-measured 2026-09-21 after `sphereClear` was corrected:
+So quote it honestly. Held-out maze, seeds 101-112, 3000-step episodes, truth
+depth, re-measured 2026-12-23 with contact judged on the real surface:
 
-| planner | travel | net | cells | loops | crashes | net x cells |
-|---------|--------|-----|-------|-------|---------|-------------|
-| **freeM** | **232.7 m** | **29.3 m** | **156** | 8.0x | **0/12** | **4549** |
-| freeG | 185.3 m | 18.6 m | 120 | 10.0x | 0/12 | 2232 |
-| learned (base3k) | 150.8 m | 18.8 m | 72 | 8.0x | 0/12 | 1365 |
-| novelG | 168.2 m | 19.4 m | 70 | 8.7x | 0/12 | 1360 |
-| cover | 152.5 m | 18.7 m | 56 | 8.1x | 0/12 | 1049 |
-| random | 135.7 m | 15.8 m | 62 | 8.6x | 0/12 | 982 |
-| frontRaw | 138.5 m | 12.5 m | 54 | 11.1x | 2/12 | 674 |
-| score | 27.2 m | 18.4 m | 30 | 1.5x | 10/12 | 555 |
-| goal | 80.2 m | 16.9 m | 22 | 4.8x | 4/12 | 371 |
-| circler | 112.4 m | 9.5 m | 17 | 11.9x | 2/12 | 164 |
+| planner | travel | net | cells | loops | touched | of them the ground | net x cells |
+|---------|--------|-----|-------|-------|---------|--------------------|-------------|
+| **freeM** | **182.3 m** | **26.0 m** | **133** | 7.0x | 4/12 | 4 | **3931** |
+| novelG | 128.4 m | 20.2 m | 96 | 6.4x | 7/12 | 7 | 2349 |
+| freeG | 159.4 m | 14.4 m | 105 | 11.0x | **3/12** | 3 | 1726 |
+| cover | 114.1 m | 16.8 m | 60 | 6.8x | 5/12 | 5 | 1255 |
+| score | 35.1 m | 18.2 m | 27 | 1.9x | 10/12 | 8 | 557 |
+| random | 92.4 m | 11.8 m | 28 | 7.8x | 4/12 | 4 | 407 |
+| frontRaw | 25.7 m | 11.7 m | 20 | 2.2x | 11/12 | 10 | 332 |
+| goal | 33.3 m | 12.6 m | 15 | 2.6x | 9/12 | 0 | 246 |
+| circler | 85.6 m | 9.7 m | 14 | 8.9x | 8/12 | 5 | 199 |
+
+Raw: nav-sim/docs/bar_maze_3000_exact.txt. freeM's lead on `net x cells`, paired:
++2205 +/- 947 over freeG, +2676 +/- 771 over cover, +3524 +/- 899 over random,
++1582 +/- 844 over novelG (1.9 se: not resolved).
+
+### "NEVER COLLIDES" WAS THE SCORER, NOT THE PLANNERS
+
+This table used to say 0/12 for five planners. The bench measured clearance to
+the CENTRES of cells -- the very mistake `sphereClear` had been cured of -- and
+only where each step ended. On the same twelve mazes the old scorer counts 21
+flights that touched something, the real surface 61, in 108.
+
+- **46 of the 61 are the GROUND**, and for freeM, freeG, novelG, cover and
+  random all of them are. They sink from 1.5 m to 0.8 m: a camera looking ahead
+  never sees the floor under it, and nothing tells the planner its height. The
+  aircraft does know its height; the bench has not given it to them yet.
+- They are 1-4 cm into the 0.6 m body the planners must keep clear. The airframe
+  is 0.3 m (`FlightShow`), so none of these is yet a broken aircraft -- but the
+  0.6 m is the promise, and it is not kept.
+- An episode ends at contact, so travel, net and cells fell with it.
+- Every contact used to be filed as "into unknown", because the map was asked
+  about the cell the aircraft's CENTRE was in. It is asked of what was touched.
+
+**EVERY CRASH COUNT BELOW THIS LINE, AND IN docs/ BEFORE 2026-12-23, IS FROM THE
+OLD SCORER AND IS TOO LOW.** The learned policies were not re-scored: their
+checkpoints are not in the repository. Comparisons of two arms through the same
+scorer are not biased by it, only understated.
 
 ### THE LEARNED POLICY DOES NOT BEAT THE BAR. IT DID, AGAINST A BROKEN VETO.
 
@@ -105,7 +131,7 @@ Corrected, and everything re-run on the same episodes:
   times in twelve episodes.
 
 freeM wins on every column that matters. It flies furthest, ends furthest from
-its spawn, covers the most ground, never collides, and its looping -- the thing
+its spawn, covers the most ground, and its looping -- the thing
 this file spent months holding against it -- is 8.0x, not 29.5x. The circling
 was the broken veto letting it graze obstacles and walk into pockets it then
 had to turn out of.

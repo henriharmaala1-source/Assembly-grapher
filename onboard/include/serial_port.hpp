@@ -4,7 +4,8 @@
 #include <string>
 #include <vector>
 
-// Minimal blocking-free POSIX serial port (termios). Raw 8N1. Linux/Pi only.
+// Minimal blocking-free serial port, raw 8N1. serial_port.cpp is termios (the
+// Pi, Linux); serial_port_win.cpp a Windows COM port (the ground station).
 class SerialPort {
 public:
     ~SerialPort() { close(); }

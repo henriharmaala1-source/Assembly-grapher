@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <deque>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <string>
@@ -117,6 +118,13 @@ public:
     std::vector<Photo> photos;
     static constexpr size_t kMaxPhotos = 500;
 
+    // --- REBOOTS. The autopilot's own clock (time_boot_ms) going backwards is
+    // a new boot, or another aircraft on the same id: what was learned once
+    // and asked for no more -- the EKF origin, home, the firmware -- belongs to
+    // the old one and is dropped here; the link fetches it all again.
+    int reboots = 0;
+    double rebootT = -1;
+
     // --- the local track (NED metres from the EKF origin), at most 10 Hz.
     std::vector<TrackPoint> track;
     static constexpr size_t kMaxTrack = 20000;
@@ -134,8 +142,11 @@ public:
     }
 
 private:
+    void bootClock(uint32_t bootMs, double t);
     int lastSeq_ = -1;
     double lastTrackT_ = -1;
+    uint32_t bootMs_ = 0;
+    double bootT_ = -1;                    // when bootMs_ was heard
 };
 
 // --------------------------------------------------------------------- tlog
@@ -146,7 +157,12 @@ private:
 class TlogWriter {
 public:
     ~TlogWriter() { close(); }
-    bool open(const std::string& path);
+    // NEVER OVER AN EARLIER LOG: a file already there is moved aside first, as
+    // NAME_YYYYMMDD_HHMMSS.tlog by when it was last written, and `moved` says
+    // where. Opening the station used to empty the last flight's log.
+    bool open(const std::string& path, std::string* moved = nullptr);
+    // Could it be written? Changes nothing.
+    static bool canWrite(const std::string& path);
     void close();
     bool isOpen() const { return f_ != nullptr; }
     void write(uint64_t usEpoch, const uint8_t* frame, int len);
@@ -213,6 +229,8 @@ public:
                const std::string& label, double now, uint32_t mode = 0);
     // Records what was NOT sent, and why: read-only, no autopilot yet.
     int note(const std::string& label, CommandResult::State st, const std::string& why, double now);
+    // Stop sending a command nobody wants any more (a cancelled START's ARM).
+    void withdraw(int id, const std::string& why, double now);
     // The COMMAND_LONG payloads due now: first sends and retries.
     void tick(double now, std::vector<mav::Payload>& out);
     void onAck(const mav::CommandAck& a, uint8_t ourSys, uint8_t ourComp, const Vehicle& v, double now);
@@ -246,6 +264,16 @@ private:
         uint32_t mode = 0;
     };
     CommandResult* get(int id);
+    // AN ACK CARRIES THE COMMAND'S ID AND NOTHING MORE: arm and disarm look
+    // alike, and so do any two mode changes. When a sent command is replaced,
+    // the answers still owed to it are counted here and pass over the new one,
+    // which goes on being sent until an answer can only be its own. GUIDED
+    // then LAND in one round trip used to show LAND "ACCEPTED" on GUIDED's
+    // answer, and stop retrying it.
+    struct Owed { uint16_t cmd; int n; double until; };
+    static constexpr double kOwedS = 1.5;     // so a third try is always heard
+    void owe(uint16_t cmd, int n, double now);
+    std::vector<Owed> owed_;
     std::vector<Pending> pend_;
     std::deque<CommandResult> res_;
     int nextId_ = 1;
@@ -285,6 +313,8 @@ public:
     void tick(double now, uint8_t ts, uint8_t tc, std::vector<std::pair<uint32_t, mav::Payload>>& out);
     const MissionUpload& status() const { return st_; }
     const std::vector<mav::MissionItemInt>& items() const { return items_; }
+    // The autopilot rebooted: what it holds is not known to be ours.
+    void forget(const std::string& why, double now);
 
 private:
     MissionUpload st_;
@@ -345,6 +375,8 @@ public:
     static constexpr int kSetTries = 3;
 
     void startFetch(double now);
+    // Another boot, or another aircraft: none of these values is its.
+    void forget();
     void onValue(const mav::ParamValue& v, double now);
     // The PARAM_* frames due now: (message id, payload).
     void tick(double now, uint8_t ts, uint8_t tc, std::vector<std::pair<uint32_t, mav::Payload>>& out);
@@ -452,6 +484,7 @@ public:
     // SET_GPS_GLOBAL_ORIGIN: not ACKed by ArduPilot; the GPS_GLOBAL_ORIGIN it
     // then reports is the confirmation (DoRunner's `origin` step waits for it).
     int sendOrigin(double latDeg, double lonDeg, double altMslM);
+    void withdraw(int id, const std::string& why);
     std::deque<CommandResult> commandResults() const;
     bool lastOwnMode(uint32_t& mode, double& t) const;
 
@@ -486,7 +519,10 @@ private:
     double clockNow() const;
     std::atomic<bool> vclock_{false};
     std::atomic<double> vnow_{0.0};
+    // THE LINK THREAD ONLY: the codec's sequence, the socket and the log are
+    // its. Anyone else puts a message in outbox_.
     void send(uint32_t msgid, const mav::Payload& p);
+    std::vector<std::pair<uint32_t, mav::Payload>> outbox_;   // under mx_
     void requestStreams(double now, bool all);
     static void onRaw(void* self, const uint8_t* f, int n, mav::Codec::RawKind k);
 
@@ -510,7 +546,51 @@ private:
     long rateBytes_ = 0;
     double rawNow_ = 0;                   // the time onRaw stamps frames with
     bool wasUp_ = false;
+    bool tlogTried_ = false;
+    int reboots_ = 0;                     // of veh_.reboots, handled so far
     ByteLink link_;
+};
+
+// ------------------------------------------------------------------ START
+// GUIDED, then arm, then MISSION_START, each once the aircraft SHOWS the last
+// one took. ArduPilot then flies the uploaded mission in AUTO.
+//
+// IT IS ONE ACT, NOW, OR NOTHING. It used to wait for each answer for as long
+// as it took: with the radio gone at the wrong moment, the aircraft was armed
+// and sent off 40 s after the click, on the first heartbeat back. So it stops
+// for good -- and says why -- when a step has not taken within kStepS, when the
+// link is lost, when the aircraft is put in another mode, when anything else is
+// commanded from this station, or when it is cancelled. Pure state, like the
+// services above: it sends through what it is given.
+class StartSequence {
+public:
+    enum Step { GUIDED, ARM, MISSION_START };
+    enum State { IDLE, RUNNING, FLYING, STOPPED };
+    static constexpr double kStepS = 8.0;
+    using Send = std::function<int(Step)>;             // returns the command's id
+    using Withdraw = std::function<void(int, const std::string&)>;
+
+    // False, with the reason in status(), if the aircraft is not on the
+    // ground, disarmed, with a live link.
+    bool begin(const Vehicle& v, const std::deque<CommandResult>& results, double now);
+    void tick(const Vehicle& v, const std::deque<CommandResult>& results, double now, const Send& send,
+              const Withdraw& withdraw);
+    void cancel(const Vehicle& v, const std::string& why, const Withdraw& withdraw);
+    void clear() { if (state_ != RUNNING) { state_ = IDLE; status_.clear(); } }
+    bool running() const { return state_ == RUNNING; }
+    State state() const { return state_; }
+    const std::string& status() const { return status_; }
+
+private:
+    void stop(const Vehicle& v, const std::string& why, const Withdraw& withdraw);
+    void go(Step s, double now, const Send& send, const char* says);
+    State state_ = IDLE;
+    Step step_ = GUIDED;
+    bool sent_ = false;
+    double stepT_ = 0;
+    int cmdId_ = 0, lastId_ = 0;
+    std::vector<int> mine_;
+    std::string status_;
 };
 
 // ------------------------------------------------------------------- --do
@@ -609,8 +689,13 @@ private:
     std::vector<std::string> log_;
 };
 
-// Height above home: GLOBAL_POSITION_INT's relative altitude, else -z of the
-// local position. False with neither.
-bool relAltitude(const Vehicle& v, double& m);
+// Height above home: GLOBAL_POSITION_INT's relative altitude, or -z of the
+// local position if that is the one still arriving. False with neither. `t`:
+// when the value returned was heard -- its own age, not another message's.
+bool relAltitude(const Vehicle& v, double& m, double* t = nullptr);
+// The same for ground speed (VFR_HUD, or the global position's velocity) and
+// climb rate (VFR_HUD, or the local position's).
+bool groundSpeed(const Vehicle& v, double& mps, double* t = nullptr);
+bool climbRate(const Vehicle& v, double& mps, double* t = nullptr);
 
 }  // namespace kgcs

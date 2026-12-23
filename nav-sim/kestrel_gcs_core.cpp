@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -45,6 +47,32 @@ std::string modeName(uint8_t mavType, uint32_t m) {
 }
 
 // ------------------------------------------------------------------ Vehicle
+void Vehicle::bootClock(uint32_t bootMs, double t) {
+    // Two seconds of slack: messages can overtake each other, a clock cannot
+    // go back. NOR CAN IT STAND STILL: rebooted during a long silence, it may be
+    // past its old value again by the time it is heard, but not by as much as
+    // the time that went by. (A quarter: SITL may run slower than real time.)
+    const double ran = bootMs * 1e-3 - bootMs_ * 1e-3, passed = t - bootT_;
+    if (bootMs_ > 0 && (ran < -2.0 || (passed > 10.0 && ran < 0.25 * passed))) {
+        ++reboots;
+        rebootT = t;
+        firmware.clear();
+        homeT = originT = ekfT = gpsT = extT = sysT = battT = missionCurT = reachedT = -1;
+        home = {}; origin = {}; ekf = {}; gps = {}; ext = {}; sys = {}; batt = {}; missionCur = {};
+        reachedSeq = -1;
+        track.clear();                       // about another origin
+        lastSeen.clear();
+        lastSeen[mav::MSG_ATTITUDE] = t;
+        Text x;
+        x.t = t; x.severity = 4; x.text = "(station) the autopilot REBOOTED: origin, home and parameters fetched again";
+        x.sysid = 0; x.compid = 0;
+        texts.push_back(x);
+        while (texts.size() > kMaxTexts) texts.pop_front();
+    }
+    bootMs_ = bootMs;
+    bootT_ = t;
+}
+
 void Vehicle::onMsg(const mav::Msg& m, double t) {
     if (m.id == mav::MSG_HEARTBEAT && m.u8(4) == mav::MAV_TYPE_ONBOARD_CONTROLLER) {
         compHbT = t; compSys = m.sysid; compComp = m.compid;
@@ -118,7 +146,7 @@ void Vehicle::onMsg(const mav::Msg& m, double t) {
         ++hbCount;
         break;
     }
-    case mav::MSG_ATTITUDE:           mav::decode(m, att); attT = t; break;
+    case mav::MSG_ATTITUDE:           mav::decode(m, att); attT = t; bootClock(att.timeBootMs, t); break;
     case mav::MSG_GLOBAL_POSITION_INT: mav::decode(m, global); globalT = t; break;
     case mav::MSG_GPS_RAW_INT:        mav::decode(m, gps); gpsT = t; break;
     case mav::MSG_VFR_HUD:            mav::decode(m, vfr); vfrT = t; break;
@@ -173,8 +201,55 @@ void Vehicle::onFrame(const uint8_t* f, int len, double) {
 }
 
 // --------------------------------------------------------------------- tlog
-bool TlogWriter::open(const std::string& path) {
+namespace {
+bool nonEmpty(const std::string& path) {
+    std::error_code ec;
+    const auto n = std::filesystem::file_size(path, ec);
+    return !ec && n > 0;
+}
+// "gcs.tlog", written last on 22 December at 15:30 -> "gcs_20261222_153000.tlog".
+std::string asideName(const std::string& path) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const auto ft = fs::last_write_time(path, ec);
+    // file_clock has no portable conversion before C++20: by the difference
+    // from now, on both clocks.
+    const auto sys = std::chrono::system_clock::now() +
+                     std::chrono::duration_cast<std::chrono::system_clock::duration>(
+                         ec ? fs::file_time_type::duration::zero() : ft - fs::file_time_type::clock::now());
+    const std::time_t tt = std::chrono::system_clock::to_time_t(sys);
+    char stamp[32] = "earlier";
+    if (const std::tm* tm = std::localtime(&tt)) std::strftime(stamp, sizeof stamp, "%Y%m%d_%H%M%S", tm);
+    const fs::path p(path);
+    for (int k = 0; k < 1000; ++k) {
+        fs::path q = p;
+        q.replace_filename(p.stem().string() + "_" + stamp + (k ? "_" + std::to_string(k) : std::string()) +
+                           p.extension().string());
+        if (!fs::exists(q, ec)) return q.string();
+    }
+    return std::string();
+}
+}  // namespace
+
+bool TlogWriter::canWrite(const std::string& path) {
+    std::error_code ec;
+    const bool was = std::filesystem::exists(path, ec);
+    std::FILE* f = std::fopen(path.c_str(), "ab");
+    if (!f) return false;
+    std::fclose(f);
+    if (!was) std::filesystem::remove(path, ec);
+    return true;
+}
+
+bool TlogWriter::open(const std::string& path, std::string* moved) {
     close();
+    if (nonEmpty(path)) {
+        const std::string aside = asideName(path);
+        std::error_code ec;
+        if (!aside.empty()) std::filesystem::rename(path, aside, ec);
+        if (aside.empty() || ec) return false;       // no log rather than no old log
+        if (moved) *moved = aside;
+    }
     f_ = std::fopen(path.c_str(), "wb");
     records_ = 0;
     return f_ != nullptr;
@@ -303,7 +378,9 @@ bool GcsLink::start(const Options& o, std::string& why) {
         }
         codec_.setIds(o.sysid, o.compid);
         codec_.setRawSink(&GcsLink::onRaw, this);
-        if (!o.tlog.empty() && !tlog_.open(o.tlog)) {
+        // Opened with the first thing heard (runLive): a station started on a
+        // link with nobody on it leaves the last flight's log where it is.
+        if (!o.tlog.empty() && !TlogWriter::canWrite(o.tlog)) {
             link_.close();
             why = "cannot write " + o.tlog;
             return false;
@@ -314,6 +391,15 @@ bool GcsLink::start(const Options& o, std::string& why) {
     rateT_ = 0;
     rateBytes_ = 0;
     wasUp_ = false;
+    reboots_ = 0;
+    tlogTried_ = false;
+    {
+        std::lock_guard<std::mutex> lk(mx_);
+        outbox_.clear();
+        // Another link may be another aircraft.
+        par_.forget();
+        mis_ = MissionService{};
+    }
     run_ = true;
     th_ = std::thread([this] { replay_ ? runReplay() : runLive(); });
     return true;
@@ -396,6 +482,13 @@ void GcsLink::runLive() {
             lastOpenTry = wall;
             link_.open(opt_.connect, opt_.baud);
         }
+        if (n > 0 && !opt_.tlog.empty() && !tlog_.isOpen() && !tlogTried_) {
+            tlogTried_ = true;
+            std::string moved;
+            if (!tlog_.open(opt_.tlog, &moved)) std::printf("[gcs] !! cannot write %s: NOT LOGGING\n", opt_.tlog.c_str());
+            else if (!moved.empty()) std::printf("[gcs] logging to %s; the one before it is now %s\n", opt_.tlog.c_str(), moved.c_str());
+            std::fflush(stdout);
+        }
         if (n > 0) {
             mav::Msg m;
             std::lock_guard<std::mutex> lk(mx_);
@@ -445,6 +538,7 @@ void GcsLink::runLive() {
             {
                 std::lock_guard<std::mutex> lk(mx_);
                 cmd_.tick(now, due);
+                pdue.swap(outbox_);
                 if (veh_.locked()) par_.tick(now, uint8_t(veh_.sysid), uint8_t(veh_.compid), pdue);
                 if (veh_.locked()) mis_.tick(now, uint8_t(veh_.sysid), uint8_t(veh_.compid), pdue);
             }
@@ -460,6 +554,13 @@ void GcsLink::runLive() {
         {
             std::lock_guard<std::mutex> lk(mx_);
             up = veh_.linkUp(now);
+            if (veh_.reboots != reboots_) {
+                // Everything this station holds was the last boot's.
+                reboots_ = veh_.reboots;
+                par_.forget();
+                mis_.forget("the autopilot rebooted: upload it again", now);
+                wasUp_ = false;                      // asked for all of it, below
+            }
         }
         if (up && !wasUp_) {
             requestStreams(now, true);
@@ -535,6 +636,14 @@ void MissionService::upload(const std::vector<mav::MissionItemInt>& items, doubl
     asked_.clear();
     countDue_ = true; anyRequest_ = false; countTries_ = 0;
     lastCount_ = -1e9; lastActivity_ = now;
+}
+
+void MissionService::forget(const std::string& why, double now) {
+    if (st_.state == MissionUpload::IDLE) return;
+    st_.state = MissionUpload::REJECTED;
+    st_.why = why;
+    st_.tDone = now;
+    asked_.clear();
 }
 
 void MissionService::onRequest(const mav::MissionRequest& r, uint8_t ourSys, uint8_t ourComp, double now) {
@@ -634,6 +743,24 @@ const CommandResult* CommandService::find(int id) const {
     return nullptr;
 }
 
+void CommandService::owe(uint16_t cmd, int n, double now) {
+    if (n > 0) owed_.push_back({cmd, n, now + kOwedS});
+}
+
+void CommandService::withdraw(int id, const std::string& why, double now) {
+    for (auto it = pend_.begin(); it != pend_.end(); ++it) {
+        if (it->id != id) continue;
+        if (CommandResult* r = get(id)) {
+            r->state = CommandResult::SUPERSEDED;
+            r->tDone = now;
+            r->why = why;
+        }
+        owe(it->cmd, it->tries, now);
+        pend_.erase(it);
+        return;
+    }
+}
+
 int CommandService::submit(uint8_t ts, uint8_t tc, uint16_t cmd, const std::array<float, 7>& p,
                            const std::string& label, double now, uint32_t mode) {
     for (auto it = pend_.begin(); it != pend_.end(); ++it)
@@ -643,6 +770,7 @@ int CommandService::submit(uint8_t ts, uint8_t tc, uint16_t cmd, const std::arra
                 r->tDone = now;
                 r->why = "replaced by a newer " + label;
             }
+            owe(it->cmd, it->tries, now);
             pend_.erase(it);
             break;
         }
@@ -704,8 +832,18 @@ void CommandService::onAck(const mav::CommandAck& a, uint8_t ourSys, uint8_t our
     // Ours, or an autopilot that leaves the target blank. An ACK addressed to
     // another sender (the companion's own command) is not ours to close.
     if (a.targetSys && (a.targetSys != ourSys || a.targetComp != ourComp)) return;
+    // Owed to a command this station has since replaced: not the new one's.
+    for (auto it = owed_.begin(); it != owed_.end();) {
+        if (now > it->until) { it = owed_.erase(it); continue; }
+        if (it->cmd == a.command) {
+            if (a.result != 5 && --it->n <= 0) owed_.erase(it);
+            return;
+        }
+        ++it;
+    }
     for (auto it = pend_.begin(); it != pend_.end(); ++it) {
         if (it->cmd != a.command) continue;
+        if (it->tries == 0) return;          // not sent yet: nobody can have answered it
         CommandResult* r = get(it->id);
         if (a.result == 5) {                 // MAV_RESULT_IN_PROGRESS
             it->inProgress = true;
@@ -738,6 +876,8 @@ void CommandService::onAck(const mav::CommandAck& a, uint8_t ourSys, uint8_t our
                 ownModeT_ = now;
             }
         }
+        // Sent more than once, it may be answered more than once.
+        owe(it->cmd, it->tries - 1, now);
         pend_.erase(it);
         return;
     }
@@ -851,7 +991,6 @@ int GcsLink::sendOrigin(double lat, double lon, double alt) {
     char b[96];
     std::snprintf(b, sizeof b, "origin %.7f %.7f %.1f", lat, lon, alt);
     int id;
-    uint8_t ts = 0, tc = 0;
     {
         const double now = clockNow();
         std::lock_guard<std::mutex> lk(mx_);
@@ -859,13 +998,21 @@ int GcsLink::sendOrigin(double lat, double lon, double alt) {
             return cmd_.note(b, CommandResult::NOT_SENT,
                              replay_ ? "this is a replay" : !opt_.allowCommands ? "read-only: start with --allow-commands"
                                                                                 : "no autopilot heard yet", now);
-        ts = uint8_t(veh_.sysid); tc = uint8_t(veh_.compid);
+        const uint8_t ts = uint8_t(veh_.sysid), tc = uint8_t(veh_.compid);
         id = cmd_.note(b, CommandResult::SENT_NO_ACK, "the FC reports the origin back when it takes it", now);
+        // Through the link's own thread. Sent from this one, its bytes could
+        // land in the middle of another frame, on the wire and in the log.
+        outbox_.push_back({mav::MSG_SET_GPS_GLOBAL_ORIGIN, mav::setGpsGlobalOriginPayload(ts, lat, lon, alt)});
+        outbox_.push_back({mav::MSG_COMMAND_LONG, mav::commandLongPayload(ts, tc, mav::CMD_REQUEST_MESSAGE, 0,
+                                                                          float(mav::MSG_GPS_GLOBAL_ORIGIN))});
     }
-    send(mav::MSG_SET_GPS_GLOBAL_ORIGIN, mav::setGpsGlobalOriginPayload(ts, lat, lon, alt));
-    send(mav::MSG_COMMAND_LONG, mav::commandLongPayload(ts, tc, mav::CMD_REQUEST_MESSAGE, 0,
-                                                        float(mav::MSG_GPS_GLOBAL_ORIGIN)));
     return id;
+}
+
+void GcsLink::withdraw(int id, const std::string& why) {
+    const double now = clockNow();
+    std::lock_guard<std::mutex> lk(mx_);
+    cmd_.withdraw(id, why, now);
 }
 
 std::deque<CommandResult> GcsLink::commandResults() const {
@@ -878,10 +1025,113 @@ bool GcsLink::lastOwnMode(uint32_t& mode, double& t) const {
     return cmd_.lastOwnMode(mode, t);
 }
 
-bool relAltitude(const Vehicle& v, double& m) {
-    if (v.globalT >= 0) { m = v.global.relAltMm / 1000.0; return true; }
-    if (v.localT >= 0) { m = -v.local.z; return true; }
-    return false;
+namespace {
+// The first source, unless it has gone quiet and the second has not: a value
+// that stopped arriving must not be shown on the strength of another's age.
+bool firstOf(double t1, double t2) { return t1 >= 0 && !(t2 > t1 + 1.0); }
+}  // namespace
+
+bool relAltitude(const Vehicle& v, double& m, double* t) {
+    if (v.globalT < 0 && v.localT < 0) return false;
+    const bool g = firstOf(v.globalT, v.localT);
+    m = g ? v.global.relAltMm / 1000.0 : -double(v.local.z);
+    if (t) *t = g ? v.globalT : v.localT;
+    return true;
+}
+
+bool groundSpeed(const Vehicle& v, double& mps, double* t) {
+    if (v.vfrT < 0 && v.globalT < 0) return false;
+    const bool h = firstOf(v.vfrT, v.globalT);
+    mps = h ? double(v.vfr.groundspeed) : std::hypot(v.global.vxCm, v.global.vyCm) / 100.0;
+    if (t) *t = h ? v.vfrT : v.globalT;
+    return true;
+}
+
+bool climbRate(const Vehicle& v, double& mps, double* t) {
+    if (v.vfrT < 0 && v.localT < 0) return false;
+    const bool h = firstOf(v.vfrT, v.localT);
+    mps = h ? double(v.vfr.climb) : -double(v.local.vz);
+    if (t) *t = h ? v.vfrT : v.localT;
+    return true;
+}
+
+// ------------------------------------------------------------------ START
+bool StartSequence::begin(const Vehicle& v, const std::deque<CommandResult>& results, double now) {
+    if (state_ == RUNNING) return true;
+    state_ = STOPPED;
+    if (!v.locked() || !v.linkUp(now)) { status_ = "START not begun: no link"; return false; }
+    if (v.armed) { status_ = "START not begun: it is already armed"; return false; }
+    state_ = RUNNING;
+    step_ = GUIDED;
+    sent_ = false;
+    stepT_ = now;
+    mine_.clear();
+    lastId_ = results.empty() ? 0 : results.back().id;
+    status_ = "START ...";
+    return true;
+}
+
+void StartSequence::stop(const Vehicle& v, const std::string& why, const Withdraw& withdraw) {
+    if (sent_ && withdraw) withdraw(cmdId_, "START stopped");
+    state_ = STOPPED;
+    status_ = "START stopped: " + why;
+    // Armed on the ground, going nowhere: said, not undone -- ArduPilot disarms
+    // by itself (DISARM_DELAY), and a disarm that arrives late is worse.
+    if (step_ != GUIDED && v.armed) status_ += " -- IT IS ARMED: click DISARM";
+}
+
+void StartSequence::cancel(const Vehicle& v, const std::string& why, const Withdraw& withdraw) {
+    if (state_ == RUNNING) stop(v, why, withdraw);
+}
+
+void StartSequence::go(Step s, double now, const Send& send, const char* says) {
+    step_ = s;
+    stepT_ = now;
+    cmdId_ = send(s);
+    sent_ = true;
+    mine_.push_back(cmdId_);
+    status_ = says;
+}
+
+void StartSequence::tick(const Vehicle& v, const std::deque<CommandResult>& results, double now, const Send& send,
+                         const Withdraw& withdraw) {
+    if (state_ != RUNNING) return;
+    if (!v.linkUp(now)) return stop(v, "the link was lost", withdraw);
+    for (const CommandResult& r : results) {
+        if (r.id <= lastId_ || std::find(mine_.begin(), mine_.end(), r.id) != mine_.end()) continue;
+        return stop(v, "'" + r.label + "' was commanded", withdraw);
+    }
+    if (!sent_) return go(GUIDED, now, send, "START: GUIDED ...");
+
+    static const char* const kStep[] = {"GUIDED", "arm", "MISSION_START"};
+    // Refused, or never answered: in the autopilot's own words.
+    for (const CommandResult& r : results)
+        if (r.id == cmdId_ && r.done() && !r.ok())
+            return stop(v, std::string(kStep[step_]) + ": " + stateName(r.state) + (r.why.empty() ? "" : " -- " + r.why),
+                        withdraw);
+    if (now - stepT_ > kStepS)
+        return stop(v, std::string(kStep[step_]) + " has not taken after " + std::to_string(int(kStepS)) + " s", withdraw);
+
+    const std::string mode = modeName(v.mavType, v.mode);
+    switch (step_) {
+    case GUIDED:
+        if (v.mode == 4) go(ARM, now, send, "START: GUIDED, arming ...");
+        break;
+    case ARM:
+        if (v.mode != 4) return stop(v, "the aircraft went to " + mode + " (RC switch or failsafe)", withdraw);
+        if (v.armed) go(MISSION_START, now, send, "START: armed, MISSION_START ...");
+        break;
+    case MISSION_START:
+        if (v.mode == 3 && v.armed) {
+            state_ = FLYING;
+            status_ = "START: flying the mission in AUTO";
+        } else if (v.mode != 4 && v.mode != 3) {
+            return stop(v, "the aircraft went to " + mode + " (RC switch or failsafe)", withdraw);
+        } else if (!v.armed) {
+            return stop(v, "it disarmed", withdraw);
+        }
+        break;
+    }
 }
 
 // ------------------------------------------------------------------- --do
@@ -1071,7 +1321,8 @@ bool DoRunner::tick(GcsLink& g, double /*now*/) {
     } else if (verb == "wait") {
         const std::string& c = st.args[0];
         double alt = 0;
-        const bool haveAlt = relAltitude(v, alt);
+        double altT = -1;
+        const bool haveAlt = relAltitude(v, alt, &altT) && now - altT < 2.0;   // now, not when last heard
         bool okc = false;
         if (c == "armed") okc = v.armed;
         else if (c == "disarmed") okc = !v.armed;
@@ -1127,6 +1378,13 @@ const char* paramSetName(ParamSet::State s) {
     case ParamSet::NOT_SENT: return "NOT SENT";
     }
     return "?";
+}
+
+void ParamService::forget() {
+    params_.clear();
+    got_.clear(); asked_.clear();
+    count_ = have_ = givenUp_ = 0;
+    started_ = fetching_ = complete_ = listDue_ = false;
 }
 
 void ParamService::startFetch(double now) {

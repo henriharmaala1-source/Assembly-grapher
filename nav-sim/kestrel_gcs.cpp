@@ -215,11 +215,22 @@ struct Ui {
     cv::Point planDown;
     MissionUpload mission;               // the link's upload, refreshed each frame
     std::vector<mav::MissionItemInt> missionItems;
-    bool startReq = false;               // START confirmed: the sequence runs
-    int startStage = 0;                  // 0 idle, 1 GUIDED, 2 arm, 3 MISSION_START, 4 sent
-    int startCmd = 0;
-    double startStageT = 0;
-    std::string startStatus;
+    StartSequence start;                 // START confirmed: GUIDED, arm, MISSION_START (the core's)
+    std::string planMsg;                 // what became of the last UPLOAD click, when it was not sent
+    // THE PLAN AS IT WAS UPLOADED. START flies what the autopilot HOLDS, so an
+    // edit after UPLOAD leaves the map showing one mission and START flying
+    // another: planEdited() turns START off until it is uploaded again. With
+    // no waypoints of its own the map draws the uploaded mission itself.
+    struct Uploaded { std::vector<Wp> wps; float alt = 0, speed = 0; bool endLand = false; } uploaded;
+    bool planEdited() const {
+        if (mission.state != MissionUpload::ACCEPTED && mission.state != MissionUpload::SENDING) return false;
+        if (wpAlt != uploaded.alt || wpSpeed != uploaded.speed || endLand != uploaded.endLand) return true;
+        if (wps.empty()) return false;
+        if (wps.size() != uploaded.wps.size()) return true;
+        for (size_t i = 0; i < wps.size(); ++i)
+            if (wps[i].lat != uploaded.wps[i].lat || wps[i].lon != uploaded.wps[i].lon) return true;
+        return false;
+    }
     // PHOTOS: the companion's CAMERA_IMAGE_CAPTURED, on the map and as
     // thumbnails (the file, when this station can read it).
     bool photosOn = true;
@@ -374,34 +385,30 @@ void drawPfd(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now, doubl
     cv::Mat adi = roi(cv::Rect(spdW, 0, aw, ah));
     drawAdi(adi, v, now);
 
-    const bool vfrOk = fresh(v.vfrT, now, 2.0), gpOk = fresh(v.globalT, now, 2.0), locOk = fresh(v.localT, now, 2.0);
-    double gs = 0;
-    bool haveGs = false;
-    if (v.vfrT >= 0) { gs = v.vfr.groundspeed; haveGs = true; }
-    else if (v.globalT >= 0) { gs = std::hypot(v.global.vxCm, v.global.vyCm) / 100.0; haveGs = true; }
+    // Each value judged by the age of the message IT came from.
+    double gs = 0, gsT = -1;
+    const bool haveGs = groundSpeed(v, gs, &gsT);
     cv::Mat spd = roi(cv::Rect(0, 0, spdW, ah));
-    drawTape(spd, gs, haveGs, !(vfrOk || gpOk), 22.0, 2, false, "GS", "m/s", "SPD",
+    drawTape(spd, gs, haveGs, !fresh(gsT, now, 2.0), 22.0, 2, false, "GS", "m/s", "SPD",
              std::numeric_limits<double>::quiet_NaN(), 1);
 
-    double alt = 0;
-    const bool haveAlt = relAltitude(v, alt);
+    double alt = 0, altT = -1;
+    const bool haveAlt = relAltitude(v, alt, &altT);
     cv::Mat al = roi(cv::Rect(spdW + aw, 0, altW, ah));
-    drawTape(al, alt, haveAlt, !(gpOk || locOk), 10.0, 5, true, "ALT", "m rel", "ALT", target, 1);
+    drawTape(al, alt, haveAlt, !fresh(altT, now, 2.0), 10.0, 5, true, "ALT", "m rel", "ALT", target, 1);
 
     // Vertical speed: a bar from the centre, +-5 m/s full scale.
     cv::Mat vs = roi(cv::Rect(spdW + aw + altW, 0, vsiW, ah));
     vs.setTo(cv::Scalar(24, 21, 19));
-    double climb = 0;
-    bool haveClimb = false;
-    if (v.vfrT >= 0) { climb = v.vfr.climb; haveClimb = true; }
-    else if (v.localT >= 0) { climb = -v.local.vz; haveClimb = true; }
+    double climb = 0, climbT = -1;
+    const bool climbOk = climbRate(v, climb, &climbT) && fresh(climbT, now, 2.0);
     {
         const int cy = ah / 2, span = ah / 2 - 34;
         for (double m : {-5.0, -2.0, -1.0, 0.0, 1.0, 2.0, 5.0}) {
             const int y = int(cy - m / 5.0 * span);
             cv::line(vs, {0, y}, {m == 0 ? 10 : 5, y}, DIM, 1);
         }
-        if (haveClimb && (vfrOk || locOk)) {
+        if (climbOk) {
             const int y = int(cy - std::max(-5.0, std::min(5.0, climb)) / 5.0 * span);
             cv::rectangle(vs, cv::Rect(cv::Point(7, std::min(cy, y)), cv::Point(vsiW - 5, std::max(cy, y) + 1)), INK,
                           cv::FILLED);
@@ -409,7 +416,7 @@ void drawPfd(cv::Mat& im, const cv::Rect& R, const Vehicle& v, double now, doubl
         cv::rectangle(vs, {0, 0, vsiW, 22}, BAR, cv::FILLED);
         T(vs, "VS", vsiW / 2, 15, 11, DIM, SANS_BOLD, kui::CENTER);
         cv::rectangle(vs, {0, ah - 20, vsiW, 20}, BAR, cv::FILLED);
-        if (haveClimb && (vfrOk || locOk))
+        if (climbOk)
             T(vs, std::fabs(climb) < 0.5 ? std::string("0") : fmt("%+.0f", climb), vsiW / 2, ah - 6, 11, INK, MONO,
               kui::CENTER);
     }
@@ -480,7 +487,9 @@ void drawTop(cv::Mat& im, const Vehicle& v, const LinkStats& ls, double now, Ui&
         cv::rectangle(im, {mx, 6, mw, 32}, live ? GREEN : FAINT, 1);
         T(im, mode, mx + 10, 31, 22, live ? GREEN : FAINT, MONO_BOLD);
         mx += mw + 10;
-        mx += annun(im, mx, 10, 24, v.armed ? "ARMED" : "DISARMED", v.armed ? RED : DIM, v.armed) + 12;
+        // With the link gone these are what it WAS: said so, and not lit.
+        if (live) mx += annun(im, mx, 10, 24, v.armed ? "ARMED" : "DISARMED", v.armed ? RED : DIM, v.armed) + 12;
+        else mx += annun(im, mx, 10, 24, v.armed ? "WAS ARMED" : "WAS DISARMED", FAINT, false) + 12;
         std::string who;
         cv::Scalar wc = DIM;
         if (!v.modeChanges.empty()) {
@@ -490,7 +499,8 @@ void drawTop(cv::Mat& im, const Vehicle& v, const LinkStats& ls, double now, Ui&
         }
         static const char* kLand[] = {"", "ON GROUND", "IN AIR", "TAKING OFF", "LANDING"};
         if (v.extT >= 0 && v.ext.landedState >= 1 && v.ext.landedState <= 4)
-            T(im, kLand[v.ext.landedState], mx, 21, 12, INK, SANS_BOLD);
+            T(im, (live && (ui.replay || fresh(v.extT, now, 5.0)) ? "" : "WAS ") + std::string(kLand[v.ext.landedState]),
+              mx, 21, 12, live ? INK : FAINT, SANS_BOLD);
         T(im, who, mx, 37, 11, wc);
     }
     // Right: commands on or off, and the link's numbers.
@@ -517,6 +527,8 @@ std::vector<Alert> alertsOf(const Vehicle& v, double now, const Ui& ui, double u
     if (!ui.startMsg.empty() && wallS() < ui.startMsgUntil) a.push_back({2, "SITL", ui.startMsg});
     if (!v.locked()) { a.push_back({1, "NO AUTOPILOT", "nothing heard on " + ui.source}); return a; }
     if (!ui.replay && !v.linkUp(now)) a.push_back({0, "LINK LOST", "no heartbeat for " + age(v.hbT, now)});
+    if (v.rebootT >= 0 && now - v.rebootT < 60)
+        a.push_back({0, "AUTOPILOT REBOOTED", age(v.rebootT, now) + " ago: upload the mission again; origin and home may differ"});
     if (v.systemStatus == 5) a.push_back({0, "AUTOPILOT CRITICAL", "MAV_STATE_CRITICAL: a failsafe may be active"});
     if (v.systemStatus >= 6) a.push_back({0, "AUTOPILOT EMERGENCY", "MAV_STATE_EMERGENCY"});
     if (v.ekfT >= 0) {
@@ -1382,7 +1394,9 @@ void drawPlan(cv::Mat& im, const cv::Rect& area, const kmap::View& view, const V
         else if (!ui.mission.why.empty()) m += ": " + ui.mission.why;
         legend.push_back(m);
     }
-    if (!ui.startStatus.empty()) legend.push_back(ui.startStatus);
+    if (ui.planEdited()) legend.push_back("NOT UPLOADED: the plan was changed. UPLOAD it before START");
+    if (!ui.planMsg.empty()) legend.push_back(ui.planMsg);
+    if (!ui.start.status().empty()) legend.push_back(ui.start.status());
     if (v.missionCurT >= 0 && v.mode == 3 && ui.mission.state == MissionUpload::ACCEPTED) {
         const int tot = int(ui.missionItems.size());
         legend.push_back("AUTO: flying item " + std::to_string(v.missionCur.seq) + " of " + std::to_string(tot - 1) +
@@ -1417,7 +1431,8 @@ void drawPlan(cv::Mat& im, const cv::Rect& area, const kmap::View& view, const V
     btn("UNDO", H_WP_UNDO, 60, !ui.wps.empty());
     btn("CLEAR", H_WP_CLEAR, 64, !ui.wps.empty());
     btn("UPLOAD " + std::to_string(ui.wps.size()) + " WAYPOINTS", H_UPLOAD, 170, en && !ui.wps.empty() && !v.armed);
-    btn("START", H_MSTART, 90, en && ui.mission.state == MissionUpload::ACCEPTED && !v.armed && !ui.startReq);
+    if (ui.start.running()) btn("CANCEL START", H_MSTART, 110, true, true);      // one click
+    else btn("START", H_MSTART, 90, en && ui.mission.state == MissionUpload::ACCEPTED && !v.armed && !ui.planEdited());
     if (ui.wps.empty() && ui.mission.state == MissionUpload::IDLE)
         legend.push_back("PLAN: click the map to put waypoints; drag pans; then UPLOAD and START");
 }
@@ -1610,6 +1625,13 @@ void click(int id, Ui& ui, GcsLink& g, double now) {
         else if (c.mode) g.setMode(c.mode);
         return;
     }
+    if (id == H_MSTART && ui.start.running()) {
+        double t = 0;
+        const Vehicle v = g.snapshot(t);
+        ui.start.cancel(v, "cancelled here", [&](int c, const std::string& why) { g.withdraw(c, why); });
+        ui.confirmId = H_NONE;
+        return;
+    }
     if (id == H_MSTART) {
         // Two clicks, as ARM is: this is the one that flies the aircraft.
         if (!(ui.confirmId == id && now < ui.confirmUntil)) {
@@ -1618,8 +1640,10 @@ void click(int id, Ui& ui, GcsLink& g, double now) {
             return;
         }
         ui.confirmId = H_NONE;
-        ui.startReq = true;
-        ui.startStage = 0;
+        if (ui.planEdited() || ui.mission.state != MissionUpload::ACCEPTED) return;   // edited between the clicks
+        double t = 0;
+        const Vehicle v = g.snapshot(t);
+        ui.start.begin(v, g.commandResults(), t);
         return;
     }
     if (id == H_P_SET) {
@@ -1660,6 +1684,14 @@ void click(int id, Ui& ui, GcsLink& g, double now) {
         return;
     }
     if (id == H_UPLOAD) {
+        ui.planMsg.clear();
+        ui.start.clear();
+        if (ui.endLand && !haveHomeFor(g)) {
+            // It used to upload RETURN TO LAUNCH instead, under this same
+            // button: no way over home at 8 m, no precision landing.
+            ui.planMsg = "UPLOAD not sent: LAND AT HOME needs the aircraft's home, and it has not reported one yet";
+            return;
+        }
         // TAKEOFF to the height, the speed, every waypoint at it, home.
         std::vector<mav::MissionItemInt> items;
         mav::MissionItemInt home;              // item 0: ArduPilot puts its home here
@@ -1678,7 +1710,7 @@ void click(int id, Ui& ui, GcsLink& g, double now) {
             it.x = int32_t(std::lround(w.lat * 1e7)); it.y = int32_t(std::lround(w.lon * 1e7)); it.z = ui.wpAlt;
             items.push_back(it);
         }
-        if (ui.endLand && haveHomeFor(g)) {
+        if (ui.endLand) {
             double hl = 0, ho = 0;
             homeOf(g, hl, ho);
             // FACING THE WAY IT STOOD: a dock's box squares only an aircraft
@@ -1708,9 +1740,10 @@ void click(int id, Ui& ui, GcsLink& g, double now) {
             items.push_back(rtl);
         }
         std::string why;
-        if (!g.uploadMission(items, why)) { ui.startStatus = "UPLOAD not sent: " + why; return; }
+        if (!g.uploadMission(items, why)) { ui.planMsg = "UPLOAD not sent: " + why; return; }
         ui.missionItems = items;
-        ui.startStatus.clear();
+        ui.uploaded = {ui.wps, ui.wpAlt, ui.wpSpeed, ui.endLand};
+        ui.mission = g.missionStatus();
         return;
     }
     if (id == H_WP_ALT_P) { ui.wpAlt = std::min(120.f, ui.wpAlt + 5.f); return; }
@@ -1987,9 +2020,10 @@ const char* usageText() {
            "  the companion's K line, and commands with their results in words.\n"
            "  --connect   tcp:HOST:PORT (default tcp:127.0.0.1:5762, SITL's SERIAL1, so\n"
            "              `kestrel sitl` keeps 5760), udpout:HOST:PORT, udp:PORT, or a\n"
-           "              serial port (a SiK radio: /dev/ttyUSB0 --baud 57600)\n"
+           "              serial port (a SiK radio: /dev/ttyUSB0 or COM3 --baud 57600)\n"
            "  --sysid     this station's system id (default 255 = ArduPilot's GCS id)\n"
-           "  --tlog      log every frame, both ways, as a standard .tlog\n"
+           "  --tlog      log every frame, both ways, as a standard .tlog; a log already\n"
+           "              there is kept, renamed with its date\n"
            "  --replay    play a .tlog instead of a link, at --speed x real time\n"
            "              (0 = as fast as it reads)\n"
            "  --headless  no window: run SECONDS (0: until Ctrl-C / SIGTERM, or until a\n"
@@ -2568,53 +2602,13 @@ struct Station::Impl {
             T(im, t, W - w - 4, H - 14, 13, opFail.empty() ? cv::Scalar(0, 220, 255) : RED, SANS_BOLD);
         }
     }
-    // START, once confirmed: GUIDED, then arm, then MISSION_START -- each
-    // waiting for the aircraft to show the last took. ArduPilot then flies the
-    // uploaded mission in AUTO (MISSION_START also lets AUTO take off without
-    // a throttle stick).
+    // START, once confirmed (StartSequence, in the core): this only sends.
     void stepStart(const Vehicle& v) {
-        if (!ui.startReq) return;
-        auto result = [&](int id) -> const CommandResult* {
-            for (const CommandResult& r : ui.results) if (r.id == id) return &r;
-            return nullptr;
-        };
-        auto failed = [&](const char* what) {
-            const CommandResult* r = result(ui.startCmd);
-            if (!r || !r->done() || r->ok()) return false;
-            ui.startStatus = std::string("START stopped at ") + what + ": " + stateName(r->state) +
-                             (r->why.empty() ? "" : " -- " + r->why);
-            ui.startReq = false;
-            return true;
-        };
-        switch (ui.startStage) {
-        case 0:
-            ui.startCmd = g.setMode("GUIDED");
-            ui.startStage = 1; ui.startStageT = now;
-            ui.startStatus = "START: GUIDED ...";
-            break;
-        case 1:
-            if (v.mode == 4) {
-                ui.startCmd = g.arm(true);
-                ui.startStage = 2; ui.startStageT = now;
-                ui.startStatus = "START: GUIDED, arming ...";
-            } else failed("GUIDED");
-            break;
-        case 2:
-            if (v.armed) {
-                ui.startCmd = g.command(mav::CMD_MISSION_START, {0, 0, 0, 0, 0, 0, 0}, "mission start");
-                ui.startStage = 3; ui.startStageT = now;
-                ui.startStatus = "START: armed, MISSION_START ...";
-            } else failed("arm");
-            break;
-        case 3:
-            if (v.mode == 3) {
-                ui.startStatus = "START: flying the mission in AUTO";
-                ui.startReq = false;
-                ui.startStage = 4;
-            } else failed("MISSION_START");
-            break;
-        default: break;
-        }
+        ui.start.tick(v, ui.results, now, [&](StartSequence::Step st) {
+            if (st == StartSequence::GUIDED) return g.setMode("GUIDED");
+            if (st == StartSequence::ARM) return g.arm(true);
+            return g.command(mav::CMD_MISSION_START, {0, 0, 0, 0, 0, 0, 0}, "mission start");
+        }, [&](int c, const std::string& why) { g.withdraw(c, why); });
     }
     Ui ui;
     GcsLink g;

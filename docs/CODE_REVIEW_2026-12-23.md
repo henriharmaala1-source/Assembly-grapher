@@ -10,8 +10,9 @@ out of date. No code was changed by the review.
 > `test_script`, `test_config`, `test_black_box`, `test_mavlink_backend`,
 > `test_nav_map` and `test_voxel_nav`. Of part 5, items 1 and 2 are done; of
 > part 6, the service, its command line and the setup guides. Exceptions are
-> marked below. **Still open: part 3 (the simulator's scoring and its true
-> position), part 4 (the ground station), and the rest of 5 and 6.**
+> marked below. Part 4 (the ground station) was
+> fixed after that, the same day. **Still open: part 3 (the simulator's scoring
+> and its true position), and the rest of 5 and 6.**
 
 **P** = proved by running the real sources. **T** = traced through the code, not
 run. Nothing here was run on a Pi or a real D435i; the project has neither in
@@ -130,6 +131,19 @@ And, not prototyped:
 | `kestrel_gcs_core.cpp:380` | After an autopilot reboot the old origin and parameters are still shown as current. | P |
 | `onboard/src/serial_port.cpp:59` | An unplugged USB radio, or an FC on USB, is never reopened. | T |
 | `kestrel_gui.cpp:899` | The Windows build has no serial port at all, yet the window offers "COM3". | T |
+
+*(Fixed. START is one act, now or nothing: `StartSequence` stops for good when a
+step has not taken in 8 s, the link is lost, the mode changes under it, anything
+else is commanded, or CANCEL START is clicked. An acknowledgement owed to a
+replaced or repeated command passes over the newer one. An edit after UPLOAD
+turns START off and says so, and LAND AT HOME without a known home is refused
+instead of becoming RETURN TO LAUNCH. An earlier log is renamed, never emptied.
+A reboot is seen on the autopilot's own clock, and origin, home, parameters and
+mission are dropped and asked for again. Windows has a serial port. Found on the
+way and fixed: height, speed and climb were judged fresh by another message's
+age; ARMED stayed lit after the link was lost; the origin was sent from the
+window's thread into the middle of whatever the link was sending. Tests:
+`gcs_check`, `gcs_commands_check`.)*
 
 ## 5. Architecture
 

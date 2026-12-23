@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -401,7 +402,86 @@ static void missionTests() {
           v.photos[0].c.fileUrl == "file:///tmp/IMG_0003.jpg" && v.photos[0].t == 2.0);
 }
 
+// ANOTHER BOOT: what was the last one's is dropped, not shown as current.
+static void rebootTests() {
+    std::printf("a reboot\n");
+    mav::Codec tx(1, 1), rx(255, 190);
+    auto feed = [&](Vehicle& v, uint32_t id, const mav::Payload& p, double t) {
+        uint8_t f[300];
+        const int n = tx.frame(id, p, f);
+        mav::Msg m;
+        for (int i = 0; i < n; ++i) if (rx.feed(f[i], m)) v.onMsg(m, t);
+    };
+    auto flown = [&](double upS) {
+        Vehicle v;
+        feed(v, mav::MSG_HEARTBEAT, hb(2, 3, 4, false), 1.0);
+        feed(v, mav::MSG_ATTITUDE, attitude(uint32_t(upS * 1000), 0, 0, 0), 1.0);
+        feed(v, mav::MSG_LOCAL_POSITION_NED, localNed(uint32_t(upS * 1000), 1, 2, -3), 1.0);
+        v.originT = v.homeT = 1.0; v.origin.latE7 = 473977418; v.firmware = "4.7.2";
+        return v;
+    };
+    Vehicle v = flown(60);
+    feed(v, mav::MSG_ATTITUDE, attitude(59500, 0, 0, 0), 1.1);       // overtaken: not a reboot
+    CHECK(v.reboots == 0 && v.originT >= 0);
+    feed(v, mav::MSG_ATTITUDE, attitude(4000, 0, 0, 0), 9.0);
+    CHECK(v.reboots == 1 && v.originT < 0 && v.homeT < 0 && v.firmware.empty() && v.track.empty());
+    CHECK(!v.texts.empty() && v.texts.back().text.find("REBOOTED") != std::string::npos);
+    feed(v, mav::MSG_ATTITUDE, attitude(4100, 0, 0, 0), 9.1);
+    CHECK(v.reboots == 1);
+    // During a long silence: 20 s of uptime then, 25 s when next heard, 300 s on.
+    v = flown(20);
+    feed(v, mav::MSG_ATTITUDE, attitude(25000, 0, 0, 0), 301.0);
+    CHECK(v.reboots == 1 && v.originT < 0);
+    // The same silence without one; and SITL at a third of real time.
+    v = flown(20);
+    feed(v, mav::MSG_ATTITUDE, attitude(320000, 0, 0, 0), 301.0);
+    CHECK(v.reboots == 0 && v.originT >= 0);
+    v = flown(20);
+    feed(v, mav::MSG_ATTITUDE, attitude(30000, 0, 0, 0), 31.0);
+    CHECK(v.reboots == 0);
+    // A message that stopped is not shown on another's age.
+    Vehicle w;
+    w.globalT = 1.0; w.global.relAltMm = 12000; w.localT = 9.0; w.local.z = -3.f;
+    double alt = 0, t = 0;
+    CHECK(relAltitude(w, alt, &t) && std::fabs(alt - 3.0) < 1e-6 && t == 9.0);
+    w.globalT = 8.8;
+    CHECK(relAltitude(w, alt, &t) && std::fabs(alt - 12.0) < 1e-6 && t == 8.8);
+}
+
+// AN EARLIER LOG IS NEVER WRITTEN OVER, and connecting to nobody writes none.
+static void tlogKept() {
+    std::printf("the last flight's log is kept\n");
+    const std::string p = tmpPath("gcs_check_kept.tlog");
+    auto size = [](const std::string& f) {
+        std::ifstream s(f, std::ios::binary | std::ios::ate);
+        return s ? long(s.tellg()) : -1L;
+    };
+    { std::ofstream s(p, std::ios::binary); s << "the last flight"; }
+    {
+        GcsLink g;
+        GcsLink::Options o;
+        o.connect = "udpout:127.0.0.1:14999";                      // nobody there
+        o.tlog = p;
+        std::string why;
+        CHECK(g.start(o, why));
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    }
+    CHECK(size(p) == 15);
+    std::string moved, moved2;
+    TlogWriter w;
+    CHECK(w.open(p, &moved) && !moved.empty() && size(moved) == 15);
+    const uint8_t b[3] = {1, 2, 3};
+    w.write(1, b, 3);
+    w.close();
+    CHECK(w.open(p, &moved2) && moved2 != moved && size(moved) == 15 && size(moved2) == 11);
+    w.close();
+    CHECK(!TlogWriter::canWrite("no_such_directory/x.tlog"));
+    std::remove(p.c_str()); std::remove(moved.c_str()); std::remove(moved2.c_str());
+}
+
 int main() {
+    rebootTests();
+    tlogKept();
     missionTests();
     vehicleTests();
     lossTest();

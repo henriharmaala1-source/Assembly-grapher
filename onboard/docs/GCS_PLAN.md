@@ -415,8 +415,9 @@ stream requests the ground port carries 186 B/s; with the station's stream set
 **Not yet:**
 
 - the live window has only been rendered through `--shot`; no display here;
-- **serial ports on the Windows build**: `serial_port_none.cpp`, so a SiK
-  radio on COM3 needs the Linux build until a Windows SerialPort exists.
+- **a radio on a Windows COM port, for real.** `serial_port_win.cpp` exists
+  since 2026-12-23; opening, reading and writing one was run under Wine only,
+  and unplugging one not at all (Wine's own server crashes on it).
 
 ### M2: commands (M)
 

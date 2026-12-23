@@ -199,7 +199,139 @@ static bool runScript(GcsLink& g, const std::string& script, DoRunner& d, double
     return d.ok();
 }
 
+// AN ANSWER GOES TO THE COMMAND IT ANSWERS. An ACK names the command id only.
+static void owedAcks() {
+    std::printf("an old answer does not close a newer command\n");
+    CommandService c;
+    Vehicle v;
+    std::vector<mav::Payload> out;
+    mav::CommandAck a;
+    a.command = mav::CMD_DO_SET_MODE; a.result = 0; a.targetSys = 255; a.targetComp = 190;
+    auto state = [&](int id) { return c.find(id)->state; };
+    // GUIDED, then LAND before GUIDED's answer is back.
+    const int guided = c.submit(1, 1, mav::CMD_DO_SET_MODE, {1, 4, 0, 0, 0, 0, 0}, "mode GUIDED", 0.0, 4);
+    c.tick(0.0, out);
+    const int land = c.submit(1, 1, mav::CMD_DO_SET_MODE, {1, 9, 0, 0, 0, 0, 0}, "mode LAND", 0.2, 9);
+    CHECK(state(guided) == CommandResult::SUPERSEDED);
+    c.tick(0.2, out);
+    c.onAck(a, 255, 190, v, 0.3);                       // GUIDED's
+    CHECK(state(land) == CommandResult::SENDING);
+    uint32_t m = 0; double t = 0;
+    CHECK(!c.lastOwnMode(m, t));
+    c.onAck(a, 255, 190, v, 0.5);                       // LAND's own
+    CHECK(state(land) == CommandResult::ACCEPTED && c.lastOwnMode(m, t) && m == 9);
+    // LAND itself lost: it goes on being sent.
+    c.submit(1, 1, mav::CMD_DO_SET_MODE, {1, 4, 0, 0, 0, 0, 0}, "mode GUIDED", 10.0, 4);
+    c.tick(10.0, out);
+    const int land2 = c.submit(1, 1, mav::CMD_DO_SET_MODE, {1, 9, 0, 0, 0, 0, 0}, "mode LAND", 10.1, 9);
+    c.tick(10.1, out);
+    c.onAck(a, 255, 190, v, 10.3);
+    out.clear();
+    c.tick(11.2, out);
+    CHECK(out.size() == 1 && state(land2) == CommandResult::SENDING && c.find(land2)->tries == 2);
+    c.onAck(a, 255, 190, v, 11.3);
+    CHECK(state(land2) == CommandResult::ACCEPTED);
+    // The old one's answer never came: the new one's is still heard by its
+    // third try, so nothing is reported dead that is not.
+    c.submit(1, 1, mav::CMD_DO_SET_MODE, {1, 4, 0, 0, 0, 0, 0}, "mode GUIDED", 20.0, 4);
+    c.tick(20.0, out); c.tick(21.0, out); c.tick(22.0, out);
+    const int land3 = c.submit(1, 1, mav::CMD_DO_SET_MODE, {1, 9, 0, 0, 0, 0, 0}, "mode LAND", 22.1, 9);
+    for (double s : {22.1, 23.1, 24.1}) { c.tick(s, out); c.onAck(a, 255, 190, v, s + 0.05); }
+    CHECK(state(land3) == CommandResult::ACCEPTED);
+    // Answered twice (it was sent twice): the second is not the next one's.
+    const int g4 = c.submit(1, 1, mav::CMD_DO_SET_MODE, {1, 4, 0, 0, 0, 0, 0}, "mode GUIDED", 30.0, 4);
+    c.tick(30.0, out); c.tick(31.0, out);
+    c.onAck(a, 255, 190, v, 31.1);
+    CHECK(state(g4) == CommandResult::ACCEPTED);
+    const int land4 = c.submit(1, 1, mav::CMD_DO_SET_MODE, {1, 9, 0, 0, 0, 0, 0}, "mode LAND", 31.2, 9);
+    c.tick(31.2, out);
+    c.onAck(a, 255, 190, v, 31.3);
+    CHECK(state(land4) == CommandResult::SENDING);
+    c.withdraw(land4, "not wanted", 31.4);
+    out.clear();
+    c.tick(32.5, out);
+    CHECK(out.empty() && state(land4) == CommandResult::SUPERSEDED);
+}
+
+// START IS ONE ACT, NOW, OR NOTHING.
+static void startSequence() {
+    std::printf("START: in order, or stopped for good\n");
+    struct Rig {
+        StartSequence s;
+        Vehicle v;
+        std::deque<CommandResult> res;
+        std::vector<int> sent;                          // steps
+        int withdrawn = 0, id = 100;
+        double now = 0;
+        Rig() { v.sysid = 1; v.compid = 1; v.mavType = 2; v.mode = 5; add("mode LOITER", CommandResult::ACCEPTED); }
+        int add(const std::string& l, CommandResult::State st) {
+            CommandResult r; r.id = ++id; r.label = l; r.state = st; r.t0 = now;
+            res.push_back(r);
+            return r.id;
+        }
+        void tick(double t, bool link = true) {
+            now = t;
+            if (link) v.hbT = t;
+            s.tick(v, res, t, [&](StartSequence::Step k) { sent.push_back(int(k)); return add("step", CommandResult::SENDING); },
+                   [&](int, const std::string&) { ++withdrawn; });
+        }
+        bool begin() { v.hbT = now; return s.begin(v, res, now); }
+        bool stopped(const char* why) {
+            const bool ok = s.state() == StartSequence::STOPPED && s.status().find(why) != std::string::npos;
+            if (!ok) std::printf("  status: %s\n", s.status().c_str());
+            return ok;
+        }
+    };
+    {   Rig r;                                          // as it should go
+        CHECK(r.begin());
+        r.tick(0.1); r.tick(0.2);
+        CHECK(r.sent == std::vector<int>({0}));
+        r.v.mode = 4; r.tick(0.5);
+        r.v.armed = true; r.tick(1.0);
+        r.v.mode = 3; r.tick(1.5);
+        CHECK(r.sent == std::vector<int>({0, 1, 2}) && r.s.state() == StartSequence::FLYING && r.withdrawn == 0); }
+    {   Rig r;                                          // THE BUG: the link goes, and comes back 40 s later
+        CHECK(r.begin());
+        r.tick(0.1);
+        for (double t = 0.2; t < 40; t += 0.1) r.tick(t, false);
+        CHECK(r.stopped("link was lost") && r.withdrawn == 1);
+        r.v.mode = 4;
+        for (double t = 40; t < 60; t += 0.1) r.tick(t);
+        CHECK(r.sent == std::vector<int>({0})); }       // never armed
+    {   Rig r;                                          // a live link, and nothing happens
+        CHECK(r.begin());
+        for (double t = 0; t < 12; t += 0.1) r.tick(t);
+        CHECK(r.stopped("GUIDED has not taken") && r.withdrawn == 1); }
+    {   Rig r;                                          // the pilot's switch
+        CHECK(r.begin());
+        r.tick(0.1); r.v.mode = 4; r.tick(0.2); r.v.armed = true; r.v.mode = 2; r.tick(0.3);
+        CHECK(r.stopped("ALT_HOLD") && r.stopped("IT IS ARMED") && r.sent == std::vector<int>({0, 1})); }
+    {   Rig r;                                          // any other button
+        CHECK(r.begin());
+        r.tick(0.1); r.add("mode LAND", CommandResult::SENDING); r.v.mode = 4; r.tick(0.2);
+        CHECK(r.stopped("'mode LAND' was commanded") && r.sent == std::vector<int>({0})); }
+    {   Rig r;                                          // refused, in the autopilot's words
+        CHECK(r.begin());
+        r.tick(0.1); r.v.mode = 4; r.tick(0.2);
+        r.res.back().state = CommandResult::FAILED; r.res.back().why = "Arm: Need Position Estimate";
+        r.tick(0.3);
+        CHECK(r.stopped("arm: FAILED -- Arm: Need Position Estimate")); }
+    {   Rig r;                                          // cancelled
+        CHECK(r.begin());
+        r.tick(0.1);
+        r.s.cancel(r.v, "cancelled here", [&](int, const std::string&) { ++r.withdrawn; });
+        r.v.mode = 4; r.tick(0.2);
+        CHECK(r.stopped("cancelled here") && r.withdrawn == 1 && r.sent == std::vector<int>({0})); }
+    {   Rig r;                                          // not begun at all
+        r.v.armed = true;
+        CHECK(!r.begin() && r.stopped("already armed"));
+        r.v.armed = false; r.now = 50; r.v.hbT = 10;
+        CHECK(!r.s.begin(r.v, r.res, 50) && r.stopped("no link")); }
+}
+
 int main() {
+    owedAcks();
+    startSequence();
     std::printf("parsing\n");
     {
         DoRunner d;

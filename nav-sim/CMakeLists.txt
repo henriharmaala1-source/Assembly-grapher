@@ -448,10 +448,10 @@ set(KESTREL_AUTONOMY_SRC
   # mission (`kestrel mission sim`) on the aircraft's own interpreter.
   ${CMAKE_CURRENT_SOURCE_DIR}/../onboard/src/script_mode.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../onboard/src/mission_program.cpp)
-# termios where there is one; on Windows a SerialPort that says to use tcp:
-# instead (SITL is reached over a socket there, never a COM port).
+# termios where there is one, the Win32 COM port on Windows: a telemetry radio
+# plugged into either.
 if(WIN32)
-  set(KESTREL_SERIAL_SRC ${CMAKE_CURRENT_SOURCE_DIR}/../onboard/src/serial_port_none.cpp)
+  set(KESTREL_SERIAL_SRC ${CMAKE_CURRENT_SOURCE_DIR}/../onboard/src/serial_port_win.cpp)
 else()
   set(KESTREL_SERIAL_SRC ${CMAKE_CURRENT_SOURCE_DIR}/../onboard/src/serial_port.cpp)
 endif()

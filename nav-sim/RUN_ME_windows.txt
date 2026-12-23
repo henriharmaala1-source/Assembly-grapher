@@ -449,11 +449,12 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         (about 1.2 kB/s -- a fifth of a 57.6k SiK radio).
           --connect   default tcp:127.0.0.1:5762, SITL's SECOND port, so
                       `kestrel sitl` can fly on 5760 while this watches.
-                      A SiK radio: COM3 --baud 57600 (serial ports work in
-                      the Linux build; this Windows build reaches SITL over
-                      tcp:/udp:).
+                      A SiK radio: COM3 --baud 57600 (Device Manager says
+                      which COM port it is). Unplugged and plugged in again,
+                      it is opened again.
           --tlog FILE log every frame, both ways, as a standard .tlog
-                      (Mission Planner and pymavlink read it)
+                      (Mission Planner and pymavlink read it). A log already
+                      there is kept, renamed with its date.
           --replay F  play a .tlog instead of a link; --speed 4, or 0 for
                       as fast as it reads
           --headless S  no window, S seconds (0: until Ctrl-C), state every
@@ -513,7 +514,10 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         and the speed, UPLOAD (the MAVLink mission protocol: TAKEOFF, the
         speed, the waypoints, RETURN TO LAUNCH; the map says when ArduPilot
         has ACCEPTED it) and START (two clicks: GUIDED, arm, MISSION_START --
-        ArduPilot flies it in AUTO). Photos the companion reports
+        ArduPilot flies it in AUTO). START happens now or not at all: a
+        step that has not taken in 8 s, a lost link, a mode change or any
+        other command ends it, and so does CANCEL START. Changing the plan
+        after UPLOAD turns START off until it is uploaded again. Photos the companion reports
         (CAMERA_IMAGE_CAPTURED) are marked where they were taken of, with
         thumbnails when the file is readable from this computer.
         --operator "STEPS": a scripted operator works the window -- the cursor

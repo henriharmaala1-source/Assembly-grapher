@@ -32,6 +32,8 @@
 //   updateVisionPose()     — absolute canopy-localization fix         [P5 hook]
 class StateEstimator {
 public:
+    double lastFcGpsS = -1.0;      // the last FC GPS sample fused (fuseFcGps)
+
     struct Params {
         float sigmaAccel   = 0.6f;   // process accel noise (m/s²) — model slack
         float sigmaBaro    = 0.6f;   // baro altitude meas noise (m)
@@ -109,6 +111,8 @@ private:
     float    headingDeg_ = 0.f;
     float    gpsAgeS_    = 1e9f;
     bool     everGps_    = false;
+    double   baroRef_ = 0.0;       // the FC's height when this estimate was at 0
+    bool     haveBaroRef_ = false;
     int      glitchCount_ = 0;     // consecutive rejected fixes → forces re-acquire
 };
 
@@ -118,4 +122,7 @@ private:
 // would both pull the mission's position towards the GPS and, once that fix
 // dropped, lock out the FC's own (VIO-fed) position that main.cpp falls back
 // to when it is not valid (fc_odometry.hpp).
+// ONE SAMPLE, ONCE: the fly loop sees each 5 Hz fix on about six ticks, and
+// fusing it on every one opened the glitch gate ("five bad fixes in a row") on
+// a single bad fix.
 void fuseFcGps(StateEstimator& est, const FcTelemetry& t);

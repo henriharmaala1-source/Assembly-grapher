@@ -74,10 +74,12 @@ struct FcTelemetry {
     float  yawDeg       = 0.f;     // heading, 0 = North
     double lat          = 0.0;
     double lon          = 0.0;
-    float  altM         = 0.f;     // GPS altitude, m (coarse)
-    float  baroAltM     = 0.f;     // baro/estimated altitude, m (MSP_ALTITUDE, cm res)
+    float  altM         = 0.f;     // altitude above MEAN SEA LEVEL, m (GPS datum)
+    float  baroAltM     = 0.f;     // height above HOME, m (relative_alt / MSP_ALTITUDE)
+    double baroStampS   = -1e9;    // steady seconds when baroAltM was last heard
     int    sats         = 0;
     int    fixType      = 0;       // 0 none, 2 = 2D, 3 = 3D
+    double gpsStampS    = -1.0;    // steady seconds when lat/lon were last heard; -1 = not told
     // WHAT THE FC NAVIGATES ON, horizontally: ArduPilot's EK3_SRC1_POSXY
     // (3 GPS, 6 ExternalNav = our VIO, 0 none), -1 not read. iNAV flies on
     // GPS and its backend says 3. A GPS fitted only to be LOGGED is not 3.
@@ -90,7 +92,7 @@ struct FcTelemetry {
     // a large rate with a small angle is the signature of a disturbance rather
     // than a commanded manoeuvre.
     float  rollRateDps  = 0.f, pitchRateDps = 0.f, yawRateDps = 0.f;
-    bool   attFresh     = false;  // an ATTITUDE frame has been decoded at least once
+    bool   attFresh     = false;  // an ATTITUDE frame has been decoded within the last 2 s
 
     // THE FC'S OWN OPINION OF ITSELF, from EKF_STATUS_REPORT.
     //

@@ -1,5 +1,6 @@
 #include "black_box.hpp"
 
+#include <chrono>
 #include <unistd.h>   // fsync, fileno
 
 #include <cassert>
@@ -127,7 +128,8 @@ bool unpackRecord(const uint8_t in[kRecordSize], Record& r) {
 BlackBox::~BlackBox() { close(); }
 
 bool BlackBox::open(const std::string& path, double fsyncIntervalS) {
-    if (fp_) return false;
+    if (isOpen()) return false;
+    close();                       // a box that disabled itself: join its thread first
     fsyncIntervalS_ = fsyncIntervalS;
 
     // Is there an existing, non-empty file? If so, continue it (append); else
@@ -148,38 +150,71 @@ bool BlackBox::open(const std::string& path, double fsyncIntervalS) {
         for (char c : bb::kMagic) hdr[o++] = (uint8_t)c;
         hdr[o++] = bb::kVersion & 0xFF;  hdr[o++] = (bb::kVersion >> 8) & 0xFF;
         hdr[o++] = bb::kRecordSize & 0xFF; hdr[o++] = (bb::kRecordSize >> 8) & 0xFF;
-        if (std::fwrite(hdr, 1, sizeof(hdr), fp_) != sizeof(hdr)) { close(); return false; }
+        if (std::fwrite(hdr, 1, sizeof(hdr), fp_) != sizeof(hdr)) { std::fclose(fp_); fp_ = nullptr; return false; }
     }
     std::fflush(fp_);
     ::fsync(::fileno(fp_));
-    lastSyncS_ = monoNowS();
+    quit_ = false;
+    pend_.clear();
+    pend_.reserve(size_t(bb::kRecordSize) * 256);
+    open_.store(true);
+    thr_ = std::thread([this] { loop_(); });
     return true;
 }
 
 void BlackBox::log(const WorldState& s) {
-    if (!fp_) return;
-
+    if (!isOpen()) return;
     uint8_t rec[bb::kRecordSize];
     bb::packRecord(s, rec);
-    if (std::fwrite(rec, 1, sizeof(rec), fp_) != sizeof(rec)) {
-        // Storage gone (full/unplugged) — disable rather than spin on errors.
-        close();
-        return;
-    }
-    ++nRecords_;
+    std::lock_guard<std::mutex> lk(m_);
+    if (pend_.size() >= size_t(bb::kRecordSize) * 8192) { dropped_.fetch_add(1); return; }   // ~4 min at 30 Hz
+    pend_.insert(pend_.end(), rec, rec + sizeof(rec));
+    nRecords_.fetch_add(1);
+}
 
-    const double now = monoNowS();
-    if (now - lastSyncS_ >= fsyncIntervalS_) {
-        std::fflush(fp_);
-        ::fsync(::fileno(fp_));
-        lastSyncS_ = now;
+bool BlackBox::drain_() {
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        out_.swap(pend_);
+        pend_.clear();
     }
+    if (out_.empty()) return true;
+    const bool ok = std::fwrite(out_.data(), 1, out_.size(), fp_) == out_.size() && std::fflush(fp_) == 0;
+    out_.clear();
+    return ok;
+}
+
+void BlackBox::loop_() {
+    double lastSync = monoNowS();
+    for (;;) {
+        bool quit;
+        {
+            std::unique_lock<std::mutex> lk(m_);
+            quit = cv_.wait_for(lk, std::chrono::milliseconds(100), [this] { return quit_; });
+        }
+        if (!drain_()) {
+            // Storage gone (full/unplugged) -- disable rather than spin on errors.
+            std::fprintf(stderr, "[blackbox] write failed: the black box is off from here\n");
+            break;
+        }
+        const double now = monoNowS();
+        if (quit || now - lastSync >= fsyncIntervalS_) {
+            ::fsync(::fileno(fp_));
+            lastSync = now;
+        }
+        if (quit) break;
+    }
+    open_.store(false);
+    std::fclose(fp_);
+    fp_ = nullptr;
 }
 
 void BlackBox::close() {
-    if (!fp_) return;
-    std::fflush(fp_);
-    ::fsync(::fileno(fp_));
-    std::fclose(fp_);
-    fp_ = nullptr;
+    if (!thr_.joinable()) return;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        quit_ = true;
+    }
+    cv_.notify_all();
+    thr_.join();
 }

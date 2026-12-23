@@ -3,6 +3,16 @@
 Reviewed at `abb6e89`: architecture, bugs, Raspberry Pi performance, and what is
 out of date. No code was changed by the review.
 
+> **FIXED SINCE, the same day: all 13 items of part 1, the smaller ones under
+> them, and part 2.** Each has a test that fails on the code reviewed here:
+> `test_flight_loop`, `test_live_source` (a stand-in librealsense),
+> `attitude_check`, `bearing_field_check`, and additions to `test_modes`,
+> `test_script`, `test_config`, `test_black_box`, `test_mavlink_backend`,
+> `test_nav_map` and `test_voxel_nav`. Of part 5, items 1 and 2 are done; of
+> part 6, the service, its command line and the setup guides. Exceptions are
+> marked below. **Still open: part 3 (the simulator's scoring and its true
+> position), part 4 (the ground station), and the rest of 5 and 6.**
+
 **P** = proved by running the real sources. **T** = traced through the code, not
 run. Nothing here was run on a Pi or a real D435i; the project has neither in
 this environment. Desktop times are from one x86-64 machine.
@@ -33,6 +43,13 @@ every tick, so the glitch gate opens after one bad fix; the corridor planner's
 bearing is up to 42 deg wrong on an empty map (`nav.use_map`; the voxel path does
 not use it); with `persistMap`, losing the estimate carves FREE into a mapped
 wall (off by default).
+
+*(Fixed too, except that a detection is still placed from where the aircraft is when
+it is published, not where it was when the picture was taken.)*
+
+*(And flown: `kestrel` itself against ArduCopter 4.7.2 SITL with no camera, at a
+field 1500 m up. `climb 12 m`, `altitude 6 m`, `land`: up to 12.0 m, down to 6.0,
+landed and disarmed.)*
 
 ## 2. Performance on the Pi
 
@@ -65,7 +82,7 @@ And, not prototyped:
 |---|---|---|
 | **OpenCV's workers run at the fly loop's real-time priority.** The first parallel OpenCV call after `make_realtime` starts the pool, and the threads inherit SCHED_FIFO 10. The map's heavy work then competes with flight control as an equal, on by default. Start the pool before raising the priority: with that, all workers were normal. | `main.cpp:538` | P |
 | **The black box syncs to the SD card inside the fly loop**, once a second, in the shipped configuration. A slow card stalls control. Give it its own thread. | `black_box.cpp:170` | T |
-| **The VIO and the map take each other's cores.** While one is in a parallel section the other's runs on one thread. | `voxel_nav.cpp`, `voxel_map.cpp:909` | P |
+| **The VIO and the map take each other's cores.** While one is in a parallel section the other's runs on one thread. *(Not changed: measured at 1.7 ms of 9.1.)* | `voxel_nav.cpp`, `voxel_map.cpp:909` | P |
 | **115200 baud is too slow for VIO to the FC.** ODOMETRY at 30 Hz, the ring at 10 Hz and setpoints at 50 Hz need about 11.8 kB/s of 11.5; at 15 Hz VIO about 75 %. One ODOMETRY frame takes 21 ms. Use 921600. | `kestrel.env`, setup docs | T |
 | Road-following runs on every frame for a mode that is rarely on: 2.2 ms here. | `main.cpp:628` | P |
 | The corridor map and its 160x160 search re-run on the same scan every tick, under the world-model lock: 0.4-0.5 ms here. | `mission.cpp:68` | P |

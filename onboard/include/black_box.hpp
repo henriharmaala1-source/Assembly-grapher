@@ -1,5 +1,10 @@
 #pragma once
 
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+#include <vector>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -109,19 +114,32 @@ public:
     // (a pre-existing box is continued, not clobbered — the decoder handles a
     // multi-session file). Returns false (and stays disabled) on any error.
     bool open(const std::string& path, double fsyncIntervalS = 1.0);
-    bool isOpen() const { return fp_ != nullptr; }
+    bool isOpen() const { return open_.load(); }
 
-    // Append one record for this tick. Best-effort: on a write failure the box
-    // disables itself and returns without throwing. fsync fires on the timer.
+    // Append one record for this tick. NEVER TOUCHES THE DISK: it packs the
+    // record and hands it to the box's own thread, which writes and fsyncs.
+    // Both used to happen here, on the real-time fly loop, and an SD card's
+    // fsync can take as long as it likes. Best-effort: on a write failure the
+    // box disables itself; if the card stalls for minutes, records are dropped
+    // and counted, and the flight goes on.
     void log(const WorldState& s);
 
-    void close();
+    void close();             // writes what is waiting, fsyncs, joins
 
-    uint32_t recordCount() const { return nRecords_; }
+    uint32_t recordCount() const { return nRecords_.load(); }   // handed over
+    uint32_t dropped() const { return dropped_.load(); }
 
 private:
-    std::FILE* fp_            = nullptr;
+    void loop_();
+    bool drain_();            // the writer: everything waiting, to the file
+
+    std::FILE* fp_            = nullptr;      // the writer thread's, once it runs
     double     fsyncIntervalS_ = 1.0;
-    double     lastSyncS_     = 0.0;
-    uint32_t   nRecords_      = 0;
+    std::thread thr_;
+    std::mutex  m_;                           // guards pend_, quit_
+    std::condition_variable cv_;
+    std::vector<uint8_t> pend_, out_;
+    bool        quit_ = false;
+    std::atomic<bool>     open_{false};
+    std::atomic<uint32_t> nRecords_{0}, dropped_{0};
 };

@@ -135,7 +135,10 @@ public:
     bool ownsObstacleAvoidance() const override {
         return delegate_ ? delegate_->ownsObstacleAvoidance() : true;
     }
-    Behavior heatBehavior() const override { return Behavior::NAVIGATE; }
+    // The delegate's own while one runs: FOLLOW_ROAD needs its road looked at.
+    Behavior heatBehavior() const override {
+        return delegate_ ? delegate_->heatBehavior() : Behavior::NAVIGATE;
+    }
     void onEnter(WorldState& s) override;
     void onExit(WorldState& s) override;
     ControlCmd update(WorldState& s, const ControlCtx& ctx) override;
@@ -210,7 +213,8 @@ private:
 
     Params p_;
     Params p0_;               // as configured: `param` changes p_, a new run restores it
-    struct Memory { std::string label; bool valid = false; double e = 0, n = 0, u = 0, t = -1e9; };
+    // stamp: the measurement it was last updated from, so one detection is one update.
+    struct Memory { std::string label; bool valid = false; double e = 0, n = 0, u = 0, t = -1e9, stamp = -1e9; };
     std::vector<Memory> mem_;   // one per watched label
     ModeLookup lookup_;
     kms::Program prog_;
@@ -267,5 +271,15 @@ private:
     double brakeClearT_ = 0;  // ...and how long the corridor has been clear
     float brakeAtM_ = -1.f;   // nearest return in the corridor, this tick (-1 none)
     double noPosT_ = 0;
+    PositionHealth health_;   // the same checks MissionController runs (position_health.hpp)
+    double anchorStamp_ = -1e9;   // the measurement the anchor last moved on
+    // THE STEP A HANDLER INTERRUPTED, as it stood, for `resume`: started
+    // again from nothing, `up 5 m` climbed its 5 m twice.
+    struct Saved { double opT = 0, aux = 0, aux2 = 0; bool begun = false; } savedOp_;
+    double objectStamp_(const WorldState& s, const std::string& label) const {
+        return tracking_(s, label) ? s.targetStampS : s.detStampS;
+    }
+    // Does this step move the aircraft with no MissionController in the way?
+    bool uncheckedMotion_(const kms::Instr& in) const;
     std::string status_;
 };

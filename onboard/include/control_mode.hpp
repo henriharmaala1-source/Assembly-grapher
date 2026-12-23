@@ -61,6 +61,7 @@ class ModeManager {
 public:
     struct Params {
         float rtlBattPct  = 0.15f;   // battery fraction below which → failsafe RTH
+        float rtlBattSec  = 2.0f;    // ...for this long: a sag under load is not an empty pack
         float blockedOpen = 0.30f;   // corridor openness below which → obstacle
         float corridorStaleSec = 0.7f; // corridor older than this = no perception
     };
@@ -88,4 +89,10 @@ private:
     IControlMode* active_ = nullptr;
     Params        p_;
     bool          abort_  = false;
+    // LOW BATTERY, LATCHED: from tripping until disarmed. Unlatched, the
+    // voltage came back when the load dropped, the FC was told to resume, and
+    // the mission flew out again on the same empty pack. An explicit mode
+    // change while it stands is the pilot overruling it, until disarmed.
+    float         battLowS_ = 0.f;
+    bool          battRth_ = false, battOverruled_ = false;
 };

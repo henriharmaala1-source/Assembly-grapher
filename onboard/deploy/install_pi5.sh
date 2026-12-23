@@ -137,7 +137,7 @@ cat <<EOF
 Done. kestrel starts at boot, DRY-RUN (nothing commanded).
   watch it            journalctl -u kestrel -f
   first check         sudo systemctl stop kestrel
-                      $PREFIX/bin/kestrel --fc=mavlink --fc-port=/dev/ttyAMA0 --bench-test
+                      $PREFIX/bin/kestrel --fc=mavlink --fc-port=/dev/ttyAMA0 --fc-baud=921600 --bench-test
                       -> no line starting "!!" in the parameter report
   the FC's OSD line   copy $ETCDIR/kestrel_osd.lua to the FC SD card APM/scripts/
   go live             add --allow-control to $ETCDIR/kestrel.env, restart

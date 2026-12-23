@@ -226,6 +226,41 @@ void checkSocketLink(const char* what, MavlinkBackend& fc, SockPeer& ap) {
     std::printf("  %s: link up, LOITER decoded, our heartbeat delivered\n", what);
 }
 
+// A USB flight controller that resets, a plug knocked out and pushed back:
+// the port goes and comes back, and the backend with it. An unplugged port
+// read as silence, and stayed "open" for the rest of the flight.
+void testSerialReopened() {
+    int m1 = -1, s1 = -1, m2 = -1, s2 = -1;
+    char n1[128] = {}, n2[128] = {};
+    if (openpty(&m1, &s1, n1, nullptr, nullptr) != 0 || openpty(&m2, &s2, n2, nullptr, nullptr) != 0) return;
+    const std::string link = "/tmp/kestrel_test_port_" + std::to_string(getpid());
+    unlink(link.c_str());
+    CHECK(symlink(n1, link.c_str()) == 0);
+    fcntl(m1, F_SETFL, O_NONBLOCK);
+    fcntl(m2, F_SETFL, O_NONBLOCK);
+    MavlinkBackend fc;
+    CHECK(fc.connect(link, 115200));
+    close(s1);
+    fcHeartbeat(m1, mav::COPTER_LOITER, false);
+    fc.tick(); fc.tick();
+    CHECK(fc.linkUp());
+    close(m1);                                           // pulled out
+    unlink(link.c_str());
+    CHECK(symlink(n2, link.c_str()) == 0);               // back, as another device
+    bool up = false;
+    for (int k = 0; k < 150 && !up; ++k) {
+        fcHeartbeat(m2, mav::COPTER_LOITER, false);
+        fc.tick();
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        up = k > 5 && fc.linkUp() && countMsg(decodeAll(drainMaster(m2, 1)), mav::MSG_HEARTBEAT) > 0;
+    }
+    CHECK(up);
+    std::printf("  serial port gone and back: reopened, heartbeats on it\n");
+    fc.disconnect();
+    close(s2); close(m2);
+    unlink(link.c_str());
+}
+
 void testSocketTransports() {
     // TCP client -- how SITL serves SERIAL0 (tcp:127.0.0.1:5760).
     {
@@ -907,6 +942,40 @@ int main() {
         std::printf("  RTL refused by the FC (no position): LAND after the timeout; resume ALT_HOLD\n");
     }
 
+    // --- LAND is asked for until the FC is in it ----------------------------
+    // It was sent once. One lost frame, and the aircraft hovered on neutral
+    // setpoints for good, landing in no log but its own.
+    {
+        auto askedFor = [&](int passes, uint32_t fcMode) {
+            std::vector<float> got;
+            for (int k = 0; k < passes; ++k) {
+                fcHeartbeat(mfd, fcMode, true);
+                fc.tick();
+                for (const mav::Msg& m : decodeAll(drainMaster(mfd, 20)))
+                    if (m.id == mav::MSG_COMMAND_LONG && m.u16(28) == mav::CMD_DO_SET_MODE) got.push_back(m.f32(4));
+            }
+            return got;
+        };
+        enterMode(mfd, fc, mav::COPTER_ALT_HOLD);
+        drainMaster(mfd);
+        CHECK(fc.setMode(FcMode::LAND));
+        const std::vector<float> lost = askedFor(110, mav::COPTER_ALT_HOLD);      // ~2.2 s, deaf to it
+        CHECK(lost.size() >= 3);
+        for (float m : lost) CHECK(m == float(mav::COPTER_LAND));
+        CHECK(askedFor(70, mav::COPTER_LAND).empty());                           // in it: no more
+        CHECK(fc.setMode(FcMode::RESUME));
+        enterMode(mfd, fc, mav::COPTER_ALT_HOLD);
+        drainMaster(mfd);
+        // The pilot takes a third mode while it is being asked for: theirs.
+        CHECK(fc.setMode(FcMode::LAND));
+        askedFor(5, mav::COPTER_ALT_HOLD);
+        CHECK(askedFor(70, mav::COPTER_STABILIZE).empty());
+        CHECK(!fc.setMode(FcMode::RESUME));
+        enterMode(mfd, fc, mav::COPTER_ALT_HOLD);
+        drainMaster(mfd);
+        std::printf("  LAND: asked %zu times while the FC did not hear it; not over a pilot's own choice\n", lost.size());
+    }
+
     // --- vision settings the FC must have are the loudest lines too --------
     {
         fc.setExpectVision(true);
@@ -1207,6 +1276,7 @@ int main() {
     close(mfd);
 
     testSocketTransports();
+    testSerialReopened();
     testStreamsReRequested();
     testParamsOnFcClock();
 

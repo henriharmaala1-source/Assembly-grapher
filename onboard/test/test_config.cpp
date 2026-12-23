@@ -44,6 +44,31 @@ int main() {
     CHECK(std::fabs(t.gains.maxAuthority - d.gains.maxAuthority) < 1e-6);
     CHECK(t.rthAuxUs == d.rthAuxUs);
 
+    CHECK(c.ok());
+
+    // A value that does not parse, or cannot be meant, is an error and not a
+    // number: `0,20` read as 0 and switched the low-battery failsafe off.
+    {
+        std::ofstream(path) << "safety.rtl_batt_pct = 0,20\nmission.step_m = four\nnav.use_map = maybe\n"
+                               "nav.grid_cell_m = 0\nrc.go_aux = 8.5\nmission.cruise = 2.5\n"
+                               "fc.origin_lat = 601.7\nmission.kp_yaw = nan\n";
+        Config bad;
+        CHECK(bad.load(path));
+        const Tunables b = load_tunables(bad);
+        CHECK(bad.errors() == 8);
+        CHECK(!bad.ok());
+        CHECK(b.mode.rtlBattPct == d.mode.rtlBattPct);
+        CHECK(b.mission.map.cellM == d.mission.map.cellM);
+        std::ofstream(path) << "nav.use_map = False\nrt.enable = OFF\nfc.origin_lat = 60.1699123\n"
+                               "rc.mode_aux = -1\nmission.cruise = 1\n";
+        Config good;
+        CHECK(good.load(path));
+        const Tunables g = load_tunables(good);
+        CHECK(good.ok());
+        CHECK(!g.mission.useMap && !g.rt.enable);
+        CHECK(std::fabs(g.originLat - 60.1699123) < 1e-9);
+    }
+
     // A missing file is non-fatal and yields pure defaults.
     Config miss;
     CHECK(!miss.load("/tmp/does_not_exist_kestrel.conf"));

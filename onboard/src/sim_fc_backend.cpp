@@ -1,6 +1,7 @@
 #include "sim_fc_backend.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 
@@ -79,6 +80,7 @@ void SimFcBackend::integrate_(float dt) {
     tel_.lon            = lon_;
     tel_.altM           = alt_;
     tel_.baroAltM       = alt_;
+    tel_.baroStampS     = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     tel_.fixType        = 3;
     tel_.posSource      = 3;
     tel_.sats           = 12;

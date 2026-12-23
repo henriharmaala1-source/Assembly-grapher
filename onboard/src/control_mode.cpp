@@ -1,5 +1,7 @@
 #include "control_mode.hpp"
 
+#include <algorithm>
+
 void ModeManager::add(std::unique_ptr<IControlMode> m) {
     if (!m) return;
     if (!active_) active_ = m.get();     // first registered becomes the default
@@ -16,6 +18,7 @@ bool ModeManager::select(const std::string& name, WorldState& s) {
             s.fcRequest = WorldState::FcRequest::NONE;
             active_ = m.get();
             active_->onEnter(s);
+            if (battRth_) { battRth_ = false; battOverruled_ = true; }
             return true;
         }
     }
@@ -39,8 +42,14 @@ ControlCmd ModeManager::tick(WorldState& s, const ControlCtx& ctx, bool& rthTrig
     rthTrigger = false;
 
     // ---- safety layer 1: failsafe → iNAV RTH (the OS releases control) ------
-    const bool lowBatt = s.vehLink && s.vehArmed && s.vehBattery < p_.rtlBattPct;
-    if (abort_ || lowBatt) {
+    const bool below = s.vehLink && s.vehArmed && s.vehBattery < p_.rtlBattPct;
+    battLowS_ = below ? battLowS_ + std::max(0.f, ctx.dt) : 0.f;
+    if (s.vehLink && !s.vehArmed) battRth_ = battOverruled_ = false;
+    if (battLowS_ >= p_.rtlBattSec && !battOverruled_) battRth_ = true;
+    // A LANDING IN PROGRESS IS ALREADY THE ANSWER: replacing it with a return
+    // would climb, and fly home, on the pack that is running out.
+    const bool landing = s.fcRequest == WorldState::FcRequest::LAND;
+    if (abort_ || (battRth_ && !landing)) {
         rthTrigger   = true;
         s.opMode     = "RTH";
         s.behavior   = Behavior::RTL;

@@ -6,6 +6,7 @@
 
 #include "control_types.hpp"
 #include "nav_map.hpp"
+#include "position_health.hpp"
 #include "world_model.hpp"
 
 // Move-stop-sense autonomous cycle — the paradigm for a compute-limited drone:
@@ -183,7 +184,10 @@ public:
 
 private:
     bool landing_ = false;      // GNSS lost in flight: LAND asked for, kept until disarmed
-    bool hadGnss_ = false;      // a 3D fix has been seen: its loss is a fault
+    double mapStampS_ = -1e9;   // the scan the grid last took, and the plan made of it
+    float  mapGoal_ = 0.f, mapPlan_ = 0.f;
+    bool   mapPlanOk_ = false;
+    PositionHealth health_;     // can it say where it is (position_health.hpp)
     // Absolute heading (deg, 0=N) to steer this tick: the operator's goal bearing
     // blended with the vetted-open corridor. Used both to commit a leg target and
     // to RE-STEER live while moving (reactive avoidance, not a blind waypoint run).

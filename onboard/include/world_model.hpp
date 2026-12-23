@@ -224,7 +224,9 @@ struct WorldState {
     bool        vehArmed     = false;
     float       vehBattery   = 1.0f;  // [0,1]
     float       vehBattV     = 0.f;   // volts
-    float       vehAltM      = 0.f;
+    float       vehAltM      = 0.f;   // height above HOME, m -- never above sea level (vehicle_state.hpp)
+    float       vehAltAgeS   = 0.f;   // ...and how old it is, s: nothing climbs or descends on a stale height
+    bool vehAltFresh(float maxAgeS = 1.f) const { return vehAltAgeS <= maxAgeS; }
     float       vehRollDeg   = 0.f;
     float       vehPitchDeg  = 0.f;
     float       vehYawDeg    = 0.f;   // heading, 0 = North

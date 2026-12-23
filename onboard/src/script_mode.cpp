@@ -83,7 +83,7 @@ bool ScriptMode::loadFile(const std::string& path, std::string* err) {
 
 void ScriptMode::reset_() {
     p_ = p0_;
-    for (Memory& m : mem_) m.valid = false;
+    for (Memory& m : mem_) { m.valid = false; m.stamp = -1e9; }
     started_ = finished_ = failed_ = false;
     pc_ = 0; savedPc_ = -1; inHandler_ = false;
     state_ = -1; trackReqT_ = -1;
@@ -97,6 +97,7 @@ void ScriptMode::reset_() {
     regs_.assign(size_t(std::max(0, prog_.registers)), 0.0);
     places_.assign(prog_.targets.size(), Place());
     t_ = opT_ = opAux_ = noPosT_ = 0;
+    health_ = PositionHealth(); anchorStamp_ = -1e9; savedOp_ = Saved();
     opBegun_ = false;
     delegate_ = nullptr;
     missionOn_ = false;
@@ -416,12 +417,13 @@ ControlCmd ScriptMode::crosshair_(const WorldState& s, const ControlCtx& ctx, do
     c.pitch = t * float(std::cos(el * kD2R)) * std::max(0.f, 1.f - float(std::fabs(az)) / 30.f);
     float v = t * p_.mpsPerStick * float(std::sin(el * kD2R)) / std::max(0.1f, p_.vertMpsPerStick);
     v = std::max(-1.f, std::min(1.f, v));
-    if (v < 0.f && s.vehAltM <= p_.minAltM) v = 0.f;
+    if (v < 0.f && (s.vehAltM <= p_.minAltM || !s.vehAltFresh())) v = 0.f;
     c.throttle = v;
     return c;
 }
 
 float ScriptMode::vertTo_(const WorldState& s, double heightM) const {
+    if (!s.vehAltFresh()) return 0.f;      // a height nobody has measured lately is not a height
     const double target = std::max(double(p_.minAltM), heightM);
     float v = float(p_.altKp * (target - s.vehAltM));
     v = std::max(-p_.maxVert, std::min(p_.maxVert, v));
@@ -529,10 +531,32 @@ bool ScriptMode::faceFirst_(const WorldState& s, float bearing, ControlCmd& c) {
     return true;
 }
 
+bool ScriptMode::uncheckedMotion_(const Instr& in) const {
+    switch (in.op) {
+        case Op::CRUISE: case Op::FLY: case Op::STEER: case Op::FOLLOW: case Op::PASS_OVER:
+            return true;
+        case Op::GOTO: case Op::APPROACH: case Op::APPROACH_TO:
+            return direct_;                    // else MissionController flies it, and checks
+        case Op::RUN: {
+            const IControlMode* m = lookup_ ? lookup_(prog_.strings[size_t(in.text)]) : nullptr;
+            return m && m->isMotion() && !m->ownsObstacleAvoidance();
+        }
+        default: return false;
+    }
+}
+
 // ------------------------------------------------------------ control flow
 void ScriptMode::endOp_(WorldState& s) {
     if (missionOn_) { mission_.enable(false); missionOn_ = false; }
-    if (delegate_) { delegate_->onExit(s); delegate_ = nullptr; }
+    if (delegate_) {
+        // The delegate's exit switches GO off, which is right when the PILOT
+        // leaves that mode. Here it is one step of a script ending: `run
+        // AUTONOMY for 20 s; land` used to pause itself before the land.
+        const bool go = s.missionGo;
+        delegate_->onExit(s);
+        delegate_ = nullptr;
+        s.missionGo = go;
+    }
     s.missionGoalValid = false;
     s.missionLegCapM = 0.f;
     s.missionGlideDeg = 0.f;
@@ -567,6 +591,16 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
         s.scriptState = stateName();
         return c;
     };
+    // POSITION HEALTH, for every step, whatever flies it. GNSS gone while
+    // flying on it: DOWN, committed, as MissionController does -- a hover
+    // without a position is a drift, and that is true of `hold` as well.
+    const PositionHealth::State health = health_.check(s, p_.mission.maxFcEkfVar, p_.mission.maxEphM);
+    if (health == PositionHealth::GNSS_LOST && started_ && s.vehArmed &&
+        s.fcRequest == WorldState::FcRequest::NONE) {
+        finish_(s, true, "STOPPED: GNSS lost -- LAND handed to the flight controller");
+        s.fcRequest = WorldState::FcRequest::LAND;
+        return out({});
+    }
     if (finished_) {
         // LAND/RTL keep asking; anything else ends in a hover.
         if (s.fcRequest != WorldState::FcRequest::NONE) return out({});
@@ -613,7 +647,14 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
     // the view (under the aircraft, behind it).
     for (Memory& mm : mem_) {
         double e, n, b, u = 0;
-        if (measureObject_(s, mm.label, ctx, e, n, b, &u)) {
+        // ONCE PER MEASUREMENT. A detection stays valid for up to a second, and
+        // was placed again every tick from wherever the aircraft had got to:
+        // the remembered object followed it along.
+        const double stamp = objectStamp_(s, mm.label);
+        if (mm.valid && stamp == mm.stamp) {
+            // nothing new seen of it; what is remembered stands
+        } else if (measureObject_(s, mm.label, ctx, e, n, b, &u)) {
+            mm.stamp = stamp;
             if (!mm.valid) { mm.e = e; mm.n = n; mm.u = u; }
             else { mm.e += 0.5 * (e - mm.e); mm.n += 0.5 * (n - mm.n); mm.u += 0.5 * (u - mm.u); }
             mm.valid = true; mm.t = s.tickMonoS;
@@ -629,6 +670,7 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
                 fired_[h] = true;
                 endOp_(s);
                 savedPc_ = pc_;
+                savedOp_ = {opT_, opAux_, opAux2_, opBegun_};
                 inHandler_ = true;
                 next_(prog_.handlers[h].pc);
                 status_ = "handler (line " + std::to_string(prog_.handlers[h].line) + ") fired";
@@ -659,7 +701,9 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
     // with it every point of the path. Its reference heading does not move.
     if (anchorT_ >= 0) {
         double e, n, b, u = 0;
-        if (measureObject_(s, anchorLabel_, ctx, e, n, b, &u)) {
+        const double stamp = objectStamp_(s, anchorLabel_);
+        if (stamp != anchorStamp_ && measureObject_(s, anchorLabel_, ctx, e, n, b, &u)) {
+            anchorStamp_ = stamp;
             Place& a = places_[size_t(anchorT_)];
             a.e += p_.anchorGain * (e - a.e);
             a.n += p_.anchorGain * (n - a.n);
@@ -678,6 +722,21 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
         if (finished_) return out(s.fcRequest != WorldState::FcRequest::NONE ? ControlCmd{} : hover_());
         const Instr& in = prog_.code[size_t(pc_)];
         const std::string text = in.text >= 0 ? prog_.strings[size_t(in.text)] : std::string();
+        // NO MOTION WITHOUT A POSITION, and so without a fence. The step waits
+        // where it is, its own clock stopped, and gives up after a while.
+        if (health != PositionHealth::OK && uncheckedMotion_(in)) {
+            noPosT_ += steps == 0 ? dt : 0.0;
+            s.missionActive = true;
+            s.missionPhase = "SETTLE";
+            if (noPosT_ > p_.noPositionMaxS) {
+                noPosT_ = 0;
+                if (!fail(in, PositionHealth::words(health))) return out(hover_());
+                continue;
+            }
+            status_ = std::string("holding: ") + PositionHealth::words(health);
+            return out(hover_());
+        }
+        if (health == PositionHealth::OK) noPosT_ = 0;
         const bool first = !opBegun_;
         opBegun_ = true;
         if (!first) opT_ += dt;
@@ -784,7 +843,7 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
                         const double ay = box.y + box.height * 0.5 - ctx.frameH * 0.5;
                         const float below = float(std::atan(ay / f) / kD2R);   // + = below centre
                         c.throttle = std::max(-p_.maxVert, std::min(p_.maxVert, aimVert_(-below, ctx.dt)));
-                        if (c.throttle < 0.f && s.vehAltM <= p_.minAltM) c.throttle = 0.f;
+                        if (c.throttle < 0.f && (s.vehAltM <= p_.minAltM || !s.vehAltFresh())) c.throttle = 0.f;
                     }
                     const float fwd = std::min(1.f, in.b / std::max(0.1f, p_.mpsPerStick));
                     if (in.flags & kms::FLAG_STRAFE) {
@@ -1025,9 +1084,25 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
                 continue;
             case Op::RESUME:
                 inHandler_ = false;
-                next_(savedPc_ >= 0 ? savedPc_ : pc_ + 1);
+                if (savedPc_ < 0) { next_(pc_ + 1); continue; }
+                next_(savedPc_);
+                opT_ = savedOp_.opT; opAux_ = savedOp_.aux; opAux2_ = savedOp_.aux2;
+                opBegun_ = savedOp_.begun;       // carries on; `run` re-enters its mode below
                 continue;
             case Op::END:
+                // A STATE WHOSE STEPS HAVE RUN OUT hovers with its triggers and
+                // the mission's handlers live, as the compiler tells the author.
+                // It used to end the mission, and `on battery < 30 % { rtl }`
+                // with it.
+                if (state_ >= 0 && !inHandler_) {
+                    bool more = prog_.states[size_t(state_)].transCount > 0;
+                    for (size_t h = 0; h < prog_.handlers.size(); ++h) more = more || !fired_[h];
+                    if (more) {
+                        s.missionPhase = "SCAN";
+                        status_ = "state " + stateName() + " is done: hovering, waiting for its triggers";
+                        return out(hover_());
+                    }
+                }
                 finish_(s, false, inHandler_ ? "finished (in a handler): hovering"
                                              : "finished: hovering");
                 return out(hover_());
@@ -1074,7 +1149,7 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
 
             case Op::CLIMB_BY: {
                 if (first) opAux_ = std::max(double(p_.minAltM), double(s.vehAltM) + in.a);
-                if (std::fabs(s.vehAltM - opAux_) < 0.15) { next_(pc_ + 1); continue; }
+                if (s.vehAltFresh() && std::fabs(s.vehAltM - opAux_) < 0.15) { next_(pc_ + 1); continue; }
                 if (opT_ > in.b) { if (!fail(in, "height not reached in time")) return out(hover_()); continue; }
                 ControlCmd c = hover_();
                 c.throttle = vertTo_(s, opAux_);
@@ -1118,7 +1193,7 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
             case Op::CLIMB: {
                 // To a height, up or down -- never below the floor.
                 const double want = std::max(double(p_.minAltM), double(in.a));
-                if (std::fabs(s.vehAltM - want) < 0.2) { next_(pc_ + 1); continue; }
+                if (s.vehAltFresh() && std::fabs(s.vehAltM - want) < 0.2) { next_(pc_ + 1); continue; }
                 if (opT_ > in.b) { if (!fail(in, "height not reached in time")) return out(hover_()); continue; }
                 ControlCmd c = hover_();
                 c.throttle = vertTo_(s, want);
@@ -1307,7 +1382,9 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
             }
 
             case Op::RUN: {
-                if (first) {
+                // `!delegate_`: a pause (GO off) or a handler ended it mid-step,
+                // and carrying on without one was a null call in the air.
+                if (first || !delegate_) {
                     delegate_ = lookup_ ? lookup_(text) : nullptr;
                     if (!delegate_) { if (!fail(in, "no mode '" + text + "'")) return out(hover_()); continue; }
                     delegate_->onEnter(s);

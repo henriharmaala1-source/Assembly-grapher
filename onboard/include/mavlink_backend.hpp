@@ -67,7 +67,8 @@ public:
     const char* name() const override { return "mavlink"; }
 
     bool connect(const std::string& port, int baud) override;
-    void disconnect() override { link_.close(); linkUp_ = false; }
+    // Hands back any stick override first: stopped, not left to time out.
+    void disconnect() override { releaseRc(); link_.close(); linkUp_ = false; port_.clear(); }
     bool linkUp() const override { return linkUp_; }
     // NOTHING GOES OUT while muted -- a crashed companion, a stalled link
     // (kestrel sitl --fault). Everything coming in is still read.
@@ -390,9 +391,22 @@ private:
     double   originT0_ = -1, lastOriginReqS_ = -1e9;
     bool     originWarned_ = false, originSent_ = false;
     void     serviceOrigin(double now);
-    // RTL -> LAND when the FC does not take RTL.
+    // RTL and LAND: asked again until the FC is in it (one lost frame used to
+    // leave the aircraft hovering for good), and RTL -> LAND when it will not
+    // take RTL. specialFrom_: the mode it was in when asked -- if it is in a
+    // third one since, the pilot chose that, and nothing more is asked.
+    void     serviceSpecial(double now);
     double   specialReqS_ = -1e9, modeConfirmS_ = 2.5;
+    double   specialTxS_ = -1e9, specialResendS_ = 1.0;
+    uint32_t specialFrom_ = 0;
     bool     specialSeen_ = false;
+    // A SERIAL PORT IS REOPENED: a USB flight controller that reset, a cable
+    // pushed back in, a port not there yet at boot. (A socket is not: that is
+    // SITL, and its end is the end.)
+    void     serviceLink(double now);
+    std::string port_;
+    int      baud_ = 0;
+    double   lastOpenS_ = -1e9;
 
     std::string fcText_;
     long     fcTextCount_ = 0;

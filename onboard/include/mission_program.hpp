@@ -29,7 +29,7 @@
 namespace kms {
 
 constexpr uint32_t kMagic   = 0x31424D4Bu;   // "KMB1"
-constexpr uint32_t kVersion = 11;
+constexpr uint32_t kVersion = 12;   // 12: a state or handler could run on into the next one's code
 
 enum class Op : uint8_t {
     END = 0,      // finished: hover and report done

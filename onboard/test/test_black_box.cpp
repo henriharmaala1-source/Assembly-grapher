@@ -13,6 +13,9 @@
 // Uses a CHECK macro (not assert) so the checks survive a Release/NDEBUG build,
 // and keeps all file I/O OUT of the checks for the same reason.
 
+#include <algorithm>
+#include <thread>
+#include <unistd.h>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -141,6 +144,32 @@ int main() {
         CHECK((int)recs.size() == N);
         CHECK(skipped == 0);
         for (int i = 0; i < N; ++i) CHECK(eq(makeState(i), recs[i]));
+    }
+
+    // ---- 2b. log() never waits for the disk -------------------------------
+    // The "disk" is a pipe nobody reads: once 64 kB are in it, a write blocks
+    // for as long as nobody does. That used to be the fly loop.
+    {
+        int fds[2];
+        CHECK(pipe(fds) == 0);
+        BlackBox box;
+        CHECK(box.open("/proc/self/fd/" + std::to_string(fds[1])));
+        double worst = 0;
+        const int M = 4000;                             // ~600 kB
+        for (int i = 0; i < M; ++i) {
+            const double t0 = monoNowS();
+            box.log(makeState(i));
+            worst = std::max(worst, monoNowS() - t0);
+            if (i % 200 == 0) usleep(10000);
+        }
+        CHECK(worst < 0.02);
+        CHECK(box.recordCount() == uint32_t(M) && box.dropped() == 0);
+        std::printf("  a stalled disk: log() took %.2f ms at worst\n", worst * 1e3);
+        std::thread reader([&] { char b[65536]; while (read(fds[0], b, sizeof b) > 0) {} });
+        close(fds[1]);
+        box.close();
+        reader.join();
+        close(fds[0]);
     }
 
     // ---- 3. crash survivability: truncate mid-final-record ----------------

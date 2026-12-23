@@ -280,6 +280,32 @@ if(BUILD_TESTS)
                src/nav_map.cpp src/world_model.cpp)
   target_link_libraries(test_voxel_nav PRIVATE navcore)
 
+  # The fly loop's seams with the FPV camera failing; the script's height above
+  # home; OpenCV's worker priority.
+  kestrel_test(test_flight_loop src/fc_link.cpp src/realtime.cpp src/world_model.cpp
+               src/control_mode.cpp src/controller.cpp src/mission.cpp src/nav_map.cpp
+               src/script_mode.cpp src/mission_program.cpp src/mission_compile.cpp)
+
+  # The live D435i path against a stand-in librealsense, found the way the real
+  # one is: by the loader. Once more as an SDK without the callback.
+  if(UNIX)
+    foreach(variant "" "_old")
+      add_library(fake_realsense${variant} SHARED test/fake_realsense.cpp)
+      target_link_libraries(fake_realsense${variant} PRIVATE Threads::Threads)
+      set_target_properties(fake_realsense${variant} PROPERTIES OUTPUT_NAME realsense2
+        LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/fake_realsense${variant})
+    endforeach()
+    target_compile_definitions(fake_realsense_old PRIVATE FAKE_RS_OLD)
+    kestrel_test(test_live_source)
+    target_link_libraries(test_live_source PRIVATE navcore)
+    add_dependencies(test_live_source fake_realsense fake_realsense_old)
+    set_tests_properties(test_live_source PROPERTIES
+      ENVIRONMENT "LD_LIBRARY_PATH=${CMAKE_CURRENT_BINARY_DIR}/fake_realsense")
+    add_test(NAME test_live_source_old_sdk COMMAND test_live_source)
+    set_tests_properties(test_live_source_old_sdk PROPERTIES
+      ENVIRONMENT "LD_LIBRARY_PATH=${CMAKE_CURRENT_BINARY_DIR}/fake_realsense_old;KESTREL_FAKE_OLD=1")
+  endif()
+
   # DepthVio (navcore) against ground-truth trajectories in a textured room.
   kestrel_test(test_vio)
   target_link_libraries(test_vio PRIVATE navcore)

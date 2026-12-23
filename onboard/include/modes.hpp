@@ -51,6 +51,10 @@ public:
     bool        isMotion() const override { return true; }
     Behavior    heatBehavior() const override { return Behavior::ROAD_FOLLOW; }
     ControlCmd  update(WorldState& s, const ControlCtx& c) override {
+        // Nobody has looked for the road lately (the camera is gone, or this
+        // mode was only just entered): hover, never steer by an old picture.
+        if (s.tickMonoS - s.roadStampS > 1.0)
+            return c.controller->compute(s, Behavior::HOLD, c.frameW, c.frameH);
         return c.controller->compute(s, Behavior::ROAD_FOLLOW, c.frameW, c.frameH);
     }
 };

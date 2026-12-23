@@ -111,7 +111,7 @@ link run on, so the headroom the latency gain implies is not all free.
 
 **THE TABLE REBUILD IS STILL 31% OF ALL THE WORK** -- about 96 M instructions
 per still frame, perhaps 20 ms of one A76 core. It is the next thing to cut
-(below).
+(and was, on 2026-12-23, without changing an entry: below).
 
 ## Then: the map's integration across cores, the same map to the bit
 
@@ -200,13 +200,61 @@ them. Left at 0. The bench's wobble (about 3 Hz) is harsher than a real
 hover's; on the Pi, measure the rebuild rate on a real hover before
 revisiting.
 
+## The table made cheap, exactly (2026-12-23)
+
+"Exactly, it cannot get cheaper" (below, until today) was wrong. The table
+stores which BIN a pixel falls in, not its angle, so the angle is needed only
+well enough to tell the two sides of a bin's edge apart. A polynomial angle
+decides every pixel that is not within 0.004 of an edge; the other 1.5 % go
+through the same `atan2` and `asin` as before. **0 of 8 x 407,040 entries
+differ** (`bearing_field_check`, tilts to 80 deg), nor on aarch64 under QEMU.
+
+With it:
+
+- **A new vantage's map** counted its 5.5 M cells back to find that none was
+  known: about 43 ms, and the worst frame of every stop. The counts are the
+  block sizes; they are written directly.
+- `-fno-math-errno -fno-trapping-math` for navcore: neither changes a result,
+  and without them the loops above are not vectorised.
+- Smaller, same answers: the bands' output vectors no longer share cache lines
+  while they grow; depth to range is a table (1.18 -> 0.24 ms); the strobe
+  gate's sum is in whole numbers (0.33 -> 0.09 ms).
+
+| wobbling town, 225 frames, desktop, two rounds | before | after |
+|---|---|---|
+| run(), mean | 12.2 ms | **10.0 ms** |
+| run(), worst frame | 59-87 ms | **21-22 ms** |
+| map + plan, mean | 11.7 ms | 9.1 ms |
+
+Instructions over the woodland flight, every thread, on the prototype of the
+first two changes: 74.7 G -> 58.9 G (-21 %). Fingerprints unchanged on three
+flights (`b4aad1ea620d2999` among them), and on aarch64 under QEMU
+(`5a2d750462723f8c`, as on 2026-12-08).
+
+**Around it, in `kestrel` itself:**
+
+- **OpenCV's worker threads took the fly loop's real-time priority.** The pool
+  is made by the first parallel call, and that was the fly loop's, just after
+  it had raised itself: the map's heavy work then ran as flight control's
+  equal. The pool is started first now (`cv_pool.hpp`).
+- **The black box** wrote and fsynced to the SD card from the fly loop, once a
+  second. It has its own thread; `log()` took 0.2 ms at worst with a disk that
+  had stopped answering.
+- **The road follower** ran on every frame of every flight (2.2 ms here); it
+  runs for the mode that uses it. The corridor grid is updated and searched
+  once per scan, not once per tick (0.5 ms, under the world model's lock).
+- **The D435i has its own thread**, so a depth network or a detector no longer
+  holds the obstacle ring back.
+- The service sets the CPU governor to `performance`.
+
+None of this has run on a Pi yet. **Do that first**: `voxnav_bench` at 6767f6c,
+at `eeda389` and at the head, then `kestrel --perf 5`.
+
 ## What is left, in order
 
-- **The bearing table**: 31% of all work, ~4-5 ms of latency on four desktop
-  cores. Exactly, it cannot get cheaper (an `atan2` and an `asin` per pixel).
-  Inexactly it can: rebuild only when roll or pitch move more than ~0.05 deg
-  -- below the camera IMU's own noise -- which turns a hover's
-  rebuild-every-frame into one every few frames. Not bit-exact, so it wants
-  an A/B of what the planner decides (four seeds), not this bench.
+- **The VIO and the map take each other's cores**: OpenCV lets one parallel
+  section run at a time, and whichever starts second runs on one thread. The
+  map and planner took 7.4 ms with the VIO off and 9.1 with it on, so a pool of
+  the map's own could win back 1.7 ms of the mean; the frame's p95 is the VIO's.
 - **The planner** (5% of instructions) could evaluate primitives in
   parallel; small.

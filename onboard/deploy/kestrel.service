@@ -13,9 +13,10 @@
 [Unit]
 Description=kestrel companion computer (Pi 5 -> ArduPilot)
 After=local-fs.target
-# A missing camera or FC makes it exit; retry, but do not spin for ever.
-StartLimitIntervalSec=120
-StartLimitBurst=10
+# NEVER GIVE UP. Ten starts and then none meant a companion that stayed down
+# for the rest of the day because something was plugged in a minute late. (A
+# missing camera or FC no longer makes it exit at all; it looks for them.)
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -25,13 +26,21 @@ EnvironmentFile=@ETCDIR@/kestrel.env
 WorkingDirectory=@ETCDIR@
 # $KESTREL_ARGS (no braces) is split into words by systemd.
 ExecStart=@BINDIR@/kestrel --config=@ETCDIR@/kestrel.conf $KESTREL_ARGS
-Restart=on-failure
+# Whatever ended it but `systemctl stop`: it is wanted for the whole flight.
+Restart=always
 RestartSec=3
-# The FC link thread runs SCHED_FIFO (rt.enable): that needs CAP_SYS_NICE,
-# not root. Without it the RT request fails quietly and RC timing is best-effort.
+# It stops by itself on SIGTERM (stick overrides handed back, black box
+# closed); a camera hung in the driver can hold that up for 10 s.
+TimeoutStopSec=20
+# FULL CLOCK. The Pi's default governor (ondemand) lets the cores drop between
+# frames, and every frame then begins slow. As root ("+"), and not a reason to
+# fail ("-").
+ExecStartPre=-+/bin/sh -c 'for g in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do echo performance > $g; done'
+# The fly loop and the FC link run SCHED_FIFO (rt.enable): that needs
+# CAP_SYS_NICE, not root. Without it the RT request fails quietly and RC timing
+# is best-effort.
 AmbientCapabilities=CAP_SYS_NICE
 LimitRTPRIO=99
-LimitMEMLOCK=infinity
 # The black box goes here (kestrel.env: --blackbox=/var/lib/kestrel/...).
 StateDirectory=kestrel
 

@@ -1,5 +1,9 @@
 # GNSS-denied ArduPilot setup
 
+> **Flying on the D435i's visual odometry (`--voxel-vio-fc`)? Use the table in
+> section 11, not the one in section 2**, which is for an aircraft that
+> estimates no position at all.
+
 Written 2026-08-17 to close the open item that said this was "unwritten, and the
 symptom looks like a broken link". It is the configuration side of architecture
 **C** in `MAVLINK_BRIDGE_PLAN.md`: **nobody estimates position.**
@@ -44,12 +48,12 @@ the navigation solution" becomes **checkable by grep** rather than trusted.
 | `EK3_SRC1_POSZ` | Baro | altitude is the one thing available |
 | `EK3_SRC1_VELZ` | None | |
 | `EK3_SRC1_YAW` | Compass | **the weak link — see §5** |
-| `GPS_TYPE` | 0 | no driver at all, if no receiver is fitted |
+| `GPS1_TYPE` (before 4.7: `GPS_TYPE`) | 0 | no driver at all, if no receiver is fitted |
 
 Log `EK3_SRC1_*` with every flight. If none of them ever reads GPS, the
 exclusion claim is evidence rather than assertion.
 
-**If a receiver IS fitted for logging only:** leave `GPS_TYPE` at its driver
+**If a receiver IS fitted for logging only:** leave `GPS1_TYPE` at its driver
 value, keep every `EK3_SRC*` off GPS, and confirm `GPS_RAW_INT` is received,
 written to the black box, and routed nowhere else. One grep proves it.
 
@@ -58,6 +62,8 @@ written to the black box, and routed nowhere else. One grep proves it.
 `ARMING_CHECK` is a bitmask. Do **not** set it to 0 — that disables the checks
 that are still meaningful (battery, RC, INS, compass) along with the GPS ones.
 Clear only the GPS/position bits and leave the rest armed.
+**On 4.7 it is `ARMING_SKIPCHK`, and the other way round:** it lists the checks
+to SKIP, so there you SET the GPS/position bits and nothing else.
 
 Expect to iterate here. Read the pre-arm text the FC emits rather than guessing:
 it names the failing check, and the name is usually the answer.
@@ -67,10 +73,12 @@ it names the failing check, and the name is usually the answer.
 For whichever port the Pi is wired to (SERIAL2 shown):
 
     SERIAL2_PROTOCOL = 2      # MAVLink2
-    SERIAL2_BAUD     = 115    # 115200
+    SERIAL2_BAUD     = 921    # 921600; 115 is too slow for visual odometry
     SR2_RC_CHAN      = 10     # Hz -- 0 means never sent
     SR2_EXTRA1       = 50     # ATTITUDE, the rate the control loop wants
     SR2_EXTENDED_STATUS = 2   # SYS_STATUS, EKF_STATUS_REPORT
+    # On 4.7 these are MAVn_RC_CHAN, MAVn_EXTRA1 and MAVn_EXT_STAT, n being the
+    # MAVLink channel. kestrel asks for its rates itself when it connects.
 
 **`rc_probe` exists to test exactly this.** If the link is up and heartbeats
 arrive but no RC frames do, the stream rate is the cause and the tool says so by
@@ -92,8 +100,10 @@ offsets and a CompassMot run are not optional here. `EKF_STATUS_REPORT`'s
 
 ## 6. Failure and handover — mostly free
 
-* **Pi stops sending** → ArduPilot times out the offboard setpoints and reverts
-  to the pilot's mode. A failsafe obtained by doing nothing.
+* **Pi stops sending** → in GUIDED and GUIDED_NOGPS ArduPilot stops and holds
+  after `GUID_TIMEOUT` (set it to 1), and STAYS in that mode: **the pilot has to
+  switch**. In a stick mode the overrides run out after `RC_OVERRIDE_TIME` and
+  the sticks are the pilot's again.
 * **`SYSID_MYGCS` gating** → already implemented in `mavlink_backend.cpp`.
 * **Pilot takes over** → the RC override path deliberately writes 0 to every
   channel it is not driving, so the mode switch is always the pilot's.

@@ -25,6 +25,7 @@
 // Use --fc=sim to run it (and the whole OS) with a SIMULATED FC — no hardware:
 // the sim responds to control, so GPS/attitude/battery evolve like a real link.
 
+#include <opencv2/core/utils/logger.hpp>
 #include <opencv2/highgui.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
@@ -43,6 +44,8 @@
 #include "perf_stats.hpp"
 #include "black_box.hpp"
 #include "config.hpp"
+#include "cv_pool.hpp"
+#include "fpv_camera.hpp"
 #include "controller.hpp"
 #include "deliberator.hpp"
 #include "fc_link.hpp"
@@ -58,6 +61,8 @@
 #include "perception.hpp"
 #include "road_follow.hpp"
 #include "scheduler.hpp"
+#include "sensor_thread.hpp"
+#include "vehicle_state.hpp"
 #include "state_estimator.hpp"
 #include "voxel_nav.hpp"
 #include "world_model.hpp"
@@ -65,6 +70,31 @@
 namespace {
 
 constexpr float kDeg2Rad = 3.14159265358979323846f / 180.f;
+
+// Asked to stop: `systemctl stop`, Ctrl+C. The loop ends, and the black box is
+// closed and any stick override handed back, instead of dying where it stood.
+// A second signal kills it the ordinary way.
+volatile std::sig_atomic_t g_quit = 0;
+void quit_sig(int sig) { g_quit = 1; std::signal(sig, SIG_DFL); }
+
+// The FPV camera: a V4L2 index, or a device path. A PATH IS THE SAFE ONE with
+// a D435i aboard, which has several /dev/video* nodes of its own: use
+// /dev/v4l/by-id/... for the capture dongle.
+struct V4l2Capture : FpvCamera::Capture {
+    std::string dev; int w, h;
+    cv::VideoCapture cap;
+    V4l2Capture(std::string d, int w_, int h_) : dev(std::move(d)), w(w_), h(h_) {}
+    bool open() override {
+        const bool index = !dev.empty() && dev.find_first_not_of("0123456789") == std::string::npos;
+        if (index) cap.open(std::atoi(dev.c_str()), cv::CAP_V4L2);
+        else       cap.open(dev, cv::CAP_V4L2);
+        cap.set(cv::CAP_PROP_FRAME_WIDTH, w);
+        cap.set(cv::CAP_PROP_FRAME_HEIGHT, h);
+        return cap.isOpened();
+    }
+    bool read(cv::Mat& out) override { return cap.read(out); }
+    void close() override { cap.release(); }
+};
 
 // ---- bench-test ----
 volatile std::sig_atomic_t g_benchQuit = 0;
@@ -208,7 +238,7 @@ void on_mouse(int event, int x, int y, int, void* userdata) {
 int main(int argc, char** argv) {
     const std::string keys =
         "{help h         |       | show this message }"
-        "{camera c       | 0     | V4L2 camera index }"
+        "{camera c       | 0     | FPV camera: V4L2 index, a device path (/dev/v4l/by-id/...), or none. Missing is not fatal: it flies without and keeps looking }"
         "{width          | 640   | capture width }"
         "{height         | 480   | capture height }"
         "{backend b      | mosse | track backend: csrt|kcf|flow|mosse }"
@@ -246,6 +276,9 @@ int main(int argc, char** argv) {
         "{dump-config    | false | print effective config (defaults+overrides) and exit }"
         "{display        | false | show the video window (desk testing) }";
 
+    cv::utils::logging::setLogLevel(cv::utils::logging::LOG_LEVEL_ERROR);   // not a warning per camera retry
+    startCvPool();             // before anything raises its priority (cv_pool.hpp)
+
     cv::CommandLineParser parser(argc, argv, keys);
     if (parser.has("help")) { parser.printMessage(); return 0; }
 
@@ -256,7 +289,13 @@ int main(int argc, char** argv) {
         cfg.load(parser.get<std::string>("config"));
     Tunables tune = load_tunables(cfg);
     cfg.warnUnused();
-    if (parser.get<bool>("dump-config")) { cfg.dump(); return 0; }
+    if (parser.get<bool>("dump-config")) { cfg.dump(); return cfg.ok() ? 0 : 1; }
+    // A VALUE THAT DOES NOT PARSE IS NOT A DEFAULT. `rtl_batt_pct = 0,20` read
+    // as 0 switched the low-battery failsafe off; now the flight does not start.
+    if (!cfg.ok()) {
+        std::fprintf(stderr, "[config] %d bad value(s): not starting. Fix the file, or see --dump-config\n", cfg.errors());
+        return 1;
+    }
 
     Backend backend = Backend::MOSSE;
     const std::string be = parser.get<std::string>("backend");
@@ -309,8 +348,8 @@ int main(int argc, char** argv) {
     deliberator.scheduler().add({&detect,   false, 10, 4, Behavior::SEARCH});
 
     // D435i -> voxel. Its own sensor, so it ignores the colour frame and
-    // blocks on the next depth frame -- which is why it is on the Deliberator
-    // and never the fly loop. --voxel both starts it and tells the mission to
+    // blocks on the next depth frame -- on its own thread (sensor_thread.hpp),
+    // so neither the FPV camera nor a slow network can hold it up. --voxel both starts it and tells the mission to
     // fly its plan; a voxel layer nobody acts on would be a display.
     std::unique_ptr<VoxelNavModule> voxnav;
     bool vioToFc = false;
@@ -348,7 +387,6 @@ int main(int argc, char** argv) {
                                       parser.get<int>("voxel-height"),
                                       parser.get<int>("voxel-fps"), &err);
         if (voxnav->isReady()) {
-            deliberator.scheduler().add({voxnav.get(), true, 1, 1, Behavior::NAVIGATE});
             tune.mission.useVoxel = true;
             std::printf("[voxel] D435i -> voxel -> plan ON (%s); the mission flies its plan\n",
                         voxnav->source()->name());
@@ -415,8 +453,13 @@ int main(int argc, char** argv) {
     if (fcSel == "sim")     fc = std::make_unique<SimFcBackend>();
     if (fc && !fc->connect(parser.get<std::string>("fc-port"),
                            parser.get<int>("fc-baud"))) {
-        std::fprintf(stderr, "[fc] %s connect failed — running FC-less\n", fcSel.c_str());
-        fc.reset();
+        // A serial port that is not there YET (a USB flight controller still
+        // booting) is opened when it appears: the MAVLink backend keeps trying.
+        const std::string fp = parser.get<std::string>("fc-port");
+        const bool keep = fcSel == "mavlink" && !fp.empty() && fp[0] == '/' && !parser.get<bool>("bench-test");
+        std::fprintf(stderr, "[fc] %s connect failed — %s\n", fcSel.c_str(),
+                     keep ? "looking for it again every 2 s" : "running FC-less");
+        if (!keep) fc.reset();
     }
     if (allowControl && !fc) {
         std::fprintf(stderr, "[fc] --allow-control set but no FC link; staying dry-run\n");
@@ -464,6 +507,14 @@ int main(int argc, char** argv) {
     scriptP.mpsPerStick     = tune.stickMps;
     scriptP.vertMpsPerStick = tune.stickClimbMps;
     register_standard_modes(modes, tune.mission, scriptP);   // FLY ASSIST ... AUTONOMY ... SCRIPT
+    // A NAME THE RADIO CANNOT SELECT is a switch position that silently leaves
+    // the last mode flying: refused here, on the ground.
+    if (tune.rc.modeAux >= 0)
+        for (const std::string& m : tune.rc.modeMap)
+            if (!modes.find(m)) {
+                std::fprintf(stderr, "[rc] rc.mode_map names '%s', which is not a mode\n", m.c_str());
+                return 1;
+            }
     // THE MISSION, compiled on the ground. Only the binary form is read here:
     // no text, no parser on the aircraft. A file that fails its checks stops
     // the program now, not at the line that would have broken in the air.
@@ -482,21 +533,13 @@ int main(int argc, char** argv) {
     const bool     autoStart = parser.get<bool>("auto");
     auto           tFeed = std::chrono::steady_clock::now();
 
-    // ---- camera
-    const int camIndex = parser.get<int>("camera");
+    // ---- FPV camera (fpv_camera.hpp): its own thread, and never required
+    const std::string camDev = parser.get<std::string>("camera");
     const int camW = parser.get<int>("width"), camH = parser.get<int>("height");
-    auto openCam = [&](cv::VideoCapture& c) {
-        c.open(camIndex, cv::CAP_V4L2);
-        c.set(cv::CAP_PROP_FRAME_WIDTH,  camW);
-        c.set(cv::CAP_PROP_FRAME_HEIGHT, camH);
-        return c.isOpened();
-    };
-    cv::VideoCapture cap;
-    if (!openCam(cap)) {
-        std::fprintf(stderr, "Cannot open camera %d\n", camIndex);
-        return 1;
-    }
-    auto tCamRetry = std::chrono::steady_clock::now();
+    std::unique_ptr<FpvCamera::Capture> capture;
+    if (camDev != "none" && camDev != "-1" && !camDev.empty())
+        capture = std::make_unique<V4l2Capture>(camDev, camW, camH);
+    FpvCamera cam(std::move(capture));
 
     WorldModel wm;
 
@@ -530,43 +573,30 @@ int main(int argc, char** argv) {
     wm.with([&](WorldState& s){
         modes.select(!scriptPath.empty() ? "SCRIPT" : autoStart ? "AUTONOMY" : "FLY", s);
     });
-    deliberator.start(frameBus, wm);   // heavy perception on its own thread (SCHED_OTHER)
+    // Heavy perception, each on its own thread (SCHED_OTHER). The think tier
+    // only if it has something to run: it costs two frame copies a frame.
+    const bool thinks = navigate.isReady() || detect.isReady();
+    if (thinks) deliberator.start(frameBus, wm);
+    SensorThread voxThread;
+    if (voxnav && voxnav->isReady()) voxThread.start(*voxnav, wm);
+    cam.start();
+    std::signal(SIGTERM, quit_sig);
+    std::signal(SIGINT, quit_sig);
 
     // F9: put the fly loop on SCHED_FIFO so the Deliberator's inference can never
     // preempt control. Do it AFTER starting the Deliberator (which stays normal
     // priority and yields to us). Non-fatal if unprivileged.
     if (tune.rt.enable) rt::make_realtime("fly", tune.rt.flyPrio, tune.rt.controlCpu);
 
+    // THE LOOP HAS ITS OWN CLOCK. It takes a frame when there is one and goes
+    // on without it when there is not: telemetry, the failsafes, the radio,
+    // the mission and the order to the FC run every pass, camera or no camera.
+    // What a frame feeds goes stale instead, and its readers judge it by age.
     cv::Mat frame;
-    while (true) {
-        if (!cap.read(frame) || frame.empty()) {
-            // Camera lost — do NOT exit the process. Command a safe HOLD (the
-            // I/O thread keeps RC alive on its own; this just makes the intent
-            // an explicit hover rather than the last motion command), and retry
-            // opening the camera every 2 s. iNAV doesn't failsafe on a USB hiccup.
-            if (fcLink.haveFc()) {
-                ControlCmd hold; hold.valid = true;
-                fcLink.command(hold, allowControl);
-            }
-            // Keep the black box ticking through a camera outage — the gap in
-            // frameId with live telemetry is itself diagnostic. Stamp "now" so
-            // the record's timestamp is real, not the last good frame's.
-            if (blackBox.isOpen()) {
-                wm.with([&](WorldState& s){ s.tickMonoS = monoNowS(); });
-                blackBox.log(wm.snapshot());
-            }
-            const auto now = std::chrono::steady_clock::now();
-            if (now - tCamRetry > std::chrono::seconds(2)) {
-                tCamRetry = now;
-                std::fprintf(stderr, "[camera] read failed — releasing control, retrying open\n");
-                cap.release();
-                openCam(cap);
-            }
-            if (display && (cv::waitKey(1) & 0xFF) == 'q') break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));  // ~50 Hz FC service
-            continue;
-        }
-        ++frameId;
+    while (!g_quit) {
+        const bool haveFrame = cam.next(frame, cam.up() ? 0.05 : 0.033);
+        if (haveFrame) ++frameId;
+        const int fw = frame.empty() ? camW : frame.cols, fh = frame.empty() ? camH : frame.rows;
 
         // Stamp "now" for this tick — the timebase the perception staleness
         // checks (corridorFresh() etc.) compare their write-stamps against.
@@ -579,14 +609,7 @@ int main(int argc, char** argv) {
             t = fcLink.telemetry();
             haveTel = t.linkUp;
             wm.with([&](WorldState& s) {
-                s.vehArmed = t.armed; s.vehBattery = t.battPct; s.vehBattV = t.battV;
-                s.vehAltM = t.altM;   s.vehRollDeg = t.rollDeg; s.vehPitchDeg = t.pitchDeg;
-                s.vehYawDeg = t.yawDeg; s.vehLat = t.lat; s.vehLon = t.lon;
-                s.vehSats = t.sats; s.vehFix = t.fixType; s.fcPosSource = t.posSource;
-                s.vehGroundspeed = t.groundspeedMs; s.vehLink = t.linkUp;
-                s.fcEkfValid = t.ekfValid; s.fcEkfVelVar = t.ekfVelVar;
-                s.fcEkfPosVar = t.ekfPosHorizVar; s.fcEkfFlags = t.ekfFlags;
-                s.vehMode = "FC";
+                vehicleFromTelemetry(t, monoNowS(), s);
             });
         }
 
@@ -610,7 +633,7 @@ int main(int argc, char** argv) {
         if (lockAux >= 0 && haveTel && lockAux < t.rcCount) {
             const bool hi = t.rc[lockAux] >= lockAuxUs;
             if (hi && !auxWasHigh)
-                track.requestLock({frame.cols / 2, frame.rows / 2});   // lock frame centre
+                track.requestLock({fw / 2, fh / 2});   // lock frame centre
             else if (!hi && auxWasHigh)
                 track.reset();                                         // release on switch low
             auxWasHigh = hi;
@@ -620,12 +643,14 @@ int main(int argc, char** argv) {
         // road-follow run every fast tick. THINK on the Deliberator's thread:
         // hand it the newest frame; it runs depth/detect/SLAM/planning at its own
         // pace and publishes into the world model without stalling this loop.
-        frameBus.publish(frame);
-        {
+        if (haveFrame) {
+            if (thinks) frameBus.publish(frame);
             PerfStats::Scope tt(perf(), "fly.track");
             track.run(frame, wm);
         }
-        if (roadOn) {
+        // The road, only for the mode that follows it (or the desk display):
+        // it was 2-6 ms of every frame of every flight.
+        if (haveFrame && roadOn && (display || wm.snapshot().behavior == Behavior::ROAD_FOLLOW)) {
             PerfStats::Scope tr(perf(), "fly.road");
             road.run(frame, wm);
         }
@@ -696,7 +721,7 @@ int main(int argc, char** argv) {
         ControlCmd cmd;
         ControlCtx cctx;
         cctx.controller = &controller;
-        cctx.frameW = frame.cols; cctx.frameH = frame.rows; cctx.dt = (float)dt;
+        cctx.frameW = fw; cctx.frameH = fh; cctx.dt = (float)dt;
         wm.with([&](WorldState& s) { cmd = modes.tick(s, cctx, rthTrigger); });
 
         // A SCRIPT HANDING A DETECTION TO THE TRACKER (`track door`): the
@@ -725,14 +750,7 @@ int main(int argc, char** argv) {
         // (valid=false, e.g. FLY/SHADOW) is passed as not-live so the thread
         // sends nothing (operator/iNAV flies); an active command sends live.
         const bool landReq = wm.snapshot().fcRequest == WorldState::FcRequest::LAND;
-        if (rthTrigger && fcLink.haveFc()) {
-            fcLink.commandRth(allowControl);
-        } else if (landReq && fcLink.haveFc()) {
-            fcLink.commandLand(allowControl);
-        } else if (fcLink.haveFc()) {
-            fcLink.command(cmd, allowControl && cmd.valid);
-        }
-        const bool sent = allowControl && fcLink.linkUp() && (rthTrigger || landReq || cmd.valid);
+        const bool sent = orderFc(fcLink, cmd, rthTrigger, landReq, allowControl);
 
         // THE PILOT'S OSD LINE (kestrel_osd.lua): our mode, whether commands
         // are really sent (LIVE) or only computed (DRY), the uplink in force,
@@ -770,12 +788,15 @@ int main(int argc, char** argv) {
             if (deliberator.running() && deliberator.lastTickAgeS() > 2.0)
                 std::fprintf(stderr, "[think] WARNING: deliberator stalled %.1fs — "
                              "perception outputs stale\n", deliberator.lastTickAgeS());
+            if (voxThread.running() && voxThread.lastTickAgeS() > 2.0)
+                std::fprintf(stderr, "[voxel] WARNING: no pass for %.1fs -- the D435i is not answering; "
+                             "map, obstacle ring and VIO are stale\n", voxThread.lastTickAgeS());
             std::fflush(stdout);
         }
 
         // ---- display. Reads ONLY the thread-safe world-model snapshot — never
         // the think-tier modules' internals (which another thread is writing).
-        if (display) {
+        if (display && haveFrame) {
             // Overlays only draw FRESH data — a stale arrow looks live and
             // invites trusting a corridor nobody is computing anymore.
             if (snap.corridorFresh(0.7f)) {   // corridor steer target (think tier)
@@ -850,6 +871,8 @@ int main(int argc, char** argv) {
             }
 
             cv::imshow(win, frame);
+        }
+        if (display) {
             const int kx = cv::waitKeyEx(1);          // full code (keeps arrows)
             const int k  = kx & 0xFF;                 // letter keys
 
@@ -897,8 +920,10 @@ int main(int argc, char** argv) {
         }
     }
 
-    deliberator.stop();          // join the think thread before tearing down
-    fcLink.stop();               // join the FC I/O thread + disconnect
+    fcLink.stop();               // first: joins, hands back any stick override, disconnects
     blackBox.close();            // final flush + fsync
+    voxThread.stop();            // these wait for their camera to answer or time out
+    cam.stop();
+    deliberator.stop();
     return 0;
 }

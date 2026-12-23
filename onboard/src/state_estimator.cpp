@@ -89,6 +89,7 @@ void StateEstimator::initFromGps_(double lat, double lon, float altM) {
     for (int i = 0; i < 3; ++i) P_.at<double>(i, i)         = 4.0;    // 2 m pos
     for (int i = 3; i < 6; ++i) P_.at<double>(i, i)         = 1.0;    // 1 m/s vel
     init_    = true;
+    haveBaroRef_ = false;
     everGps_ = true;
     gpsAgeS_ = 0.f;
 }
@@ -144,9 +145,13 @@ void StateEstimator::updateGps(double lat, double lon, float altM, int fixType,
 
 void StateEstimator::updateBaro(float altM) {
     if (!init_) return;
+    // The FC's height is above HOME, the origin's above the sea: only its
+    // CHANGES mean the same. Subtracted as they were, a field 1500 m up put
+    // the aircraft 1490 m below its own origin (seen in ArduCopter SITL).
+    if (!haveBaroRef_) { baroRef_ = altM - x_.at<double>(2, 0); haveBaroRef_ = true; }
     cv::Mat H = cv::Mat::zeros(1, 6, CV_64F);
     H.at<double>(0, 2) = 1.0;                     // pu
-    cv::Mat z = (cv::Mat_<double>(1, 1) << (altM - origin_.alt0));
+    cv::Mat z = (cv::Mat_<double>(1, 1) << (altM - baroRef_));
     cv::Mat R = (cv::Mat_<double>(1, 1) << (double)p_.sigmaBaro * p_.sigmaBaro);
     update_(H, z, R);
 }
@@ -225,6 +230,8 @@ bool StateEstimator::makeExtGps(ExtGps& out) const {
 // ------------------------------------------------------ the FC's GPS, or not
 void fuseFcGps(StateEstimator& est, const FcTelemetry& t) {
     if (!fcFliesOnGps(t.posSource) || t.fixType < 3) return;
+    if (t.gpsStampS >= 0.0 && t.gpsStampS == est.lastFcGpsS) return;
+    est.lastFcGpsS = t.gpsStampS;
     const float course = t.groundCourseDeg * (float)kDeg2Rad;   // GPS velocity from course+speed
     est.updateGps(t.lat, t.lon, t.altM, t.fixType, true, t.groundspeedMs * std::cos(course),
                   t.groundspeedMs * std::sin(course), 0.f, 2.5f, 3.0f);

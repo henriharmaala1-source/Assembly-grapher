@@ -283,11 +283,16 @@ void MspBackend::onMessage(uint8_t cmd, const std::vector<uint8_t>& p) {
                 tel_.altM          = (float)rdU16(p, 10);
                 tel_.groundspeedMs = rdU16(p, 12) / 100.f;        // cm/s → m/s
                 tel_.groundCourseDeg = rdU16(p, 14) / 10.f;       // decideg → deg
+                tel_.gpsStampS = std::chrono::duration<double>(
+                    std::chrono::steady_clock::now().time_since_epoch()).count();
             }
             break;
         case MSP_ALTITUDE:
-            if (p.size() >= 4)
+            if (p.size() >= 4) {
                 tel_.baroAltM = rdS32(p, 0) / 100.f;              // estimated alt, cm → m
+                tel_.baroStampS = std::chrono::duration<double>(
+                    std::chrono::steady_clock::now().time_since_epoch()).count();
+            }
             break;
         case MSP_ANALOG:
             if (p.size() >= 7) {

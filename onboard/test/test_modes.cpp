@@ -49,12 +49,49 @@ int main() {
 
     { // failsafe: low battery while armed + linked → release + RTH trigger
         ModeManager mgr; mgr.add(std::make_unique<StubMotion>());
+        mgr.add(std::make_unique<StubOwnAvoid>());
         WorldState s = healthyState(); s.vehBattery = 0.10f;
         bool rth = false;
-        const ControlCmd c = mgr.tick(s, ctx, rth);
+        ControlCmd c = mgr.tick(s, ctx, rth);
+        CHECK(!rth);                           // one reading is a sag, not an empty pack
+        s.vehBattery = 0.30f; mgr.tick(s, ctx, rth); s.vehBattery = 0.10f;
+        for (int i = 0; i < 99; ++i) c = mgr.tick(s, ctx, rth);     // 1.98 s, begun again
+        CHECK(!rth);
+        for (int i = 0; i < 3; ++i) c = mgr.tick(s, ctx, rth);
         CHECK(rth);
         CHECK(!c.valid);                       // released — iNAV RTH flies
         CHECK(s.opMode == "RTH");
+        // LATCHED: the load is off and the voltage comes back. It must not
+        // turn round and fly out again on the same pack.
+        s.vehBattery = 0.40f;
+        for (int i = 0; i < 200; ++i) { mgr.tick(s, ctx, rth); CHECK(rth); }
+        // The pilot overrules it by choosing a mode, and it stays overruled.
+        mgr.select("STUB_OWN", s);
+        s.vehBattery = 0.10f;
+        for (int i = 0; i < 200; ++i) mgr.tick(s, ctx, rth);
+        CHECK(!rth);
+        // On the ground, disarmed, it is ready for the next flight.
+        s.vehArmed = false; mgr.tick(s, ctx, rth); s.vehArmed = true;
+        for (int i = 0; i < 110; ++i) mgr.tick(s, ctx, rth);
+        CHECK(rth);
+    }
+
+    { // failsafe: a LANDING is not replaced by a climb and a flight home
+        ModeManager mgr; mgr.add(std::make_unique<StubOwnAvoid>());
+        WorldState s = healthyState(); s.vehBattery = 0.05f;
+        s.fcRequest = WorldState::FcRequest::LAND;
+        bool rth = false;
+        for (int i = 0; i < 200; ++i) { mgr.tick(s, ctx, rth); CHECK(!rth); }
+    }
+
+    { // FOLLOW_ROAD on a road nobody has looked at lately: hover
+        RoadFollowMode m;
+        WorldState s = healthyState();
+        s.roadValid = true; s.roadOffset = 0.5f; s.roadStampS = s.tickMonoS - 0.1;
+        CHECK(m.update(s, ctx).pitch > 0.f);
+        s.roadStampS = s.tickMonoS - 5.0;
+        const ControlCmd c = m.update(s, ctx);
+        CHECK(c.valid && c.pitch == 0.f && c.yaw == 0.f);
     }
 
     { // failsafe: operator abort

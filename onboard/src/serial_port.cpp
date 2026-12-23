@@ -3,7 +3,9 @@
 #include <cstdio>
 #include <cstring>
 
+#include <cerrno>
 #include <fcntl.h>
+#include <poll.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -59,10 +61,30 @@ void SerialPort::close() {
 int SerialPort::read(uint8_t* buf, int max) {
     if (fd_ < 0) return 0;
     const ssize_t n = ::read(fd_, buf, max);
-    return n > 0 ? (int)n : 0;
+    if (n > 0) return (int)n;
+    // Nothing there, or NOBODY there? An unplugged USB port reads as silence
+    // for ever; it is closed here, so that whoever owns it can open it again.
+    pollfd p{fd_, POLLIN, 0};
+    if (::poll(&p, 1, 0) > 0 && (p.revents & (POLLHUP | POLLERR | POLLNVAL))) {
+        std::fprintf(stderr, "[serial] the port is gone\n");
+        close();
+    }
+    return 0;
 }
 
 bool SerialPort::write(const uint8_t* buf, int len) {
     if (fd_ < 0) return false;
-    return ::write(fd_, buf, len) == len;
+    // WHOLE FRAMES OR NONE. The port does not block, so a full buffer took the
+    // first half of a frame and dropped the rest -- and the next frame's start
+    // was read as this one's end. Once begun, a frame is given a moment to go.
+    int done = 0;
+    while (done < len) {
+        const ssize_t n = ::write(fd_, buf + done, size_t(len - done));
+        if (n > 0) { done += int(n); continue; }
+        if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) return false;
+        if (done == 0) return false;                       // no room at all: not begun
+        pollfd p{fd_, POLLOUT, 0};
+        if (::poll(&p, 1, 20) <= 0) return false;
+    }
+    return true;
 }

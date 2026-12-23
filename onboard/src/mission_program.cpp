@@ -135,6 +135,11 @@ bool verify(const Program& p, std::string* err) {
               nC = int(p.conds.size()), nI = int(p.code.size()),
               nO = int(p.condOps.size());
     if (nI == 0) return fail("no instructions");
+    if (nT == 0 || p.targets[0].kind != Target::START) return fail("no start place");
+    switch (p.code.back().op) {              // else the last step runs off the end
+        case Op::END: case Op::LAND: case Op::RTL: case Op::GO_STATE: case Op::RESUME: case Op::JUMP: break;
+        default: return fail("the program does not end");
+    }
     if (p.registers < 0 || p.registers > 256) return fail("register count out of range");
     if (!(p.fenceM > 0.f) || !(p.timeoutS > 0.f)) return fail("fence/timeout not positive");
     for (int i = 0; i < nT; ++i) {

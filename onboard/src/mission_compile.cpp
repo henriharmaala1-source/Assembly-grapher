@@ -1249,12 +1249,14 @@ private:
             skipNewlines();
             if (isWord("else")) {
                 next();
-                const int over = emit(Op::JUMP, L);
+                // Nothing to jump over to when the first half never gets here:
+                // that jump pointed past the end of the block.
+                const int over = thenTerm ? -1 : emit(Op::JUMP, L);
                 at_(br).jump = here();
                 bool elseTerm;
                 if (isWord("if")) elseTerm = statement(topLevel);
                 else elseTerm = block();
-                at_(over).jump = here();
+                if (over >= 0) at_(over).jump = here();
                 return thenTerm && elseTerm;
             }
             pos_ = save;
@@ -1308,8 +1310,10 @@ private:
             inHandler_ = true;
             bool term = false;
             try { term = block(); } catch (...) { inHandler_ = false; sec_ = saved; throw; }
-            const bool resumes = !sec_->code.empty() && sec_->code.back().op == Op::RESUME;
-            if (!term && !resumes) {
+            // `term` alone says whether every way through ends the block. Its last
+            // INSTRUCTION does not: `if B { resume }` ends in one, and with B
+            // false it ran on into the next handler's `land`.
+            if (!term) {
                 warn(L, t.col, "this handler ends without land, rtl or resume: when it fires "
                                "the mission stops and the aircraft hovers");
                 emit(Op::END, L);
@@ -1334,8 +1338,7 @@ private:
             curState_ = si;
             bool term = false;
             try { term = block(); } catch (...) { curState_ = -1; sec_ = saved; throw; }
-            const bool loops = !sec_->code.empty() && sec_->code.back().op == Op::GO_STATE;
-            if (!term && !loops) {
+            if (!term) {
                 warn(L, t.col, "state '" + name + "' ends without going to another state, land "
                                "or rtl: when its steps run out the aircraft hovers there "
                                "(its `when` triggers stay live)");

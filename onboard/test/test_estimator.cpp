@@ -100,6 +100,37 @@ int main() {
         }
     }
 
+    {   // ONE BAD FIX, seen on six ticks of the loop, moves nothing.
+        StateEstimator est;
+        FcTelemetry t;
+        t.posSource = 3; t.fixType = 3; t.altM = 100.f; t.lat = 45.0; t.lon = 5.0;
+        double worst = 0;
+        for (int i = 0; i < 30 * 12; ++i) {                    // 30 Hz, fixes at 5 Hz
+            const int fix = i / 6;
+            t.gpsStampS = 100.0 + fix * 0.2;
+            t.lat = 45.0 + (fix == 50 ? 15.0 / 111320.0 : 0.0);   // 15 m north, once
+            est.predict(1.f / 30.f);
+            fuseFcGps(est, t);
+            if (i > 60) worst = std::max(worst, double(std::fabs(est.state().pn)));
+        }
+        std::printf("one bad fix of 15 m: the estimate moved %.2f m\n", worst);
+        CHECK(worst < 1.0);
+    }
+
+    {   // GPS height above the SEA, the FC's above HOME: the same aircraft.
+        StateEstimator est;
+        FcTelemetry t;
+        t.posSource = 3; t.fixType = 3; t.lat = 46.5; t.lon = 7.9;
+        for (int i = 0; i < 300; ++i) {
+            const float h = 0.02f * i;                          // climbing 6 m from a field 1500 m up
+            t.altM = 1500.f + h; t.gpsStampS = 1.0 + i / 6;
+            est.predict(1.f / 30.f);
+            fuseFcGps(est, t);
+            est.updateBaro(h);
+        }
+        CHECK(std::fabs(est.state().pu - 6.f) < 0.5f);
+    }
+
     std::printf("test_estimator: %s (%d failures)\n", fails ? "FAIL" : "OK", fails);
     return fails ? 1 : 0;
 }

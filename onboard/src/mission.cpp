@@ -52,10 +52,11 @@ void MissionController::enable(bool on) {
     scanDir_ = 0.f;
     scanFails_ = 0;
     haveAnchor_ = false;
-    landing_ = false;            // (hadGnss_ stays: a script enables this per step)
+    landing_ = false;            // (health_.hadGnss stays: a script enables this per step)
     if (on) {                          // fresh occupancy grid per mission (P5b)
         p_.map.robotR = p_.planBerthM; // route with a wider berth than live safety
         map_ = LocalMap(p_.map);
+        mapStampS_ = -1e9; mapPlanOk_ = false;
     }
 }
 
@@ -69,12 +70,20 @@ void MissionController::updateMap_(WorldState& s) {
     s.planValid = false;
     if (!p_.useMap || s.corridorScanN < 1) return;
     if (!s.corridorFresh(p_.corridorStaleSec)) return;
-    map_.integrate(s.estPe, s.estPn, s.vehYawDeg, s.corridorScan,
-                   s.corridorScanN, s.corridorScanFovDeg, s.corridorScanMaxM);
-    float b;
-    if (map_.plan(s.estPe, s.estPn, s.missionGoalBearing, b)) {
+    // ONCE PER SCAN. A scan stays fresh for up to 0.8 s, and was integrated
+    // again on every tick of it -- at the heading of the moment, which smears
+    // a wall while turning -- with a search of the whole grid each time.
+    if (s.corridorStampS != mapStampS_ || s.missionGoalBearing != mapGoal_) {
+        if (s.corridorStampS != mapStampS_)
+            map_.integrate(s.estPe, s.estPn, s.vehYawDeg, s.corridorScan,
+                           s.corridorScanN, s.corridorScanFovDeg, s.corridorScanMaxM);
+        mapStampS_ = s.corridorStampS;
+        mapGoal_ = s.missionGoalBearing;
+        mapPlanOk_ = map_.plan(s.estPe, s.estPn, s.missionGoalBearing, mapPlan_);
+    }
+    if (mapPlanOk_) {
         s.planValid   = true;
-        s.planBearing = b;
+        s.planBearing = mapPlan_;
     }
 }
 
@@ -147,12 +156,13 @@ ControlCmd MissionController::update(WorldState& s, float dt) {
     // when disarmed: left standing, it would land the NEXT flight.
     // Before the estimate check: losing both at once is still a lost GPS.
     if (landing_ && !s.vehArmed) {
-        landing_ = hadGnss_ = false;
+        landing_ = health_.hadGnss = false;
         s.fcRequest = WorldState::FcRequest::NONE;
     }
-    const bool onGnss = fcFliesOnGps(s.fcPosSource);
-    hadGnss_ = hadGnss_ || (onGnss && s.vehFix >= 3);
-    const bool lostGnss = onGnss && hadGnss_ && s.vehFix < 3;
+    // The checks themselves are PositionHealth, which ScriptMode runs for the
+    // steps that never come through here.
+    const PositionHealth::State ph = health_.check(s, p_.maxFcEkfVar, p_.maxEphM);
+    const bool lostGnss = ph == PositionHealth::GNSS_LOST;
     landing_ = landing_ || (lostGnss && s.vehArmed);
     if (landing_ || lostGnss) {
         phase_ = Phase::SETTLE; tPhase_ = 0.f;
@@ -162,7 +172,7 @@ ControlCmd MissionController::update(WorldState& s, float dt) {
     }
 
     // Without a position estimate we cannot do waypoint nav — hold a safe hover.
-    if (!s.estValid) {
+    if (ph == PositionHealth::NO_ESTIMATE) {
         phase_ = Phase::SETTLE; tPhase_ = 0.f;
         s.missionPhase = "SETTLE(no-est)";
         return c;                   // all-zero = hover
@@ -171,8 +181,7 @@ ControlCmd MissionController::update(WorldState& s, float dt) {
     // THE FC'S ESTIMATOR IS FAILING (Params::maxFcEkfVar): whatever this
     // aircraft believes, the FC is the one flying the velocity commands, and
     // it cannot hold a position it does not have.
-    if (s.fcEkfValid &&
-        (s.fcEkfVelVar > p_.maxFcEkfVar || s.fcEkfPosVar > p_.maxFcEkfVar || (s.fcEkfFlags & (8 | 16)) == 0)) {
+    if (ph == PositionHealth::FC_EKF) {
         phase_ = Phase::SETTLE; tPhase_ = 0.f;
         s.missionPhase = "SETTLE(fc-ekf)";
         return c;                   // hover; ArduPilot's EKF failsafe lands it
@@ -181,7 +190,7 @@ ControlCmd MissionController::update(WorldState& s, float dt) {
     // Valid-but-degraded is not flyable either: the filter keeps estValid while
     // coasting GPS-denied and its uncertainty grows without bound. Legs are
     // flown on this position, so gate on the uncertainty itself.
-    if (s.estEphM > p_.maxEphM) {
+    if (ph == PositionHealth::DEGRADED) {
         phase_ = Phase::SETTLE; tPhase_ = 0.f;
         s.missionPhase = "SETTLE(est-degraded)";
         return c;                   // hover until the estimate recovers

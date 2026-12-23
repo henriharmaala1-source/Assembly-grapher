@@ -19,6 +19,7 @@
 #include "control_mode.hpp"
 #include "mission_compile.hpp"
 #include "mission_program.hpp"
+#include "modes.hpp"
 #include "script_mode.hpp"
 
 static int fails = 0;
@@ -41,6 +42,7 @@ static kms::Program compileOk(const std::string& src) {
 // corridor is always open, the estimate is the truth.
 struct Sim {
     WorldState s;
+    Controller ctl;
     float v = 0.f, vr = 0.f;       // forward and rightward speed
     double t = 0;
     void init() {
@@ -54,6 +56,7 @@ struct Sim {
         t += dt;
         s.tickMonoS = t; s.corridorStampS = t;
         ControlCtx c; c.dt = dt; c.frameW = frameW; c.frameH = frameH;
+        c.controller = &ctl;
         const ControlCmd cmd = m.update(s, c);
         if (cmd.valid) {
             s.vehYawDeg += cmd.yaw * 90.f * dt;
@@ -979,6 +982,117 @@ int main() {
                                    osP, stP, osPD, stPD);
         check("PD onto the target point: D damps what aggressive P overshoots",
               osP > 4.0 && osPD < 0.5 * osP && stPD > 0.0 && (stP < 0.0 || stPD < stP), b);
+    }
+
+    // ---- found by the review of 2026-12-23 --------------------------------
+    // The whole mode registry, as aboard: `run MODE` finds the real ones.
+    struct Rig {
+        ModeManager m; Controller c; Sim sim; ScriptMode* sm = nullptr;
+        ControlCmd last; bool rth = false; double lastBat = 0;
+        explicit Rig(const std::string& src) {
+            MissionController::Params mp; mp.useMap = false; mp.settleSec = 0.3f;
+            register_standard_modes(m, mp, params());
+            sm = static_cast<ScriptMode*>(m.find("SCRIPT"));
+            sim.init();
+            std::string err;
+            if (!sm->load(compileOk(src), &err)) std::printf("load: %s\n", err.c_str());
+            m.select("SCRIPT", sim.s);
+            sim.s.missionGo = true;
+        }
+        void run(double secs) { for (int i = 0; i < int(secs / 0.05); ++i) sim.step(*sm); }
+        bool landing() const { return sim.s.fcRequest == WorldState::FcRequest::LAND; }
+    };
+    {
+        Rig r("run FOLLOW_ROAD for 30 s\nland\n");
+        r.run(1);
+        r.sim.s.missionGo = false; r.run(0.5);
+        r.sim.s.missionGo = true; r.run(1);              // a null delegate was called here
+        check("GO off and on during `run`: it carries on", r.sm->status().find("running") == 0, r.sm->status());
+    }
+    {
+        Rig r("state look {\n hold 1 s\n if seen door { -> thru }\n}\nstate landing { land }\n"
+              "state thru { hold 5 s\n land }\n");
+        r.run(4);
+        check("a state that ends in an `if` does not run into the next one",
+              !r.landing() && r.sm->stateName() == "look", r.sm->status());
+        Rig h("on battery < 95% { if alt > 50 m { resume } }\non seen person { land }\nhold 60 s\n");
+        h.run(2);
+        check("nor a handler into the next handler", !h.landing(), h.sm->status());
+        const kms::CompileResult both = kms::compile("hold 1 s\nif alt > 3 m { land } else { rtl }\n", "t");
+        check("an if/else that ends both ways is a whole program", both.ok, both.report("t"));
+    }
+    {
+        Rig r("on battery < 50% { rtl }\nstate a {\n when seen door -> b\n hold 1 s\n}\nstate b { land }\n");
+        r.run(4);
+        const bool waiting = !r.sm->finished();
+        r.sim.s.vehBattery = 0.4f;
+        r.run(1);
+        check("a state whose steps ran out keeps the mission's handlers live",
+              waiting && r.sim.s.fcRequest == WorldState::FcRequest::RTL, r.sm->status());
+    }
+    {
+        Rig r("run AUTONOMY for 2 s\nhold 1 s\nland\n");
+        r.run(6);
+        check("`run AUTONOMY` ending does not switch the script's GO off", r.landing(), r.sm->status());
+    }
+    {
+        Rig r("on battery < 80% { say \"low-ish\"\n resume }\nup 5 m\nhold 60 s\n");
+        for (int i = 0; i < 20 * 40; ++i) { r.sim.step(*r.sm); if (r.sim.s.vehAltM > 9.f) r.sim.s.vehBattery = 0.7f; }
+        char b[48]; std::snprintf(b, sizeof b, "from 5 m to %.1f m", double(r.sim.s.vehAltM));
+        check("`up 5 m` interrupted and resumed climbs 5 m, not 9", std::fabs(r.sim.s.vehAltM - 10.f) < 0.3f, b);
+    }
+    // NO MOTION WITHOUT A POSITION, whatever flies the step.
+    for (const char* step : {"nav direct\nlet a = enu(60, 0)\ngoto a timeout 60 s", "cruise speed 2 m/s for 60 s",
+                             "fly crosshair 0 0 throttle 0.5 for 60 s"}) {
+        const std::string src = std::string("fence 100 m\n") + step + "\nland\n";
+        const std::string name = std::string(step).substr(0, 10);
+        Rig r(src);
+        r.run(4);
+        const double v0 = std::fabs(r.sim.v);
+        r.sim.s.fcEkfValid = true; r.sim.s.fcEkfVelVar = 1.5f; r.sim.s.fcEkfFlags = 0xFF;
+        r.run(4);
+        check((name + "...: a failing EKF stops it").c_str(), v0 > 0.5 && std::fabs(r.sim.v) < 0.1, r.sm->status());
+        Rig e(src);
+        e.run(4);
+        e.sim.s.estValid = false;
+        e.run(4);
+        const double at = std::hypot(e.sim.s.estPe, e.sim.s.estPn);
+        e.run(4);
+        check((name + "...: no estimate, no motion, so no lost fence").c_str(),
+              std::hypot(e.sim.s.estPe, e.sim.s.estPn) - at < 0.1, e.sm->status());
+        Rig g(src);
+        g.sim.s.fcPosSource = 3; g.sim.s.vehFix = 3;
+        g.run(4);
+        g.sim.s.vehFix = 0;
+        g.run(0.2);
+        check((name + "...: GNSS lost while flying on it: LAND").c_str(), g.landing(), g.sm->status());
+    }
+    {   // ONE DETECTION IS ONE MEASUREMENT: a box held for most of a second
+        // while the aircraft flies on must not carry its object along.
+        ScriptMode::Params p = params();
+        ScriptMode m(p);
+        std::string err;
+        m.load(compileOk("cruise speed 3 m/s until distance to person < 0.1 m timeout 9 s\nland\n"), &err);
+        Sim sim; sim.init();
+        m.onEnter(sim.s); sim.s.missionGo = true;
+        const double f = 320.0 / std::tan(30.0 * 3.14159265 / 180.0), obj = 12.0;
+        double next = 0, worst = 0;
+        for (int i = 0; i < 20 * 5; ++i) {
+            if (sim.t >= next && obj - sim.s.estPn > 2.0) {
+                const double d = obj - sim.s.estPn, dep = std::atan2(5.0, d);          // its foot, from 5 m up
+                const double y = std::tan(dep - 30.0 * 3.14159265 / 180.0) * f;
+                Detection det; det.label = "person"; det.confidence = 0.9f;
+                det.box = cv::Rect(300, int(240 + y) - 60, 40, 60);
+                sim.s.detections = {det};
+                sim.s.detStampS = sim.t;
+                next = sim.t + 0.8;
+            }
+            sim.step(m);
+            double e, n, u;
+            if (sim.t > 0.1 && m.memory("person", e, n, u)) worst = std::max(worst, std::fabs(n - obj));
+        }
+        char b[64]; std::snprintf(b, sizeof b, "at worst %.2f m off", worst);
+        check("a remembered object stays put between detections", worst > 0.0 && worst < 0.8, b);
     }
 
     std::printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);

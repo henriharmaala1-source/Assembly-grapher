@@ -106,6 +106,21 @@ bool LocalMap::plan(float pe, float pn, float goalBearingDeg, float& outBearingD
         gx = bx; gy = by;
     }
 
+    // THE WAY IS OPEN: fly at the goal. The wavefront below counts a diagonal
+    // step as a straight one and looks six cells ahead, so it can only answer
+    // in the grid's own directions: on an EMPTY map it was 21 deg off on
+    // average and 42 at worst, and AUTONOMY flew 2 deg when asked for 30.
+    // Past the edge of the grid nothing is known against it, as before.
+    {
+        bool clear = true;
+        for (float d = 0.f; clear && d <= R; d += p_.cellM * 0.5f) {
+            int x, y; worldToCell_(pe + d * std::sin(gb), pn + d * std::cos(gb), x, y);
+            if (!inBounds_(x, y)) break;
+            clear = !blocked_[idx_(x, y)];
+        }
+        if (clear) { outBearingDeg = goalBearingDeg; return true; }
+    }
+
     // 3. Wavefront BFS from the goal over non-blocked cells (unknown = free).
     std::fill(dist_.begin(), dist_.end(), -1);
     std::deque<int> q;

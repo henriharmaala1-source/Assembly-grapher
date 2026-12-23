@@ -74,9 +74,16 @@ The `K` line, left to right:
   - warns if a login console is on that port. If so, fix it in
     `raspi-config`: Interface → Serial, login shell **no**, hardware **yes**.
 - [ ] After the reboot, `ls -l /dev/ttyAMA0` shows the port.
-- [ ] `journalctl -u kestrel -f` shows it running. Until a camera is
-      plugged in it exits with `Cannot open camera` and systemd retries; that
-      is expected.
+- [ ] `journalctl -u kestrel -f` shows it running. Without an FPV camera it
+      says `no FPV camera: flying without it` and goes on, looking again every
+      2 s; the flight controller's port is looked for the same way. A value in
+      `kestrel.conf` that is not a number, or is out of range, is the one thing
+      that stops it: it says which, and does not start.
+- [ ] **With a D435i:** install librealsense first -- from source with
+      `-DFORCE_RSUSB_BACKEND=true`, its udev rules
+      (`scripts/setup_udev_rules.sh`), then `sudo ldconfig`. kestrel loads it at
+      run time and prints the version. Then switch `kestrel.env` to the D435i
+      line it carries: **without `--voxel` the camera is not opened at all.**
 
 ## 2. ArduPilot parameters
 
@@ -86,8 +93,9 @@ UART the Pi is wired to.
 | Parameter | Value | Why |
 |---|---|---|
 | `SERIALn_PROTOCOL` | 2 | MAVLink2 on the Pi's port |
-| `SERIALn_BAUD` | 115 | matches `--fc-baud=115200` |
-| `SYSID_MYGCS` (newer: `MAV_GCS_SYSID`) | 255 | otherwise ArduPilot **ignores** every command and mode change from the Pi |
+| `SERIALn_BAUD` | 921 | matches `--fc-baud=921600`. At 115 the link is full: visual odometry at 30 Hz, the obstacle ring and the setpoints come to about 11.8 kB/s of its 11.5 |
+| `PRX1_TYPE` | 2 | with a D435i: ArduPilot takes the Pi's obstacle ring for its own avoidance. Without it the ring is sent and ignored. `AVOID_ENABLE` 7 and `AVOID_MARGIN` go with it (`gnss-denied-setup.md`) |
+| `SYSID_MYGCS` (4.7+: `MAV_GCS_SYSID`) | 255 | otherwise ArduPilot ignores the Pi's stick overrides. Because the Pi then IS the ground station to it, **ArduPilot's GCS failsafe does not fire while the Pi runs**, even with your telemetry radio gone: do not rely on it |
 | `FLTMODE_CH` | 5 | ArduPilot's mode switch stays yours |
 | `FLTMODE1..6` | e.g. ALT_HOLD, LOITER, GUIDED_NOGPS, GUIDED | the modes kestrel can command in; anything else gets `OFF` |
 | `RC8_OPTION`, `RC9_OPTION` | 0 | CH8/CH9 belong to kestrel; ArduPilot must not act on them |
@@ -142,7 +150,12 @@ The wheel is cut into four equal bands, low to high:
 
 **The exception.** In LIVE, in any mode including FLY, kestrel's
 low-battery failsafe switches ArduPilot to RTL below `safety.rtl_batt_pct`
-(15 %). If you would rather leave that to ArduPilot's own battery failsafe,
+(15 %), once it has been there for `safety.rtl_batt_sec` (2 s, so a sag under
+load does not trip it). It then stays in force until the aircraft is disarmed,
+even if the voltage recovers. You can overrule it at any time: ArduPilot's
+flight-mode switch, or moving the wheel to another band, takes the aircraft
+back, and kestrel does not ask again on that flight. A landing already under
+way is left to finish. If you would rather leave that to ArduPilot's own battery failsafe,
 set `safety.rtl_batt_pct = 0`. In DRY nothing is sent, mode changes included.
 
 To change mode, the wheel must be 30 µs past a band edge and stay there for
@@ -154,7 +167,7 @@ make the mode flicker. Change the bands or their order in
 
 ```bash
 sudo systemctl stop kestrel
-kestrel --fc=mavlink --fc-port=/dev/ttyAMA0 --bench-test
+kestrel --fc=mavlink --fc-port=/dev/ttyAMA0 --fc-baud=921600 --bench-test
 ```
 
 - [ ] `link UP`, attitude moves when you tilt the FC.

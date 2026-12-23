@@ -107,6 +107,18 @@ int main() {
         CHECK(bearing < 90.f);   // gap is left/north of due-East from (0,0)
     }
 
+    { // an EMPTY map: the answer is the question, in every direction. The
+      // wavefront's own answer snapped to the grid, up to 42 deg off.
+        LocalMap m;
+        float worst = 0.f;
+        for (float g = 0.f; g < 360.f; g += 7.f) {
+            float b = 999.f;
+            CHECK(m.plan(1.3f, -2.1f, g, b));
+            worst = std::max(worst, std::fabs(wrap180(b - g)));
+        }
+        CHECK(worst < 0.1f);
+    }
+
     std::printf("test_nav_map: %s (%d failures)\n", fails ? "FAIL" : "OK", fails);
     return fails ? 1 : 0;
 }

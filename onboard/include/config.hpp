@@ -38,16 +38,26 @@ public:
 
     // Typed lookup with a fallback. Each call records the key as "known" and the
     // resolved value (for --dump-config and the unused-key warning).
-    float       f(const std::string& key, float def);
-    int         i(const std::string& key, int def);
+    // A value that is not a number, or is outside [lo, hi], is an ERROR and the
+    // default stands: `0,20` used to read as 0 and switch a failsafe off.
+    static constexpr float kAny = std::numeric_limits<float>::infinity();
+    float       f(const std::string& key, float def, float lo = -kAny, float hi = kAny);
+    double      d(const std::string& key, double def, double lo, double hi);   // full precision
+    int         i(const std::string& key, int def, int lo = std::numeric_limits<int>::min(),
+                  int hi = std::numeric_limits<int>::max());
     bool        b(const std::string& key, bool def);
     std::string s(const std::string& key, const std::string& def);
+
+    bool ok() const { return errors_ == 0; }     // every value parsed and in range
+    int  errors() const { return errors_; }
 
     void warnUnused() const;   // file keys never queried → likely typos
     void dump() const;         // resolved key=value, in query order (effective)
 
 private:
     void record_(const std::string& key, const std::string& val);
+    void bad_(const std::string& key, const std::string& val, const std::string& want);
+    int  errors_ = 0;
 
     std::map<std::string, std::string>              raw_;       // from file
     std::vector<std::pair<std::string, std::string>> resolved_; // effective

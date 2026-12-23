@@ -41,14 +41,14 @@ and a watchdog keeps the reactive layer flying if the LLM stalls.
 | Compute-budgeted scheduler | `scheduler.*` | ✅ |
 | Mode arbiter + pluggable control modes (`IControlMode`) | `control_mode.*`, `modes.hpp` | ✅ |
 | Controller (behaviour → normalised command) | `controller.*` | ✅ |
-| Two-tier threading (fly loop + Deliberator think thread) | `deliberator.*`, `frame_bus.hpp` | ✅ |
+| Threads: fly loop on its own clock, Deliberator (networks), FPV camera, D435i, FC link, black box | `deliberator.*`, `fpv_camera.hpp`, `sensor_thread.hpp`, `fc_link.*` | ✅ |
 | Autonomous move-stop-sense cycle | `mission.*` | ✅ |
 | Flight-controller abstraction | `flight_controller.hpp` | ✅ |
 | MSP backend (iNAV, verified AETR + telemetry) | `msp_backend.*`, `serial_port.*` | ✅ |
 | MSP bench-test mode (live telemetry table) | `main.cpp --bench-test` | ✅ |
 | State estimator (loosely-coupled KF, ENU) | `state_estimator.*` | ✅ |
 | Synthetic-GPS feedback to iNAV (MSP2_SENSOR_GPS) | `msp_backend.*` | ✅ |
-| MAVLink backend (ArduPilot) | `mavlink_backend.hpp` | ⚠️ documented stub |
+| MAVLink backend (ArduPilot) | `mavlink_backend.hpp` | ✅ flown in ArduCopter SITL |
 | LLM sidecar + guard layer | — | ⬜ P3 |
 | Ground UI / telemetry viz | — | ⬜ P4 |
 | Localization (VIO/SLAM + image-to-map + EKF) | — | ⬜ P5 |
@@ -106,7 +106,7 @@ class MyMode : public IControlMode {
 ## Flight-controller control
 
 The OS is **FC-agnostic**: an `IFlightController` abstraction with an **MSP
-(iNAV)** backend now and a **MAVLink (ArduPilot)** stub to fill later. The shared
+(iNAV)** backend now and a **MAVLink (ArduPilot)** one, which is what flies on ArduPilot. The shared
 control primitive is RC override (`MSP_SET_RAW_RC` ↔ `RC_CHANNELS_OVERRIDE`).
 
 Two control modes (same navigation controller underneath — corridor, road,
@@ -145,7 +145,7 @@ for partial override (`receiver_type = SERIAL` + `msp_override_channels`) so
 # control path the FC's current mode selects. --fc-uplink=auto (default) follows
 # the mode switch: GUIDED -> velocity, GUIDED_NOGPS -> attitude, ALT_HOLD /
 # LOITER / POSHOLD -> sticks, anything else -> nothing (docs/MAVLINK_BRIDGE_PLAN.md 3.2)
-./build/kestrel --fc=mavlink --fc-port=/dev/ttyAMA0 --fc-baud=115200 --bench-test
+./build/kestrel --fc=mavlink --fc-port=/dev/ttyAMA0 --fc-baud=921600 --bench-test
 
 # NO HARDWARE: --fc=sim gives a software-in-the-loop FC that responds to control
 # (GPS/attitude/battery evolve like a real link). Works with --bench-test or the
@@ -246,7 +246,7 @@ The same pipeline as `nav-sim`'s `voxel_live` (`navcore/nav_pipeline.hpp`):
 each depth frame is integrated into a 0.25 m three-state voxel map (unknown is
 never free), the far field goes into a bearing field, and the primitive
 planner picks a direction under the swept-volume veto. `VoxelNavModule`
-(`include/voxel_nav.hpp`) runs it on the Deliberator thread.
+(`include/voxel_nav.hpp`) runs it on a thread of its own (`sensor_thread.hpp`).
 
 **No position estimate, by design (architecture C).** The map is built only
 while the aircraft is not translating -- THINK and SCAN, which hover or rotate

@@ -130,6 +130,7 @@ float MavlinkBackend::pv(const char* name, float def) const {
 }
 
 bool MavlinkBackend::connect(const std::string& port, int baud) {
+    port_ = port; baud_ = baud; lastOpenS_ = nowS();
     if (!link_.open(port, baud)) {
         std::fprintf(stderr, "[mavlink] cannot open %s @ %d\n", port.c_str(), baud);
         return false;
@@ -233,10 +234,49 @@ double MavlinkBackend::fcClock(double wallNow) {
     return fcClock_;
 }
 
+void MavlinkBackend::serviceLink(double now) {
+    if (link_.isOpen() || port_.empty() || now - lastOpenS_ < 2.0) return;
+    if (port_.rfind("tcp:", 0) == 0 || port_.rfind("udp", 0) == 0) return;
+    lastOpenS_ = now;
+    if (!link_.open(port_, baud_)) return;
+    std::printf("[mavlink] %s open again\n", port_.c_str());
+    rcActive_ = false;                 // whatever was overridden has timed out
+    ekfOriginKnown_ = false;           // it may have rebooted: ask again
+    lastHbSentS_ = lastStreamReqS_ = -1e9;
+}
+
+void MavlinkBackend::serviceSpecial(double t) {
+    if (specialMode_ == kNoMode || specialSeen_) return;
+    if (copterMode_ == specialMode_) { specialSeen_ = true; return; }
+    if (copterMode_ != specialFrom_) {
+        std::printf("[mavlink] the pilot chose %s: not asking for %s any more\n",
+                    copterModeName(copterMode_), copterModeName(specialMode_));
+        specialSeen_ = true;
+        return;
+    }
+    if (!linkUp_) return;
+    // AN RTL THE FC WOULD NOT TAKE. ArduPilot refuses RTL without a position
+    // estimate -- which is exactly the case when VIO is what failed, and
+    // kestrel's failsafe asked for RTL anyway. Sitting in the old mode with
+    // neutral sticks is a drift; LAND descends where it is.
+    if (specialMode_ == mav::COPTER_RTL && t - specialReqS_ > modeConfirmS_) {
+        std::printf("[mavlink] !! FC did not enter RTL within %.1f s (no position?) -> LAND\n",
+                    modeConfirmS_);
+        specialMode_ = mav::COPTER_LAND;
+        specialReqS_ = t;
+        specialTxS_ = -1e9;
+    }
+    if (t - specialTxS_ < specialResendS_) return;
+    specialTxS_ = t;
+    commandLong(mav::CMD_DO_SET_MODE, float(mav::MODE_FLAG_CUSTOM_MODE_ENABLED), float(specialMode_));
+}
+
 void MavlinkBackend::tick() {
     drainRx();
 
     const double t = nowS();
+    serviceLink(t);
+    tel_.attFresh = t - lastAttS_ < 2.0;
     if (t - lastHbSentS_ >= 1.0) { sendHeartbeat(); lastHbSentS_ = t; }
 
     // A link that came back after a reboot has forgotten the stream rates, and
@@ -255,21 +295,7 @@ void MavlinkBackend::tick() {
     serviceParams(fcClock(t));
     serviceOrigin(t);
 
-    // AN RTL THE FC WOULD NOT TAKE. ArduPilot refuses RTL without a position
-    // estimate -- which is exactly the case when VIO is what failed, and
-    // kestrel's failsafe asked for RTL anyway. Sitting in the old mode with
-    // neutral sticks is a drift; LAND descends where it is.
-    if (specialMode_ == mav::COPTER_RTL) {
-        if (copterMode_ == mav::COPTER_RTL) specialSeen_ = true;
-        else if (!specialSeen_ && linkUp_ && t - specialReqS_ > modeConfirmS_) {
-            std::printf("[mavlink] !! FC did not enter RTL within %.1f s (no position?) -> LAND\n",
-                        modeConfirmS_);
-            specialMode_ = mav::COPTER_LAND;
-            specialReqS_ = t;
-            commandLong(mav::CMD_DO_SET_MODE, float(mav::MODE_FLAG_CUSTOM_MODE_ENABLED),
-                        float(mav::COPTER_LAND));
-        }
-    }
+    serviceSpecial(t);
     // Say which uplink is live whenever the pilot's switch changes it: the
     // single most useful line on a field day.
     const char* path = controlPath();     // string literals: compare by address
@@ -550,8 +576,15 @@ void MavlinkBackend::onMessage(const mav::Msg& m) {
         tel_.lon      = g.lonE7 * 1e-7;
         tel_.altM     = g.altMm * 1e-3f;
         tel_.baroAltM = g.relAltMm * 1e-3f;      // relative_alt: what ALT_HOLD holds
+        tel_.baroStampS = nowS();
         tel_.groundspeedMs = std::hypot(g.vxCm * 0.01f, g.vyCm * 0.01f);
-        if (g.hdgCdeg != 0xFFFF) tel_.groundCourseDeg = g.hdgCdeg * 0.01f;
+        // COURSE, from the velocity. `hdg` is where the NOSE points: strafing
+        // east with the nose north was fused as flying north.
+        if (g.vxCm != 0 || g.vyCm != 0) {
+            const float c = std::atan2(float(g.vyCm), float(g.vxCm)) * 180.f / kPi;
+            tel_.groundCourseDeg = c < 0.f ? c + 360.f : c;
+        }
+        tel_.gpsStampS = nowS();
         break;
     }
     case mav::MSG_LOCAL_POSITION_NED: {
@@ -1134,7 +1167,11 @@ bool MavlinkBackend::setMode(FcMode m) {
         if (specialMode_ == kNoMode && copterMode_ != mav::COPTER_RTL &&
             copterMode_ != mav::COPTER_LAND)
             resumeMode_ = copterMode_;
-        if (cm != specialMode_) { specialReqS_ = nowS(); specialSeen_ = copterMode_ == cm; }
+        if (cm != specialMode_) {
+            specialReqS_ = specialTxS_ = nowS();
+            specialFrom_ = copterMode_;
+            specialSeen_ = copterMode_ == cm;
+        }
         specialMode_ = cm;
     }
     return commandLong(mav::CMD_DO_SET_MODE,

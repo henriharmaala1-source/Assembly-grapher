@@ -674,7 +674,8 @@ static void edtLine(float* f, int n, ptrdiff_t st, std::vector<float>& d, std::v
     for (int q = 0; q < n; ++q) f[ptrdiff_t(q) * st] = d[size_t(q)];
 }
 
-bool planWoodsTour(const kshow::FlightShow& f, float maxM, Tour& out, float& woodM, float& altM, std::string& why) {
+bool planWoodsTour(const kshow::FlightShow& f, float maxM, Tour& out, float& woodM, float& altM, std::string& why,
+                   float roomWood, float roomTown) {
     const sim::VoxelWorld& w = f.world();
     const cv::Point2f home(f.spawnE(), f.spawnN());
     const float g = 0.25f, c = w.cell(), half = 140.f;
@@ -758,7 +759,7 @@ bool planWoodsTour(const kshow::FlightShow& f, float maxM, Tour& out, float& woo
             // Half a cell less: the distance is between cells' centres.
             for (int x = 0; x < N; ++x) dist.at<float>(y, x) = std::max(0.f, std::sqrt(slice[size_t(y) * size_t(N) + size_t(x)]) * g - 0.5f * g);
         });
-        auto need = [&](int x, int y) { return wood.at<uchar>(y, x) ? 1.3f : 2.0f; };
+        auto need = [&](int x, int y) { return wood.at<uchar>(y, x) ? roomWood : roomTown; };
         auto pass = [&](int x, int y) {
             if (x < 0 || y < 0 || x >= N || y >= N) return false;
             if (std::hypot(x - hc.x, y - hc.y) * g < 2.5f) return true;      // out of / into the dock
@@ -814,7 +815,7 @@ bool planWoodsTour(const kshow::FlightShow& f, float maxM, Tour& out, float& woo
                 const cv::Point2f p = a + (b - a) * (s / std::max(L, 1e-3f));
                 if (cv::norm(p - home) < 2.5f) continue;
                 const cv::Point q(int((p.x - org.x) / g), int((p.y - org.y) / g));
-                if (!pass(q.x, q.y) || f.clearance(p.x, p.y, z, 2.f) < need(q.x, q.y) - 0.15f) return false;
+                if (!pass(q.x, q.y) || f.clearance(p.x, p.y, z, 4.f) < need(q.x, q.y) - 0.15f) return false;
             }
             return true;
         };
@@ -866,7 +867,7 @@ bool planWoodsTour(const kshow::FlightShow& f, float maxM, Tour& out, float& woo
             for (int y = 8; y < N - 8; y += 4)
                 for (int x = 8; x < N - 8; x += 4) {
                     const int i = y * N + x;
-                    if (town.at<uchar>(y, x) && dist.at<float>(y, x) >= 3.f && Dh[size_t(i)] < 1e29f && Dd[size_t(i)] < av) { av = Dd[size_t(i)]; A = i; }
+                    if (town.at<uchar>(y, x) && dist.at<float>(y, x) >= std::max(3.f, roomTown) && Dh[size_t(i)] < 1e29f && Dd[size_t(i)] < av) { av = Dd[size_t(i)]; A = i; }
                 }
             if (A < 0) continue;
             float w1 = 0, w2 = 0;
@@ -878,7 +879,7 @@ bool planWoodsTour(const kshow::FlightShow& f, float maxM, Tour& out, float& woo
             for (int y = 8; y < N - 8; y += 8)
                 for (int x = 8; x < N - 8; x += 8) {
                     const int i = y * N + x;
-                    if (!town.at<uchar>(y, x) || dist.at<float>(y, x) < 3.f || Da[size_t(i)] > 1e29f) continue;
+                    if (!town.at<uchar>(y, x) || dist.at<float>(y, x) < std::max(3.f, roomTown) || Da[size_t(i)] > 1e29f) continue;
                     if (L1 + Da[size_t(i)] + Dh[size_t(i)] > maxM) continue;
                     const float v = std::min(Da[size_t(i)], Dh[size_t(i)]);
                     if (v > bv) { bv = v; B = i; }
@@ -911,7 +912,7 @@ bool planWoodsTour(const kshow::FlightShow& f, float maxM, Tour& out, float& woo
     }
     if (best.score < 0) {
         why = tried ? "no loop from the dock through the wood to the town and back could be cut into clear straights"
-                    : "no way into the wood keeps 1.3 m from the trees";
+                    : "no way into the wood keeps that far from the trees";
         return false;
     }
     out.wps.assign(best.pts.begin(), best.pts.end() - 1);

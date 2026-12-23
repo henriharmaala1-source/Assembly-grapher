@@ -706,10 +706,19 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
                 float woodM = 0.f, tourAlt = patrolAlt;
                 if (o.fp.world == "region") {
                     // In the kilometre of country: the woods AND the town.
-                    if (!kvid::planWoodsTour(probe, 340.f, tour, woodM, tourAlt, why)) {
+                    // With room for the estimate to be wrong first; a tighter
+                    // one only if there is no other, and said so.
+                    static const float room[][2] = {{2.0f, 3.5f}, {1.7f, 3.0f}, {1.5f, 2.5f}, {1.3f, 2.0f}};
+                    const float* had = nullptr;
+                    for (const auto& r : room)
+                        if (kvid::planWoodsTour(probe, 340.f, tour, woodM, tourAlt, why, r[0], r[1])) { had = r; break; }
+                    if (!had) {
                         std::fprintf(stderr, "[sitl] --tour: %s\n", why.c_str());
                         return 2;
                     }
+                    std::printf("[sitl] TOUR: keeps %.1f m from the trees and %.1f m elsewhere; the brake's corridor is "
+                                "0.8 m, so the estimate may be %.1f m and %.1f m off\n", double(had[0]), double(had[1]),
+                                double(had[0] - 0.15f - 0.8f), double(had[1] - 0.15f - 0.8f));
                     std::printf("[sitl] TOUR: the woods and the town, %.0f m of it 7 m or more inside the wood, %.1f m up\n",
                                 double(woodM), double(tourAlt));
                     o.fp.altM = o.sitl.takeoffM = tourAlt;

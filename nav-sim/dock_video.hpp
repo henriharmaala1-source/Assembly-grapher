@@ -171,12 +171,18 @@ bool planTour(const kshow::FlightShow& f, float altM, float targetM, Tour& out, 
 // the trees, UNDER the canopy, out at the town's edge, a loop through a few of
 // its streets and home. Nothing is cleared for it: the route is found between
 // the trees that are there, at whichever height (2 to 5 m) leaves the most
-// wood to fly through, keeping 1.3 m from everything in the wood and 2 m
-// outside it -- against 0.35 m of rotor -- and every segment is re-checked
+// wood to fly through, keeping `roomWood` from everything in the wood and
+// `roomTown` outside it, and every segment is re-checked
 // against the exact 3D clearance. The waypoints in the wood are taken within
 // 0.6 m, so a corner is not cut into a trunk. `woodM`: how much of it is IN
 // the wood, 7 m or more from its edge.
-bool planWoodsTour(const kshow::FlightShow& f, float maxM, Tour& out, float& woodM, float& altM, std::string& why);
+//
+// THE ROOM IS THE BRAKE'S CORRIDOR (0.8 m either side) PLUS HOW FAR OFF THE
+// ESTIMATE IS BY THEN: at 1.3 m, 0.44 m of drift put a tree in the corridor and
+// the aircraft stood in the wood, braked, until the script gave up. So ask for
+// the most first (kestrel_sitl.cpp).
+bool planWoodsTour(const kshow::FlightShow& f, float maxM, Tour& out, float& woodM, float& altM, std::string& why,
+                   float roomWood = 1.3f, float roomTown = 2.f);
 
 // THE INTRUDER: a delivery drone (red airframe, a parcel slung under it)
 // written into the TRUE voxel world, so every sensor -- the depth camera,

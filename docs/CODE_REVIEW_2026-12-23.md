@@ -187,11 +187,9 @@ layout, not coverage. Options for `gcs`, `sitl`, `train`, `watch`, `evaluate`, `
 
 ## 7. What was run, and what was not
 
-- `onboard` built with GCC 13, Release: 26 of 27 tests passed. `test_vio` was cut
-  off at this review's 120 s limit on a loaded machine; it passes in CI on this
-  commit.
-- Address and undefined-behaviour sanitizers: nothing found in the 24 tests
-  that finished; `test_voxel_nav` and `test_vio` were not finished under them.
+- `onboard` built with GCC 13, Release: 27 of 27 tests passed.
+- Address and undefined-behaviour sanitizers: nothing found in 26 of the
+  27 tests; `test_vio` was not run to the end under them.
 - Thread sanitizer: its reports in `FcLink`'s test are the test's own stub. Those
   in the map come from OpenCV's thread library, which was not built for it, so
   the map's threading is not cleared by that tool.

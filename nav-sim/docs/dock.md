@@ -185,16 +185,22 @@ was flown twice:
 | height | 3.8 m | 2.2 m |
 | closest to anything | 1.24 m, 1.27 m | 0.97 m |
 | belly VIO against the truth at the end | 2.47 m, 2.34 m (0.9 %, 0.8 %) | 2.07 m (0.7 %); at most 0.75 m in the wood |
-| off home when the marker came into view | 2.44 m, 2.31 m | 2.19 m |
+| the estimate, off home when the marker came into view | 2.44 m, 2.31 m | 2.19 m |
 | landing | docked, 0.01 m and 0.02 m from the pad's centre | docked, 0.02 m |
 
 Three flights on one seed show that it can be done, not how often. The route
-keeps 1.3 m from the trees and the estimate was up to 0.75 m off among them:
-that is what brought it to 0.97 m. Wind, a real camera's blur and rolling
-shutter, or another seed could spend the rest.
+keeps 1.3 m from the trees, and it came to 0.97 m of one.
 
-From 2.2 m the downward camera sees 1.8-2.6 m to each side, and it came home
-2.19 m off: it found the marker, just. The last leg now climbs to as much as
+**CORRECTED 2026-12-23: the route is flown on the simulator's true position.**
+ArduPilot holds itself on the belly VIO, but where the next turn is and which
+way to go come from the truth (`FlightShow::telemetry`). So the estimate's error
+did not push these flights off their route, and this page used to say it did.
+On its own estimate the aircraft would have been 0.75 m off among the trees, of
+the 1.3 m it keeps, and 2-3 m off in the town. What the flights do show: the
+VIO's drift, ArduPilot steady on it, and the landing on the marker.
+
+From 2.2 m the downward camera sees 1.8-2.6 m to each side, and the estimate
+came home 2.19 m off: flying on it, the marker would just have been in view. The last leg now climbs to as much as
 4.5 m where the air over it is clear.
 
 **Found on the way, and fixed:**

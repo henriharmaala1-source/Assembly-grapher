@@ -243,3 +243,28 @@ them will not always reproduce.
   No crash into a wire has been recorded in any run.
 - Four seeds per world per arm is the minimum (CLAUDE.md); the crash
   columns are counts of 1-14 in 24 and differences of 2-3 are noise.
+
+## 7. Scored on the real surface (2026-12-23)
+
+**Every crash count above is too low.** The bench measured clearance to the
+centres of cells, and only where a step ended. Seeds 101-112, both worlds, truth
+depth, 3000 steps, contact now judged on the cells' surfaces along the whole
+step. Raw: [hd_worlds_exact_101_112.txt](hd_worlds_exact_101_112.txt).
+
+| planner | touched (town / wood) | the ground | travel | net | cells | net x cells |
+|---|---|---|---|---|---|---|
+| freeM | 16 / 24 (5 / 11) | 3 | 137.8 m | 37.3 m | 142 | 6337 |
+| egoM | 16 (4 / 12) | 3 | 101.7 m | 34.3 m | 118 | 5866 |
+| cover | 12 (4 / 8) | 2 | 111.6 m | 36.9 m | 91 | 4564 |
+| novelG | 12 (4 / 8) | 2 | 117.5 m | 39.0 m | 105 | 4508 |
+| goal | 20 (10 / 10) | 3 | 35.9 m | 25.9 m | 35 | 1773 |
+| random | 20 (12 / 8) | 14 | 48.2 m | 18.6 m | 38 | 839 |
+
+- **Every contact is a graze of the planner's 0.6 m**: 4 cm into it at the
+  deepest. The airframe is 0.3 m. An episode ends there, so this says how often
+  the promised room was not kept, not how often an aircraft would have broken.
+- freeM still touches foliage above all: leaves 8, conifer 5, bark 2, brick 1.
+- **"Every crash was into UNKNOWN" (part 3) is withdrawn.** The bench asked the
+  map about the cell under the aircraft's centre. Asked about what was touched,
+  11 of the 96 were already mapped (bark 4, conifer 2, hedge 2, leaves, metal and
+  dirt 1 each). With the veto on that should not happen; not traced.

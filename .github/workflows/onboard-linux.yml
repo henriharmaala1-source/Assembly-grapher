@@ -24,7 +24,10 @@ jobs:
     runs-on: ubuntu-24.04
     # The suite takes well under a minute on a desk. A ceiling so a hang is
     # reported as a hang and not as a slow day.
-    timeout-minutes: 20
+    # Room for a slow package mirror too: apt once took 16 of the 20 minutes, and
+    # the job was cut off one second after its last test had passed. The tests'
+    # own ceiling is on their step.
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: onboard

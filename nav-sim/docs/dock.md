@@ -215,6 +215,22 @@ ROUND what it stopped for, or a position fix on the way (the place memory
 `--revisit` uses). The planner now asks for room for the drift, up to 2.0 / 3.5 m,
 and says what it got: this wood allows 1.5 / 2.5, which is not enough by the end.
 
+From 2.2 m the downward camera sees 1.8-2.6 m to each side, and the estimate
+came home 2.19 m off: flying on it, the marker would just have been in view. The last leg now climbs to as much as
+4.5 m where the air over it is clear.
+
+**Found on the way, and fixed:**
+
+- **The depth brake looked past the turn.** It stopped the aircraft for
+  anything within 4 m ahead, even past the waypoint it was about to turn at.
+  A tree 2.5 m beyond a turn held it 1.4 m short, for good. It now looks no
+  farther than 1.2 m past the place it is going to (`ScriptMode`,
+  `directStopM`; `test_script`).
+- **The region's dock had grass on its pad.** Its floor is a cell above the
+  ground, and only what already stood there was painted: tufts stayed on the
+  pad, with holes between them and gaps under the walls. The floor is now one
+  level layer (`carveDock`; `world_hd_check`).
+
 ## Not modelled
 
 - **Ground effect and the box's own downwash recirculation** in the last

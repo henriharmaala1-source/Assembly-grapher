@@ -698,13 +698,7 @@ int main(int argc, char** argv) {
             }
         }
         const StateEstimator::State es = est.state();
-        wm.with([&](WorldState& s) {
-            s.estValid = es.valid;
-            s.estPe = es.pe; s.estPn = es.pn; s.estPu = es.pu;
-            s.estVe = es.ve; s.estVn = es.vn; s.estVu = es.vu;
-            s.estSpeed = es.speedMs; s.estEphM = es.ephM;
-            s.estGpsDenied = es.gpsDenied; s.estFeedingFc = feeding;
-        });
+        wm.with([&](WorldState& s) { estimateToWorld(es, feeding, s); });
 
         // UNLESS THE FC FLIES ON GPS THE PI-SIDE ESTIMATOR NEVER STARTS (it
         // initialises from a GPS fix only, and a logged GPS is not fused), so without this the mission hovers in SETTLE(no-est)

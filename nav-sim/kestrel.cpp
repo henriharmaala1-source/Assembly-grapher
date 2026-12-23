@@ -349,7 +349,7 @@ int cmdBench(std::vector<std::string> args) {
     // is distance flown safely, so: travel, how far from the spawn it ended,
     // how much distinct ground it saw, and how many times it went round --
     // travel/net is the looping factor freeM scores 29.5 on.
-    std::printf("%-8s %-8s %-5s %-21s %9s %8s %6s %7s %9s\n",
+    std::printf("%-8s %-8s %-5s %-30s %9s %8s %6s %7s %9s\n",
                 "policy", "world", "seed", "outcome", "travel", "net",
                 "cells", "loops", "minClr");
     for (Pol pol : {Pol::Random, Pol::FreeM, Pol::Goal, Pol::Score,
@@ -359,7 +359,7 @@ int cmdBench(std::vector<std::string> args) {
             std::find(only.begin(), only.end(), polName(pol)) == only.end())
             continue;
         double sum = 0, sumNet = 0; long long sumCells = 0;
-        int runs = 0, coll = 0, collUnknown = 0;
+        int runs = 0, coll = 0, collUnknown = 0, collBelow = 0;
         // EPISODES IN PARALLEL. Each (world, seed) is an independent
         // VoxelEnv with its own seeded randomness, so running them side by
         // side changes nothing but the wall clock: the same numbers, printed
@@ -434,8 +434,11 @@ int cmdBench(std::vector<std::string> args) {
             // In a world with materials, what it hit as well.
             if (st.collisions && st.hitMaterial >= 0)
                 oc = oc.substr(0, oc.size() - 1) + ":" + sim::materialName(uint8_t(st.hitMaterial)) + ")";
+            // THE GROUND is a failure of its own: a camera that looks ahead
+            // never sees it, and no planner here is told its height.
+            if (st.collisions && st.hitBelow) oc += " below";
             const float loops = st.travelM / std::max(0.1f, st.netDispM);
-            std::printf("%-8s %-8s %-5d %-21s %9.1f %8.1f %6d %6.1fx %9.2f\n",
+            std::printf("%-8s %-8s %-5d %-30s %9.1f %8.1f %6d %6.1fx %9.2f\n",
                         polName(pol), w.c_str(), s, oc.c_str(), st.travelM,
                         st.netDispM, st.cellsVisited, loops, st.minClearM);
             std::fflush(stdout);
@@ -443,12 +446,13 @@ int cmdBench(std::vector<std::string> args) {
             ++runs;
             coll += st.collisions ? 1 : 0;
             collUnknown += (st.collisions && st.hitUnknown) ? 1 : 0;
+            collBelow += (st.collisions && st.hitBelow) ? 1 : 0;
         }
         for (std::thread& th : pool) th.join();
         const double r = std::max(1, runs);
-        std::printf("  -> %-8s runs %d  collisions %d (%d into unknown)  mean travel %.1f m  "
+        std::printf("  -> %-8s runs %d  collisions %d (%d into unknown, %d the ground)  mean travel %.1f m  "
                     "net %.1f m  cells %.0f  loops %.1fx\n\n",
-                    polName(pol), runs, coll, collUnknown, sum / r, sumNet / r,
+                    polName(pol), runs, coll, collUnknown, collBelow, sum / r, sumNet / r,
                     double(sumCells) / r, sum / std::max(0.1, sumNet));
     }
     // WHAT IT WAS FLOWN THROUGH (VoxelEnv::difficulty): the same worlds and

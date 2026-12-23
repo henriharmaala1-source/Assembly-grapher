@@ -18,22 +18,19 @@
 namespace sim {
 
 namespace {
-// True clearance from the WORLD, for scoring only -- never fed to the policy.
-// Same rule as voxel_sim: a harness that scores the plan against the map it
-// planned with passes no matter how wrong the map is.
-float trueClearance(const VoxelWorld& w, float x, float y, float z, float maxR) {
+// Is there room to begin here? To the cells' CENTRES, as it always was, so that
+// every episode in docs/ still begins where it did -- and never touching.
+bool roomToStart(const VoxelWorld& w, float x, float y, float z, float want, float robotR) {
     int cx, cy, cz; w.worldToCell(x, y, z, cx, cy, cz);
-    const int r = int(maxR / w.cell()) + 1;
-    float best = maxR;
+    const int r = int((want + 0.5f) / w.cell()) + 1;
     for (int dz = -r; dz <= r; ++dz)
         for (int dy = -r; dy <= r; ++dy)
             for (int dx = -r; dx <= r; ++dx) {
                 if (!w.solid(cx + dx, cy + dy, cz + dz)) continue;
                 float wx, wy, wz; w.cellCentre(cx + dx, cy + dy, cz + dz, wx, wy, wz);
-                const float d = std::sqrt((wx-x)*(wx-x) + (wy-y)*(wy-y) + (wz-z)*(wz-z));
-                if (d < best) best = d;
+                if (std::sqrt((wx-x)*(wx-x) + (wy-y)*(wy-y) + (wz-z)*(wz-z)) < want) return false;
             }
-    return best;
+    return w.clearance(x, y, z, want) >= robotR;
 }
 }  // namespace
 
@@ -573,8 +570,7 @@ float VoxelEnv::goalPathM(float cellM) const {
         const float wx = lo[0] + (x + 0.5f) * cellM;
         const float wy = lo[1] + (y + 0.5f) * cellM;
         const float wz = lo[2] + (z + 0.5f) * cellM;
-        return trueClearance(I.world, wx, wy, wz, cfg_.robotR + 0.05f)
-               >= cfg_.robotR;
+        return I.world.clearance(wx, wy, wz, cfg_.robotR + 0.05f) >= cfg_.robotR;
     };
 
     // Dijkstra, because the edge costs are 1, sqrt(2) and sqrt(3) cells and a
@@ -623,7 +619,7 @@ VoxelEnv::Difficulty VoxelEnv::difficulty(int samples) const {
     std::vector<float> runs, gaps;
     for (int tries = 0; tries < 50 * samples && int(gaps.size()) < samples; ++tries) {
         const float x = x0 + u01() * sx, y = y0 + u01() * sy;
-        const float c = trueClearance(w, x, y, z, 3.f);
+        const float c = w.clearance(x, y, z, 3.f);
         if (c < cfg_.robotR) continue;                    // the airframe does not fit here
         const float a = 2.f * sim::PI_F * u01();
         runs.push_back(w.raycast(x, y, z, std::sin(a), std::cos(a), 0.f, 30.f));
@@ -828,7 +824,7 @@ void VoxelEnv::reset(const std::string& world, unsigned seed) {
                 const float x = x0 + urand() * (x1 - x0);
                 const float y = y0 + urand() * (y1 - y0);
                 if (sep > 0.f && std::hypot(x - fromX, y - fromY) < sep) continue;
-                if (trueClearance(I.world, x, y, z, want + 0.5f) >= want) {
+                if (roomToStart(I.world, x, y, z, want, cfg_.robotR)) {
                     ox = x; oy = y; return true;
                 }
             }
@@ -858,14 +854,14 @@ void VoxelEnv::reset(const std::string& world, unsigned seed) {
     // forest now gets the same courtesy: nudge outward until there is room.
     {
         const float want = cfg_.robotR * 1.6f;
-        if (trueClearance(I.world, I.px, I.py, I.pz, want + 0.5f) < want) {
+        if (!roomToStart(I.world, I.px, I.py, I.pz, want, cfg_.robotR)) {
             const float sx = I.px, sy = I.py;
             bool found = false;
             for (float r = 1.f; r <= 12.f && !found; r += 1.f)
                 for (int a = 0; a < 24 && !found; ++a) {
                     const float th = a * 2.f * sim::PI_F / 24.f;
                     const float x = sx + r * std::cos(th), y = sy + r * std::sin(th);
-                    if (trueClearance(I.world, x, y, I.pz, want + 0.5f) >= want) {
+                    if (roomToStart(I.world, x, y, I.pz, want, cfg_.robotR)) {
                         I.px = x; I.py = y; found = true;
                     }
                 }
@@ -993,6 +989,7 @@ EnvStep VoxelEnv::step(int action) {
     I.yaw += yawRate * dt;
     const float moved = std::sqrt((nx-I.px)*(nx-I.px) + (ny-I.py)*(ny-I.py)
                                 + (nz-I.pz)*(nz-I.pz));
+    const float from[3] = {I.px, I.py, I.pz}, to[3] = {nx, ny, nz};
     I.px = nx; I.py = ny; I.pz = nz;
     I.trail.push_back(cv::Point2f(I.px, I.py));
     I.travel += moved;
@@ -1000,7 +997,8 @@ EnvStep VoxelEnv::step(int action) {
     if (speed < 0.1f) ++I.stopped;
 
     // --- score against TRUTH, which the policy never sees ------------------
-    const float clr = trueClearance(I.world, I.px, I.py, I.pz, 1.2f);
+    VoxelWorld::Nearest touched;
+    const float clr = I.world.clearanceAlong(from, to, 1.2f, &touched);
     I.minClear = std::min(I.minClear, clr);
     const bool hit = clr < cfg_.robotR;
     if (hit) ++I.collisions;
@@ -1009,20 +1007,11 @@ EnvStep VoxelEnv::step(int action) {
     // just hit. With maskUnsafe on, flying into a cell already marked OCCUPIED
     // should not be reachable; if it is, the veto has a bug. UNKNOWN is the
     // honest failure and points at sensing range instead.
-    if (hit) out.hitUnknown = I.map.stateAt(I.px, I.py, I.pz) != VoxelMap::OCCUPIED;
-    if (hit && I.world.hasMaterials()) {
-        const float c = I.world.cell(), R = cfg_.robotR + c;
-        float bd = 1e9f;
-        for (float dz = -R; dz <= R; dz += c)
-            for (float dy = -R; dy <= R; dy += c)
-                for (float dx = -R; dx <= R; dx += c) {
-                    int i, j, k;
-                    I.world.worldToCell(I.px + dx, I.py + dy, I.pz + dz, i, j, k);
-                    if (!I.world.solid(i, j, k)) continue;
-                    const float d = dx * dx + dy * dy + dz * dz;
-                    if (d < bd) { bd = d; out.hitMaterial = I.world.matAt(i, j, k); }
-                }
-    }
+    // OF WHAT WAS TOUCHED. It asked about the cell the aircraft's own centre was
+    // in, which nothing ever marks OCCUPIED: every crash read as "unknown".
+    if (hit) out.hitUnknown = I.map.stateAt(touched.x, touched.y, touched.z) != VoxelMap::OCCUPIED;
+    if (hit) out.hitBelow = I.pz - touched.z > 2.f * std::hypot(touched.x - I.px, touched.y - I.py);
+    if (hit && I.world.hasMaterials()) out.hitMaterial = touched.mat;
 
     // --- sense: render, integrate. The map is one the policy BUILT ---------
     CamPose pose; pose.e = I.px; pose.n = I.py; pose.u = I.pz; pose.yawDeg = I.yaw;

@@ -29,6 +29,15 @@
 
 namespace ksitl {
 namespace {
+// What the airframe touched, where, for a verdict.
+std::string hitWords(const kshow::FlightShow& f) {
+    const kshow::FlightStats& st = f.stats();
+    char b[160];
+    std::snprintf(b, sizeof b, "%d contact(s), closest %.2f m to %s at %.0f,%.0f, %.0f m up", st.collisions,
+                  double(st.minClearM), st.minClearMaterial >= 0 ? sim::materialName(uint8_t(st.minClearMaterial)) : "it",
+                  double(st.minClearE), double(st.minClearN), double(st.minClearUp));
+    return b;
+}
 
 constexpr double kPi = 3.14159265358979323846;
 
@@ -631,6 +640,7 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
         const double A = fp.dockHalfM, off = std::hypot(tdE, tdN);
         const double sq = std::fabs(std::remainder(tdYaw, 90.0));
         if (!liftedOff) v = "NEVER FLEW";
+        else if (f.stats().collisions) v = "HIT THE WORLD on the way: " + hitWords(f);
         else if (rimContact) v = "HIT THE RIM";
         else if (!touchedDown) v = "NEVER TOUCHED DOWN in the dock";
         else if (std::fabs(tdE) > A || std::fabs(tdN) > A) v = "MISSED THE BOX";
@@ -1568,7 +1578,8 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
         std::printf("[sitl] REVISIT: back on the VIO alone %.2f m off the spot (VIO error %.2f m after %.0f m); the camera "
                     "found it from %.0f m to %.2f m, from 15 m to %.2f m; %d of %d matches\n",
                     errReturn, vioErrReturn, flownM, double(a.altM), errHigh, errFound, findOk, finds);
-        if (errFound < 0) v = "NEVER FOUND THE SPOT";
+        if (f.stats().collisions) v = "HIT THE WORLD on the way: " + hitWords(f);
+        else if (errFound < 0) v = "NEVER FOUND THE SPOT";
         else if (errFound > 1.0) v = "FOUND IT ONLY ROUGHLY";
         else if (rimContact) v = "FOUND THE SPOT, HIT THE RIM";
         else if (!touchedDown) v = "FOUND THE SPOT, NEVER TOUCHED DOWN";

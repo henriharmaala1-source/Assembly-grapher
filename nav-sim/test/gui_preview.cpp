@@ -29,21 +29,9 @@
 
 using namespace sim;
 
+// Scoring only, never fed to the planner: VoxelWorld::clearance.
 static float trueClearance(const VoxelWorld& w, float x, float y, float z, float maxR) {
-    int cx, cy, cz; w.worldToCell(x, y, z, cx, cy, cz);
-    const int R = int(std::ceil(maxR / w.cell()));
-    float best = maxR;
-    for (int dz = -R; dz <= R; ++dz)
-        for (int dy = -R; dy <= R; ++dy)
-            for (int dx = -R; dx <= R; ++dx) {
-                if (!w.solid(cx+dx, cy+dy, cz+dz)) continue;
-                float wx, wy, wz; w.cellCentre(cx+dx, cy+dy, cz+dz, wx, wy, wz);
-                float ex = std::max(0.f, std::fabs(wx-x) - w.cell()*0.5f);
-                float ey = std::max(0.f, std::fabs(wy-y) - w.cell()*0.5f);
-                float ez = std::max(0.f, std::fabs(wz-z) - w.cell()*0.5f);
-                best = std::min(best, std::sqrt(ex*ex + ey*ey + ez*ez));
-            }
-    return best;
+    return w.clearance(x, y, z, maxR);
 }
 
 int main(int argc, char** argv) {

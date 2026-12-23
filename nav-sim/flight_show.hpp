@@ -15,7 +15,11 @@
 // maps only while the aircraft is still, one fresh map per stop, and the
 // mission moves in certified straight legs between stops (move-stop-sense).
 // The mission's leg-length gate gets the true position, as it does in
-// test_voxel_nav's closed loop (a flight estimate would be there aboard).
+// test_voxel_nav's closed loop -- UNLESS A REAL AUTOPILOT FLIES (`kestrel
+// sitl`): then the mission and the script steer by what the aircraft itself
+// would have, its FC's telemetry and estimate (Plant::telemetry). They used to
+// get the truth there too, so a "no GPS" flight found its way on a position it
+// did not have.
 //
 // What is simulated is only what cannot run here: the world, the camera's
 // pixels, and the airframe -- yaw rate = stick x 90 deg/s, forward speed
@@ -82,20 +86,18 @@ public:
     // z forward -- librealsense's, which the SLAM bridge's extrinsics assume)
     // and on timeS()'s clock, for a stereo-inertial SLAM. None by default.
     virtual void takeImu(std::vector<sim::ImuRaw>& out) { out.clear(); }
-    // The FC's EKF health (EKF_STATUS_REPORT), when there is an FC. False: none.
-    virtual bool fcEkf(float& velVar, float& posVar, uint16_t& flags) const {
-        (void)velVar; (void)posVar; (void)flags; return false;
-    }
+    // WHAT THE AIRCRAFT KNOWS OF ITSELF: its FC's telemetry and its own
+    // position estimate, put into the world model as main.cpp does -- the
+    // estimate in the WORLD's frame (it starts at the spawn, which is where the
+    // FC's origin is), and as wrong as it really is. False, and `s` untouched:
+    // this plant has no estimator, and FlightShow gives it the truth.
+    virtual bool telemetry(double nowS, WorldState& s) { (void)nowS; (void)s; return false; }
     // Whether the aircraft's module (the depth camera, the map, the VIO) runs
     // while the plant is not flyable -- aboard it does, for the FC's pre-arm
     // proximity and a GNSS-denied FC's position. A plant whose flight is the
     // FC's own (kestrel sitl --gcs-mission, --revisit) says no: nothing of it
     // is sent, and it is most of the cost of a tick.
     virtual bool moduleWhileIdle() const { return true; }
-    // The FC's GNSS fix type (0 none, 3 3D), as GPS_RAW_INT reports it; < 0
-    // where there is no FC to ask (the kinematic plant).
-    virtual int gnssFix() const { return -1; }
-    virtual int fcPosSource() const { return -1; }   // FcTelemetry::posSource
 };
 
 // WORLD "place" (kestrel sitl --place DIR) is built from a map folder by
@@ -246,7 +248,7 @@ public:
 
     // Distance from (x,y,z) to the nearest solid voxel of the TRUE world,
     // up to `upTo`.
-    float clearance(float x, float y, float z, float upTo, int* material = nullptr) const;
+    float clearance(float x, float y, float z, float upTo) const;
 
 private:
     class Source;
@@ -270,8 +272,9 @@ private:
     double lastProxS_ = -1e9;              // ...and voxProxStampS
     void  telemetry();
     void  feedVision();
-    bool  plantLastSet_ = false;           // a Plant's pose at the last tick's end
-    float plantLastE_ = 0.f, plantLastN_ = 0.f;
+    void score(bool counted, bool ground, float dt);
+    bool  scoredSet_ = false;              // where score() last had it
+    sim::CamPose scoredAt_;
     sim::CamPose vantage_;
     std::unique_ptr<sim::VoxelMap> disp_[2];
     long dispCount_ = -1, dispSeen_ = -1;

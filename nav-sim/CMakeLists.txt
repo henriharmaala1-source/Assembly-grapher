@@ -527,6 +527,7 @@ add_executable(kestrel
   ../onboard/src/mavlink_backend.cpp
   ../onboard/src/mavlink_v2.cpp
   ../onboard/src/byte_link.cpp
+  ../onboard/src/state_estimator.cpp
   ${KESTREL_SERIAL_SRC}
   # ... and its pictures, drawn from snapshots of it; read-only.
   flight_view.cpp
@@ -605,6 +606,15 @@ if(BUILD_TESTS)
   # 30 s per world at 424x240 in CI: the default 848x480 x 45 s timed out at
   # 90 s on the Windows runner. Full resolution is for sweeps, by hand.
   add_test(NAME flight_show_check COMMAND flight_show_check 30)
+  # The simulator's own judgement -- contact, clock, and what a flight steers on
+  # (test/scoring_check.cpp): every number in docs/ rests on it.
+  add_executable(scoring_check test/scoring_check.cpp flight_show.cpp rl_env.cpp ego_planner.cpp
+                 ../onboard/src/mission_compile.cpp ${KESTREL_AUTONOMY_SRC})
+  target_include_directories(scoring_check PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../onboard/include
+    ${OpenCV_INCLUDE_DIRS})
+  target_link_libraries(scoring_check PRIVATE navcore ${OpenCV_LIBS})
+  add_test(NAME scoring_check COMMAND scoring_check)
   # kestrel sitl --revisit's camera half: learn the dock from 25 m, find it
   # again from up to 15 m off (dock_video's DownCam, navcore's place memory).
   add_executable(revisit_check test/revisit_check.cpp dock_video.cpp geo_world.cpp atr.cpp flight_show.cpp

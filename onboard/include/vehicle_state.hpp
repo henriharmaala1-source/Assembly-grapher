@@ -8,6 +8,7 @@
 
 #include "control_types.hpp"
 #include "fc_link.hpp"
+#include "state_estimator.hpp"
 #include "world_model.hpp"
 
 inline void vehicleFromTelemetry(const FcTelemetry& t, double nowS, WorldState& s) {
@@ -25,6 +26,15 @@ inline void vehicleFromTelemetry(const FcTelemetry& t, double nowS, WorldState& 
     s.fcEkfValid = t.ekfValid; s.fcEkfVelVar = t.ekfVelVar;
     s.fcEkfPosVar = t.ekfPosHorizVar; s.fcEkfFlags = t.ekfFlags;
     s.vehMode = "FC";
+}
+
+// The Pi's own estimate, likewise: main.cpp and the simulator both.
+inline void estimateToWorld(const StateEstimator::State& es, bool feeding, WorldState& s) {
+    s.estValid = es.valid;
+    s.estPe = es.pe; s.estPn = es.pn; s.estPu = es.pu;
+    s.estVe = es.ve; s.estVn = es.vn; s.estVu = es.vu;
+    s.estSpeed = es.speedMs; s.estEphM = es.ephM;
+    s.estGpsDenied = es.gpsDenied; s.estFeedingFc = feeding;
 }
 
 // What this tick asks of the FC: a return, a landing, or the command -- live

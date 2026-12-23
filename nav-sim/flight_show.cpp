@@ -207,46 +207,58 @@ const cv::Mat& FlightShow::lastDepth() const { return src_->last; }
 const sim::CamPose& FlightShow::lastDepthPose() const { return src_->lastPose; }
 long FlightShow::depthFrames() const { return src_->count; }
 
-float FlightShow::clearance(float px, float py, float pz, float upTo, int* material) const {
-    const sim::VoxelWorld& w = *world_;
-    const float c = w.cell();
-    int cx, cy, cz;
-    w.worldToCell(px, py, pz, cx, cy, cz);
-    const int r = int(std::ceil(upTo / c)) + 1;
-    float best = upTo;
-    for (int z = cz - r; z <= cz + r; ++z)
-        for (int y = cy - r; y <= cy + r; ++y)
-            for (int x = cx - r; x <= cx + r; ++x) {
-                if (!w.solid(x, y, z)) continue;
-                const float bx0 = w.ox() + x * c, by0 = w.oy() + y * c, bz0 = w.oz() + z * c;
-                const float dx = std::max({bx0 - px, 0.f, px - (bx0 + c)});
-                const float dy = std::max({by0 - py, 0.f, py - (by0 + c)});
-                const float dz = std::max({bz0 - pz, 0.f, pz - (bz0 + c)});
-                const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
-                if (d < best) {
-                    best = d;
-                    if (material) *material = w.hasMaterials() ? int(w.matAt(x, y, z)) : -1;
-                }
-            }
-    return best;
+float FlightShow::clearance(float px, float py, float pz, float upTo) const {
+    return world_->clearance(px, py, pz, upTo);
 }
 
 // Telemetry the aircraft would have (test_voxel_nav's closed loop).
 void FlightShow::telemetry() {
     wm_.with([&](WorldState& s) {
         s.tickMonoS = monoNowS();
+        s.missionGo = true;
+        if (p_.plant && p_.plant->telemetry(s.tickMonoS, s)) return;      // what the aircraft knows
         s.vehYawDeg = truth_.yawDeg; s.vehGroundspeed = std::fabs(v_);
         s.estValid = true; s.estPe = truth_.e; s.estPn = truth_.n;
-        s.estSpeed = std::fabs(v_); s.missionGo = true;
+        s.estSpeed = std::fabs(v_);
         s.vehAltM = truth_.u - floorZ_;
         if (p_.vio || p_.slam) { s.vehRollDeg = truth_.rollDeg; s.vehPitchDeg = truth_.pitchDeg; }
-        // The FC's own estimator, as main.cpp passes it on (MissionController
-        // holds when it fails).
-        if (p_.plant) s.fcEkfValid = p_.plant->fcEkf(s.fcEkfVelVar, s.fcEkfPosVar, s.fcEkfFlags);
-        if (p_.plant && p_.plant->gnssFix() >= 0) s.vehFix = p_.plant->gnssFix();
-        if (p_.plant) s.fcPosSource = p_.plant->fcPosSource();
         s.vehArmed = true;                 // it only runs airborne
     });
+}
+
+// THE SCORE, on the truth, in EVERY phase of a flight. It used to run only
+// while the autonomy flew: an autopilot's own mission, a take-off and a landing
+// could go through a house unseen, and the clock stopped when a script ended.
+//   counted  time and distance too (the autonomy's flight)
+//   ground   it may be on the ground: touching something under a metre up is
+//            standing, landing or lifting off, not a collision
+void FlightShow::score(bool counted, bool ground, float dt) {
+    if (!scoredSet_) { scoredAt_ = truth_; scoredSet_ = true; }
+    const float from[3] = {scoredAt_.e, scoredAt_.n, scoredAt_.u}, to[3] = {truth_.e, truth_.n, truth_.u};
+    scoredAt_ = truth_;
+    if (counted) {
+        stats_.timeS += dt;
+        stats_.travelM += std::hypot(to[0] - from[0], to[1] - from[1]);
+        stats_.netM = std::hypot(truth_.e - spawnE_, truth_.n - spawnN_);
+        const int n = int(std::sqrt(double(visited_.size())));
+        const int ce = int(truth_.e), cn = int(truth_.n);
+        if (ce >= 0 && cn >= 0 && ce < n && cn < n && !visited_[size_t(cn) * n + ce]) {
+            visited_[size_t(cn) * n + ce] = 1;
+            ++stats_.cells;
+        }
+        const cv::Point3f& b = trail_.back();
+        if (std::hypot(truth_.e - b.x, truth_.n - b.y) > 0.1f) trail_.push_back({truth_.e, truth_.n, truth_.u});
+    }
+    if (ground && std::min(from[2], to[2]) - floorZ_ < 1.f) { inContact_ = false; return; }
+    sim::VoxelWorld::Nearest near;
+    const float cl = world_->clearanceAlong(from, to, 2.f, &near);
+    if (cl < stats_.minClearM) {
+        stats_.minClearM = cl;
+        stats_.minClearE = truth_.e; stats_.minClearN = truth_.n; stats_.minClearUp = truth_.u - floorZ_;
+        stats_.minClearMaterial = near.any && world_->hasMaterials() ? int(near.mat) : -1;
+    }
+    if (cl < kBodyR && !inContact_) ++stats_.collisions;
+    inContact_ = cl < kBodyR;
 }
 
 // Each NEW valid VIO/SLAM pose to the plant, once (fc_odometry.hpp, as
@@ -292,6 +304,7 @@ void FlightShow::tick() {
         if (p_.plant->timeS() >= 0.0 && p_.plant->moduleWhileIdle()) {
             telemetry(); mod_->run(cv::Mat(), wm_); feedVision();
         }
+        score(false, true, dt);
         return;
     }
     telemetry();
@@ -349,7 +362,10 @@ void FlightShow::tick() {
 
     ControlCmd c;
     if (script_) {
-        if (scriptEnded_) return;                      // landed / home: the flight is over
+        if (scriptEnded_) {                            // landed / home, or the FC is seeing to that
+            if (p_.plant) score(true, true, dt);
+            return;
+        }
         wm_.with([&](WorldState& s) {
             ControlCtx cx;
             cx.dt = dt; cx.frameW = p_.camW; cx.frameH = p_.camH;
@@ -377,23 +393,23 @@ void FlightShow::tick() {
         ++stats_.legs;
         Leg l;
         l.e0 = truth_.e; l.n0 = truth_.n; l.bearingDeg = s.voxLegBearingDeg;
-        l.lengthM = std::hypot(s.missionWpE - truth_.e, s.missionWpN - truth_.n);
+        l.lengthM = std::hypot(s.missionWpE - s.estPe, s.missionWpN - s.estPn);
         legs_.push_back(l);
     }
     phase_ = s.missionPhase;
-    if (phase_ == "STUCK") { stats_.stuck = true; return; }
+    if (phase_ == "STUCK") {
+        stats_.stuck = true;
+        if (p_.plant) score(true, false, dt);
+        return;
+    }
 
-    float stepE, stepN;
+    // (Distance is counted from where the LAST tick ended, in score(): a
+    // plant's ready() has already moved truth_ to its newest pose, and
+    // measuring across step() alone read 6.5 m for ~20 flown.)
     if (p_.plant) {
-        // From where the LAST tick ended, not where this one began: ready()
-        // has already moved truth_ to the plant's newest pose (the frame is
-        // rendered from it), and measuring across step() alone counted only
-        // the few milliseconds inside it -- 6.5 m reported for ~20 flown.
-        if (!plantLastSet_) { plantLastE_ = truth_.e; plantLastN_ = truth_.n; plantLastSet_ = true; }
         p_.plant->step(c, dt, truth_, v_);
-        stepE = truth_.e - plantLastE_; stepN = truth_.n - plantLastN_;
-        plantLastE_ = truth_.e; plantLastN_ = truth_.n;
     } else {
+        if (!scoredSet_) { scoredAt_ = truth_; scoredSet_ = true; }
         // The airframe: pitch -> forward speed (lagged), yaw -> yaw rate.
         const float tau = 0.35f, vPerPitch = 1.f / MissionController::Params().cruise;
         truth_.yawDeg += c.yaw * 90.f * dt;
@@ -404,32 +420,10 @@ void FlightShow::tick() {
         // into the floor slab.
         truth_.u = std::max(floorZ_ + 0.2f, truth_.u + c.throttle * 0.8f * dt);
         const float a = truth_.yawDeg * kPi / 180.f;
-        stepE = std::sin(a) * v_ * dt; stepN = std::cos(a) * v_ * dt;
-        truth_.e += stepE; truth_.n += stepN;
+        truth_.e += std::sin(a) * v_ * dt; truth_.n += std::cos(a) * v_ * dt;
     }
     ++ticks_;
-
-    stats_.timeS += dt;
-    stats_.travelM += std::hypot(stepE, stepN);
-    stats_.netM = std::hypot(truth_.e - spawnE_, truth_.n - spawnN_);
-    int clMat = -1;
-    const float cl = clearance(truth_.e, truth_.n, truth_.u, 2.f, &clMat);
-    if (cl < stats_.minClearM) {
-        stats_.minClearM = cl;
-        stats_.minClearE = truth_.e; stats_.minClearN = truth_.n; stats_.minClearUp = truth_.u - floorZ_;
-        stats_.minClearMaterial = clMat;
-    }
-    if (cl < kBodyR && !inContact_) ++stats_.collisions;
-    inContact_ = cl < kBodyR;
-    const int n = int(std::sqrt(double(visited_.size())));
-    const int ce = int(truth_.e), cn = int(truth_.n);
-    if (ce >= 0 && cn >= 0 && ce < n && cn < n && !visited_[size_t(cn) * n + ce]) {
-        visited_[size_t(cn) * n + ce] = 1;
-        ++stats_.cells;
-    }
-    const cv::Point3f& b = trail_.back();
-    if (std::hypot(truth_.e - b.x, truth_.n - b.y) > 0.1f)
-        trail_.push_back({truth_.e, truth_.n, truth_.u});
+    score(true, false, dt);
 }
 
 }  // namespace kshow

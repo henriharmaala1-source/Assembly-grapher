@@ -1488,4 +1488,56 @@ void genMaze(VoxelWorld& w, const MazeParams& p,
     if (goalY)  *goalY  = (cy - 1) * pitch + half;
 }
 
+// ------------------------------------------------------------- clearance
+float VoxelWorld::clearance(float px, float py, float pz, float maxR, Nearest* n) const {
+    int x0, y0, z0, x1, y1, z1;
+    worldToCell(px - maxR, py - maxR, pz - maxR, x0, y0, z0);
+    worldToCell(px + maxR, py + maxR, pz + maxR, x1, y1, z1);
+    x0 = std::max(x0, 0); y0 = std::max(y0, 0); z0 = std::max(z0, 0);
+    x1 = std::min(x1, nx_ - 1); y1 = std::min(y1, ny_ - 1); z1 = std::min(z1, nz_ - 1);
+    // Along one axis, from a point to a cell: 0 within it.
+    const auto gap = [this](int i, float o, float p) {
+        const float lo = o + float(i) * cell_;
+        return std::max(std::max(lo - p, p - (lo + cell_)), 0.f);
+    };
+    float best2 = maxR * maxR;
+    bool found = false;
+    int mx = 0, my = 0, mz = 0;
+    for (int z = z0; z <= z1; ++z) {
+        const float dz = gap(z, oz_, pz), dz2 = dz * dz;
+        if (dz2 >= best2) continue;
+        for (int y = y0; y <= y1; ++y) {
+            const float dy = gap(y, oy_, py), dyz2 = dz2 + dy * dy;
+            if (dyz2 >= best2) continue;
+            for (int x = x0; x <= x1; ++x) {
+                const float dx = gap(x, ox_, px), d2 = dyz2 + dx * dx;
+                if (d2 >= best2 || !solid(x, y, z)) continue;
+                best2 = d2; found = true; mx = x; my = y; mz = z;
+            }
+        }
+    }
+    if (n) {
+        *n = Nearest();
+        if (found) { n->any = true; cellCentre(mx, my, mz, n->x, n->y, n->z); n->mat = matAt(mx, my, mz); }
+    }
+    return found ? std::sqrt(best2) : maxR;
+}
+
+float VoxelWorld::clearanceAlong(const float a[3], const float b[3], float maxR, Nearest* n) const {
+    const float d[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+    const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    // Moving by s changes the clearance by s at most: so skip as far as it
+    // could not have dropped below the least found so far.
+    float best = maxR, t = 0.f;
+    if (n) *n = Nearest();
+    for (;;) {
+        const float k = len > 0.f ? t / len : 1.f;
+        Nearest m;
+        const float c = clearance(a[0] + d[0] * k, a[1] + d[1] * k, a[2] + d[2] * k, maxR, n ? &m : nullptr);
+        if (c < best) { best = c; if (n) *n = m; }
+        if (t >= len) return best;
+        t = std::min(len, t + std::max(0.02f, c - best));
+    }
+}
+
 }  // namespace sim

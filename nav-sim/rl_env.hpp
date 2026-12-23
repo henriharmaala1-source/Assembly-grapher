@@ -363,6 +363,9 @@ struct EnvStep {
     float netDispM    = 0.f;
     int   cellsVisited = 0;
     bool  hitUnknown  = false;
+    // hitBelow   what was touched is UNDER the body: the ground, which a camera
+    //             looking ahead never sees. Not the same failure as a wall.
+    bool  hitBelow    = false;
     // ...and, in a world built with materials (genTown, genWoodland), WHAT
     // it hit: the nearest true solid voxel to the body's centre (a Material;
     // -1 when the world has none).

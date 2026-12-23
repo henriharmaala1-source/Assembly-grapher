@@ -243,16 +243,41 @@ bool SitlPlant::fcEkf(float& velVar, float& posVar, uint16_t& flags) const {
     return true;
 }
 
-int SitlPlant::fcPosSource() const {
-    FcTelemetry tel;
-    const_cast<MavlinkBackend&>(fc_).poll(tel);
-    return tel.posSource;
-}
+// main.cpp's fly loop, from "est.setHeading" to "localEstimate", on SITL's
+// clock: under soft lockstep it runs slower than the wall, and a position 0.1 s
+// old there would read as a lost one here.
+bool SitlPlant::telemetry(double now, WorldState& s) {
+    const double sim = timeS();
+    if (sim < 0.0) return false;
+    FcTelemetry t;
+    fc_.poll(t);
+    const auto onSitl = [&](Heard& h, double stamp) {
+        if (stamp != h.stamp) { h.stamp = stamp; h.simT = sim; }
+        return stamp < 0.0 ? stamp : now - (sim - h.simT);
+    };
+    t.localStampS = onSitl(heardLocal_, t.localStampS);
+    t.baroStampS = onSitl(heardBaro_, t.baroStampS);
+    const double vio = s.vioStampS;
+    const double vioAged = onSitl(heardVio_, vio);
 
-int SitlPlant::gnssFix() const {
-    FcTelemetry tel;
-    const_cast<MavlinkBackend&>(fc_).poll(tel);
-    return tel.linkUp ? tel.fixType : -1;
+    const int fix = s.vehFix;
+    vehicleFromTelemetry(t, now, s);
+    if (!t.linkUp) s.vehFix = fix;            // a wall-clock link: slow, not lost
+    est_.setHeading(t.yawDeg);
+    if (lastTelT_ >= 0.0) est_.predict(float(std::max(0.0, sim - lastTelT_)));
+    lastTelT_ = sim;
+    fuseFcGps(est_, t);
+    est_.updateBaro(t.baroAltM);
+    const StateEstimator::State es = est_.state();
+    estimateToWorld(es, false, s);
+    if (!es.valid) {
+        s.vioStampS = vioAged;
+        localEstimate(t, true, now, s, src_);
+        s.vioStampS = vio;
+    }
+    // Both begin where SITL stood: the spawn.
+    s.estPe += spawnE_; s.estPn += spawnN_;
+    return true;
 }
 
 void SitlPlant::fault(const std::string& kind, bool on) {

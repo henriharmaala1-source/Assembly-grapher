@@ -36,6 +36,7 @@
 
 #include "flight_show.hpp"
 #include "mavlink_backend.hpp"   // onboard
+#include "vehicle_state.hpp"     // onboard: telemetry and estimate -> world model
 
 namespace ksitl {
 
@@ -99,9 +100,8 @@ public:
     // switched off), gust (an 8 m/s wind with turbulence), companion-crash /
     // link-stall (nothing this companion sends reaches the FC).
     void fault(const std::string& kind, bool on);
-    bool fcEkf(float& velVar, float& posVar, uint16_t& flags) const override;
-    int gnssFix() const override;
-    int fcPosSource() const override;
+    bool fcEkf(float& velVar, float& posVar, uint16_t& flags) const;
+    bool telemetry(double nowS, WorldState& s) override;
     long proximitySent() const { return proxSent_; }
     bool moduleWhileIdle() const override { return !p_.passenger && !p_.handsOff; }
     long proximityHeld() const { return proxHeld_; }
@@ -145,6 +145,13 @@ private:
     long visSent_ = 0, proxSent_ = 0, proxHeld_ = 0;
     ProxGroundHold prxHold_;
     double lastProxT_ = -1e9;
+    // telemetry(): the Pi's estimator, and which of the two local positions
+    // it uses without one; when each stamp was first seen, on SITL's clock.
+    StateEstimator est_;
+    LocalSource src_ = LocalSource::NONE;
+    struct Heard { double stamp = -1.0, simT = 0.0; };
+    Heard heardLocal_, heardBaro_, heardVio_;
+    double lastTelT_ = -1.0;
     // --oa
     bool oaPending_ = false, oaActive_ = false;
     float oaBearing_ = 0, oaN_ = 0, oaE_ = 0, oaD_ = 0, oaBest_ = 1e9f;

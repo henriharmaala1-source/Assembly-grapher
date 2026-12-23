@@ -179,6 +179,21 @@ public:
         wz = oz_ + (z + 0.5f) * cell_;
     }
 
+    // HOW FAR (x,y,z) IS FROM THE NEAREST SOLID CELL, up to maxR: to the cell's
+    // surface, 0 inside one. THE one answer to "did the airframe touch it" --
+    // for scoring, never for flying (a planner sees its map, not this).
+    //
+    // Five tools each had their own, and the benchmarks' measured to the cell's
+    // CENTRE: up to 0.87 of a cell too generous, so flights that had touched
+    // something were scored clean. Every cell in reach is asked, never a set of
+    // rays: 26 of them once stepped over a 0.2 m trunk. `n`: the nearest cell,
+    // if there is one.
+    struct Nearest { bool any = false; float x = 0, y = 0, z = 0; uint8_t mat = 0; };
+    float clearance(float x, float y, float z, float maxR, Nearest* n = nullptr) const;
+    // The least of it along a straight step (to 1 cm): checked only where a
+    // step ended, a body could cut a corner between two of them.
+    float clearanceAlong(const float a[3], const float b[3], float maxR, Nearest* n = nullptr) const;
+
     // Amanatides & Woo voxel traversal. Returns the metric distance to the
     // first solid cell along the ray, or maxRange if none. `hitTex` receives a
     // per-surface "texture richness" in [0,1] -- see MATERIAL below.

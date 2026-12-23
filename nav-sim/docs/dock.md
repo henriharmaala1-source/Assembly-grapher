@@ -191,29 +191,29 @@ was flown twice:
 Three flights on one seed show that it can be done, not how often. The route
 keeps 1.3 m from the trees, and it came to 0.97 m of one.
 
-**CORRECTED 2026-12-23: the route is flown on the simulator's true position.**
-ArduPilot holds itself on the belly VIO, but where the next turn is and which
-way to go come from the truth (`FlightShow::telemetry`). So the estimate's error
-did not push these flights off their route, and this page used to say it did.
-On its own estimate the aircraft would have been 0.75 m off among the trees, of
-the 1.3 m it keeps, and 2-3 m off in the town. What the flights do show: the
-VIO's drift, ArduPilot steady on it, and the landing on the marker.
+**CORRECTED 2026-12-23: those flights steered by the simulator's true position.**
+ArduPilot held itself on the belly VIO, but where the next turn was and which way
+to go came from the truth. They show the VIO's drift, ArduPilot steady on it and
+the landing on the marker. They do NOT show the aircraft finding its way home.
 
-From 2.2 m the downward camera sees 1.8-2.6 m to each side, and the estimate
-came home 2.19 m off: flying on it, the marker would just have been in view. The last leg now climbs to as much as
-4.5 m where the air over it is clear.
+**Flown on its own estimate, it does not get home.** `kestrel sitl` now steers on
+the FC's telemetry and the aircraft's own estimator (`SitlPlant::telemetry`).
+Region seed 2, ideal sensors, no wind, one flight of each:
 
-**Found on the way, and fixed:**
+| | room 1.3 m / 2 m (the old route) | room 1.5 m / 2.5 m |
+|---|---|---|
+| flown | 44 m | 289 m of 315: the wood and most of the town |
+| estimate off by then | 0.44 m | 3.66 m (1.3 %) |
+| ended | braked in the wood | braked 38 m from the dock |
+| contacts | 0 | 0 |
 
-- **The depth brake looked past the turn.** It stopped the aircraft for
-  anything within 4 m ahead, even past the waypoint it was about to turn at.
-  A tree 2.5 m beyond a turn held it 1.4 m short, for good. It now looks no
-  farther than 1.2 m past the place it is going to (`ScriptMode`,
-  `directStopM`; `test_script`).
-- **The region's dock had grass on its pad.** Its floor is a cell above the
-  ground, and only what already stood there was painted: tufts stayed on the
-  pad, with holes between them and gaps under the walls. The floor is now one
-  level layer (`carveDock`; `world_hd_check`).
+Both ended the same way. `nav direct` flies straight lines, and its depth brake
+stops for anything within 0.8 m of the track; the drift puts a tree or a house
+there; it stands still for good, the goto times out after 120 s, and the script
+lands where it is. The brake is right each time. What is missing is either a way
+ROUND what it stopped for, or a position fix on the way (the place memory
+`--revisit` uses). The planner now asks for room for the drift, up to 2.0 / 3.5 m,
+and says what it got: this wood allows 1.5 / 2.5, which is not enough by the end.
 
 ## Not modelled
 

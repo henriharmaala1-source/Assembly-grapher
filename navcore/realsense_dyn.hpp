@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -115,14 +116,19 @@ public:
     bool haveIMU() const { return haveIMU_; }
     void stop();
     bool running() const { return pipe_ != nullptr; }
+    bool everyMotionSample() const { return cb_ != nullptr; }
 
     // Blocks up to timeoutMs. `out` receives width*height uint16 device units.
     bool waitDepth(std::vector<uint16_t>& out, int& w, int& h, int timeoutMs = 2000);
 
     // One motion sample as delivered. Motion frames arrive at their own rate --
-    // typically 200 Hz gyro against 30 Hz depth -- so a frameset carries
-    // several, and dropping all but the last would throw away most of the
-    // rotation. They are accumulated and handed over whole.
+    // typically 200 Hz gyro against 30 Hz depth. A FRAMESET CARRIES ONLY THE
+    // LAST ONE: rs2_pipeline_wait_for_frames keeps one frame per stream
+    // (aggregator.cpp, _last_set), and this used to say the opposite. So the
+    // pipeline is started with a CALLBACK, through which every sample passes
+    // on its own; they are kept here and handed over whole with the next
+    // depth frame. everyMotionSample() is false only on an SDK too old to
+    // have that call, and then the IMU is not fit to integrate.
     struct Motion {
         bool  isGyro = false;      // false = accelerometer
         float x = 0, y = 0, z = 0; // rad/s for gyro, m/s^2 for accel
@@ -173,6 +179,13 @@ public:
     const std::string& error() const { return err_; }
 
 private:
+    // What the SDK's threads hand over: the newest frameset (an owned frame
+    // reference) and every motion sample since the last one was taken. On the
+    // heap, so that its address outlives a move and the callback's user
+    // pointer stays good until the pipeline has stopped.
+    struct Inbox;
+    static void onFrame(void* frame, void* user);
+    std::shared_ptr<Inbox> cb_;
     void* ctx_ = nullptr;
     void* pipe_ = nullptr;
     void* profile_ = nullptr;

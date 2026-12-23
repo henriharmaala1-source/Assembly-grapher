@@ -38,22 +38,85 @@ int BearingField::elIdx(float elDeg) const {
     return i < 0 ? -1 : (i >= p_.nEl ? -1 : i);
 }
 
+// THE TABLE, WITHOUT AN atan2 AND AN asin PER PIXEL -- and the same table, to
+// the last entry. A hover's wobble rebuilds it on every still frame, and those
+// two calls for each of 407,040 pixels were about a quarter of everything the
+// aircraft computes.
+//
+// What is stored is only which BIN a pixel falls in, so its angle is needed
+// only well enough to say which side of a bin's edge it is on. A polynomial
+// (error under 0.001 of a bin) decides that for every pixel that is not within
+// kEdge of an edge; the other 1.5 % go through exactly the arithmetic every
+// pixel used to. bearing_field_check compares the two entry by entry.
+namespace {
+constexpr float kEdge = 0.004f;                       // of a bin
+
+inline float atanUnit(float z) {                      // |z| <= 1
+    const float s = z * z;
+    return z * (0.99999611f + s * (-0.33317376f + s * (0.19807825f + s * (-0.13233510f +
+           s * (0.079626333f + s * (-0.033606027f + s * 0.0068116736f))))));
+}
+inline float atan2Fast(float y, float x) {
+    const float ax = std::fabs(x), ay = std::fabs(y);
+    const float hi = ax > ay ? ax : ay, lo = ax > ay ? ay : ax;
+    const float a = atanUnit(lo / (hi + 1e-30f));
+    float r = ay > ax ? 1.57079637f - a : a;
+    r = x < 0.f ? 3.14159274f - r : r;
+    return y < 0.f ? -r : r;
+}
+
+struct RowRot { float f, ppx, cr, sr, cpi, spi, kEl, cEl, kAz, nAz; };
+
+// One image row's bins as fractions: no branches, no calls, and nothing that
+// could alias, so that the compiler turns it into vector code.
+void rowBins(float* __restrict el, float* __restrict az, int cols, float ry0, const RowRot q) {
+    const float r0s = ry0 * q.sr, r0c = ry0 * q.cr;
+    for (int u = 0; u < cols; ++u) {
+        const float rx = (float(u) - q.ppx) / q.f;
+        const float x1 = rx * q.cr - r0s, y1 = rx * q.sr + r0c;
+        const float y2 = y1 * q.cpi - q.spi, z2 = y1 * q.spi + q.cpi;
+        el[u] = atan2Fast(-y2, std::sqrt(x1 * x1 + z2 * z2)) * q.kEl + q.cEl;
+        const float a = atan2Fast(x1, z2) * q.kAz;
+        az[u] = a < 0.f ? a + q.nAz : a;
+    }
+}
+}  // namespace
+
 void BearingField::rebuildTable(const DepthCamera& cam, float pitchDeg,
                                 float rollDeg, int rows, int cols) {
     tblRows_ = rows; tblCols_ = cols; tblPitch_ = pitchDeg; tblRoll_ = rollDeg;
     sigCoef_ = p_.subpixelPx / std::max(1e-6f, cam.fpx() * 0.05f);
-    binRow_.assign(size_t(rows) * cols, -1);
-    binAz_.assign(size_t(rows) * cols, 0);
+    binRow_.resize(size_t(rows) * cols);
+    binAz_.resize(size_t(rows) * cols);
     const float cr = std::cos(rollDeg * PI_F_ / 180.f);
     const float sr = std::sin(rollDeg * PI_F_ / 180.f);
     const float cpi = std::cos(pitchDeg * PI_F_ / 180.f);
     const float spi = std::sin(pitchDeg * PI_F_ / 180.f);
     const float f = cam.fpx(), fy = cam.fy(), ppx = cam.ppx(), ppy = cam.ppy();
     const float elSpan = p_.elMaxDeg - p_.elMinDeg;
+    const RowRot q{f, ppx, cr, sr, cpi, spi,
+                   180.f / PI_F_ / elSpan * p_.nEl, -p_.elMinDeg / elSpan * p_.nEl,
+                   180.f / PI_F_ / 360.f * p_.nAz, float(p_.nAz)};
     cv::parallel_for_(cv::Range(0, rows), [&](const cv::Range& rr) {
+    std::vector<float> el(static_cast<size_t>(cols)), az(static_cast<size_t>(cols));
     for (int v = rr.start; v < rr.end; ++v) {
         const float ry0 = (float(v) - ppy) / fy;
+        rowBins(el.data(), az.data(), cols, ry0, q);
+        int32_t* rowOut = &binRow_[size_t(v) * cols];
+        int16_t* azOut = &binAz_[size_t(v) * cols];
         for (int u = 0; u < cols; ++u) {
+            const float e = el[size_t(u)], a = az[size_t(u)];
+            if (e < -kEdge || e > float(p_.nEl) + kEdge) { rowOut[u] = -1; azOut[u] = 0; continue; }
+            const int ie = int(e), ia = int(a);
+            const float fe = e - float(ie), fa = a - float(ia);
+            if (e > kEdge && fe > kEdge && fe < 1.f - kEdge && fa > kEdge && fa < 1.f - kEdge) {
+                rowOut[u] = int32_t(ie) * p_.nAz;
+                azOut[u] = int16_t(ia);
+                continue;
+            }
+            // Too close to an edge to call: the exact arithmetic.
+            rowOut[u] = -1;
+            azOut[u] = 0;
             const float rx = (float(u) - ppx) / f;
             const float x1 = rx * cr - ry0 * sr;
             const float y1 = rx * sr + ry0 * cr;
@@ -61,13 +124,11 @@ void BearingField::rebuildTable(const DepthCamera& cam, float pitchDeg,
             // Body frame, yaw NOT applied: that is what makes the shift exact.
             const float dx = x1, dy = z2, dz = -y2;
             const float L = std::sqrt(dx*dx + dy*dy + dz*dz);
-            const float el = std::asin(std::max(-1.f, std::min(1.f, dz / L)))
-                           * 180.f / PI_F_;
-            if (el < p_.elMinDeg || el >= p_.elMaxDeg) continue;
-            const int ie = int((el - p_.elMinDeg) / elSpan * p_.nEl);
-            const size_t i = size_t(v) * cols + u;
-            binRow_[i] = int32_t(ie) * p_.nAz;
-            binAz_[i] = int16_t(azIdx(std::atan2(dx, dy) * 180.f / PI_F_));
+            const float eld = std::asin(std::max(-1.f, std::min(1.f, dz / L)))
+                            * 180.f / PI_F_;
+            if (eld < p_.elMinDeg || eld >= p_.elMaxDeg) continue;
+            rowOut[u] = int32_t(int((eld - p_.elMinDeg) / elSpan * p_.nEl)) * p_.nAz;
+            azOut[u] = int16_t(azIdx(std::atan2(dx, dy) * 180.f / PI_F_));
         }
     }
     });

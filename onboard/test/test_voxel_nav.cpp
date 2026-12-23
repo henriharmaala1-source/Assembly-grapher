@@ -305,6 +305,81 @@ int main() {
         std::printf("  ok: moving -> invalid; still again -> new map; SETTLE excluded\n");
     }
 
+    // --------------------------------------------------------------- 1b
+    // THE CAMERA OUT FOR THE WHOLE OF A LEG. No frame said "moving", so the
+    // last vantage's map was carried to the next: from 1.5 m in front of a
+    // wall that returns no depth, 3 m of clear air were certified.
+    std::printf("a dropout across a leg is not the same vantage\n");
+    {
+        struct Blinking : AttitudeOnlySource {
+            using AttitudeOnlySource::AttitudeOnlySource;
+            bool out = false, blind = false;
+            double t = 10.0;
+            double depthTimeS() const override { return t; }
+            bool next(cv::Mat& d, sim::PoseHint& h) override {
+                t += 1.0 / 15.0;
+                if (out || !AttitudeOnlySource::next(d, h)) return false;
+                if (blind) d.setTo(-1.f);
+                return true;
+            }
+        };
+        sim::VoxelWorld w; buildRoom(w, 16.f, 4.f, 0.2f);
+        sim::CamPose truth; truth.e = 8.f; truth.n = 4.f; truth.u = 1.5f;
+        auto* src = new Blinking(w, cp, &truth);
+        VoxelNavModule mod(std::unique_ptr<sim::FrameSource>(src), vp);
+        WorldModel wm;
+        wm.with([](WorldState& s) { s = stillState(); s.missionActive = true; s.missionPhase = "THINK"; });
+        for (int i = 0; i < 10; ++i) mod.run(cv::Mat(), wm);
+        const float before = wm.snapshot().voxLegFreeM;
+        CHECK(before > 1.5f);
+        src->out = true;                                    // MOVE and SETTLE, unseen
+        for (int i = 0; i < 30; ++i) mod.run(cv::Mat(), wm);
+        src->out = false; src->blind = true;                // a wall too close, or too plain, to match
+        mod.run(cv::Mat(), wm);
+        const WorldState s = wm.snapshot();
+        std::printf("  before %.2f m; first frame after the gap: %.2f m on %d frame(s)\n", before, s.voxLegFreeM,
+                    s.voxFrames);
+        CHECK(s.voxLegFreeM <= 0.f);
+        CHECK(s.voxFrames == 1);
+        CHECK(mod.resets() == 2);
+    }
+
+    // --------------------------------------------------------------- 1c
+    std::printf("one map over a route, and the estimate lost\n");
+    {
+        sim::VoxelWorld w; buildRoom(w, 24.f, 4.f, 0.2f);
+        box(w, 6.5f, 6.0f, 9.5f, 6.4f, 4.f, kWallTex);      // 2 m ahead of the start
+        sim::CamPose truth; truth.e = 8.f; truth.n = 4.f; truth.u = 1.5f;
+        VoxelNavModule::Params pp = vp;
+        pp.persistMap = true;
+        VoxelNavModule mod(std::make_unique<AttitudeOnlySource>(w, cp, &truth), pp);
+        WorldModel wm;
+        auto at = [&](float e, bool est) {
+            truth.e = 8.f + e;
+            wm.with([&](WorldState& s) { s = stillState(); s.vehAltM = 1.5f; s.estValid = est; s.estPe = e; });
+        };
+        auto wall = [&](int state) {
+            int n = 0;
+            for (float x = -1.2f; x <= 1.2f; x += 0.25f)
+                for (float z = 0.6f; z <= 2.4f; z += 0.25f)
+                    for (float y = 1.8f; y <= 2.4f; y += 0.25f)        // the face, whichever cell it fell in
+                        n += int(mod.pipeline().map().stateAt(x, y, z)) == state;
+            return n;
+        };
+        at(0.f, true);
+        for (int i = 0; i < 10; ++i) mod.run(cv::Mat(), wm);
+        const int occ = wall(int(sim::VoxelMap::OCCUPIED)), freed = wall(int(sim::VoxelMap::FREE));
+        at(8.f, true);                                      // elsewhere, open ahead
+        for (int i = 0; i < 4; ++i) mod.run(cv::Mat(), wm);
+        at(8.f, false);                                     // the estimate goes, hovering
+        for (int i = 0; i < 12; ++i) mod.run(cv::Mat(), wm);
+        CHECK(!wm.snapshot().voxValid);
+        std::printf("  the wall mapped at the start: %d cells, %d after; free %d -> %d\n", occ,
+                    wall(int(sim::VoxelMap::OCCUPIED)), freed, wall(int(sim::VoxelMap::FREE)));
+        CHECK(occ > 20);
+        CHECK(wall(int(sim::VoxelMap::OCCUPIED)) == occ && wall(int(sim::VoxelMap::FREE)) == freed);
+    }
+
     // ---------------------------------------------------------------- 2
     std::printf("a certified leg is clear in ground truth\n");
     {

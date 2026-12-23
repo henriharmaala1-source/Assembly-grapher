@@ -187,11 +187,35 @@ void VoxelNavModule::run(const cv::Mat& /*colour -- see header*/, WorldModel& wm
     // it. Without a mission the ground speed alone decides. Either way the
     // ground speed can veto: it catches motion nobody asked for (wind, a
     // pilot on the sticks).
+    // A GAP IS A MOVE UNTIL SHOWN OTHERWISE. "Moving" ends a vantage only if a
+    // frame arrives during the move; with the camera out for the whole leg
+    // none did, and the old vantage's map was carried to the new place: it
+    // certified 3 m of clear air through a wall 1.5 m ahead.
+    // By the camera's clock, which also catches one that restarted; a source
+    // that has no clock (a replay) is not judged.
+    if (lastFrameT_ >= 0.0) {
+        if (lastPassT_ >= 0.0 && (lastFrameT_ < lastPassT_ || lastFrameT_ - lastPassT_ > p_.vantageGapS))
+            still_ = false;
+        lastPassT_ = lastFrameT_;
+    }
     const std::string& ph = s.missionPhase;
     const bool vantage = !s.missionActive || ph == "THINK" || ph == "SCAN" ||
                          ph == "ARMED";
     const bool still = vantage && s.vehGroundspeed < p_.stillSpeedMs;
     const bool persist = p_.persistMap && s.estValid;
+
+    // THE ONE MAP HAS LOST ITS PLACE. Without this it carried on as if at the
+    // origin, painting what is ahead now over what was mapped at take-off:
+    // 40 cells of a known wall came out FREE. The map is kept, untouched, for
+    // when the estimate comes back; meanwhile there is no plan.
+    if (p_.persistMap && mapInit_ && !s.estValid) {
+        wm.with([&](WorldState& w) {
+            w.voxValid = false;
+            w.voxMoving = false;
+            w.voxStampS = monoNowS();
+        });
+        return;
+    }
 
     if (!still && !(persist && p_.integrateMoving)) {
         still_ = false;

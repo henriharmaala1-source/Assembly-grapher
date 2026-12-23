@@ -219,6 +219,47 @@ int main() {
               std::to_string(od[36]));
     }
 
+    // --- the pixel table is EXACT ------------------------------------------
+    // It is built from a polynomial angle now, falling back to atan2 and asin
+    // near a bin's edge. Every entry, against those two for every pixel.
+    {
+        CamParams big;
+        big.width = 848; big.height = 480; big.hfovDeg = 87.f; big.baselineM = 0.05f;
+        const DepthCamera c2(big);
+        const cv::Mat d(big.height, big.width, CV_32F, cv::Scalar(5.f));
+        BearingFieldParams p;
+        const float PI = 3.14159265358979f;
+        long wrong = 0, inside = 0;
+        const float tilts[][2] = {{0, 0}, {0.37f, -0.21f}, {-0.4f, 0.4f}, {12.3f, 3.1f}, {-10, 0}, {31, -44}, {-60, 25}, {80, 170}};
+        for (const auto& t : tilts) {
+            BearingField bf; bf.init(p);
+            CamPose q; q.pitchDeg = t[0]; q.rollDeg = t[1];
+            bf.update(d, c2, q);
+            const float cr = std::cos(t[1] * PI / 180.f), sr = std::sin(t[1] * PI / 180.f);
+            const float cp2 = std::cos(t[0] * PI / 180.f), sp = std::sin(t[0] * PI / 180.f);
+            for (int v = 0; v < big.height; ++v)
+                for (int u = 0; u < big.width; ++u) {
+                    const float ry0 = (float(v) - c2.ppy()) / c2.fy(), rx = (float(u) - c2.ppx()) / c2.fpx();
+                    const float x1 = rx * cr - ry0 * sr, y1 = rx * sr + ry0 * cr;
+                    const float y2 = y1 * cp2 - sp, z2 = y1 * sp + cp2;
+                    const float dz = -y2, L = std::sqrt(x1 * x1 + z2 * z2 + dz * dz);
+                    const float el = std::asin(std::max(-1.f, std::min(1.f, dz / L))) * 180.f / PI;
+                    int row = -1, az = 0;
+                    if (el >= p.elMinDeg && el < p.elMaxDeg) {
+                        row = int((el - p.elMinDeg) / (p.elMaxDeg - p.elMinDeg) * p.nEl) * p.nAz;
+                        float a = std::fmod(std::atan2(x1, z2) * 180.f / PI, 360.f);
+                        if (a < 0.f) a += 360.f;
+                        az = std::min(p.nAz - 1, int(a / 360.f * p.nAz));
+                        ++inside;
+                    }
+                    const size_t i = size_t(v) * big.width + u;
+                    wrong += bf.tableRow()[i] != row || bf.tableAz()[i] != az;
+                }
+        }
+        check(wrong == 0 && inside > 1000000, "the pixel table is exact, entry by entry",
+              std::to_string(wrong) + " wrong of 8 x 407040, " + std::to_string(inside) + " in the field");
+    }
+
     std::printf(fails ? "FAILED (%d failures)\n" : "all checks passed (%d failures)\n",
                 fails);
     return fails ? 1 : 0;

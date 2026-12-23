@@ -73,6 +73,13 @@ if(NOT TARGET navcore)
   # objects must be position-independent. It costs nothing measurable.
   set_target_properties(navcore PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+  # errno and floating-point traps: nothing here reads either, and without
+  # these two a square root or a comparison in a loop keeps it from being
+  # vectorised. Neither changes a result (unlike -ffast-math, which does).
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
+    target_compile_options(navcore PRIVATE -fno-math-errno -fno-trapping-math)
+  endif()
+
   # THE PI 5's CORE, for the code that runs every frame. onboard/ tuned only
   # the `kestrel` executable for the Cortex-A76 -- and that file is the
   # glue: the voxel map, the planner, the VIO and the obstacle ring are all

@@ -60,19 +60,21 @@ public:
     // test's did), and the full pass is under a millisecond at 848x480.
     static float energy(const cv::Mat& im) {
         if (im.empty() || im.type() != CV_8U || im.rows < 3 || im.cols < 3) return 0.f;
-        double s = 0.0;
-        long n = 0;
+        // Whole numbers throughout: exact, and the compiler can vectorise it
+        // (a sum in double could not be). A row is at most 1020 * cols.
+        long long s = 0;
+        const long n = long(im.rows - 2) * long(im.cols - 2);
         for (int y = 1; y < im.rows - 1; ++y) {
             const uchar* a = im.ptr<uchar>(y - 1);
             const uchar* b = im.ptr<uchar>(y);
             const uchar* c = im.ptr<uchar>(y + 1);
-            for (int x = 1; x < im.cols - 1; ++x) {
-                s += std::abs(4 * int(b[x]) - int(b[x - 1]) - int(b[x + 1]) -
-                              int(a[x]) - int(c[x]));
-                ++n;
-            }
+            int row = 0;
+            for (int x = 1; x < im.cols - 1; ++x)
+                row += std::abs(4 * int(b[x]) - int(b[x - 1]) - int(b[x + 1]) -
+                                int(a[x]) - int(c[x]));
+            s += row;
         }
-        return n ? float(s / double(n)) : 0.f;
+        return float(double(s) / double(n));
     }
 
 private:

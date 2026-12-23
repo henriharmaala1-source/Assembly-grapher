@@ -161,6 +161,10 @@ public:
     void occupancy(int& live, int& total) const;
     // How many times the pixel table has been built (BearingFieldParams::tableTolDeg).
     long tableRebuilds() const { return rebuilds_; }
+    // The pixel table as it stands (elevation row * nAz or -1, azimuth bin), for
+    // checking it against the arithmetic it stands for.
+    const std::vector<int32_t>& tableRow() const { return binRow_; }
+    const std::vector<int16_t>& tableAz() const { return binAz_; }
 
     // HOW MUCH of that bearing came back, 0..1, or <0 if the bin says nothing.
     //

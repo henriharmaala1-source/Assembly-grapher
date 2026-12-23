@@ -54,6 +54,7 @@ public:
     struct Params {
         sim::NavPipelineParams nav;       // voxel_live's configuration
         float stillSpeedMs = 0.4f;        // above this the aircraft is moving
+        float vantageGapS  = 0.5f;        // no frame for this long: it may have moved, start the map again
         float mountTiltDeg = 0.f;         // camera elevation vs airframe, + up
         // Roll/pitch from the D435i's IMU when it has settled, else from the FC.
         // The camera's own IMU measures the CAMERA, mount tilt included, so it
@@ -186,6 +187,7 @@ private:
     // the same object voxel_live and the demo run.
     sim::VisualPose   visual_;
     double            lastFrameT_ = -2.0;    // the driver's time of the last frame used
+    double            lastPassT_ = -1.0;     // ...and of the last one the map step looked at
     long              staleFrames_ = 0;      // the same frame handed back, in a row
 
     // One persistent worker for Params::parallelVio: started on the first

@@ -134,7 +134,23 @@ void VoxelMap::rebuildBlocks() {
     bnx_ = p_.nx / kBlock + 2;
     bny_ = p_.ny / kBlock + 2;
     bnz_ = p_.nz / kBlock + 2;
-    recountBlocks(bOcc_, bNotFree_);
+    // THE CELLS ARE ALL UNKNOWN HERE (init has just zeroed them), so nothing is
+    // occupied and every cell is "not free": a block's count is its size. This
+    // used to be found by reading all 5.5 M cells back -- 40-80 ms, and the
+    // slowest frame of every stop. blocksMatch() still counts them, in tests.
+    bOcc_.assign(size_t(bnx_) * bny_ * bnz_, 0);
+    bNotFree_.assign(bOcc_.size(), 0);
+    auto inRing = [](int n, int g, int slots) {      // window cells per ring slot, one axis
+        std::vector<int32_t> c(static_cast<size_t>(slots), 0);
+        for (int i = 0; i < n; ++i) ++c[size_t(posMod(floorDiv(i + g, kBlock), slots))];
+        return c;
+    };
+    const auto cx = inRing(p_.nx, gox_, bnx_), cy = inRing(p_.ny, goy_, bny_), cz = inRing(p_.nz, goz_, bnz_);
+    for (int z = 0; z < bnz_; ++z)
+        for (int y = 0; y < bny_; ++y)
+            for (int x = 0; x < bnx_; ++x)
+                bNotFree_[(size_t(z) * size_t(bny_) + size_t(y)) * size_t(bnx_) + size_t(x)] =
+                    cx[size_t(x)] * cy[size_t(y)] * cz[size_t(z)];
 }
 
 bool VoxelMap::blocksHold(const std::vector<int32_t>& cnt, int x0, int y0, int z0, int x1, int y1,
@@ -908,7 +924,10 @@ void VoxelMap::integrateBanded(const cv::Mat& depth, const DepthCamera& cam, con
     //    rayInsert compute them; and the cells that take a hit, marked.
     cv::parallel_for_(cv::Range(0, B), [&](const cv::Range& br) {
         for (int b = br.start; b < br.end; ++b) {
-            std::vector<RayJob>& J = bandJobs_[size_t(b)];
+            // In a local for the loop: the bands' vector headers sit side by
+            // side, and each push from another core would take the line away.
+            std::vector<RayJob> J;
+            J.swap(bandJobs_[size_t(b)]);
             J.clear();
             for (int i = b * nRows / B; i < (b + 1) * nRows / B; ++i) {
                 const int v = i * stride;
@@ -936,6 +955,7 @@ void VoxelMap::integrateBanded(const cv::Mat& depth, const DepthCamera& cam, con
                     J.push_back(j);
                 }
             }
+            J.swap(bandJobs_[size_t(b)]);
         }
     });
 
@@ -945,7 +965,8 @@ void VoxelMap::integrateBanded(const cv::Mat& depth, const DepthCamera& cam, con
     //    the identity). Every operation on a marked cell is logged instead.
     cv::parallel_for_(cv::Range(0, B), [&](const cv::Range& br) {
         for (int b = br.start; b < br.end; ++b) {
-            std::vector<uint32_t>& E = bandEvents_[size_t(b)];
+            std::vector<uint32_t> E;
+            E.swap(bandEvents_[size_t(b)]);
             E.clear();
             for (const RayJob& j : bandJobs_[size_t(b)]) {
                 walkRay(px, py, pz, j.dx, j.dy, j.dz, j.range, [&](ptrdiff_t at) {
@@ -964,6 +985,7 @@ void VoxelMap::integrateBanded(const cv::Mat& depth, const DepthCamera& cam, con
                 });
                 if (j.hitAt >= 0) E.push_back(uint32_t(j.hitAt) | HIT);
             }
+            E.swap(bandEvents_[size_t(b)]);
         }
     });
 

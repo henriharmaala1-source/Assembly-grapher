@@ -113,6 +113,37 @@ int main() {
               f2(turned) + " deg for a 20 deg turn");
     }
 
+    {   // A TURN ABOUT THE VERTICAL, TILTED. Rates summed as Euler angles read
+        // it as roll, which ran away until gravity was no longer believed.
+        float worst = 0.f, yawErr = 0.f;
+        for (const float tilt : {-20.f, -10.f, 10.f}) {
+            AttitudeFilter f; f.init(ap);
+            float ax, ay, az; gravityAt(0.f, tilt, ax, ay, az);
+            f.seed(ax, ay, az);
+            const float w = 40.f / 57.2958f, p = tilt / 57.2958f;
+            for (int i = 0; i < 200 * 18; ++i) {
+                f.update(0.f, w * std::cos(p), -w * std::sin(p), ax, ay, az, 0.005f);
+                worst = std::max(worst, std::max(std::fabs(f.rollDeg()), std::fabs(f.pitchDeg() - tilt)));
+            }
+            float e = f.yawDeg() - std::fmod(40.f * 18.f, 360.f);
+            while (e > 180.f) e -= 360.f;
+            while (e < -180.f) e += 360.f;
+            yawErr = std::max(yawErr, std::fabs(e));
+        }
+        check("turning while tilted: no roll out of nothing, and the yaw is right", worst < 0.5f && yawErr < 2.f,
+              f2(worst) + " deg of tilt, " + f2(yawErr) + " of yaw in 720");
+    }
+    {   // A TILT MISSED IN A GAP, then stillness. Past 15 deg of disagreement
+        // the accelerometer was ignored, so nothing ever put it right.
+        AttitudeFilter f; f.init(ap);
+        float ax, ay, az; gravityAt(0.f, 0.f, ax, ay, az);
+        f.seed(ax, ay, az);
+        gravityAt(0.f, 25.f, ax, ay, az);
+        for (int i = 0; i < 200 * 4; ++i) f.update(0.f, 0.f, 0.f, ax, ay, az, 0.005f);
+        check("lying still, gravity is believed however far off it was", std::fabs(f.pitchDeg() - 25.f) < 0.5f,
+              "pitch " + f2(f.pitchDeg()) + " of 25");
+    }
+
     std::printf("%s (%d failures)\n", failures ? "FAILURES" : "all checks passed", failures);
     return failures ? 1 : 0;
 }

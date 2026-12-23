@@ -1,9 +1,12 @@
 #include "realsense_dyn.hpp"
 
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <mutex>
 #include <vector>
 
 #ifdef _WIN32
@@ -34,6 +37,9 @@ struct Fns {
                                   int height, int format, int framerate,
                                   rs2_error_pp);
     void* (*pipeline_start_with_config)(void*, void*, rs2_error_pp);
+    // OPTIONAL (older SDKs): frames through a callback, every motion sample
+    // among them. The callback owns the frame it is given.
+    void* (*pipeline_start_with_config_and_callback)(void*, void*, void (*)(void*, void*), void*, rs2_error_pp);
     void  (*pipeline_stop)(void*, rs2_error_pp);
     void  (*delete_pipeline_profile)(void*);
 
@@ -233,6 +239,9 @@ bool resolveAll(std::string* missing) {
         *t.slot = sym(t.name);
         if (!*t.slot) { if (!bad.empty()) bad += ", "; bad += t.name; }
     }
+    g.pipeline_start_with_config_and_callback =
+        reinterpret_cast<decltype(g.pipeline_start_with_config_and_callback)>(
+            sym("rs2_pipeline_start_with_config_and_callback"));
     g.supports_frame_metadata = reinterpret_cast<decltype(g.supports_frame_metadata)>(
         sym("rs2_supports_frame_metadata"));
     g.get_frame_metadata = reinterpret_cast<decltype(g.get_frame_metadata)>(
@@ -297,6 +306,60 @@ bool load(std::string* err) {
 }
 
 // ---------------------------------------------------------------------------
+struct Pipeline::Inbox {
+    std::mutex m;
+    std::condition_variable cv;
+    void* frameset = nullptr;            // owned; replaced when nobody took it
+    std::vector<Motion> motion;
+    ~Inbox() { if (frameset) g.release_frame(frameset); }
+};
+
+namespace {
+int streamOf(void* f) {
+    Err ep;
+    const void* sp = g.get_frame_stream_profile(f, &ep);
+    if (ep.bad() || !sp) return -1;
+    int st = -1, fmt = 0, idx = 0, uid = 0, rate = 0;
+    Err ed;
+    g.get_stream_profile_data(sp, &st, &fmt, &idx, &uid, &rate, &ed);
+    return ed.bad() ? -1 : st;
+}
+bool motionOf(void* f, int st, Pipeline::Motion& m) {
+    Err em;
+    const void* d = g.get_frame_data(f, &em);
+    if (em.bad() || !d) return false;
+    const float* v = static_cast<const float*>(d);
+    Err et;
+    const double ts = g.get_frame_timestamp(f, &et);
+    m = {st == STREAM_GYRO, v[0], v[1], v[2], et.bad() ? 0.0 : ts};
+    return true;
+}
+}  // namespace
+
+// On the SDK's threads: a few copies under a lock, and nothing that waits.
+void Pipeline::onFrame(void* frame, void* user) {
+    Inbox& in = *static_cast<Inbox*>(user);
+    const int st = streamOf(frame);
+    if (st == STREAM_GYRO || st == STREAM_ACCEL) {
+        Motion m;
+        if (motionOf(frame, st, m)) {
+            std::lock_guard<std::mutex> lk(in.m);
+            if (in.motion.size() >= 4000) in.motion.erase(in.motion.begin(), in.motion.begin() + 2000);
+            in.motion.push_back(m);
+        }
+        g.release_frame(frame);
+        return;
+    }
+    void* old;
+    {
+        std::lock_guard<std::mutex> lk(in.m);
+        old = in.frameset;               // only the newest is worth mapping
+        in.frameset = frame;
+    }
+    in.cv.notify_one();
+    if (old) g.release_frame(old);
+}
+
 bool Pipeline::start(int width, int height, int fps,
                      bool wantIR, bool wantIMU, bool wantIR2,
                      bool wantColor, int colorW, int colorH) {
@@ -356,7 +419,12 @@ bool Pipeline::start(int width, int height, int fps,
     }
 
     Err e5;
-    profile_ = g.pipeline_start_with_config(pipe_, cfg, &e5);
+    if (g.pipeline_start_with_config_and_callback) {
+        cb_ = std::make_shared<Inbox>();
+        profile_ = g.pipeline_start_with_config_and_callback(pipe_, cfg, &Pipeline::onFrame, cb_.get(), &e5);
+    } else {
+        profile_ = g.pipeline_start_with_config(pipe_, cfg, &e5);
+    }
     g.delete_config(cfg);
     if ((e5.bad() || !profile_) && haveColor_) {
         // THE COLOUR STREAM MUST NOT COST DEPTH. The request above cannot fail
@@ -419,6 +487,7 @@ void Pipeline::stop() {
         g.delete_pipeline(pipe_);
         pipe_ = nullptr;
     }
+    cb_.reset();                         // after the stop: no callback can be running
     if (ctx_) { g.delete_context(ctx_); ctx_ = nullptr; }
 }
 
@@ -461,9 +530,21 @@ bool Pipeline::waitFrames(std::vector<uint16_t>& out, int& w, int& h,
                           std::vector<uint8_t>* ir, std::vector<Motion>* motion,
                           int timeoutMs, std::vector<uint8_t>* ir2, ColorFrame* color) {
     if (!pipe_) { err_ = "pipeline not started"; return false; }
-    Err e;
-    void* fs = g.pipeline_wait_for_frames(pipe_, unsigned(timeoutMs), &e);
-    if (e.bad() || !fs) { err_ = "wait_for_frames: " + e.msg(); return false; }
+    void* fs = nullptr;
+    if (cb_) {
+        std::unique_lock<std::mutex> lk(cb_->m);
+        if (!cb_->cv.wait_for(lk, std::chrono::milliseconds(timeoutMs), [&] { return cb_->frameset != nullptr; })) {
+            err_ = "no frame from the camera for " + std::to_string(timeoutMs) + " ms";
+            return false;
+        }
+        std::swap(fs, cb_->frameset);
+        if (motion) motion->insert(motion->end(), cb_->motion.begin(), cb_->motion.end());
+        if (motion) cb_->motion.clear();
+    } else {
+        Err e;
+        fs = g.pipeline_wait_for_frames(pipe_, unsigned(timeoutMs), &e);
+        if (e.bad() || !fs) { err_ = "wait_for_frames: " + e.msg(); return false; }
+    }
 
     Err e2;
     const int n = g.embedded_frames_count(fs, &e2);
@@ -489,15 +570,8 @@ bool Pipeline::waitFrames(std::vector<uint16_t>& out, int& w, int& h,
           } }
 
         if (motion && (st == STREAM_GYRO || st == STREAM_ACCEL)) {
-            Err em;
-            const void* d = g.get_frame_data(f, &em);
-            if (!em.bad() && d) {
-                const float* v = static_cast<const float*>(d);
-                Err et;
-                const double ts = g.get_frame_timestamp ? g.get_frame_timestamp(f, &et) : 0.0;
-                motion->push_back({st == STREAM_GYRO, v[0], v[1], v[2],
-                                   et.bad() ? 0.0 : ts});
-            }
+            Motion m;
+            if (motionOf(f, st, m)) motion->push_back(m);
             g.release_frame(f);
             continue;
         }

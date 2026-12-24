@@ -257,3 +257,29 @@ came home 2.19 m off: flying on it, the marker would just have been in view. The
   IR-reflective print.
 - **The lid and pushers** are verdicts, not mechanisms: a lid that closes on
   a rotor is not simulated.
+
+## The no-GPS tours, home (2026-12-24)
+
+`kestrel sitl --world region --seed N --tour --belly-vio`: through the wood and the
+town 3-5 m up on the downward camera's VIO, `nav direct`, ideal sensors, no wind.
+
+| world | with the brake alone | now |
+|---|---|---|
+| 1 | stopped for good after 123 m | docked, 340 m, no contact, 0.70 m at the nearest |
+| 2 | after 289 m | docked, 331 m, no contact, 0.63 m |
+| 3 | after 44 m | docked, 334 m, no contact, 0.80 m |
+
+One full run of each on (nearly) the last version; the flights before them found
+what had to be fixed:
+
+- **A careful leg ended at cruise** and ran on 0.9-1.1 m: into a tree on world 1.
+  It ends standing now (`nav.vox_slow_m`).
+- **A route point in a tree.** On a VIO 3 m off, a point on the way lay against a
+  trunk; 1.1 m from it the drone looked for a way to it for five minutes. With
+  another goto after it, a blocked point counts as passed from 2.5 m.
+- **Home was where the VIO said.** World 3 landed 4.7 m beside its box. With the
+  marker out of sight at the script's `land` it looks for it in small circles, at
+  the height it came at: found 4.3 m off after 14 s, docked 0.01 m from the centre.
+
+Going back to an earlier place with another way open (`ScriptMode::branchAt_`) was
+never needed on these three; it is tested in `test_script` alone.

@@ -127,6 +127,10 @@ One run of each. The VIO itself is no better: 13-142 m off at worst before,
 - **The station came home on a slope**, from the last waypoint to 8 m over the
   box, through the trees round the clearing. It comes home at the trip's height.
 
+The search has not climbed since: nothing on the aircraft looks up, so it goes no
+higher than its own track. The three town trips at 20 m, which it had taken up to
+25, flown again: all docked, 0.01-0.04 m from the centre, no contact.
+
 What still fails is the trip at 10 m: it is below the treetops between the box and
 the town, and the clearing learned from 10 m is not recognised from 25. Plan 20 m
 or more near this forest.

@@ -9,4 +9,5 @@ int core_report(Core* c, char* s, int n, uint32_t ms, long a, long b) { return c
 void frame_write(uint8_t* f, int a, int r, uint32_t v) { writeFrame(f, a, r, v); } void frame_read(uint8_t* f, int a, int r) { readFrame(f, a, r); }
 int frame_parse(const uint8_t* r, int n, int reg, uint32_t* v) { return parseReply(r, n, reg, *v); } int crc(const uint8_t* b, int n) { return crc8(b, n); }
 uint32_t conf(int i, int* reg) { Reg r = config(i); *reg = r.reg; return r.val; } float steps_per_mm() { return STEPS_PER_MM; } int scale(float a) { return currentScale(a); }
+void core_radio(Core* c, const uint8_t* b, int n, uint32_t ms) { while (n--) c->feedRadio(*b++, ms); } int crc_d5(const uint8_t* b, int n) { return crcD5(b, n); } int battery_frame(uint8_t* f, float mv) { return batteryFrame(f, mv); }
 }

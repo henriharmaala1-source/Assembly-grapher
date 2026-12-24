@@ -52,7 +52,10 @@ t = """Not drawn, wire these too
 • Right driver: MS1 to VIO,   MS2 to GND  (address 1)
 • CLK to GND on both drivers
 
+• ELRS receiver: 5 V and GND from the ESP32,
+  its TX to IO32, its RX to IO23
+
 STOP is normally closed. Pressing it, or a broken
 wire, switches both drivers off in hardware."""
-ax.text(4, 60, t, fontsize=9.5, va='top', linespacing=1.55, bbox=dict(boxstyle='round,pad=.8', fc='#fbfaf6', ec='#b9b3a3'))
+ax.text(4, 63, t, fontsize=9.5, va='top', linespacing=1.55, bbox=dict(boxstyle='round,pad=.8', fc='#fbfaf6', ec='#b9b3a3'))
 ax.text(3, 106.5, 'Mini UGV wiring', fontsize=15, weight='bold'); plt.savefig('fig/wiring.png', dpi=110, bbox_inches='tight')

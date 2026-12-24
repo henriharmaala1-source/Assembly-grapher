@@ -1,81 +1,73 @@
 # Mini UGV
 
-3D-printed 4-wheel skid-steer rover: four NEMA 17 steppers driving the wheels directly, Raspberry Pi 5, 4S LiPo, RealSense D435i.
-Mechanical v1. **Nothing has been printed or driven yet, and there is no software here yet.**
+3D-printed rover: two NEMA 17 steppers drive the rear wheels directly, two free wheels in front, Raspberry Pi 5, ESP32, ELRS receiver, 4S LiPo, RealSense D435i.
+
+**Nothing has been printed, wired or driven yet.** The ESP32 firmware compiles and its logic is tested, but it has not run on a board.
 
 ![rover](fig/rover.png)
 ![inside](fig/rover_inside.png)
+![drive](fig/rover_drive.png)
+![exploded](fig/rover_exploded.png)
+
+| | 48 mm motors (0.59 N m) | 40 mm motors (0.42 N m) |
+|---|---|---|
+| Torque margin on the flat / 10° / 15° / 20° | 11x / 2.1x / 1.5x / 1.2x | 8x / 1.5x / 1.1x / 0.8x |
+| Torque margin turning on the spot | 2.4x | 1.7x |
+| Runtime, 4S 5 Ah | about 2.4 h | about 2.8 h |
+
+Size 230 x 226 x 139 mm, about 3.1 kg, 1 m/s, 25 mm ground clearance. Usable torque is assumed to be 55 % of holding torque (`sizing.py`).
+
+**The front wheels are hard and smooth on purpose.** They are fixed straight, so in a turn they slide sideways. With rubber tyres in front the motors would stall (1.0x margin). Best on floors, paths and short grass.
+
+## Files
 
 | | |
 |---|---|
-| Size | 250 x 214 x 139 mm, wheels 100 mm, ground clearance 25 mm |
-| Mass | about 3.0 kg (0.9 kg printed) |
-| Speed | 1 m/s at 191 rpm |
-| Runtime | about 2 h driving, 3 h parked, on 4S 5 Ah |
-| Torque margin | 15° slope 2.3x, 25° slope 1.5x, turning on the spot 2.1x |
-| Tips over at | 57° sideways, 52° backwards |
+| `cad/mini_ugv_assembly.step` | full assembly: 155 named, coloured parts with boards, plugs, screws and every cable |
+| `cad/<part>.step`, `cad/stl/<part>_x<qty>.stl` | printed parts, in print orientation, all fit a Bambu P2S |
+| `rover.py`, `parts.py` | parametric model: run `python rover.py` to rebuild and check clashes, loose parts and assembly paths |
+| [`WIRING.md`](WIRING.md) | wiring diagram, pins, battery, first power-up |
+| `firmware/`, `pi/`, `tests/` | ESP32 firmware (PlatformIO), Raspberry Pi driver, tests |
 
-Margins assume 0.25 N m usable per motor and 0.8 tyre friction (`sizing.py`). Turning on the spot on carpet or rubber is the case to test first.
+## Print
 
-## CAD
-
-- `cad/mini_ugv_assembly.step`: full assembly, 27 named, coloured parts, bought parts included.
-- `cad/<part>.step` and `cad/stl/<part>_x<qty>.stl`: printed parts, already turned to their print orientation.
-- `rover.py` rebuilds everything from the parameters at the top, and checks for clashes, loose pieces and print size.
-
-| Print | Qty | Material | Notes |
+| Part | Qty | Material | Notes |
 |---|---|---|---|
 | tub, deck | 1 each | PETG or PETG-CF | 4 walls, 25 % infill. Motors heat up: no PLA for the tub |
-| cover, hatch, mast, cradle | 1 each | PETG | cover prints upside down |
-| rim | 4 | PETG | outer face down, supports under the web |
-| tyre | 4 | TPU 95A | 2-3 walls, 10-15 % gyroid so it flexes. Slides on, locks on the ridge |
+| cover, hatch, mast, cradle, antenna | 1 each | PETG | cover prints upside down |
+| rimdrive, rimfree | 2 each | PETG | supports under the web |
+| tyre (rear) | 2 | TPU 95A | 2-3 walls, 10-15 % gyroid. Slides on, locks on the ridge |
+| slick (front) | 2 | PETG or PLA | hard: not TPU. Stretch over the ridge, or sand it if it is too tight |
+| hubcap | 4 | PETG | press fit |
 
-All fit a Bambu P2S.
+## Buy
 
-## Parts to buy
+| Part | Qty |
+|---|---|
+| NEMA 17, 48 mm long, 2 A, 5 mm D-shaft 24 mm, 0.59 N m (17HS19-2004S1 type) | 2 |
+| 5 mm rigid flange coupling, 22 mm flange, 4x M3 on a 16 mm circle | 2 |
+| Front axles: M8 x 45 bolt, lock nut, 608 bearing x2, 8 x 12 mm spacers 3 mm and 7 mm | 2 sets |
+| ESP32 DevKit (ESP32-WROOM-32) | 1 |
+| TMC2209 module with heatsink | 2 (+1 spare) |
+| ELRS receiver with serial (CRSF) output and a T antenna | 1 |
+| 5 V converter, Pololu D36V50F5 | 1 |
+| 4S LiPo about 5 Ah, up to 145 x 48 x 38 mm, XT60; balance charger, LiPo buzzer | 1 each |
+| 7.5 A fuse and holder, 16 mm main switch (5 A DC), 16 mm normally closed latching STOP button | 1 each |
+| Perfboard 70 x 90 mm, 12-way 5 mm screw terminal; capacitors 2x 100 µF 35 V, 1x 470 µF 35 V, 1x 100 nF; resistors 1 k, 10 k, 15 k, 100 k | 1 set |
+| Heat-set inserts M3 / M2.5 | 24 / 8 |
+| Screws: M3x6 4, M3x8 26, M3x10 8, M3x5 (camera) 2, M2.5x6 8 | |
+| Raspberry Pi 5 with active cooler, D435i, USB 3 A-to-C cable, USB cable for the ESP32 | 1 each |
 
-| Part | Qty | Note |
-|---|---|---|
-| NEMA 17, 40 mm long, 1.5-1.7 A, 5 mm D-shaft 24 mm (17HS4401 type) | 4 | plug-in connector version |
-| 5 mm rigid flange coupling, 22 mm flange, 4 holes on a 16 mm circle | 4 | carries the torque, so the print does not |
-| BTT SKR Pico | 1 | RP2040 + four TMC2209 drivers on a Pi-sized board |
-| 5 V / 5 A or stronger step-down converter, about 25 x 25 mm | 1 | e.g. Pololu D36V50F5 |
-| 4S LiPo, up to 145 x 48 x 38 mm with leads | 1 | about 5 Ah |
-| 10 A fuse, 16 mm panel switch rated for 10 A DC, XT60, LiPo low-voltage alarm | 1 each | |
-| Raspberry Pi 5 + active cooler, D435i, short USB 3 A-to-C cable, USB cable for the SKR Pico | 1 each | |
-| Heat-set inserts: M3 x 20 (24 with the accessory grid), M2.5 x 8 | | deck 6, cover 4, hatch 2, mast 4, cradle 4 |
-| Screws | | motors 16x M3x8, wheels 16x M3x8, camera 2x M3x5 |
+## Assemble
 
-## Wiring
+1. Inserts in. Motors in from above, shafts inward first, then out through the wall. Connectors face forward.
+2. Rear wheels: coupling on the shaft, flange face 15 mm from the body, grub screw on the flat. Four screws hold the rim, then the hubcap.
+3. Front wheels: bolt through the tub from inside, 3 mm spacer, bearing, 7 mm spacer, bearing, lock nut. The wheel must spin freely.
+4. Drill the perfboard at 62 x 82 mm. Boards on the deck, cables through the slots, deck on the tub.
+5. Mast, cradle, camera, then the cover with switch and STOP button.
+6. Battery in through the rear door, leads to the rear. Strap it through the floor slots.
 
-```
-4S LiPo - 10 A fuse - switch -+- SKR Pico (motor supply) - 4 motors
-                              +- 5 V converter - Pi 5 (GPIO 5 V + GND, two pins each)
-Pi 5 - USB   - SKR Pico (step commands)
-Pi 5 - USB 3 - D435i
-```
+## Measure before printing
 
-- Feeding the Pi through its GPIO pins skips the USB-C power negotiation. Set `usb_max_current_enable=1` in `config.txt`, or USB drops to 0.6 A and the camera may brown out.
-- Set the motor current to about 1.1 A rms and halve it at standstill.
-- Never plug or unplug a motor with power on: it kills the driver.
-
-## Assembly order
-
-1. Press in the inserts. Bolt the motors in from inside, connectors facing the middle.
-2. Fix a coupling on each shaft, flange face 15 mm from the body side, grub screw on the flat. Then bolt on the rim with its tyre.
-3. Boards on the deck, cables through the two slots, deck on the tub.
-4. Mast, cradle and camera, then the cover. The battery slides in from the rear, up to the stop. Hold it with a strap through the floor slots.
-
-## Check before printing
-
-Drawn from memory or seller data, not from official drawings. Measure yours:
-
-- D435i: rear M3 threads 45 mm apart, at most 3 mm deep. USB-C port position not confirmed; both ends of the camera are left open.
-- SKR Pico: assumed to share the Pi's 85 x 56 mm outline and 58 x 49 mm holes. Input voltage range not confirmed for a full 4S pack (16.8 V).
-- Coupling hole circle (16 mm) and length, motor shaft length, and your battery's size.
-
-## Next
-
-1. SKR Pico firmware: speed-controlled steps, ramping, stop if the Pi goes quiet. Pins from Klipper's config for this board.
-2. Pi driver: drive commands in, wheel odometry out.
-3. A rover backend for the Kestrel autonomy stack (`onboard/` on `claude/admiring-goldberg-sbcKz`), which already runs a Pi 5 with a D435i.
+- D435i: rear M3 threads assumed 45 mm apart and at most 3 mm deep. USB-C port drawn on the camera's left end: not confirmed, both ends are open.
+- ESP32 DevKit width (28.5 mm assumed), coupling hole circle and length, motor shaft length, and your battery's size.

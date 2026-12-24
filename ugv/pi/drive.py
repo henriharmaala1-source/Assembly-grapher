@@ -2,19 +2,17 @@
   python3 drive.py --port /dev/ttyUSB0            keyboard test: w/s faster/slower, a/d turn, space stop, q quit
   from drive import Rover; r = Rover('/dev/ttyUSB0'); r.drive(0.3, 0.0); r.pose, r.battery, r.flags"""
 import math, threading, time
-TRACK = .228          # m between wheel centres (CAD)
-TRACK_EFF = .34       # m, what a skid-steer turns as if it had: wheels scrub sideways. Guess (1.5 x TRACK): calibrate with 10 full turns on each floor
-MM_PER_STEP = math.pi*100/6400
-FLAGS = {1: 'stop button', 2: 'driver fault', 4: 'battery low', 8: 'battery empty', 16: 'no commands'}
-def wheels(v, w): return (v-w*TRACK_EFF/2)*1000, (v+w*TRACK_EFF/2)*1000                 # m/s, rad/s (left positive) -> mm/s
+TRACK = .194          # m between the driven wheels (CAD). They set the turn, the front wheels only follow: fine-tune with 10 full turns
+MM_PER_STEP = math.pi*100/3200
+FLAGS = {1: 'stop button', 2: 'driver fault', 4: 'battery low', 8: 'battery empty', 16: 'no commands', 32: 'radio driving', 64: 'radio stop'}
+def wheels(v, w): return (v-w*TRACK/2)*1000, (v+w*TRACK/2)*1000                 # m/s, rad/s (left positive) -> mm/s
 class Odometry:
-    """Distance is good, heading is not: a skid-steer slips when it turns. Use the D435i's gyro for heading."""
     def __init__(self): self.x = self.y = self.th = 0.; self.last = None; self.ms = 0
     def update(self, ms, l, r):
         if ms < self.ms: self.last = None                    # the board restarted and counts from zero again
         self.ms = ms
         if self.last is not None:
-            dl, dr = ((a-b)*MM_PER_STEP/1000 for a, b in zip((l, r), self.last)); d, t = (dl+dr)/2, (dr-dl)/TRACK_EFF
+            dl, dr = ((a-b)*MM_PER_STEP/1000 for a, b in zip((l, r), self.last)); d, t = (dl+dr)/2, (dr-dl)/TRACK
             s = d if abs(t) < 1e-9 else 2*d/t*math.sin(t/2); self.x += s*math.cos(self.th+t/2); self.y += s*math.sin(self.th+t/2); self.th += t
         self.last = (l, r); return self.x, self.y, self.th
 def parse(line):

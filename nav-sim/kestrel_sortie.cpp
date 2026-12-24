@@ -553,6 +553,17 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                         if (fx.ok) {
                             ++findOk;
                             haveFixNew = true; fixE = fx.e - f.spawnE(); fixN = fx.n - f.spawnN();
+                            // FROM THIS HEIGHT TOO: a trip at 10 m learned the ground from
+                            // 10 m, and matched 3 looks of 103 from 25. A strong match says
+                            // where this frame was taken: learned, the next ones find it.
+                            if (fx.inliers >= 40 && homing.phase() == nav::HomeSearch::Phase::GOTO) {
+                                geo::CamPose ps = pose();
+                                ps = geo::CamPose::fromAttitude(fx.e, fx.n, float(std::max(1.0, dvio.rangefinder())), dvio.imuRoll(),
+                                                                dvio.imuPitch(), dvio.imuYaw());
+                                const int l0 = geo::levelFor(float(ps.agl) / down.cam().fx);
+                                for (int L = l0; L >= 0 && L <= l0 + 1 && L < geo::kLevels; ++L)
+                                    mem.learn(geo::orthorectify(down.grey(), down.cam(), ps, L), 2, float(simT - simStart));
+                            }
                         }
                         if (simT - fixLogT >= 4.0) {
                             fixLogT = simT;

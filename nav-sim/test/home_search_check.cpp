@@ -16,6 +16,7 @@ struct World {
     double blindFrom = -1, blindTo = -1;
     double takeoverBySomeone = -1;
     double fcOffE = 0;                 // the FC believes it is this far from where the odometry says
+    double lostNear = 0;               // no answers within this of the box (after the first few)
     bool   lookAlike = false;          // the memory answers everywhere, each time somewhere else
 };
 struct End { P ph; double e, n, up, t, minUpUnfound; int modeAlt; bool landed; int resumed; std::string said; };
@@ -39,7 +40,7 @@ static End fly(const World& w) {
         if (!blind && i % 10 == 0 && up > 12) {
             const double d = std::hypot(e, n);
             if (w.lookAlike) { s.fix = true; s.fixE = e + 80 * (u() - 0.5); s.fixN = n + 80 * (u() - 0.5); }
-            else if (d < w.sees) {
+            else if (d < w.sees && d > w.lostNear) {
                 s.fix = true; s.fixE = e + 0.6 * (u() - 0.5); s.fixN = n + 0.6 * (u() - 0.5);
                 if (u() < w.wrongRate) { s.fixE += 40; s.fixN -= 20; }
             }
@@ -80,6 +81,7 @@ int main() {
         check("60 m off, any side: circles, finds it, lands in the box", r.landed && std::hypot(r.e, r.n) < 0.5 && r.minUpUnfound > 7, str(r));
     }
     { World w; w.driftE = 20; w.wrongRate = 0.3; const End r = fly(w); check("three answers in ten wrong: still the box", r.landed && std::hypot(r.e, r.n) < 0.5, str(r)); }
+    { World w; w.driftE = 25; w.lostNear = 12; const End r = fly(w); check("the match goes quiet 12 m out: down on the last one, not off again", r.landed && std::hypot(r.e, r.n) < 0.5, str(r)); }
     { World w; w.driftN = 200; const End r = fly(w); check("200 m off, never in sight: hovers high, does NOT land", !r.landed && r.ph == P::HOVER && r.up > 20 && r.minUpUnfound > 15, str(r)); }
     { World w; w.driftN = 200; w.lookAlike = true; const End r = fly(w); check("answers that never agree are not believed", !r.landed && r.up > 7, str(r)); }
     { World w; w.driftE = 10; w.blindFrom = 5; w.blindTo = 14; const End r = fly(w); check("blind on the way home: level, up, on with the mission, into the box", r.landed && r.modeAlt > 0 && r.resumed == 1 && std::hypot(r.e, r.n) < 0.5, str(r)); }

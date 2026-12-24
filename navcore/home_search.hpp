@@ -205,7 +205,15 @@ public:
         case Phase::GOTO: {
             to_(o, 0, 0, searchUp_);
             const bool fresh = !fixes_.empty() && s.t - fixes_.back().t < p_.fixAgeS;
-            if (!fresh && s.t - t0_ > 30.0) { enter_(Phase::RINGS, s.t); rings_(s); o.say = "the match is gone: circling again"; break; }
+            // Over the box by its last known correction, the match gone quiet: go
+            // down and look for the marker, which reads 7 m to each side. (Region
+            // 2 at 10 m turned back to circling 8 m from its box.) maxDowns bounds it.
+            if (!fresh && s.t - t0_ > 6.0 && std::hypot(pe, pn) < 2.5 && s.speed < 1.0) {
+                enter_(Phase::DOWN, s.t);
+                o.say = "over the box by the last match: down to look for its marker";
+                break;
+            }
+            if (!fresh && s.t - t0_ > 45.0) { enter_(Phase::RINGS, s.t); rings_(s); o.say = "the match is gone: circling again"; break; }
             if (fresh && std::hypot(pe, pn) < 2.5 && s.speed < 1.0) { enter_(Phase::DOWN, s.t); o.say = "over the box by the camera: down to its marker"; }
             break;
         }

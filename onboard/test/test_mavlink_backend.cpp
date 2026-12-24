@@ -562,7 +562,7 @@ int main() {
         CHECK(fc.paramsResolved());
         CHECK(asked >= 46);                       // every one asked for, by name
         const std::string rep = fc.paramReport();
-        CHECK(rep.find("48 of 48") != std::string::npos);
+        CHECK(rep.find("49 of 49") != std::string::npos);
         CHECK(rep.find("matches ours") != std::string::npos);
         CHECK(rep.find("!!") == std::string::npos);
         std::printf("  parameters: %d requests, 46 answers, control held until then\n", asked);

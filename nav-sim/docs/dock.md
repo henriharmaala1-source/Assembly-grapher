@@ -198,22 +198,26 @@ the landing on the marker. They do NOT show the aircraft finding its way home.
 
 **Flown on its own estimate, it does not get home.** `kestrel sitl` now steers on
 the FC's telemetry and the aircraft's own estimator (`SitlPlant::telemetry`).
-Region seed 2, ideal sensors, no wind, one flight of each:
+Region, ideal sensors, no wind, four flights, none home:
 
-| | room 1.3 m / 2 m (the old route) | room 1.5 m / 2.5 m |
-|---|---|---|
-| flown | 44 m | 289 m of 315: the wood and most of the town |
-| estimate off by then | 0.44 m | 3.66 m (1.3 %) |
-| ended | braked in the wood | braked 38 m from the dock |
-| contacts | 0 | 0 |
+| seed | room asked of the route | flown | estimate off by then | ended |
+|---|---|---|---|---|
+| 2 | 1.3 / 2.0 m (the old route) | 44 m | 0.44 m | braked in the wood, landed there |
+| 2 | 1.5 / 2.5 m | 289 m of 315 | 3.66 m (1.3 %) | braked 38 m from the dock, landed there |
+| 1 | 1.3 / 2.0 m (none wider) | 123 m of 323 | 1.77 m (1.4 %) | braked, landed there; 0.46 m from something |
+| 3 | 1.3 / 2.0 m (none wider) | 38 m of 278 | 0.47 m (1.3 %) | braked in the wood; **HIT SOMETHING LANDING**, over 1 m up |
 
-Both ended the same way. `nav direct` flies straight lines, and its depth brake
-stops for anything within 0.8 m of the track; the drift puts a tree or a house
-there; it stands still for good, the goto times out after 120 s, and the script
-lands where it is. The brake is right each time. What is missing is either a way
-ROUND what it stopped for, or a position fix on the way (the place memory
-`--revisit` uses). The planner now asks for room for the drift, up to 2.0 / 3.5 m,
-and says what it got: this wood allows 1.5 / 2.5, which is not enough by the end.
+All four end the same way. `nav direct` flies straight lines, and its depth brake
+stops for anything within 0.8 m of the track; the estimate's error puts a tree or
+a house there; it stands still for good, the goto times out after 120 s, and the
+script LANDS WHERE IT IS. Two things are missing:
+
+- **a way round** what it stopped for, or a position fix on the way (the place
+  memory `--revisit` uses). More room is not it: two of the three regions have
+  no wider route.
+- **somewhere to land.** Giving up in a wood means coming down through it. Until
+  2026-12-23 the simulator stopped scoring when a script ended, and could not
+  have shown this.
 
 From 2.2 m the downward camera sees 1.8-2.6 m to each side, and the estimate
 came home 2.19 m off: flying on it, the marker would just have been in view. The last leg now climbs to as much as

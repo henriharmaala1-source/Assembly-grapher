@@ -120,6 +120,7 @@ struct Options {
     // dock's meadow the nearest thing it sees is 20 m off, too far for a 5 cm
     // baseline, and it had 0 points to track (SITL: EKF failsafe, LAND).
     bool bellyVio = false;
+    bool homeSearch = true;       // --home-search on|off (--gcs-mission --belly-vio)
     std::string spots;            // --spots FILE (--gcs-mission): where it touched something
     // --gcs-map DIR: write the map folder of THIS flight for the ground station
     // (kmapsynth::writeFlightMap: its world and seed, the dock, the spawn at
@@ -223,6 +224,11 @@ bool parse(const std::vector<std::string>& a, Options& o) {
         }
         else if (a[i] == "--photos" && more) o.photos = a[++i];
         else if (a[i] == "--spots" && more) o.spots = a[++i];
+        else if (a[i] == "--home-search" && more) {
+            const std::string v = a[++i];
+            if (v != "on" && v != "off") { std::fprintf(stderr, "[sitl] --home-search takes on or off\n"); return false; }
+            o.homeSearch = v == "on";
+        }
         else if (a[i] == "--revisit") { o.revisit = true; o.dock = true; o.sitl.vio = true; o.sitl.handsOff = true; }
         else if (a[i] == "--trip" && more) o.trip = a[++i];
         else if (a[i] == "--sensors" && more) {
@@ -609,6 +615,10 @@ const char* usageText() {
         "              `default`: a loop over --world region's town (west of its dock)\n"
         "              With --belly-vio (and kestrel_vio.parm) the mission is flown\n"
         "              WITHOUT GPS, on the downward camera's VIO\n"
+        "  --home-search on|off  (--gcs-mission --belly-vio, default on) back where the\n"
+        "              odometry says home is, kestrel takes over (GUIDED): it finds the\n"
+        "              box by the ground learned at take-off, circling wider if it must,\n"
+        "              and lands on the marker. Not found: it hovers, it does not land\n"
         "  --photos DIR|off  where the photos go (default photos); off: no gimbal\n"
         "              camera and no ATR, which is nearly half the flight's computing\n"
         "  --spots FILE  (--gcs-mission) a line for every place the aircraft touched\n"
@@ -844,6 +854,7 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
         sa.photoDir = o.photos;
         sa.spotsCsv = o.spots;
         sa.noGps = o.bellyVio;
+        sa.homeSearch = o.homeSearch;
         // The station's port on the same SITL: instance N has 5760 + 10 N and the next but one.
         if (o.sitl.connect.rfind("tcp:", 0) == 0) {
             const size_t c = o.sitl.connect.rfind(':');

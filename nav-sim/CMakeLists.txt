@@ -615,6 +615,10 @@ if(BUILD_TESTS)
     ${OpenCV_INCLUDE_DIRS})
   target_link_libraries(scoring_check PRIVATE navcore ${OpenCV_LIBS})
   add_test(NAME scoring_check COMMAND scoring_check)
+  # nav::HomeSearch: coming home to the box on a position that has drifted.
+  add_executable(home_search_check test/home_search_check.cpp)
+  target_link_libraries(home_search_check PRIVATE navcore)
+  add_test(NAME home_search_check COMMAND home_search_check)
   # kestrel sitl --revisit's camera half: learn the dock from 25 m, find it
   # again from up to 15 m off (dock_video's DownCam, navcore's place memory).
   add_executable(revisit_check test/revisit_check.cpp dock_video.cpp geo_world.cpp atr.cpp flight_show.cpp

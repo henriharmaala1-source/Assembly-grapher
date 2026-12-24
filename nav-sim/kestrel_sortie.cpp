@@ -1,4 +1,5 @@
 #include <fstream>
+#include "home_search.hpp"
 // kestrel_sortie.cpp -- sorties ArduPilot flies, kestrel aboard as the
 // companion. See kestrel_sortie.hpp.
 #include "kestrel_sortie.hpp"
@@ -176,6 +177,20 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
         dvio.setScale(sp);
         std::printf("[sitl] NO GPS: ArduPilot flies this mission on the downward camera's VIO\n");
     }
+    // COMING HOME TO THE BOX (navcore/home_search.hpp): what the camera learned
+    // of the ground on the way up, and who steers over the last of the trip.
+    nav::HomeSearch homing;
+    const bool search = a.noGps && a.homeSearch;
+    geo::Memory mem;
+    geo::LocaliseParams lpFind;
+    lpFind.flatLevelsUp = 2;
+    double lastLearnT = -1e9, lastFindT = -1e9, lastSendT = -1e9, fixLogT = -1e9, shiftE = 0, shiftN = 0, shiftT = -1;
+    double lastOffE = 0, lastOffN = 0, padYaw = 0;
+    int finds = 0, findOk = 0, learned = 0;
+    double hoverT = 0, notFoundM = -1;
+    bool haveFixNew = false, landingAsked = false, sendingTarget = false;
+    double fixE = 0, fixN = 0;
+    nav::HomeSearch::Out hsOut;
     long odomSent = 0, imuCount = -1;
     double imuT = -1, imuVE = 0, imuVN = 0, ekfD0 = 0, vioErr = 0, vioErrMax = 0;
     bool ekfD0Set = false, markerOdo = false, markerSeen = false;
@@ -398,7 +413,7 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                 spV.t.push_back(float(simT - simStart)); spV.v.push_back(float(std::hypot(tr.vN, tr.vE)));
             }
             const double ekfH = tel.localValid && ekfD0Set ? -(tel.localD - ekfD0) : 0.0;
-            if (tel.armed && !ekfD0Set) { ekfD0 = tel.localValid ? tel.localD : 0.0; ekfD0Set = true; }
+            if (tel.armed && !ekfD0Set) { padYaw = tel.yawDeg * kPi / 180.0; ekfD0 = tel.localValid ? tel.localD : 0.0; ekfD0Set = true; }
             if (a.noGps) {
                 const MavlinkBackend::SimTruth& st = plant.fc().simTruth();
                 if (st.valid && long(st.count) != imuCount) {          // the companion's IMU (runRevisit's)
@@ -451,6 +466,7 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                 std::printf("[sitl] t=%.1f s  DESCENDING over the dock, %.2f m from the pad's centre: precision landing\n",
                             simT - simStart, dHome);
             if (touchedDown) phase = rimContact ? "HIT THE RIM" : "DOCKED";
+            else if (homing.steering()) phase = nav::HomeSearch::name(homing.phase());
             else if (landing) phase = "PRECISION LANDING into the dock";
             else if (liftedOff && mode == mav::COPTER_RTL) phase = "RETURN TO LAUNCH";
             else if (liftedOff && mode == mav::COPTER_AUTO && flownM > 20.0 && dHome < 30.0) phase = "MISSION: home to the dock";
@@ -514,6 +530,86 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                         vo.ve = float(dvio.ve()); vo.vn = float(dvio.vn());
                     }
                     if (send) { plant.vision(vo); ++odomSent; }
+                    const auto pose = [&]() {
+                        return geo::CamPose::fromAttitude(dvio.e() + homing.offE(), dvio.n() + homing.offN(),
+                                                          float(std::max(1.0, dvio.rangefinder())), dvio.imuRoll(),
+                                                          dvio.imuPitch(), dvio.imuYaw());
+                    };
+                    const bool level = std::hypot(dvio.imuRoll(), dvio.imuPitch()) < 12.0;
+                    // LEARNED ON THE WAY UP AND OVER THE BOX, where the marker has
+                    // just said where it is; not on the trip, whose drift it would learn.
+                    if (search && dvio.started() && dvio.valid() && level && h > 3.f && flownM < 8.0 && simT - lastLearnT >= 0.7) {
+                        lastLearnT = simT;
+                        const geo::CamPose ps = pose();
+                        const int l0 = geo::levelFor(float(ps.agl) / down.cam().fx);
+                        for (int L = l0; L >= 0 && L <= l0 + 2 && L < geo::kLevels; ++L)
+                            mem.learn(geo::orthorectify(down.grey(), down.cam(), ps, L), 1, float(simT - simStart));
+                        ++learned;
+                    }
+                    if (search && homing.steering() && !landingAsked && dvio.valid() && level && simT - lastFindT >= 0.5) {
+                        lastFindT = simT;
+                        ++finds;
+                        const geo::Fix fx = geo::localise(down.grey(), down.cam(), pose(), 120.0, mem, lpFind);
+                        if (fx.ok) {
+                            ++findOk;
+                            haveFixNew = true; fixE = fx.e - f.spawnE(); fixN = fx.n - f.spawnN();
+                        }
+                        if (simT - fixLogT >= 4.0) {
+                            fixLogT = simT;
+                            if (fx.ok)
+                                std::printf("[sitl] t=%.1f s  HOME SEARCH: the camera says %.1f E %.1f N of the box (%d inliers); "
+                                            "truly %.1f E %.1f N\n", simT - simStart, fixE, fixN, fx.inliers,
+                                            tp.e - f.spawnE(), tp.n - f.spawnN());
+                            else
+                                std::printf("[sitl] t=%.1f s  HOME SEARCH: %d of %d looks matched; %s; truly %.1f E %.1f N of it\n",
+                                            simT - simStart, findOk, finds, fx.why.c_str(), tp.e - f.spawnE(), tp.n - f.spawnN());
+                        }
+                    }
+                    if (search && dvio.started() && !touchedDown) {
+                        nav::HomeSearch::In hi;
+                        hi.t = simT;
+                        using FM = nav::HomeSearch::FcMode;
+                        hi.fc = mode == mav::COPTER_AUTO || mode == mav::COPTER_RTL ? FM::MISSION
+                              : mode == mav::COPTER_GUIDED ? FM::GUIDED : mode == mav::COPTER_ALT_HOLD ? FM::ALT_HOLD
+                              : mode == mav::COPTER_LAND ? FM::LAND : FM::OTHER;
+                        hi.airborne = liftedOff;
+                        hi.e = dvio.e() - f.spawnE(); hi.n = dvio.n() - f.spawnN(); hi.up = ekfH;
+                        hi.speed = std::hypot(double(tel.localVn), double(tel.localVe));
+                        hi.valid = dvio.valid();
+                        hi.marker = marker; hi.markerE = mkE; hi.markerN = mkN;
+                        hi.fix = haveFixNew; hi.fixE = fixE; hi.fixN = fixN;
+                        haveFixNew = false;
+                        hsOut = homing.step(hi);
+                        if (!hsOut.say.empty()) {
+                            std::printf("[sitl] t=%.1f s  HOME SEARCH: %s (truly %.1f E %.1f N of the box, %.1f m up)\n",
+                                        simT - simStart, hsOut.say.c_str(), tp.e - f.spawnE(), tp.n - f.spawnN(), double(h));
+                            std::fflush(stdout);
+                        }
+                        if (hsOut.mode != nav::HomeSearch::Mode::NONE && simT - lastSendT >= 0.3) {
+                            lastSendT = simT;
+                            plant.fc().setMode(hsOut.mode == nav::HomeSearch::Mode::GUIDED ? FcMode::OFFBOARD
+                                             : hsOut.mode == nav::HomeSearch::Mode::LAND ? FcMode::LAND : FcMode::ALT_HOLD);
+                        }
+                        landingAsked = homing.phase() == nav::HomeSearch::Phase::LAND;
+                        if (homing.phase() == nav::HomeSearch::Phase::BLIND) {
+                            ControlCmd c;                       // level, and up out of the branches
+                            c.valid = true; c.throttle = float(hsOut.climb);
+                            plant.fc().sendControl(c);
+                        }
+                        // TWO FRAMES, as runRevisit: the FC's drifts, the target is the box's.
+                        const double wE = homing.e(hi), wN = homing.n(hi);
+                        const bool jump = std::hypot(homing.offE() - lastOffE, homing.offN() - lastOffN) > 1.0;
+                        lastOffE = homing.offE(); lastOffN = homing.offN();
+                        const double k = shiftT < 0 || jump ? 1.0 : std::min(1.0, simT - shiftT);
+                        shiftE += k * ((tel.localE - wE) - shiftE); shiftN += k * ((tel.localN - wN) - shiftN);
+                        shiftT = simT;
+                        sendingTarget = hsOut.target && hi.fc == FM::GUIDED;
+                        if (sendingTarget && simT - lastSendT >= 0.4) {
+                            lastSendT = simT;
+                            plant.fc().sendPositionLocal(float(hsOut.n + shiftN), float(hsOut.e + shiftE),
+                                                         float(ekfD0 - hsOut.up), float(padYaw));
+                        }
+                    }
                     if (dvio.started() && liftedOff && !markerOdo) {
                         vioErr = std::hypot(dvio.e() - tp.e, dvio.n() - tp.n);
                         vioErrMax = std::max(vioErrMax, vioErr);
@@ -724,6 +820,13 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                 rc = 2;
                 break;
             }
+            if (homing.phase() != nav::HomeSearch::Phase::HOVER) hoverT = simT;
+            if (search && simT - hoverT > 15.0) {
+                std::printf("[sitl] t=%.1f s  hovering, box not found: %.0f m from it\n", simT - simStart,
+                            std::hypot(tp.e - f.spawnE(), tp.n - f.spawnN()));
+                notFoundM = std::hypot(tp.e - f.spawnE(), tp.n - f.spawnN());
+                break;
+            }
             if (touchedDown && simT - tdT > 4.0) break;
             if (simT - simStart > a.seconds) {
                 std::printf("[sitl] %.0f s of SITL time: stopping\n", double(a.seconds));
@@ -790,11 +893,15 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
     if (rc == 0) {
         const double A = fp.dockHalfM, off = std::hypot(tdE, tdN);
         const double sq = std::fabs(std::remainder(tdYaw, 90.0));
+        // Coming down on the grass beside the box is not a contact on the way.
+        while (touchedDown && !spots.empty() && spots.back().up < 1.0 && simStart + spots.back().t > tdT - 8.0) spots.pop_back();
         if (!liftedOff) v = "NEVER FLEW";
         else if (!spots.empty())
             v = "HIT THE WORLD on the way: " + std::to_string(spots.size()) + " spot(s), then " +
-                (!touchedDown ? "never touched down" : std::fabs(tdE) > A || std::fabs(tdN) > A
+                (notFoundM >= 0 ? "BOX NOT FOUND, hovering " + std::to_string(int(std::lround(notFoundM))) + " m from it"
+                 : !touchedDown ? "never touched down" : std::fabs(tdE) > A || std::fabs(tdN) > A
                      ? "down " + std::to_string(int(std::lround(off))) + " m from the box" : "docked");
+        else if (notFoundM >= 0) v = "BOX NOT FOUND, hovering " + std::to_string(int(std::lround(notFoundM))) + " m from it (not landed)";
         else if (rimContact) v = "HIT THE RIM";
         else if (!touchedDown) v = "NEVER TOUCHED DOWN in the dock";
         else if (std::fabs(tdE) > A || std::fabs(tdN) > A) v = "MISSED THE BOX";

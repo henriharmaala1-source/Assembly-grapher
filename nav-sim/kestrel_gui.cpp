@@ -764,6 +764,7 @@ struct Cfg {
     // cars), 2 --revisit (GNSS-denied, find the learned spot by camera), 3 the
     // mission with --photos off.
     int   sSortie = 0;
+    bool  sNoSearch = false;             // --home-search off (the station's mission without GPS; on is the default)
     int   sTrip = 0;                     // --trip: SITL_TRIP (0: the command's own)
     bool  sVioFused = false;             // --vio-depth fused (the revisit: plane is the default)
     bool  sVioOwnHdg = false;            // --vio-heading vio (the revisit: compass is the default)
@@ -1120,6 +1121,7 @@ std::vector<std::string> buildArgs(const Cfg& c,
                 a.push_back("--gcs-mission"); a.push_back("default");
                 a.push_back("--photos"); a.push_back(c.sSortie == 3 ? "off" : "photos");
                 a.push_back("--spots"); a.push_back("spots.csv");      // where it touched something
+                if (c.sEst == 4 && c.sNoSearch) { a.push_back("--home-search"); a.push_back("off"); }
             }
             if (c.sSortie == 2) a.push_back("--revisit");
             if (c.sSortie == 2 && c.sTrip) { a.push_back("--trip"); a.push_back(SITL_TRIP[c.sTrip]); }
@@ -1498,7 +1500,7 @@ enum {
     ID_M_ALT = 950, ID_M_DIST, ID_M_WIND, ID_M_DROP, ID_M_LAT,
     ID_S_CONN = 1000, ID_S_WORLD, ID_S_SEED_M, ID_S_SEED_P, ID_S_SECS, ID_S_ALT,
     ID_S_SPEED, ID_S_SCRIPT, ID_S_LOWRES, ID_S_KEEP, ID_S_CSV, ID_S_SHOT, ID_S_VIO, ID_S_RT, ID_S_OA, ID_S_PRX, ID_S_FAULT, ID_S_FLIMIT, ID_S_FWHEN, ID_S_DOCK, ID_S_VIDEO, ID_S_GPS, ID_S_GCSMAP,
-    ID_S_AP, ID_S_HOME, ID_S_GETAP, ID_S_SORTIE, ID_S_TRIP, ID_S_VIODEPTH, ID_S_SENSORS, ID_S_WIND,
+    ID_S_AP, ID_S_HOME, ID_S_GETAP, ID_S_SORTIE, ID_S_TRIP, ID_S_HSEARCH, ID_S_VIODEPTH, ID_S_SENSORS, ID_S_WIND,
     ID_L_SEED_M = 1300, ID_L_SEED_P, ID_L_SEEDS, ID_L_MEMORY, ID_L_TEACH, ID_L_SEASON, ID_L_SATSEASON,
     ID_L_YEARS, ID_L_SUN, ID_L_ALT, ID_L_CSV, ID_L_SHOT,
     ID_L_TSEASON, ID_L_SIZE, ID_L_OUT, ID_L_EVERY, ID_L_QUIET, ID_L_MAP, ID_L_MAPLAYER, ID_L_CAMLAYER,
@@ -2114,6 +2116,7 @@ const FlagBtn FLAG_BTNS[] = {
     {SITL,  ID_S_GPS,       "--gps-error"},
     {SITL,  ID_S_GCSMAP,    "--gcs-map"},
     {SITL,  ID_S_TRIP,      "--trip"},
+    {SITL,  ID_S_HSEARCH,   "--home-search"},
     {SITL,  ID_S_VIODEPTH,  "--vio-depth"},
     {SITL,  ID_S_SENSORS,   "--sensors"},
     {SITL,  ID_S_WIND,      "--wind"},
@@ -2447,6 +2450,9 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
         bs.push_back({cv::Rect(x + 270, 446, 180, 36), SITL_SORTIE[c.sSortie], ID_S_SORTIE, c.sSortie != 0});
         if (c.sSortie == 2)
             bs.push_back({cv::Rect(x + 455, 446, 120, 36), SITL_TRIP_NAME[c.sTrip], ID_S_TRIP, c.sTrip != 0});
+        else if (c.sSortie && c.sEst == 4)          // the station's mission without GPS: who finds the box
+            bs.push_back({cv::Rect(x + 455, 446, 120, 36), c.sNoSearch ? "no box search" : "finds the box", ID_S_HSEARCH,
+                          !c.sNoSearch});
     }
     // DRONE IN A BOX (--dock; start SITL with kestrel_dock.parm too) and the
     // whole sortie filmed (--video).
@@ -3134,6 +3140,7 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     }
     if (id == ID_S_GCSMAP) { c.sGcsMap = !c.sGcsMap; return; }
     if (id == ID_S_SORTIE) { c.sSortie = (c.sSortie + 1) % 4; return; }
+    if (id == ID_S_HSEARCH) { c.sNoSearch = !c.sNoSearch; return; }
     if (id == ID_S_TRIP)   { c.sTrip = (c.sTrip + 1) % 3; return; }
     if (id == ID_S_VIODEPTH) { c.sVioFused = !c.sVioFused; return; }
     if (id == ID_S_VIOHDG) { c.sVioOwnHdg = !c.sVioOwnHdg; return; }

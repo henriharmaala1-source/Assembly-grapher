@@ -1,0 +1,86 @@
+// nav::HomeSearch on a point aircraft: the FC comes home on an odometry that is
+// off by a given amount; the place memory answers when the camera is within
+// sight of the box's clearing; the marker reads from 9 m up within 6 m.
+#include "home_search.hpp"
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+using nav::HomeSearch;
+using P = HomeSearch::Phase;
+static int bad = 0;
+static void check(const char* w, bool ok, const std::string& d) { std::printf("  %-66s %s  %s\n", w, ok ? "ok" : "FAIL", d.c_str()); bad += !ok; }
+struct World {
+    double driftE = 0, driftN = 0;     // truth minus odometry
+    double sees = 35;                  // the memory answers this near the box
+    double wrongRate = 0;              // of the answers, wrong ones (a look-alike 40 m off)
+    double blindFrom = -1, blindTo = -1;
+    double takeoverBySomeone = -1;
+    bool   lookAlike = false;          // the memory answers everywhere, each time somewhere else
+};
+struct End { P ph; double e, n, up, t, minUpUnfound; int modeAlt; bool landed; std::string said; };
+static End fly(const World& w) {
+    HomeSearch hs;
+    HomeSearch::In s;
+    double e = w.driftE + 70, n = w.driftN, up = 20, t = 0, ve = 0, vn = 0;      // truth
+    auto mode = HomeSearch::FcMode::MISSION;
+    End r{}; r.minUpUnfound = 99;
+    unsigned rs = 7;
+    auto u = [&] { rs = rs * 1664525u + 1013904223u; return double(rs >> 8) / double(1u << 24); };
+    HomeSearch::Out last;
+    for (int i = 0; i < 20 * 900; ++i) {
+        t += 0.05;
+        const bool blind = t > w.blindFrom && t < w.blindTo;
+        s = {};
+        s.t = t; s.fc = mode; s.airborne = true;
+        s.e = e - w.driftE; s.n = n - w.driftN; s.up = up; s.speed = std::hypot(ve, vn); s.valid = !blind;
+        s.marker = !blind && up < 9.5 && std::hypot(e, n) < 6; s.markerE = e; s.markerN = n;
+        if (!blind && i % 10 == 0 && up > 12) {
+            const double d = std::hypot(e, n);
+            if (w.lookAlike) { s.fix = true; s.fixE = e + 80 * (u() - 0.5); s.fixN = n + 80 * (u() - 0.5); }
+            else if (d < w.sees) {
+                s.fix = true; s.fixE = e + 0.6 * (u() - 0.5); s.fixN = n + 0.6 * (u() - 0.5);
+                if (u() < w.wrongRate) { s.fixE += 40; s.fixN -= 20; }
+            }
+        }
+        if (w.takeoverBySomeone > 0 && t > w.takeoverBySomeone && hs.steering()) mode = HomeSearch::FcMode::OTHER;
+        const auto o = hs.step(s);
+        if (!o.say.empty()) { r.said += o.say + "; "; if (std::getenv("V")) std::printf("%.0f s (%.0f,%.0f,%.0f) %s\n", t, e, n, up, o.say.c_str()); }
+        if (o.mode == HomeSearch::Mode::GUIDED) mode = HomeSearch::FcMode::GUIDED;
+        if (o.mode == HomeSearch::Mode::ALT_HOLD) { mode = HomeSearch::FcMode::ALT_HOLD; ++r.modeAlt; }
+        if (o.mode == HomeSearch::Mode::LAND) mode = HomeSearch::FcMode::LAND;
+        double te = e, tn = n, tu = up;
+        if (mode == HomeSearch::FcMode::MISSION) { te = w.driftE; tn = w.driftN; }           // the odometry's home
+        else if (mode == HomeSearch::FcMode::GUIDED && o.target) { te = e + (o.e - hs.e(s)); tn = n + (o.n - hs.n(s)); tu = o.up; }
+        else if (mode == HomeSearch::FcMode::LAND) { tu = 0; te = 0; tn = 0; }
+        else if (mode == HomeSearch::FcMode::ALT_HOLD) tu = up + o.climb * 5;
+        const double d = std::hypot(te - e, tn - n), v = std::min(4.0, d);
+        ve = d > 1e-6 ? (te - e) / d * v : 0; vn = d > 1e-6 ? (tn - n) / d * v : 0;
+        e += ve * 0.05; n += vn * 0.05; up += std::max(-1.0, std::min(1.5, tu - up)) * 0.05;
+        if (std::hypot(e, n) > 6) r.minUpUnfound = std::min(r.minUpUnfound, up);
+        if (mode == HomeSearch::FcMode::LAND && up < 0.1) { r.landed = true; break; }
+        if (hs.phase() == P::YIELDED) break;
+        last = o;
+    }
+    r.ph = hs.phase(); r.e = e; r.n = n; r.up = up; r.t = t;
+    return r;
+}
+static std::string str(const End& r) {
+    char b[200]; std::snprintf(b, sizeof b, "%s at %.1f,%.1f up %.1f after %.0f s", HomeSearch::name(r.ph), r.e, r.n, r.up, r.t);
+    return b;
+}
+int main() {
+    { World w; w.driftE = 1; const End r = fly(w); check("1 m off: lands in the box", r.landed && std::hypot(r.e, r.n) < 0.5, str(r)); }
+    { World w; w.driftE = 7.5; const End r = fly(w); check("7.5 m off (the trip that landed on the grass): in the box", r.landed && std::hypot(r.e, r.n) < 0.5, str(r)); }
+    for (int a = 0; a < 8; ++a) {
+        World w; w.driftE = 60 * std::sin(a * 0.785); w.driftN = 60 * std::cos(a * 0.785);
+        const End r = fly(w);
+        check("60 m off, any side: circles, finds it, lands in the box", r.landed && std::hypot(r.e, r.n) < 0.5 && r.minUpUnfound > 7, str(r));
+    }
+    { World w; w.driftE = 20; w.wrongRate = 0.3; const End r = fly(w); check("three answers in ten wrong: still the box", r.landed && std::hypot(r.e, r.n) < 0.5, str(r)); }
+    { World w; w.driftN = 200; const End r = fly(w); check("200 m off, never in sight: hovers high, does NOT land", !r.landed && r.ph == P::HOVER && r.up > 20 && r.minUpUnfound > 15, str(r)); }
+    { World w; w.driftN = 200; w.lookAlike = true; const End r = fly(w); check("answers that never agree are not believed", !r.landed && r.up > 7, str(r)); }
+    { World w; w.driftE = 10; w.blindFrom = 5; w.blindTo = 14; const End r = fly(w); check("blind on the way home: level, up, then home and into the box", r.landed && r.modeAlt > 0 && std::hypot(r.e, r.n) < 0.5, str(r)); }
+    { World w; w.driftE = 30; w.takeoverBySomeone = 25; const End r = fly(w); check("someone changes the mode: it lets go", r.ph == P::YIELDED, str(r)); }
+    std::printf(bad ? "%d FAILED\n" : "home_search_check: all passed\n", bad);
+    return bad != 0;
+}

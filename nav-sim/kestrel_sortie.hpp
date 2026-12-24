@@ -75,6 +75,7 @@ struct SortieArgs {
     // --gcs-mission with --belly-vio: NO GPS. ArduPilot flies the station's
     // mission on the downward camera's VIO (ODOMETRY), as --revisit does.
     bool noGps = false;
+    bool homeSearch = true;           // --home-search on|off (noGps): nav::HomeSearch takes over at home
     int gcsPort = 5762;               // the FC's second port: --connect's + 2 (SITL -I10 is 5860 / 5862)
     std::string spotsCsv;             // --spots FILE: every place it touched something, one line each
     float windMps = 0.f;              // --wind: SITL's own wind (SIM_WIND_*), with gusts

@@ -761,7 +761,8 @@ struct Cfg {
     int   sGps = 0;                      // --gps-error: SITL_GPS (0: the command's own)
     // SORTIES ARDUPILOT FLIES (kestrel_sortie.hpp): 0 none, 1 --gcs-mission
     // default --photos photos (the mission from the ground station, photos of
-    // cars), 2 --revisit (GNSS-denied, find the learned spot by camera).
+    // cars), 2 --revisit (GNSS-denied, find the learned spot by camera), 3 the
+    // mission with --photos off.
     int   sSortie = 0;
     int   sTrip = 0;                     // --trip: SITL_TRIP (0: the command's own)
     bool  sVioFused = false;             // --vio-depth fused (the revisit: plane is the default)
@@ -858,7 +859,7 @@ const char* SITL_FLIMIT[] = {"5", "10", "15"};
 const char* SITL_FWHEN[] = {"", "moving", "still"};
 const char* SITL_GPS[] = {"", "0", "1", "2.5"};
 const char* SITL_WIND[] = {"0", "5", "8"};
-const char* SITL_SORTIE[] = {"no sortie", "GCS mission + photos", "revisit: find the spot"};
+const char* SITL_SORTIE[] = {"no sortie", "GCS mission + photos", "revisit: find the spot", "GCS mission, no photos"};
 const char* SITL_TRIP[] = {"", "0,-60;-40,-60;-40,0", "0,-160;-100,-160;-100,0"};
 const char* SITL_TRIP_NAME[] = {"trip: 320 m", "trip: 200 m", "trip: 520 m"};
 // `kestrel geoloc` presets (kestrel_geoloc.cpp). The first of each is its default.
@@ -1115,9 +1116,10 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.sDock) a.push_back("--dock");
             if (c.sDock >= 2) a.push_back("--tour");
             if (c.sDock == 3) a.push_back("--intruder");
-            if (c.sSortie == 1) {
+            if (c.sSortie == 1 || c.sSortie == 3) {
                 a.push_back("--gcs-mission"); a.push_back("default");
-                a.push_back("--photos"); a.push_back("photos");
+                a.push_back("--photos"); a.push_back(c.sSortie == 3 ? "off" : "photos");
+                a.push_back("--spots"); a.push_back("spots.csv");      // where it touched something
             }
             if (c.sSortie == 2) a.push_back("--revisit");
             if (c.sSortie == 2 && c.sTrip) { a.push_back("--trip"); a.push_back(SITL_TRIP[c.sTrip]); }
@@ -1408,9 +1410,9 @@ std::string blocker(const Cfg& c, const std::vector<TrackInput>& inputs,
     if (c.mode == VIO && c.vAction == 1 && !(c.vSet >= 0 && c.vSet < int(g_vioSets.size())))
         return g_vioSets.empty() ? "no dataset here yet: export one first" : "pick a dataset";
     if (c.mode == SITL && c.sSortie &&
-        (c.sDock >= 2 || c.sEst || c.sOa || c.sFault || (c.sScript >= 0 && c.sScript < int(g_missions.size()))))
+        (c.sDock >= 2 || (c.sEst && !(c.sEst == 4 && c.sSortie != 2)) || c.sOa || c.sFault || (c.sScript >= 0 && c.sScript < int(g_missions.size()))))
         return std::string(SITL_SORTIE[c.sSortie]) +
-               " is ArduPilot's own sortie: no tour, script, VIO/SLAM, 'ArduPilot flies legs' or fault";
+               " is ArduPilot's own sortie: no tour, script, VIO/SLAM (the mission may: belly VIO), 'ArduPilot flies legs' or fault";
     if (c.mode == SITL && c.sEst == 4 && c.sFault)
         return "the faults are judged on --vio: pick no fault, or another estimate";
     if (c.mode == SITL && c.sDock == 3 && std::string(MISSION_WORLD[c.sWorld]) == "region")
@@ -3131,7 +3133,7 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
         return;
     }
     if (id == ID_S_GCSMAP) { c.sGcsMap = !c.sGcsMap; return; }
-    if (id == ID_S_SORTIE) { c.sSortie = (c.sSortie + 1) % 3; return; }
+    if (id == ID_S_SORTIE) { c.sSortie = (c.sSortie + 1) % 4; return; }
     if (id == ID_S_TRIP)   { c.sTrip = (c.sTrip + 1) % 3; return; }
     if (id == ID_S_VIODEPTH) { c.sVioFused = !c.sVioFused; return; }
     if (id == ID_S_VIOHDG) { c.sVioOwnHdg = !c.sVioOwnHdg; return; }

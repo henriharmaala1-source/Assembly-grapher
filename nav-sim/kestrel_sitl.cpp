@@ -120,6 +120,7 @@ struct Options {
     // dock's meadow the nearest thing it sees is 20 m off, too far for a 5 cm
     // baseline, and it had 0 points to track (SITL: EKF failsafe, LAND).
     bool bellyVio = false;
+    std::string spots;            // --spots FILE (--gcs-mission): where it touched something
     // --gcs-map DIR: write the map folder of THIS flight for the ground station
     // (kmapsynth::writeFlightMap: its world and seed, the dock, the spawn at
     // SITL's home), so `kestrel gcs --tiles DIR` draws the street it flies in.
@@ -221,6 +222,7 @@ bool parse(const std::vector<std::string>& a, Options& o) {
                                "click START; click START; wait-auto 300; wait-disarmed 3000";
         }
         else if (a[i] == "--photos" && more) o.photos = a[++i];
+        else if (a[i] == "--spots" && more) o.spots = a[++i];
         else if (a[i] == "--revisit") { o.revisit = true; o.dock = true; o.sitl.vio = true; o.sitl.handsOff = true; }
         else if (a[i] == "--trip" && more) o.trip = a[++i];
         else if (a[i] == "--sensors" && more) {
@@ -314,7 +316,7 @@ bool parse(const std::vector<std::string>& a, Options& o) {
         std::fprintf(stderr, "[sitl] --intruder needs --tour (it is placed on the tour's longest straight)\n");
         return false;
     }
-    if (o.bellyVio && (o.fp.vio || o.fp.slam || o.revisit || !o.gcsMission.empty() || !o.fault.empty())) {
+    if (o.bellyVio && (o.fp.vio || o.fp.slam || o.revisit || !o.fault.empty())) {
         std::fprintf(stderr, "[sitl] --belly-vio is what a --dock flight's FC navigates on: not with --vio, --slam, "
                              "--fault, --gcs-mission or --revisit (which already flies on it)\n");
         return false;
@@ -605,7 +607,13 @@ const char* usageText() {
         "              map), LANDING_TARGET from the downward camera. Each photo is\n"
         "              checked on the true world. Start SITL with kestrel_dock.parm.\n"
         "              `default`: a loop over --world region's town (west of its dock)\n"
-        "  --photos DIR  where the photos go (default photos)\n"
+        "              With --belly-vio (and kestrel_vio.parm) the mission is flown\n"
+        "              WITHOUT GPS, on the downward camera's VIO\n"
+        "  --photos DIR|off  where the photos go (default photos); off: no gimbal\n"
+        "              camera and no ATR, which is nearly half the flight's computing\n"
+        "  --spots FILE  (--gcs-mission) a line for every place the aircraft touched\n"
+        "              something: metres from the dock, height, what, and whether\n"
+        "              the planned line goes through it or drift took it there\n"
         "  --revisit   FIND THE SAME SPOT AGAIN BY CAMERA, GNSS-DENIED (implies --dock):\n"
         "              no GPS at all; ArduPilot's position is the downward camera's\n"
         "              VIO (ODOMETRY). Out of the dock to --alt (default 40 m), learn\n"
@@ -834,6 +842,14 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
         sa.blocks = o.look == "blocks";
         sa.gcsMap = o.gcsMap;
         sa.photoDir = o.photos;
+        sa.spotsCsv = o.spots;
+        sa.noGps = o.bellyVio;
+        // The station's port on the same SITL: instance N has 5760 + 10 N and the next but one.
+        if (o.sitl.connect.rfind("tcp:", 0) == 0) {
+            const size_t c = o.sitl.connect.rfind(':');
+            const int port = std::atoi(o.sitl.connect.c_str() + c + 1);
+            if (port > 0) sa.gcsPort = port + 2;
+        }
         sa.realSensors = o.realSensors;
         sa.windMps = o.windMps;
         sa.seconds = o.seconds;

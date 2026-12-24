@@ -2515,7 +2515,11 @@ struct Station::Impl {
                 const double hl = v.home.latE7 * 1e-7, ho = v.home.lonE7 * 1e-7;
                 const double dn = (v.global.latE7 * 1e-7 - hl) * 111320.0,
                              de = (v.global.lonE7 * 1e-7 - ho) * 111320.0 * std::cos(hl * kPi / 180.0);
-                okNow = v.homeT >= 0 && (v.home.latE7 || v.home.lonE7) && fix && std::hypot(dn, de) < 5.0;
+                // WITHOUT A GPS the position is the VIO's: the EKF says it has an
+                // absolute one (and is not holding a constant for want of it).
+                const bool ekfPos = v.gps.fixType <= 1 && v.ekfT >= 0 && now - v.ekfT < 3.0 && v.globalT >= 0 &&
+                                    (v.ekf.flags & 16) && !(v.ekf.flags & 128);
+                okNow = v.homeT >= 0 && (v.home.latE7 || v.home.lonE7) && (fix || ekfPos) && std::hypot(dn, de) < 5.0;
             }
             else if (st.verb == "wait-armed") okNow = v.armed;
             else if (st.verb == "wait-auto") okNow = v.mode == 3 && v.armed;

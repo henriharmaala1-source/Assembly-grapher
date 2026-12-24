@@ -56,7 +56,24 @@ bool writeFlightMap(const std::string& name, unsigned seed, bool dock, const std
     at.cxM = sx; at.cyM = sy;              // placed at at.lat / at.lon: SITL's home
     const std::string label = "gen" + std::string(name == "town" ? "Town" : name == "region" ? "Region" : "Woodland") +
                               " seed " + std::to_string(seed) + (dock ? ", with the dock" : "") + " (kestrel sitl's world)";
-    return writeMap(w, at, dir, 15, 20, label, why);
+    // PAINTED ONCE: minutes of one core. The same world, generator and place in
+    // the same folder is the same picture; painted.txt says so, written last.
+    char stamp[400];
+    std::snprintf(stamp, sizeof stamp, "%s | %s | %.7f %.7f", label.c_str(), sim::worldGenStamp(), at.lat, at.lon);
+    const std::string mark = dir + "/painted.txt";
+    {
+        std::ifstream f(mark);
+        std::string have;
+        if (f && std::getline(f, have) && have == stamp) {
+            std::printf("[map] %s is this world's already: not painted again\n", dir.c_str());
+            return true;
+        }
+    }
+    std::error_code ec;
+    std::filesystem::remove(mark, ec);
+    if (!writeMap(w, at, dir, 15, 20, label, why)) return false;
+    std::ofstream(mark) << stamp << '\n';
+    return true;
 }
 
 void toLatLon(const Placed& at, double xM, double yM, double& lat, double& lon) {

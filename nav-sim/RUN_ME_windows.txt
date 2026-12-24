@@ -159,7 +159,7 @@ text menu rather than dying. A build without OpenCV highgui does the same.
                [--oa [--oa-leg M]] [--prx-hold] [--fault KIND[@T[:D]]]
                [--fault-limit S] [--fault-when moving|still]
                [--dock [--tour [--intruder]] [--belly-vio]] [--gps-error M] [--video FILE [--look film|blocks|both]]
-               [--gcs-mission STEPS|default [--photos DIR]]
+               [--gcs-mission STEPS|default [--photos DIR|off] [--spots FILE] [--belly-vio]]
                [--revisit [--trip N,E;N,E...] [--vio-depth plane|fused]
                 [--vio-heading compass|vio] [--vio-scale imu|off]]
                [--sensors real|ideal] [--wind M/S]
@@ -277,6 +277,15 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         SIMULATOR, under kestrel gcs). Rendering every frame on the CPU slows
         SITL to ~0.1x: a 3-minute tour takes ~30-40 minutes to film, the woods and
         the town with --look both about 3 hours on 4 cores.
+        A STATION MISSION'S FAILURE SPOTS: SITL has no walls, so the aircraft
+        flies on through what it touches, and one mission finds every spot on its
+        way: printed (SPOT 1, 2, ...) and written by --spots FILE -- metres east
+        and north of the dock, the height, what it was, and whether the PLANNED
+        LINE goes through it or the position's drift took it there.
+        --photos off leaves the gimbal camera out (the window: "GCS mission, no
+        photos"), nearly half the computing. With
+        --belly-vio the mission is flown without GPS (the window: the
+        "no GPS: belly VIO" button together with the GCS mission sortie).
         SORTIES ARDUPILOT FLIES ITSELF (the window: the "sortie" button, in
         the fault's place; both fly --world region unless told otherwise):
         --gcs-mission STEPS: THE MISSION FROM THE GROUND STATION. A ground

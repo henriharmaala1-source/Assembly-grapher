@@ -68,59 +68,55 @@ std::vector<float> obstacleDistanceFromFrame(const cv::Mat& depthM,
     return out;
 }
 
-std::vector<float> groundSeenFromFrame(const cv::Mat& depthM, const DepthCamera& cam, const CamPose& attitude,
-                                       int bins, int minPixels, int stride, float maxM) {
-    std::vector<float> out(size_t(std::max(1, bins)), -1.f);
-    if (depthM.empty() || depthM.type() != CV_32F) return out;
+GroundSeen groundSeenFromFrame(const cv::Mat& depthM, const DepthCamera& cam, const CamPose& attitude, float heightM,
+                               float needM, int bins, int minPixels, int stride) {
+    GroundSeen out;
+    out.to.assign(size_t(std::max(1, bins)), -1.f);
+    out.back.assign(out.to.size(), 1.f);
+    if (depthM.empty() || depthM.type() != CV_32F || heightM < 0.5f) return out;
     CamPose body;
     body.rollDeg = attitude.rollDeg;
     body.pitchDeg = attitude.pitchDeg;
     const CamRot rot(body);
-    const float res = 0.25f;
+    // As far as one pixel of disparity reaches; ground is asked for to half of it.
+    const float reach = 0.5f * std::min(20.f, cam.fpx() * cam.params().baselineM);
+    const float from = std::min(needM, 0.6f * reach);             // (a short-sighted camera: nearer)
+    const float res = 0.25f, maxM = 25.f;
     const int nb = int(maxM / res) + 1;
-    std::vector<int> hist(out.size() * size_t(nb), 0);
+    std::vector<int> hist(out.to.size() * size_t(nb), 0), asked(out.to.size(), 0), came(out.to.size(), 0);
     for (int v = 0; v < depthM.rows; v += stride) {
         const float* row = depthM.ptr<float>(v);
         for (int u = 0; u < depthM.cols; u += stride) {
-            const float r = row[u];
-            if (!(r > 0.f)) continue;
             float dx, dy, dz;
             cam.rayFor(rot, u, v, dx, dy, dz);
             if (dz > -0.017f) continue;                           // from a degree below level down
-            const float h = r * std::sqrt(std::max(0.f, 1.f - dz * dz));
+            const float level = std::sqrt(std::max(0.f, 1.f - dz * dz)), r = row[u];
             float az = std::atan2(dx, dy) * 180.f / 3.14159265f;
             if (az < 0.f) az += 360.f;
-            const int b = int(az / (360.f / float(bins)) + 0.5f) % bins;
-            ++hist[size_t(b) * size_t(nb) + size_t(std::min(nb - 1, int(h / res)))];
+            const size_t b = size_t(int(az / (360.f / float(bins)) + 0.5f) % bins);
+            const float ground = heightM * level / -dz;           // where it would meet open, level ground
+            if (ground > from && ground < reach) { ++asked[b]; came[b] += r > 0.f; }
+            if (r > 0.f) ++hist[b * size_t(nb) + size_t(std::min(nb - 1, int(r * level / res)))];
         }
     }
-    for (size_t b = 0; b < out.size(); ++b)
+    for (size_t b = 0; b < out.to.size(); ++b) {
         for (int i = nb - 1, acc = 0; i >= 0; --i)
-            if ((acc += hist[b * size_t(nb) + size_t(i)]) >= minPixels) { out[b] = (float(i) + 0.5f) * res; break; }
+            if ((acc += hist[b * size_t(nb) + size_t(i)]) >= minPixels) { out.to[b] = (float(i) + 0.5f) * res; break; }
+        if (asked[b] >= 12) out.back[b] = float(came[b]) / float(asked[b]);
+    }
     return out;
 }
 
-int closeUnseen(std::vector<float>& ring, const std::vector<float>& groundTo, const DepthCamera& cam,
-                const CamPose& attitude, float heightM, float needM) {
+int closeUnseen(std::vector<float>& ring, const GroundSeen& ground, const DepthCamera& cam, float needM, float minBack) {
     const int n = int(ring.size());
-    if (n == 0 || groundTo.size() != ring.size() || heightM < 0.5f) return 0;
-    CamPose body;
-    body.rollDeg = attitude.rollDeg;
-    body.pitchDeg = attitude.pitchDeg;
-    const CamRot rot(body);
-    // The nearest ground in view, and how far one pixel of disparity reaches.
-    float dx, dy, dz;
-    cam.rayFor(rot, cam.params().width / 2, cam.params().height - 1, dx, dy, dz);
-    if (dz > -0.05f) return 0;
-    const float nearest = heightM * std::sqrt(1.f - dz * dz) / -dz;
-    const float range = std::min(20.f, cam.fpx() * cam.params().baselineM);
-    if (nearest > 0.5f * range || needM > 0.7f * range) return 0;       // too high to say
+    if (n == 0 || ground.to.size() != ring.size() || ground.back.size() != ring.size()) return 0;
     const float half = cam.params().hfovDeg * 0.5f - 4.f, bin = 360.f / float(n);
     int filled = 0;
     for (int i = 0; i < n; ++i) {
         const float a = i <= n / 2 ? float(i) * bin : float(i - n) * bin;
-        if (std::fabs(a) > half || ring[size_t(i)] > 0.f || groundTo[size_t(i)] >= needM) continue;
-        ring[size_t(i)] = groundTo[size_t(i)] > 0.f ? std::max(0.6f, groundTo[size_t(i)]) : 0.5f * needM;
+        const float to = ground.to[size_t(i)];
+        if (std::fabs(a) > half || ring[size_t(i)] > 0.f || to >= needM || ground.back[size_t(i)] >= minBack) continue;
+        ring[size_t(i)] = to > 0.f ? std::max(0.6f, to) : 0.5f * needM;
         ++filled;
     }
     return filled;

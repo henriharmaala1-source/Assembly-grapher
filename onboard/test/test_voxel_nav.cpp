@@ -446,6 +446,24 @@ int main() {
         sim::VoxelWorld open, walled; buildRoom(open, 40.f, 4.f, 0.2f); buildRoom(walled, 40.f, 4.f, 0.2f);
         box(walled, 8.f, 13.0f, 32.f, 13.4f, 4.f, kWallTex);        // a house front 3 m ahead
         sim::CamPose at; at.e = 20.f; at.n = 10.f; at.u = 1.5f;
+        // A garden fence at the same place, 0.9 m high: seen itself, and it hides the ground.
+        sim::VoxelWorld fenced; buildRoom(fenced, 40.f, 4.f, 0.2f);
+        box(fenced, 8.f, 13.0f, 32.f, 13.2f, 0.9f, kWallTex);
+        {
+            sim::SimFrameSource cam(fenced, cp, true);
+            cam.setPose(at);
+            cv::Mat d; sim::PoseHint h;
+            cam.next(d, h);
+            const sim::CamRot rot(at);
+            for (int v = 0; v < d.rows; ++v)                     // ...and nothing comes back from beyond it
+                for (int u = 0; u < d.cols; ++u)
+                    if (d.at<float>(v, u) > 5.5f) d.at<float>(v, u) = -1.f;
+            std::vector<float> r = sim::obstacleDistanceFromFrame(d, cam.camera(), at);
+            CHECK(r[0] < 0.f);
+            const int n = sim::closeUnseen(r, sim::groundSeenFromFrame(d, cam.camera(), at, 1.5f), cam.camera());
+            std::printf("  a low fence 3 m off: %d sectors closed\n", n);
+            CHECK(n == 0);
+        }
         for (const bool wall : {false, true}) {
             sim::SimFrameSource cam(wall ? walled : open, cp, true);
             cam.setPose(at);
@@ -461,7 +479,7 @@ int main() {
                 }
             std::vector<float> r = sim::obstacleDistanceFromFrame(d, cam.camera(), at);
             CHECK(r[0] < 0.f || (!wall && r[0] > 8.f));              // the ring alone: nothing near, wall or not
-            const int n = sim::closeUnseen(r, sim::groundSeenFromFrame(d, cam.camera(), at), cam.camera(), at, 1.5f);
+            const int n = sim::closeUnseen(r, sim::groundSeenFromFrame(d, cam.camera(), at, 1.5f), cam.camera());
             std::printf("  %s: %d sectors closed, ahead %.2f m\n", wall ? "3 m off a wall" : "open ground   ", n, r[0]);
             if (wall) CHECK(n >= 9 && std::fabs(r[0] - 3.f) < 0.5f && r[36] < 0.f);
             else      CHECK(n == 0);

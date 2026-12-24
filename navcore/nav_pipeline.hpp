@@ -125,17 +125,22 @@ std::vector<float> obstacleDistanceFromFrame(const cv::Mat& depthM,
                                              int minPixels = 12, int stride = 2,
                                              float maxM = 20.f);
 
-// HOW FAR THE GROUND IS SEEN, every way: per sector the farthest level distance that
-// `minPixels` returns from below the horizon reach. < 0: none at all. A surface that
-// gives no return (glass, smooth plaster) still hides the ground behind it: there it
-// ends at the foot of the wall, where over open ground it goes on to the camera's range.
-std::vector<float> groundSeenFromFrame(const cv::Mat& depthM, const DepthCamera& cam, const CamPose& attitude,
-                                       int bins = 72, int minPixels = 6, int stride = 4, float maxM = 25.f);
-// ...and into the ring: a sector in view without a return, whose ground ends nearer than
-// `needM`, has something standing there. Only from a height that ground at half the
-// camera's range is in view from. Returns the sectors filled.
-int closeUnseen(std::vector<float>& ring, const std::vector<float>& groundTo, const DepthCamera& cam,
-                const CamPose& attitude, float heightM, float needM = 5.f);
+// WHAT IS THERE AND CANNOT BE SEEN. Glass and smooth plaster give a depth camera no
+// return, and the ring above leaves such a sector unknown -- as it leaves open country,
+// where there is nothing at eye level to return. What tells them apart is BELOW the
+// horizon: the rays that would meet open ground between `needM` and half the camera's
+// range come back over open ground, and off a fence, a bush, a car that hides it. Off
+// that wall they do not, and the ground that is seen ends at its foot.
+struct GroundSeen {
+    std::vector<float> to;     // farthest level distance returned from below the horizon; < 0 none
+    std::vector<float> back;   // of those rays, the share that came back; 1 where it cannot be said
+};
+GroundSeen groundSeenFromFrame(const cv::Mat& depthM, const DepthCamera& cam, const CamPose& attitude, float heightM,
+                               float needM = 5.f, int bins = 72, int minPixels = 6, int stride = 4);
+// ...and into the ring: a sector in view without a return, most of whose rays below the
+// horizon did not come back, is closed at the ground's end. Returns the sectors filled.
+int closeUnseen(std::vector<float>& ring, const GroundSeen& ground, const DepthCamera& cam, float needM = 5.f,
+                float minBack = 0.4f);
 
 // A WINDOW IS NOT A WAY. Glass gives a depth camera no return, so in the ring a pane
 // in a wall is a gap -- and the brake flew at one at 1.4 m/s (the town, seed 6). An

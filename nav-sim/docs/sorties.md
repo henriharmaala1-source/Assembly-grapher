@@ -87,6 +87,50 @@ Measured (region seed 1, the `default` operator: four waypoints over the town,
 Each take took 99 LANDING_TARGET messages or so, from 8 m down. Geotags use
 flat ground at the take-off height.
 
+### Without GPS: `--gcs-mission ... --belly-vio` (2026-12-24)
+
+Eight trips planned and uploaded by the station, flown by ArduPilot on the
+downward camera's VIO alone: a town loop at 20 m (worlds 1, 3, 4) or 10 m (2) and
+a forest loop at 25 m (1-4), ~500 m each, real sensors, 3 m/s of wind. SITL has no
+walls: the aircraft flies on through what it touches, `--spots` lists it, and a
+real one might have ended there. Raw: `station_trips_nogps.csv`.
+
+| trip | before | after |
+|---|---|---|
+| town 20 m, world 1 | docked | docked |
+| town 20 m, world 3 | down 29 m off, 3 contacts | docked, 0 |
+| town 20 m, world 4 | down 7 m off | docked |
+| town 10 m, world 2 | down 35 m off, 7 contacts | **box not found**, hovering 37 m off, 1 contact |
+| forest 25 m, world 1 | down 243 m off, 1 contact | docked, 0 |
+| forest 25 m, world 2 | down 16 m off, 3 contacts | docked, 0 |
+| forest 25 m, world 3 | down 140 m off, 8 contacts | docked, 0 |
+| forest 25 m, world 4 | down 9 m off, 1 contact | docked, 0 |
+
+One run of each. The VIO itself is no better: 13-142 m off at worst before,
+16-38 m after. What changed:
+
+- **The EKF kept throwing the VIO out.** Its scale is off for seconds where the
+  ground's distance jumps by 10-15 m, at the forest's edge. At ArduPilot's
+  default the EKF then rejects it, flies on inertia for 7 s and snaps to it, 10-44
+  m at once and with a wrong velocity: 13-44 % of every trip. `EK3_GLITCH_RAD 0`
+  trims the step instead (5-18 % trimmed, 2 s at most, jumps ~1 m).
+  `sitl/ekf_gate.py` measures it without a camera.
+- **Nothing looked for the box.** From 8 m up the marker is out of the picture
+  beyond 7-9 m. `navcore/home_search.hpp` takes over (GUIDED) where the FC or
+  the VIO says home is, at 25 m or the trip's height: the ground learned at
+  take-off, widening circles to 88 m, over the box, down to the marker, LAND.
+  Not found: it hovers. `--home-search off` leaves it out.
+- **A blind spell ended in a landing.** ArduPilot's EKF failsafe orders LAND and
+  stays in it. After 2 s without a VIO frame the search levels the aircraft in
+  ALT_HOLD, before the failsafe has anything to act on, and goes on with the
+  mission when the camera sees again.
+- **The station came home on a slope**, from the last waypoint to 8 m over the
+  box, through the trees round the clearing. It comes home at the trip's height.
+
+What still fails is the trip at 10 m: it is below the treetops between the box and
+the town, and the clearing learned from 10 m is not recognised from 25. Plan 20 m
+or more near this forest.
+
 ## 2. `--revisit`: find the same spot again by camera, with no GPS at all
 
 ```

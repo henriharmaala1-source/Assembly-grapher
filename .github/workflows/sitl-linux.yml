@@ -42,6 +42,8 @@ jobs:
           python-version: '3.11'
 
       - name: Dependencies
+        # A minute or two. One run hung here for the whole hour (e006d4a).
+        timeout-minutes: 12
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq build-essential cmake libopencv-dev

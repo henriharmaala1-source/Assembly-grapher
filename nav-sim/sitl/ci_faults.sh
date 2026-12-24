@@ -53,6 +53,12 @@ for SPEC in "${FAULTS[@]}"; do
   # The FC's estimator through the fault, into the job's own log: what a hold
   # rule for the faults the companion cannot see is chosen on.
   grep -E 'FC EKF' "$OUT/fault_$SPEC.log" | head -12
-  if [ $RC -eq 6 ] || [ $RC -eq 3 ]; then worst=6; fi
+  if [ $RC -eq 6 ] || [ $RC -eq 3 ]; then
+    worst=6
+    # WHY, in the job's own log: what reacted, what the FC said, and the EKF at the end.
+    echo "--- $SPEC failed: its last words"
+    grep -E 'REACTED|\[sitl\] FC: |TOUCHED|COLLISION|VIO lost|FC mode' "$OUT/fault_$SPEC.log" | tail -25
+    grep -E 'FC EKF|VIO error' "$OUT/fault_$SPEC.log" | tail -12
+  fi
 done
 exit $worst

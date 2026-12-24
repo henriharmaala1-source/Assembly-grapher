@@ -1162,6 +1162,7 @@ bool MavlinkBackend::setMode(FcMode m) {
     case FcMode::LOITER:    cm = mav::COPTER_LOITER;    break;
     case FcMode::RTL:       cm = mav::COPTER_RTL;       break;
     case FcMode::LAND:      cm = mav::COPTER_LAND;      break;
+    case FcMode::MISSION:   cm = mav::COPTER_AUTO;      break;
     default: return false;
     }
     if (cm == mav::COPTER_RTL || cm == mav::COPTER_LAND) {

@@ -17,7 +17,11 @@
 //   LAND    over the marker: the FC's precision landing
 //   HOVER   not found: it stays up and says so. IT NEVER LANDS UNFOUND.
 // The camera going blind in the air (branches before the lens): stop flying on a
-// position that is only guessed, climb level out of the trees, then come home.
+// position that is only guessed, level, climb out of the trees, and go on with
+// the mission when it sees again (a third time: come home). At 25 m, well over
+// the trees, one trip lost its camera for 8 s: ArduPilot's EKF failsafe ordered a
+// landing 195 m out, and landed there with the camera long back. Out of a mode
+// that flies on a position before that, the failsafe has nothing to act on.
 // Someone else changing the mode takes it back at once (YIELDED).
 //
 // Decisions only: no camera, no link, no clock of its own. Metres from the box,
@@ -50,9 +54,10 @@ public:
         int    maxDowns = 3;
         double blindS = 2;          // no position from the camera for this long
         double seeS = 1;            // ...and again for this long
+        int    maxResumes = 2;      // back to the mission after a blind spell, this often
     };
-    enum class Phase { IDLE, BLIND, LOOK, RINGS, GOTO, DOWN, LAND, HOVER, YIELDED };
-    enum class Mode { NONE, GUIDED, ALT_HOLD, LAND };   // what the FC should be in; NONE: leave it
+    enum class Phase { IDLE, BLIND, LOOK, RINGS, GOTO, DOWN, LAND, HOVER, YIELDED, RESUME };
+    enum class Mode { NONE, GUIDED, ALT_HOLD, LAND, MISSION };   // what the FC should be in; NONE: leave it
     enum class FcMode { MISSION, GUIDED, ALT_HOLD, LAND, OTHER };   // MISSION: AUTO or RTL
 
     struct In {
@@ -81,10 +86,11 @@ public:
     static const char* name(Phase p) {
         static const char* k[] = {"watching", "BLIND: climbing out", "LOOKING for the box", "CIRCLING for the box",
                                   "going to the box", "down to the marker", "landing on the marker",
-                                  "BOX NOT FOUND: hovering", "yielded"};
+                                  "BOX NOT FOUND: hovering", "yielded",
+                                  "back to the mission"};
         return k[int(p)];
     }
-    bool steering() const { return ph_ != Phase::IDLE && ph_ != Phase::YIELDED; }
+    bool steering() const { return ph_ != Phase::IDLE && ph_ != Phase::YIELDED && ph_ != Phase::RESUME; }
     // Where it is, by everything known: the odometry and the correction.
     double e(const In& s) const { return s.e + offE_; }
     double n(const In& s) const { return s.n + offN_; }
@@ -109,7 +115,8 @@ public:
             if (blind_ >= p_.blindS) {
                 begin_(s);
                 enter_(Phase::BLIND, s.t);
-                o.say = "the camera is blind: off the mission, climbing level out of it";
+                fromMission_ = true;
+                o.say = "the camera is blind: off the mission, level, and up if it is low";
             } else if (raw < p_.homeM) {
                 begin_(s);
                 enter_(Phase::LOOK, s.t);
@@ -117,6 +124,12 @@ public:
             } else {
                 return o;
             }
+        }
+        if (ph_ == Phase::RESUME) {
+            if (s.fc == FcMode::MISSION) { ph_ = Phase::IDLE; asked_ = Mode::NONE; had_ = false; return o; }
+            if (s.fc != FcMode::ALT_HOLD) { ph_ = Phase::YIELDED; o.say = "the mode was changed: yielding"; return o; }
+            o.mode = Mode::MISSION;
+            return o;
         }
         // Taken back by someone: only once the mode asked for had arrived.
         const Mode want = ph_ == Phase::BLIND ? Mode::ALT_HOLD : ph_ == Phase::LAND ? Mode::LAND : Mode::GUIDED;
@@ -148,7 +161,14 @@ public:
         switch (ph_) {
         case Phase::BLIND:
             o.climb = s.up < searchUp_ ? 0.5 : 0.0;
-            if (sees_ >= p_.seeS && s.up > searchUp_ - 2.0) {
+            if (sees_ >= p_.seeS && s.up > searchUp_ - 2.0 && fromMission_ && resumes_ < p_.maxResumes) {
+                ++resumes_;
+                fromMission_ = false;
+                enter_(Phase::RESUME, s.t);
+                o.say = "the camera sees again: on with the mission";
+                o.mode = Mode::MISSION;
+                o.climb = 0;
+            } else if (sees_ >= p_.seeS && s.up > searchUp_ - 2.0) {
                 enter_(Phase::RINGS, s.t);              // from its middle: home first, then round it
                 rings_(s);
                 o.say = "the camera sees again: home from here";
@@ -259,7 +279,8 @@ private:
     std::deque<F> fixes_;
     std::vector<std::pair<double, double>> ring_;
     size_t wp_ = 0;
-    int downs_ = 0;
+    int downs_ = 0, resumes_ = 0;
+    bool fromMission_ = false;
 };
 
 }  // namespace nav

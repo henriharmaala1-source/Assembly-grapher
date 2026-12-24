@@ -17,7 +17,7 @@ struct World {
     double takeoverBySomeone = -1;
     bool   lookAlike = false;          // the memory answers everywhere, each time somewhere else
 };
-struct End { P ph; double e, n, up, t, minUpUnfound; int modeAlt; bool landed; std::string said; };
+struct End { P ph; double e, n, up, t, minUpUnfound; int modeAlt; bool landed; int resumed; std::string said; };
 static End fly(const World& w) {
     HomeSearch hs;
     HomeSearch::In s;
@@ -48,6 +48,7 @@ static End fly(const World& w) {
         if (o.mode == HomeSearch::Mode::GUIDED) mode = HomeSearch::FcMode::GUIDED;
         if (o.mode == HomeSearch::Mode::ALT_HOLD) { mode = HomeSearch::FcMode::ALT_HOLD; ++r.modeAlt; }
         if (o.mode == HomeSearch::Mode::LAND) mode = HomeSearch::FcMode::LAND;
+        if (o.mode == HomeSearch::Mode::MISSION) { mode = HomeSearch::FcMode::MISSION; ++r.resumed; }
         double te = e, tn = n, tu = up;
         if (mode == HomeSearch::FcMode::MISSION) { te = w.driftE; tn = w.driftN; }           // the odometry's home
         else if (mode == HomeSearch::FcMode::GUIDED && o.target) { te = e + (o.e - hs.e(s)); tn = n + (o.n - hs.n(s)); tu = o.up; }
@@ -79,7 +80,8 @@ int main() {
     { World w; w.driftE = 20; w.wrongRate = 0.3; const End r = fly(w); check("three answers in ten wrong: still the box", r.landed && std::hypot(r.e, r.n) < 0.5, str(r)); }
     { World w; w.driftN = 200; const End r = fly(w); check("200 m off, never in sight: hovers high, does NOT land", !r.landed && r.ph == P::HOVER && r.up > 20 && r.minUpUnfound > 15, str(r)); }
     { World w; w.driftN = 200; w.lookAlike = true; const End r = fly(w); check("answers that never agree are not believed", !r.landed && r.up > 7, str(r)); }
-    { World w; w.driftE = 10; w.blindFrom = 5; w.blindTo = 14; const End r = fly(w); check("blind on the way home: level, up, then home and into the box", r.landed && r.modeAlt > 0 && std::hypot(r.e, r.n) < 0.5, str(r)); }
+    { World w; w.driftE = 10; w.blindFrom = 5; w.blindTo = 14; const End r = fly(w); check("blind on the way home: level, up, on with the mission, into the box", r.landed && r.modeAlt > 0 && r.resumed == 1 && std::hypot(r.e, r.n) < 0.5, str(r)); }
+    { World w; w.driftE = 10; w.blindFrom = 5; w.blindTo = 400; const End r = fly(w); check("blind for minutes: level all that time, then home", r.landed && std::hypot(r.e, r.n) < 0.5, str(r)); }
     { World w; w.driftE = 30; w.takeoverBySomeone = 25; const End r = fly(w); check("someone changes the mode: it lets go", r.ph == P::YIELDED, str(r)); }
     std::printf(bad ? "%d FAILED\n" : "home_search_check: all passed\n", bad);
     return bad != 0;

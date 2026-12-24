@@ -588,7 +588,8 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                         if (hsOut.mode != nav::HomeSearch::Mode::NONE && simT - lastSendT >= 0.3) {
                             lastSendT = simT;
                             plant.fc().setMode(hsOut.mode == nav::HomeSearch::Mode::GUIDED ? FcMode::OFFBOARD
-                                             : hsOut.mode == nav::HomeSearch::Mode::LAND ? FcMode::LAND : FcMode::ALT_HOLD);
+                                             : hsOut.mode == nav::HomeSearch::Mode::LAND ? FcMode::LAND
+                                             : hsOut.mode == nav::HomeSearch::Mode::MISSION ? FcMode::MISSION : FcMode::ALT_HOLD);
                         }
                         landingAsked = homing.phase() == nav::HomeSearch::Phase::LAND;
                         if (homing.phase() == nav::HomeSearch::Phase::BLIND) {

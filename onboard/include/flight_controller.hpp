@@ -19,7 +19,8 @@
 // flying before this program's last RTL/LAND. Clearing a failsafe used to ask
 // for ANGLE, which is Betaflight/iNAV's normal mode -- and on ArduPilot maps to
 // STABILIZE, where mid stick is half throttle instead of "hold this height".
-enum class FcMode { STABILIZE, ALT_HOLD, OFFBOARD, ANGLE, LOITER, RTL, LAND, RESUME, UNKNOWN };
+enum class FcMode { STABILIZE, ALT_HOLD, OFFBOARD, ANGLE, LOITER, RTL, LAND, RESUME, UNKNOWN,
+                    MISSION /* ArduPilot AUTO: on with the uploaded mission*/ };
 
 class IFlightController {
 public:

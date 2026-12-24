@@ -131,6 +131,7 @@ enum ParamId : int32_t {
     P_ANCHOR_GAIN,      // 0..1: how fast a path's anchor follows a new measurement
     P_MAX_YAW,          // stick: the yaw command's cap
     P_MEMORY,           // s: how long a remembered object is trusted
+    P_OPEN_SKY,         // 1: the author says nothing is overhead (`open sky`); 0: climb only where it is seen
     P_COUNT
 };
 const char* paramName(int id);

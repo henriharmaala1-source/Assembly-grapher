@@ -733,11 +733,12 @@ bool ScriptMode::beenUp_(const WorldState& s, double u) const {
 ScriptMode::Ramp ScriptMode::ramp_(WorldState& s, float dt, double wantU, ControlCmd& c) {
     const double up = wantU - s.vehAltM;
     if (!rampOn_) {
-        if (!p_.rampClimb || !p_.mission.useVoxel || !s.estValid || up <= p_.rampFromM || beenUp_(s, wantU))
+        if (p_.openSky || !p_.rampClimb || !p_.mission.useVoxel || !s.estValid || up <= p_.rampFromM || beenUp_(s, wantU))
             return Ramp::NOT_NEEDED;
         endOp_(s);
         rampOn_ = true; rampBack_ = false;
         rampE_ = s.estPe; rampN_ = s.estPn; rampT_ = rampBackT_ = 0;
+        rampU_ = s.vehAltM;
         rampCe_ = rampE_; rampCn_ = rampN_; rampR_ = p_.rampRadiusM;
         rampTry_ = rampWay_ = 0; rampShift_ = false;
         rampPe_ = s.estPe; rampPn_ = s.estPn; rampPt_ = 0;
@@ -773,7 +774,9 @@ ScriptMode::Ramp ScriptMode::ramp_(WorldState& s, float dt, double wantU, Contro
             facing_ = false;
             const int k = rampTry_++;
             if (k == 0) rampBase_ = r > 0.7 ? std::atan2(de, dn) : double(s.vehYawDeg) * kD2R;
-            if (k >= 10) { endOp_(s); rampOn_ = false; return Ramp::BLOCKED; }
+            // Not a metre gained from here nor from either side: open sky, which
+            // gives no echo, or a roof. Say so now, not after six minutes.
+            if (k >= (s.vehAltM > rampU_ + 1.0 ? 10 : 6)) { endOp_(s); rampOn_ = false; return Ramp::BLOCKED; }
             if (k == 0) rampSide_ = -rampSide_;
             else if (k == 1) rampR_ = p_.rampTightM;
             else if (rampShift_) {
@@ -1205,6 +1208,7 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
                     case kms::P_ANCHOR_GAIN:  p_.anchorGain = std::min(1.f, v); break;
                     case kms::P_MAX_YAW:      p_.maxYaw = v; gYaw_.outMax = v; break;
                     case kms::P_MEMORY:       p_.memoryS = v; break;
+                    case kms::P_OPEN_SKY:     p_.openSky = v > 0.f; break;
                     default: break;
                 }
                 next_(pc_ + 1);
@@ -1474,7 +1478,7 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
                     const Ramp k = opT_ > in.b + rampClockS_ ? Ramp::NOT_NEEDED : ramp_(s, float(dt), opAux_, c);
                     if (k == Ramp::FLYING) return out(c);
                     if (k == Ramp::DONE) { next_(pc_ + 1); continue; }
-                    if (k == Ramp::BLOCKED) { if (!fail(in, "no way up: nothing seen open above")) return out(hover_()); continue; }
+                    if (k == Ramp::BLOCKED) { if (!fail(in, "no way up: nothing seen open above (if you know it is, say `open sky`)")) return out(hover_()); continue; }
                 }
                 if (opT_ > in.b + rampClockS_) { if (!fail(in, "height not reached in time")) return out(hover_()); continue; }
                 ControlCmd c = hover_();
@@ -1527,7 +1531,7 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
                     const Ramp k = opT_ > in.b + rampClockS_ ? Ramp::NOT_NEEDED : ramp_(s, float(dt), want, c);
                     if (k == Ramp::FLYING) return out(c);
                     if (k == Ramp::DONE) { next_(pc_ + 1); continue; }
-                    if (k == Ramp::BLOCKED) { if (!fail(in, "no way up: nothing seen open above")) return out(hover_()); continue; }
+                    if (k == Ramp::BLOCKED) { if (!fail(in, "no way up: nothing seen open above (if you know it is, say `open sky`)")) return out(hover_()); continue; }
                 }
                 if (opT_ > in.b + rampClockS_) { if (!fail(in, "height not reached in time")) return out(hover_()); continue; }
                 ControlCmd c = hover_();
@@ -1576,7 +1580,7 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
                         const Ramp k = ramp_(s, float(dt), wantU, c);
                         if (k == Ramp::FLYING) { opT_ = std::max(0.0, opT_ - dt); return out(c); }
                         if (k == Ramp::DONE) { endOp_(s); next_(pc_ + 1); continue; }
-                        if (k == Ramp::BLOCKED) { if (!fail(in, "no way up: nothing seen open above")) return out(hover_()); continue; }
+                        if (k == Ramp::BLOCKED) { if (!fail(in, "no way up: nothing seen open above (if you know it is, say `open sky`)")) return out(hover_()); continue; }
                     }
                     if (missionOn_) { mission_.enable(false); missionOn_ = false; }
                     ControlCmd c = hover_();
@@ -1596,7 +1600,7 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
                     status_ = fmt("goto: first up, %.1f -> %.1f m", s.vehAltM, wantU);
                     const Ramp k = ramp_(s, float(dt), wantU, c);
                     if (k == Ramp::FLYING) { opT_ = std::max(0.0, opT_ - dt); return out(c); }
-                    if (k == Ramp::BLOCKED) { if (!fail(in, "no way up: nothing seen open above")) return out(hover_()); continue; }
+                    if (k == Ramp::BLOCKED) { if (!fail(in, "no way up: nothing seen open above (if you know it is, say `open sky`)")) return out(hover_()); continue; }
                 }
                 const double brg = wrap360(std::atan2(de, dn) / kD2R);
                 const double err = wrap180(brg - s.vehYawDeg);

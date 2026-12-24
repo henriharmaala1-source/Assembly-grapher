@@ -278,6 +278,13 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         SIMULATOR, under kestrel gcs). Rendering every frame on the CPU slows
         SITL to ~0.1x: a 3-minute tour takes ~30-40 minutes to film, the woods and
         the town with --look both about 3 hours on 4 cores.
+        CLIMBING IN A SCRIPT. Nothing on the aircraft looks up. `climb`, `up` and
+        a goto's height are flown as a ramp of 22 degrees, only where the depth
+        camera has seen the way free; under a roof it says "no way up". The sky
+        gives that camera no echo, so under open sky it refuses too -- unless the
+        script says, on a line of its own before it:
+            open sky
+        your word that nothing is overhead: then it goes straight up, unchecked.
         A STATION MISSION'S FAILURE SPOTS: SITL has no walls, so the aircraft
         flies on through what it touches, and one mission finds every spot on its
         way: printed (SPOT 1, 2, ...) and written by --spots FILE -- metres east

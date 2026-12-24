@@ -305,7 +305,7 @@ int main() {
     // and certified legs through seen, empty space alone. `overhead`: how near a
     // box came to the aircraft; `unseen`: metres climbed through space the camera
     // had not looked at first.
-    for (int world = 0; world < 5; ++world) {
+    for (int world = 0; world < 7; ++world) {
         struct Box { double e0, n0, u0, e1, n1, u1; };
         std::vector<Box> boxes;
         if (world == 1) boxes.push_back({-60, -3, 8, 60, 3, 9});          // a bridge, the aircraft under it
@@ -327,7 +327,9 @@ int main() {
         p.rampClimb = world != 4;
         ScriptMode m(p);
         std::string err;
-        m.load(compileOk("fence 60 m\nclimb to 14 m\nend\n"), &err);
+        // 5, 6: open sky as the real camera has it -- no echo, so nothing up there is
+        // ever seen free -- without and with the author's `open sky`.
+        m.load(compileOk(std::string("fence 60 m\n") + (world == 6 ? "open sky\n" : "") + "climb to 14 m\nend\n"), &err);
         Sim sim; sim.init(); sim.s.vehAltM = 3.f;
         m.onEnter(sim.s); sim.s.missionGo = true;
         double closest = 1e9, steepest = 0, far = 0, le = 0, ln = 0, lu = 3;
@@ -337,6 +339,7 @@ int main() {
             double best = 0, bestB = s.vehYawDeg, bestOff = 1e9;
             for (double o = -40; o <= 40; o += 5) {
                 if (std::fabs(s.missionGlideDeg) > 29) break;             // outside what it can see
+                if (world >= 5 && s.missionGlideDeg > 1) break;           // the sky: no echo
                 const double a = (s.vehYawDeg + o) * 3.14159265 / 180;
                 double f = 0;
                 while (f < 4.5 && dist(s.estPe + f * std::cos(g) * std::sin(a), s.estPn + f * std::cos(g) * std::cos(a),
@@ -362,6 +365,9 @@ int main() {
         if (world == 1) check("climb: under a bridge, out past its edge and up", up && closest > 0.35, b);
         if (world == 2) check("climb: under a roof, no way up, and it says so", m.failed() && closest > 0.35 && sim.s.vehAltM < 7.8, b);
         if (world == 3) check("climb: in a clearing 11 m across", closest > 0.35 && (up || m.failed()), b);
+        if (world == 5) check("climb: open sky, which gives no echo: refused, and says what to write", m.failed() && sim.s.vehAltM < 4 &&
+                              m.status().find("open sky") != std::string::npos, b);
+        if (world == 6) check("climb: `open sky`: straight up, on the author's word", m.finished() && !m.failed() && std::fabs(sim.s.vehAltM - 14) < 0.5 && far < 0.5, b);
         if (world == 4) check("  (the old climb goes straight into the bridge)", closest < 0.1, b);
     }
 

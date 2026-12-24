@@ -158,6 +158,7 @@ public:
         // that would meet it is refused, and it comes out past the edge or not at
         // all. Straight up only in a column of its own track, or for rampFromM.
         bool  rampClimb    = true;
+        bool  openSky      = false;    // the script said `open sky`: straight up, on its author's word
         float rampDeg      = 22.f;
         float rampRadiusM  = 5.f;
         float rampFromM    = 0.6f;
@@ -355,7 +356,7 @@ private:
     Ramp ramp_(WorldState& s, float dt, double wantU, ControlCmd& c);
     bool beenUp_(const WorldState& s, double u) const;      // its own track, within 1 m of here, at that height
     bool rampOn_ = false, rampBack_ = false;
-    double rampE_ = 0, rampN_ = 0, rampT_ = 0, rampBackT_ = 0;
+    double rampE_ = 0, rampN_ = 0, rampU_ = 0, rampT_ = 0, rampBackT_ = 0;
     float rampSide_ = 1.f;
     double rampCe_ = 0, rampCn_ = 0, rampR_ = 0, rampBase_ = 0;      // the circle being flown
     int   rampWay_ = 0;

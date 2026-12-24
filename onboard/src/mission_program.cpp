@@ -24,7 +24,7 @@ const char* opName(Op o) {
 
 const char* paramName(int id) {
     static const char* N[] = {"min_alt", "max_vert", "max_glide", "top_speed", "climb_rate",
-                              "detect_stale", "new_radius", "anchor_gain", "max_yaw", "memory"};
+                              "detect_stale", "new_radius", "anchor_gain", "max_yaw", "memory", "open_sky"};
     static_assert(sizeof(N) / sizeof(N[0]) == size_t(P_COUNT), "paramName table");
     return id >= 0 && id < P_COUNT ? N[id] : "?";
 }

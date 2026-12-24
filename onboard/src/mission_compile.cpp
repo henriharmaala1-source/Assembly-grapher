@@ -233,6 +233,7 @@ private:
     std::map<std::string, float> sizes_;            // `size LABEL N m`
     bool warnedDirect_ = false;
     bool warnedDown_ = false;
+    bool openSky_ = false, warnedClimb_ = false;                 // `open sky` was said
     std::vector<std::string> labelsUsed_;           // every object label the program names
     std::map<std::string, Place> places_;
     std::map<std::string, int> strIdx_;
@@ -427,6 +428,14 @@ private:
         warnDown(line, col);
         return true;
     }
+    void warnClimb(int line, int col) {
+        if (openSky_ || warnedClimb_) return;
+        warnedClimb_ = true;
+        warn(line, col, "climb: nothing on the aircraft looks up. With the depth camera it climbs only on a slope it "
+                        "has seen free, and the sky gives no echo: under open sky it will refuse. If you know nothing "
+                        "is overhead, say `open sky` before it");
+    }
+
     void warnDown(int line, int col) {
         if (warnedDown_) return;
         warnedDown_ = true;
@@ -740,6 +749,19 @@ private:
             at_(pc).flags = which;
             endStatement(); return false;
         }
+        if (w == "open") {
+            // `open sky`: the AUTHOR's word that nothing is overhead, from here
+            // on. Nothing on the aircraft looks up, and the depth camera gets no
+            // echo from the sky, so it can never tell open sky from not having
+            // seen: without this a climb is only flown where the way is seen free.
+            next();
+            if (!acceptWord("sky")) fail(peek(), "expected `open sky`");
+            const int pc = emit(Op::PARAM, L);
+            at_(pc).target = P_OPEN_SKY;
+            at_(pc).a = 1.f;
+            openSky_ = true;
+            endStatement(); return false;
+        }
         if (w == "param") {
             // `param min_alt 0.5 m`: a runtime knob, from here on.
             next();
@@ -753,7 +775,7 @@ private:
                 fail(nt, "'" + n + "' is not a parameter: " + all);
             }
             static const Unit U[] = {Unit::LEN, Unit::NONE, Unit::ANGLE, Unit::SPEED, Unit::SPEED,
-                                     Unit::TIME, Unit::LEN, Unit::NONE, Unit::NONE, Unit::TIME};
+                                     Unit::TIME, Unit::LEN, Unit::NONE, Unit::NONE, Unit::TIME, Unit::NONE};
             const int pc = emit(Op::PARAM, L);
             at_(pc).target = id;
             at_(pc).a = float(positive(U[id], n.c_str(), 0, 1000));
@@ -1170,6 +1192,7 @@ private:
         if (w == "climb") {
             next();
             acceptWord("to");
+            warnClimb(L, t.col);
             const int pc = emit(Op::CLIMB, L);
             at_(pc).a = float(positive(Unit::LEN, "the altitude", 0.3, 120));
             at_(pc).b = 30.f;
@@ -1425,6 +1448,7 @@ private:
         }
         if (w == "up") {
             next();
+            warnClimb(L, t.col);
             const int pc = emit(Op::CLIMB_BY, L);
             at_(pc).a = float(positive(Unit::LEN, "how far up", 0.1, 50));
             at_(pc).b = 30.f;

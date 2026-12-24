@@ -769,6 +769,9 @@ struct Cfg {
     bool  sVioFused = false;             // --vio-depth fused (the revisit: plane is the default)
     bool  sVioOwnHdg = false;            // --vio-heading vio (the revisit: compass is the default)
     bool  sVioNoScale = false;           // --vio-scale off (the revisit: measured against the IMU is the default)
+    bool  sTourReal = false;             // --sensors real for a tour on the belly VIO (ideal is its default)
+    // A tour with no GPS: it takes the sorties' wind and sensors.
+    bool  tourVio() const { return !sSortie && sDock >= 2 && sEst == 4; }
     bool  sIdeal = false;                // --sensors ideal (the sorties: no camera/sensor realism)
     int   sWind = 0;                     // --wind: SITL_WIND (the sorties)
     // geoloc: GNSS-denied flight home on the ground's appearance. Indices into
@@ -1129,7 +1132,8 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.sSortie == 2 && c.sVioOwnHdg) { a.push_back("--vio-heading"); a.push_back("vio"); }
             if (c.sSortie == 2 && c.sVioNoScale) { a.push_back("--vio-scale"); a.push_back("off"); }
             if (c.sSortie && c.sIdeal) { a.push_back("--sensors"); a.push_back("ideal"); }
-            if (c.sSortie && c.sWind) { a.push_back("--wind"); a.push_back(SITL_WIND[c.sWind]); }
+            if (c.tourVio() && c.sTourReal) { a.push_back("--sensors"); a.push_back("real"); }
+            if ((c.sSortie || c.tourVio()) && c.sWind) { a.push_back("--wind"); a.push_back(SITL_WIND[c.sWind]); }
             if (c.sGps) { a.push_back("--gps-error"); a.push_back(SITL_GPS[c.sGps]); }
             if (c.sVideo) { a.push_back("--video"); a.push_back("sitl.mp4"); }
             if (c.sVideo >= 2) { a.push_back("--look"); a.push_back(c.sVideo == 2 && !c.sSortie ? "both" : "blocks"); }
@@ -2395,7 +2399,7 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
                   ID_S_ALT, c.sAlt != 0});
     bs.push_back({cv::Rect(x + 340, 250, 200, 36),
                   std::string("SITL speedup x") + SITL_SPEED[c.sSpeed], ID_S_SPEED, c.sSpeed != 0});
-    if (c.sSortie)                 // the sorties are ArduPilot's own flying: the wind they fly in here instead
+    if (c.sSortie || c.tourVio())  // the sorties are ArduPilot's own flying: the wind they fly in here instead
         bs.push_back({cv::Rect(x + 550, 250, 210, 36),
                       c.sWind ? std::string("wind ") + SITL_WIND[c.sWind] + " m/s, gusting" : std::string("no wind"),
                       ID_S_WIND, c.sWind != 0});
@@ -2436,6 +2440,9 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
     if (!c.sFault && c.sSortie)
         bs.push_back({cv::Rect(x + 580, 400, 180, 36), c.sIdeal ? "sensors: ideal" : "sensors: real",
                       ID_S_SENSORS, c.sIdeal});
+    else if (!c.sFault && c.tourVio())
+        bs.push_back({cv::Rect(x + 580, 400, 180, 36), c.sTourReal ? "sensors: real" : "sensors: ideal",
+                      ID_S_SENSORS, c.sTourReal});
     if (c.sFault) {
         bs.push_back({cv::Rect(x + 580, 400, 180, 36), std::string("safe within ") + SITL_FLIMIT[c.sFaultLimit] + " s",
                       ID_S_FLIMIT, c.sFaultLimit != 1});
@@ -3145,7 +3152,7 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_S_VIODEPTH) { c.sVioFused = !c.sVioFused; return; }
     if (id == ID_S_VIOHDG) { c.sVioOwnHdg = !c.sVioOwnHdg; return; }
     if (id == ID_S_VIOSCALE) { c.sVioNoScale = !c.sVioNoScale; return; }
-    if (id == ID_S_SENSORS) { c.sIdeal = !c.sIdeal; return; }
+    if (id == ID_S_SENSORS) { bool& b = c.tourVio() ? c.sTourReal : c.sIdeal; b = !b; return; }
     if (id == ID_S_WIND)    { c.sWind = (c.sWind + 1) % 3; return; }
     if (id == ID_S_AP)     { c.sAp = !c.sAp; return; }
     if (id == ID_S_PLACE)  { c.sHome = c.sHome + 1 >= int(g_mapDirs.size()) ? -1 : c.sHome + 1; return; }

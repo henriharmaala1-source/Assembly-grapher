@@ -8,6 +8,7 @@
 #include <vector>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <fstream>
 #include <random>
@@ -422,6 +423,11 @@ float VoxelWorld::raycast(float px, float py, float pz,
     return maxRange;
 }
 
+bool VoxelWorld::fastRays() {
+    static const bool on = [] { const char* e = std::getenv("KESTREL_FAST_RAYS"); return e && e[0] == '1'; }();
+    return on;
+}
+
 float VoxelWorld::raycastSparse(float px, float py, float pz,
                           float dx, float dy, float dz,
                           float maxRange, float* hitTex) const {
@@ -458,6 +464,7 @@ float VoxelWorld::raycastSparse(float px, float py, float pz,
     // an all-air brick costs nothing, a whole brick of one thing costs one
     // compare, a mixed one an index read. The steps and their arithmetic are
     // exactly the dense walk's, so the answer is too.
+    const bool fast = fastRays();
     int cbx = INT32_MIN, cby = INT32_MIN, cbz = INT32_MIN;
     int32_t cv = -1;
     const Brick* cb = nullptr;
@@ -476,6 +483,33 @@ float VoxelWorld::raycastSparse(float px, float py, float pz,
                 // maxRange), not the bounds, the brick and the table each step.
                 const int x0 = bx << BRICK_LOG, y0 = by << BRICK_LOG, z0 = bz << BRICK_LOG;
                 const int x1 = x0 + BRICK - 1, y1 = y0 + BRICK - 1, z1 = z0 + BRICK - 1;
+                if (fast) {
+                    // ACROSS IT IN ONE STEP (fastRays): the crossing worked out, not
+                    // walked. The same cells; t off in its last bits.
+                    const int nx = sx > 0 ? x1 - x + 1 : sx < 0 ? x - x0 + 1 : 0;
+                    const int ny = sy > 0 ? y1 - y + 1 : sy < 0 ? y - y0 + 1 : 0;
+                    const int nz = sz > 0 ? z1 - z + 1 : sz < 0 ? z - z0 + 1 : 0;
+                    const float ex = sx ? tMaxX + float(nx - 1) * tDeltaX : INF;
+                    const float ey = sy ? tMaxY + float(ny - 1) * tDeltaY : INF;
+                    const float ez = sz ? tMaxZ + float(nz - 1) * tDeltaZ : INF;
+                    const auto on = [](float te, float& tm, float td, int& c, int s, int n) {
+                        if (!s || tm >= te) return;
+                        const int k = std::min(n - 1, int((te - tm) / td) + 1);
+                        c += s * k; tm += float(k) * td;
+                    };
+                    if (ex < ey && ex < ez) {
+                        t = ex; x += sx * nx; tMaxX += float(nx) * tDeltaX;
+                        on(ex, tMaxY, tDeltaY, y, sy, ny); on(ex, tMaxZ, tDeltaZ, z, sz, nz);
+                    } else if (ey < ez) {
+                        t = ey; y += sy * ny; tMaxY += float(ny) * tDeltaY;
+                        on(ey, tMaxX, tDeltaX, x, sx, nx); on(ey, tMaxZ, tDeltaZ, z, sz, nz);
+                    } else {
+                        t = ez; z += sz * nz; tMaxZ += float(nz) * tDeltaZ;
+                        on(ez, tMaxX, tDeltaX, x, sx, nx); on(ez, tMaxY, tDeltaY, y, sy, ny);
+                    }
+                    if (t > maxRange) return maxRange;
+                    continue;
+                }
                 for (;;) {
                     if (t > maxRange) return maxRange;
                     if (tMaxX < tMaxY && tMaxX < tMaxZ)      { t = tMaxX; x += sx; tMaxX += tDeltaX; }

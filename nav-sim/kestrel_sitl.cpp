@@ -138,6 +138,7 @@ struct Options {
     bool vioCompass = true;
     bool vioScale = true;
     bool realSensors = true;
+    bool sensorsSaid = false;     // --sensors was given: a tour's are ideal unless it is
     float windMps = 0.f;
     // The whole sortie as a video: every sensor at once (dock_video.hpp).
     std::string video;
@@ -236,6 +237,7 @@ bool parse(const std::vector<std::string>& a, Options& o) {
             const std::string v = a[++i];
             if (v != "real" && v != "ideal") { std::fprintf(stderr, "[sitl] --sensors takes real or ideal\n"); return false; }
             o.realSensors = v == "real";
+            o.sensorsSaid = true;
         }
         else if (a[i] == "--wind" && more) o.windMps = float(std::atof(a[++i].c_str()));
         else if (a[i] == "--vio-heading" && more) {
@@ -638,8 +640,9 @@ const char* usageText() {
         "  --sensors real|ideal  (--gcs-mission, --revisit) real (default): the downward\n"
         "              camera's rolling shutter and blur, the canopy swaying, the\n"
         "              rangefinder's cone and dropouts, IMU and compass biases,\n"
-        "              latency and frame jitter; ideal: none of them\n"
-        "  --wind M/S  (--gcs-mission, --revisit) SITL's own wind, from 240 deg, gusting\n"
+        "              latency and frame jitter; ideal: none of them. A --tour's are\n"
+        "              ideal unless `--sensors real` is said\n"
+        "  --wind M/S  (--gcs-mission, --revisit, --tour) SITL's own wind, from 240 deg, gusting\n"
         "  --vio-depth plane|fused  the downward VIO's depth (--revisit): plane (default)\n"
         "              is one flat plane at the rangefinder's height; fused, the\n"
         "              baro-and-rangefinder surface plus the rangefinder's remembered\n"
@@ -947,6 +950,23 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
     double holdSq = 0; long holdN = 0;
     // THE DOCK AND THE VIDEO (--dock, --video).
     kvid::DownCam down;
+    // --wind, and --sensors real when said, for a tour or a patrol too: SITL's
+    // gusting wind, the downward camera's blur, rolling shutter and swaying
+    // crowns, the rangefinder's cone, the IMU's and the compass's biases.
+    const bool tourReal = o.sensorsSaid && o.realSensors;
+    if (o.windMps > 0.f) {
+        plant->fc().setParam("SIM_WIND_SPD", o.windMps);
+        plant->fc().setParam("SIM_WIND_DIR", 240.f);
+        plant->fc().setParam("SIM_WIND_TURB", 1.f);
+        std::printf("[sitl] WIND %.0f m/s from 240 deg, gusting\n", double(o.windMps));
+    }
+    if (tourReal) {
+        kvid::DownCam::Realism dr;
+        dr.on = true;
+        dr.windMps = std::max(1.f, o.windMps);
+        down.setRealism(dr);
+        std::printf("[sitl] downward camera and sensors: REAL\n");
+    }
     kvid::Video vid;
     bool padShown = false;              // the pad, as it arms, is in the film
     kshow::FlightView vview;
@@ -1006,6 +1026,11 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
     // the VIO's and the FC's (GNSS) speed and position.
     kvid::DownVio dvio;
     dvio.init(down);
+    if (tourReal) {
+        kvid::DownVio::Sensors sn;
+        sn.on = true;
+        dvio.setSensors(sn);
+    }
     // As --revisit flies it (kestrel_sortie.cpp has the measurements): the
     // heading from the compass, a lost frame carried by the IMU, the camera's
     // scale measured against the IMU.
@@ -1294,6 +1319,11 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
             if ((dockLanding || vid.isOpen() || o.bellyVio || o.dock) && simT >= nextDownT) {
                 nextDownT = simT + 0.1;
                 const double td0 = nowS();
+                if (tourReal) {
+                    const MavlinkBackend::SimTruth& tr = plant->fc().simTruth();
+                    const float k = float(180.0 / CV_PI);
+                    down.setMotion(tr.vE, tr.vN, -tr.vD, tr.gyroRadS[0] * k, tr.gyroRadS[1] * k, tr.gyroRadS[2] * k, simT);
+                }
                 down.render(f.world(), tp, f.floorZ(), f.spawnE(), f.spawnN(), unsigned(simT * 10.0));
                 down.track();
                 down.findPad();

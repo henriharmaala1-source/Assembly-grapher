@@ -298,6 +298,11 @@ private:
                (matsOn_ ? uint32_t(mat_[i]) << 9 : 0u);
     }
     size_t idx(int x, int y, int z) const { return (size_t(z) * ny_ + y) * nx_ + x; }
+    // KESTREL_FAST_RAYS=1: rays cross an all-air brick in one step instead of cell
+    // by cell. For long runs of many flights: the same cells are hit, but a hit's
+    // distance can differ in its last bits, so a flight is not the same flight to
+    // the bit. Off by default: every number in docs/ is from the exact walk.
+    static bool fastRays();
     float raycastSparse(float px, float py, float pz, float dx, float dy, float dz, float maxRange,
                         float* hitTex) const;
     float cell_ = 0.5f, ox_ = 0, oy_ = 0, oz_ = 0;

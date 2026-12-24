@@ -11,6 +11,7 @@
 //   failure      a goto that cannot finish takes its else; without one the
 //                program STOPS (hovers), it does not carry on
 //   fence        leaving the fence stops it
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -297,6 +298,71 @@ int main() {
         if (world == 4) check("way round: back to the opening it passed, and out", m.finished() && !m.failed() && d < 1.6 && closest > 0.3 && back, b);
         if (world == 5) check("way round: the nearer opening is a closet: back again, to the other", m.finished() && !m.failed() && d < 1.6 && closest > 0.3 && back, b);
         if (world == 3) check("way round: walled in, it gives up and says why", m.failed() && closest > 0.3 && m.status().find("no way round") != std::string::npos, b);
+    }
+
+    // A CLIMB THE CAMERA CHECKS. Boxes in the air; a camera 87 x 58 degrees that
+    // remembers what it saw from where it stands (one vantage, as the voxel map),
+    // and certified legs through seen, empty space alone. `overhead`: how near a
+    // box came to the aircraft; `unseen`: metres climbed through space the camera
+    // had not looked at first.
+    for (int world = 0; world < 5; ++world) {
+        struct Box { double e0, n0, u0, e1, n1, u1; };
+        std::vector<Box> boxes;
+        if (world == 1) boxes.push_back({-60, -3, 8, 60, 3, 9});          // a bridge, the aircraft under it
+        if (world == 2) boxes.push_back({-60, -60, 8, 60, 60, 9});        // a hall's roof: no way up at all
+        if (world == 3) for (int k = 0; k < 8; ++k) {                     // a clearing 11 m across, trees to 14 m
+            const double a = k * 45 * 3.14159265 / 180; const double e = 8.5 * std::sin(a), n = 8.5 * std::cos(a);
+            boxes.push_back({e - 3, n - 3, 0, e + 3, n + 3, 14});
+        }
+        if (world == 4) boxes.push_back({-60, -3, 8, 60, 3, 9});          // the bridge, ramp off: the old climb
+        const auto dist = [&](double e, double n, double u) {
+            double d = 1e9;
+            for (const Box& b : boxes)
+                d = std::min(d, std::sqrt(std::pow(std::max({b.e0 - e, 0.0, e - b.e1}), 2) + std::pow(std::max({b.n0 - n, 0.0, n - b.n1}), 2) +
+                                          std::pow(std::max({b.u0 - u, 0.0, u - b.u1}), 2)));
+            return d;
+        };
+        ScriptMode::Params p = params();
+        p.mission.useVoxel = true;
+        p.rampClimb = world != 4;
+        ScriptMode m(p);
+        std::string err;
+        m.load(compileOk("fence 60 m\nclimb to 14 m\nend\n"), &err);
+        Sim sim; sim.init(); sim.s.vehAltM = 3.f;
+        m.onEnter(sim.s); sim.s.missionGo = true;
+        double closest = 1e9, steepest = 0, far = 0, le = 0, ln = 0, lu = 3;
+        for (int i = 0; i < 20 * 900 && !m.finished(); ++i) {
+            WorldState& s = sim.s;
+            const double g = s.missionGlideDeg * 3.14159265 / 180;
+            double best = 0, bestB = s.vehYawDeg, bestOff = 1e9;
+            for (double o = -40; o <= 40; o += 5) {
+                if (std::fabs(s.missionGlideDeg) > 29) break;             // outside what it can see
+                const double a = (s.vehYawDeg + o) * 3.14159265 / 180;
+                double f = 0;
+                while (f < 4.5 && dist(s.estPe + f * std::cos(g) * std::sin(a), s.estPn + f * std::cos(g) * std::cos(a),
+                                       s.vehAltM + f * std::sin(g)) > 0.6) f += 0.1;
+                const double off = std::fabs(std::remainder(s.vehYawDeg + o - s.missionGoalBearing, 360.0));
+                if (f >= 1.5 && off < bestOff) { best = f; bestB = s.vehYawDeg + o; bestOff = off; }
+            }
+            s.voxValid = true; s.voxMoving = false; s.voxFrames = 20; s.voxStampS = sim.t;
+            s.voxLegFreeM = float(best); s.voxLegBearingDeg = float(std::fmod(bestB + 360.0, 360.0));
+            sim.step(m);
+            closest = std::min(closest, dist(s.estPe, s.estPn, s.vehAltM));
+            far = std::max(far, double(std::hypot(s.estPe, s.estPn)));
+            if (s.vehAltM - lu > 1.0) {                                   // the slope over each metre climbed
+                steepest = std::max(steepest, std::atan2(s.vehAltM - lu, std::hypot(s.estPe - le, s.estPn - ln)) * 180 / 3.14159265);
+                le = s.estPe; ln = s.estPn; lu = s.vehAltM;
+            } else if (s.vehAltM < lu) { le = s.estPe; ln = s.estPn; lu = s.vehAltM; }
+        }
+        char b[230];
+        std::snprintf(b, sizeof b, "%.1f m up at %.0f s, %.1f m from where it began (at most %.1f), steepest %.0f deg, nearest %.2f m; %s",
+                      double(sim.s.vehAltM), sim.t, std::hypot(sim.s.estPe, sim.s.estPn), far, steepest, closest, m.status().c_str());
+        const bool up = m.finished() && !m.failed() && std::fabs(sim.s.vehAltM - 14.0) < 0.6 && steepest < 35;
+        if (world == 0) check("climb: a ramp in the open, back over the place", up && far < 12 && std::hypot(sim.s.estPe, sim.s.estPn) < 1.6, b);
+        if (world == 1) check("climb: under a bridge, out past its edge and up", up && closest > 0.35, b);
+        if (world == 2) check("climb: under a roof, no way up, and it says so", m.failed() && closest > 0.35 && sim.s.vehAltM < 7.8, b);
+        if (world == 3) check("climb: in a clearing 11 m across", closest > 0.35 && (up || m.failed()), b);
+        if (world == 4) check("  (the old climb goes straight into the bridge)", closest < 0.1, b);
     }
 
     // ...and it looks no farther than it is going. A post 2.5 m past a TURN is

@@ -724,6 +724,95 @@ bool ScriptMode::goAround_(WorldState& s, float dt, float bearing, float dist, C
     return true;
 }
 
+bool ScriptMode::beenUp_(const WorldState& s, double u) const {
+    for (const TrailPt& p : trail_)
+        if (std::hypot(p.e - s.estPe, p.n - s.estPn) < 1.0 && p.u >= u - 0.4) return true;
+    return false;
+}
+
+ScriptMode::Ramp ScriptMode::ramp_(WorldState& s, float dt, double wantU, ControlCmd& c) {
+    const double up = wantU - s.vehAltM;
+    if (!rampOn_) {
+        if (!p_.rampClimb || !p_.mission.useVoxel || !s.estValid || up <= p_.rampFromM || beenUp_(s, wantU))
+            return Ramp::NOT_NEEDED;
+        endOp_(s);
+        rampOn_ = true; rampBack_ = false;
+        rampE_ = s.estPe; rampN_ = s.estPn; rampT_ = rampBackT_ = 0;
+        rampCe_ = rampE_; rampCn_ = rampN_; rampR_ = p_.rampRadiusM;
+        rampTry_ = rampWay_ = 0; rampShift_ = false;
+        rampPe_ = s.estPe; rampPn_ = s.estPn; rampPt_ = 0;
+        facing_ = false;
+    }
+    rampT_ += dt;
+    if (std::hypot(s.estPe - rampPe_, s.estPn - rampPn_) > 0.7) { rampPe_ = s.estPe; rampPn_ = s.estPn; rampPt_ = rampT_; }
+    const bool boxed = missionOn_ && (mission_.phase() == MissionController::Phase::STUCK || rampT_ - rampPt_ > p_.rampBoxedS);
+    const double de = s.estPe - rampE_, dn = s.estPn - rampN_, r = std::hypot(de, dn);
+    const bool there = std::fabs(up) < 0.3;
+    if (there) rampBack_ = true;
+    s.missionGlideDeg = 0.f;                           // level, unless a slope is asked for below
+    float brg = s.vehYawDeg, cap = rampBack_ ? float(r) : 0.f;
+    if (rampBack_) {
+        // At its height: level, back over where the climb began -- as far as that
+        // is seen clear. What cannot be is said, not forced.
+        rampBackT_ += dt;
+        if (r < 1.0 || rampBackT_ > 45.0 || boxed) {
+            const bool over = r < 1.0;
+            endOp_(s);
+            rampOn_ = false;
+            if (!over) status_ += fmt(" -- up, %.1f m from where it began", r);
+            return Ramp::DONE;
+        }
+        brg = float(wrap360(std::atan2(-de, -dn) / kD2R));
+    } else {
+        const double ce = s.estPe - rampCe_, cn = s.estPn - rampCn_, cr = std::hypot(ce, cn);
+        if (boxed) {
+            rampPt_ = rampT_;
+            // BOXED IN THERE: the other way round, a tighter circle, then a place
+            // farther out -- from under a bridge the way up begins past its edge.
+            mission_.enable(false); missionOn_ = false;
+            facing_ = false;
+            const int k = rampTry_++;
+            if (k == 0) rampBase_ = r > 0.7 ? std::atan2(de, dn) : double(s.vehYawDeg) * kD2R;
+            if (k >= 10) { endOp_(s); rampOn_ = false; return Ramp::BLOCKED; }
+            if (k == 0) rampSide_ = -rampSide_;
+            else if (k == 1) rampR_ = p_.rampTightM;
+            else if (rampShift_) {
+                rampShift_ = false;                    // no farther that way: from here, then
+                rampCe_ = s.estPe; rampCn_ = s.estPn;
+            } else {
+                // Out to the sides of the way it had come, first.
+                static const double way[4] = {90, -90, 0, 180};
+                const double a = rampBase_ + way[rampWay_++ % 4] * kD2R;
+                rampCe_ = rampE_ + p_.rampShiftM * std::sin(a);
+                rampCn_ = rampN_ + p_.rampShiftM * std::cos(a);
+                rampR_ = p_.rampRadiusM;
+                rampShift_ = true;
+            }
+            c = hover_();
+            return Ramp::FLYING;
+        }
+        if (rampShift_) {                              // level, to the new centre
+            if (cr < 1.5) rampShift_ = false;
+            brg = float(wrap360(std::atan2(-ce, -cn) / kD2R));
+        } else {
+            // Round the place, a turn at a time: along the circle, in when outside it.
+            if (cr > 0.7) {
+                const double k = std::max(-1.0, std::min(1.0, (cr - rampR_) / rampR_));
+                brg = float(wrap360(std::atan2(ce, cn) / kD2R + rampSide_ * (90.0 + 60.0 * k)));
+            }
+            s.missionGlideDeg = float(std::min(double(p_.rampDeg), std::atan2(up, 2.0) / kD2R));
+            cap = float(std::max(1.2, up / std::tan(double(s.missionGlideDeg) * kD2R)));      // no higher than asked
+        }
+    }
+    const bool was = direct_;
+    direct_ = false;                                   // the certified cycle, whatever `nav` says
+    if (!faceFirst_(s, brg, c)) c = fly_(s, dt, true, brg, cap, 0.f);
+    direct_ = was;
+    status_ += rampBack_ ? fmt(" -- up: back over the place, %.1f m", r)
+                         : fmt(" -- a ramp the camera sees, %.1f m to go up", up);
+    return Ramp::FLYING;
+}
+
 bool ScriptMode::faceFirst_(const WorldState& s, float bearing, ControlCmd& c) {
     if (direct_) return false;
     const double err = wrap180(bearing - s.vehYawDeg);
@@ -774,7 +863,7 @@ void ScriptMode::next_(int pc) {
     // Each step starts its loops from rest: no integral carried over, no
     // derivative kick from where the last one left the target point.
     pidYaw_.reset(); pidStrafe_.reset(); pidVert_.reset(); pidRange_.reset(); pidTrack_.reset();
-    way_ = Way::DIRECT; heldT_ = roundT_ = backLeft_ = 0; backs_ = blind_ = branches_ = 0; taking_ = backCert_ = false;
+    way_ = Way::DIRECT; heldT_ = roundT_ = backLeft_ = 0; backs_ = blind_ = branches_ = 0; taking_ = backCert_ = false; rampOn_ = rampBack_ = false;
 }
 
 void ScriptMode::finish_(WorldState& s, bool failed, const std::string& why) {
@@ -960,7 +1049,9 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
                 continue;
             }
             status_ = std::string("holding: ") + PositionHealth::words(health);
-            return out(hover_());
+            ControlCmd c = hover_();
+            c.yaw = lookAwayYaw(s, health, p_.mission.scanYawRate);
+            return out(c);
         }
         if (health == PositionHealth::OK) noPosT_ = 0;
         const bool first = !opBegun_;
@@ -1375,8 +1466,17 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
 
             case Op::CLIMB_BY: {
                 if (first) opAux_ = std::max(double(p_.minAltM), double(s.vehAltM) + in.a);
-                if (s.vehAltFresh() && std::fabs(s.vehAltM - opAux_) < 0.15) { next_(pc_ + 1); continue; }
-                if (opT_ > in.b) { if (!fail(in, "height not reached in time")) return out(hover_()); continue; }
+                if (!rampOn_ && s.vehAltFresh() && std::fabs(s.vehAltM - opAux_) < 0.15) { next_(pc_ + 1); continue; }
+                if (first) rampClockS_ = p_.rampClimb && p_.mission.useVoxel ? p_.rampSPerM * std::max(0.0, opAux_ - s.vehAltM) : 0.0;
+                {
+                    ControlCmd c;
+                    status_ = fmt("up to %.1f m (%.1f)", opAux_, s.vehAltM);
+                    const Ramp k = opT_ > in.b + rampClockS_ ? Ramp::NOT_NEEDED : ramp_(s, float(dt), opAux_, c);
+                    if (k == Ramp::FLYING) return out(c);
+                    if (k == Ramp::DONE) { next_(pc_ + 1); continue; }
+                    if (k == Ramp::BLOCKED) { if (!fail(in, "no way up: nothing seen open above")) return out(hover_()); continue; }
+                }
+                if (opT_ > in.b + rampClockS_) { if (!fail(in, "height not reached in time")) return out(hover_()); continue; }
                 ControlCmd c = hover_();
                 c.throttle = vertTo_(s, opAux_);
                 status_ = std::string(in.a >= 0 ? "up" : "down") +
@@ -1419,8 +1519,17 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
             case Op::CLIMB: {
                 // To a height, up or down -- never below the floor.
                 const double want = std::max(double(p_.minAltM), double(in.a));
-                if (s.vehAltFresh() && std::fabs(s.vehAltM - want) < 0.2) { next_(pc_ + 1); continue; }
-                if (opT_ > in.b) { if (!fail(in, "height not reached in time")) return out(hover_()); continue; }
+                if (!rampOn_ && s.vehAltFresh() && std::fabs(s.vehAltM - want) < 0.2) { next_(pc_ + 1); continue; }
+                if (first) rampClockS_ = p_.rampClimb && p_.mission.useVoxel ? p_.rampSPerM * std::max(0.0, want - s.vehAltM) : 0.0;
+                {
+                    ControlCmd c;
+                    status_ = fmt("to %.1f m (%.1f)", want, s.vehAltM);
+                    const Ramp k = opT_ > in.b + rampClockS_ ? Ramp::NOT_NEEDED : ramp_(s, float(dt), want, c);
+                    if (k == Ramp::FLYING) return out(c);
+                    if (k == Ramp::DONE) { next_(pc_ + 1); continue; }
+                    if (k == Ramp::BLOCKED) { if (!fail(in, "no way up: nothing seen open above")) return out(hover_()); continue; }
+                }
+                if (opT_ > in.b + rampClockS_) { if (!fail(in, "height not reached in time")) return out(hover_()); continue; }
                 ControlCmd c = hover_();
                 c.throttle = vertTo_(s, want);
                 status_ = fmt("to %.1f m (%.1f)", want, s.vehAltM);
@@ -1461,6 +1570,14 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
                     // There across, not yet at height: the rest of the way is
                     // VERTICAL -- in certified mode, what the glide could not
                     // cover, and nothing checks it (the floor still holds).
+                    {
+                        ControlCmd c;
+                        status_ = fmt("at it; height %.1f -> %.1f m", s.vehAltM, wantU);
+                        const Ramp k = ramp_(s, float(dt), wantU, c);
+                        if (k == Ramp::FLYING) { opT_ = std::max(0.0, opT_ - dt); return out(c); }
+                        if (k == Ramp::DONE) { endOp_(s); next_(pc_ + 1); continue; }
+                        if (k == Ramp::BLOCKED) { if (!fail(in, "no way up: nothing seen open above")) return out(hover_()); continue; }
+                    }
                     if (missionOn_) { mission_.enable(false); missionOn_ = false; }
                     ControlCmd c = hover_();
                     c.throttle = vertTo_(s, wantU);
@@ -1471,6 +1588,15 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
                 if (!direct_ && mission_.phase() == MissionController::Phase::STUCK) {
                     if (!fail(in, "boxed in on the way (STUCK)")) return out(hover_());
                     continue;
+                }
+                // FLYING STRAIGHT (`nav direct`) IT LOOKS ALONG THE LEVEL: up first,
+                // on a ramp it can see, then across. (The certified goto glides.)
+                if (direct_ && (rampOn_ || ev > p_.rampFromM)) {
+                    ControlCmd c;
+                    status_ = fmt("goto: first up, %.1f -> %.1f m", s.vehAltM, wantU);
+                    const Ramp k = ramp_(s, float(dt), wantU, c);
+                    if (k == Ramp::FLYING) { opT_ = std::max(0.0, opT_ - dt); return out(c); }
+                    if (k == Ramp::BLOCKED) { if (!fail(in, "no way up: nothing seen open above")) return out(hover_()); continue; }
                 }
                 const double brg = wrap360(std::atan2(de, dn) / kD2R);
                 const double err = wrap180(brg - s.vehYawDeg);

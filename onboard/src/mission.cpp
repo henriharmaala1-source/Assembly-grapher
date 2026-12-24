@@ -175,6 +175,7 @@ ControlCmd MissionController::update(WorldState& s, float dt) {
     if (ph == PositionHealth::NO_ESTIMATE) {
         phase_ = Phase::SETTLE; tPhase_ = 0.f;
         s.missionPhase = "SETTLE(no-est)";
+        c.yaw = lookAwayYaw(s, ph, p_.scanYawRate);
         return c;                   // all-zero = hover
     }
 
@@ -184,6 +185,7 @@ ControlCmd MissionController::update(WorldState& s, float dt) {
     if (ph == PositionHealth::FC_EKF || ph == PositionHealth::FC_STARVED) {
         phase_ = Phase::SETTLE; tPhase_ = 0.f;
         s.missionPhase = ph == PositionHealth::FC_EKF ? "SETTLE(fc-ekf)" : "SETTLE(fc-starved)";
+        c.yaw = lookAwayYaw(s, ph, p_.scanYawRate);
         return c;                   // hover; ArduPilot's EKF failsafe lands it
     }
 

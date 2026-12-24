@@ -149,6 +149,22 @@ public:
         // metre of height error, capped at maxVert.
         float minAltM      = 1.0f;
         float maxGlideDeg  = 25.f;
+        // NEVER STRAIGHT UP WHERE IT HAS NOT BEEN. Nothing on the aircraft looks up:
+        // a sweep on the level sees 29 degrees up, and proves nothing about what is
+        // overhead -- a bridge. So with the voxel map a climb is a RAMP: legs no
+        // steeper than rampDeg, inside the camera's view, each confirmed free along
+        // its slope before it is flown, on a circle of rampRadiusM round where the
+        // climb began; then level, back over that place. Under a deck every slope
+        // that would meet it is refused, and it comes out past the edge or not at
+        // all. Straight up only in a column of its own track, or for rampFromM.
+        bool  rampClimb    = true;
+        float rampDeg      = 22.f;
+        float rampRadiusM  = 5.f;
+        float rampFromM    = 0.6f;
+        float rampTightM   = 2.5f;     // ...and in a small clearing
+        float rampShiftM   = 10.f;     // boxed in there: from this far off, up to four ways
+        float rampBoxedS   = 13.f;     // no leg found in a whole turn of looking: boxed in
+        float rampSPerM    = 30.f;     // the climb's clock is stretched by this for each metre
         float altKp        = 0.8f;
         float maxVert      = 0.6f;
         // THE CROSSHAIR LAW: vertical metres per second at full stick (the
@@ -303,6 +319,7 @@ private:
     double t_ = 0;           // mission seconds since GO (paused time excluded)
     double opT_ = 0;         // seconds in the current instruction
     double opAux_ = 0;       // per-op scratch (a turn's goal heading, last-seen time)
+    double rampClockS_ = 0;           // a ramp's extra seconds
     double opAux2_ = 0;      // ...and a second (last time a range was had)
     double lastRange_ = -1, rangeRate_ = 0;   // FOLLOW: the object's own closing speed
     double lastE_ = 0, lastN_ = 0;
@@ -333,6 +350,18 @@ private:
         std::array<float, kDirs> seen;           // metres to the nearest return; < 0 never seen
         std::bitset<kDirs> tried;
     };
+    // A CLIMB THE CAMERA CHECKS (Params::rampClimb). One tick toward wantU.
+    enum class Ramp { FLYING, DONE, BLOCKED, NOT_NEEDED };
+    Ramp ramp_(WorldState& s, float dt, double wantU, ControlCmd& c);
+    bool beenUp_(const WorldState& s, double u) const;      // its own track, within 1 m of here, at that height
+    bool rampOn_ = false, rampBack_ = false;
+    double rampE_ = 0, rampN_ = 0, rampT_ = 0, rampBackT_ = 0;
+    float rampSide_ = 1.f;
+    double rampCe_ = 0, rampCn_ = 0, rampR_ = 0, rampBase_ = 0;      // the circle being flown
+    int   rampWay_ = 0;
+    int   rampTry_ = 0;           // what has been tried where it was boxed in
+    bool  rampShift_ = false;     // on the way to another centre
+    double rampPe_ = 0, rampPn_ = 0, rampPt_ = 0;    // where it last got anywhere, and when
     struct DeadPt { double e, n; };
     std::deque<DeadPt> dead_;
     bool inDeadEnd_(const WorldState& s) const;

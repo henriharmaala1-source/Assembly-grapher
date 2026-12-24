@@ -55,3 +55,15 @@ struct PositionHealth {
         return "";
     }
 };
+
+// NO POSITION BECAUSE THE CAMERA HAS NOTHING TO HOLD ON TO: LOOK ELSEWHERE.
+// A metre from a bare wall the front VIO fell from 77 corners to 1, and the
+// aircraft stood there facing it, as told, until ArduPilot's EKF gave up 8 s
+// later and landed it (kestrel sitl --vio, 1 flight in 4). Turning on the spot
+// needs no position and moves nothing; what is behind it was good enough a moment
+// ago. The yaw stick to hover with: 0 unless the VIO is what is missing.
+inline float lookAwayYaw(const WorldState& s, PositionHealth::State st, float stick) {
+    const bool noPosition = st == PositionHealth::FC_STARVED || st == PositionHealth::NO_ESTIMATE;
+    const bool visionFlown = s.fcPosSource == 6;                    // EK3_SRC1_POSXY: ExternalNav
+    return noPosition && visionFlown && s.vehArmed && !s.vioValid ? stick : 0.f;
+}

@@ -300,6 +300,49 @@ int main() {
         if (world == 3) check("way round: walled in, it gives up and says why", m.failed() && closest > 0.3 && m.status().find("no way round") != std::string::npos, b);
     }
 
+    // A POINT ON THE WAY INSIDE A TREE: near is past it, and on. The LAST point is
+    // still a place to be: blocked, it is looked for a way to.
+    for (const bool last : {false, true}) {
+        ScriptMode::Params bp = params();
+        bp.mission.useVoxel = true;
+        ScriptMode m(bp);
+        std::string err;
+        m.load(compileOk(std::string("fence 60 m\nnav direct\nlet a = enu(0, 12)\nlet b = enu(-12, 9)\ngoto a radius 1 m\n") +
+                         (last ? "" : "goto b radius 1 m\n") + "end\n"), &err);
+        Sim sim; sim.init();
+        m.onEnter(sim.s); sim.s.missionGo = true;
+        double closest = 1e9;
+        const auto room = [](double e, double n) { return std::hypot(e, n - 12.0) - 1.0; };      // a trunk 2 m across, on `a`
+        for (int i = 0; i < 20 * 120 && !m.finished(); ++i) {
+            WorldState& s = sim.s;
+            const auto ray = [&](double b, double body, double max) {
+                double f = 0;
+                while (f < max && room(s.estPe + f * std::sin(b * 3.14159265 / 180), s.estPn + f * std::cos(b * 3.14159265 / 180)) > body) f += 0.05;
+                return f;
+            };
+            s.voxProxN = WorldState::kProxBins; s.voxProxStampS = sim.t;
+            for (int k = 0; k < WorldState::kProxBins; ++k) {
+                const double a = std::fmod(k * 5.0 + 180.0, 360.0) - 180.0;
+                s.voxProx[k] = std::fabs(a) <= 43.5 ? float(ray(s.vehYawDeg + a, 0.0, 20.0)) : -1.f;
+            }
+            double best = 0, bestB = s.vehYawDeg, bestOff = 1e9;
+            for (double o = -40; o <= 40; o += 5) {
+                const double f = ray(s.vehYawDeg + o, 0.6, 4.5);
+                const double g = std::fabs(std::remainder(s.vehYawDeg + o - s.missionGoalBearing, 360.0));
+                if (f >= 1.5 && g < bestOff) { best = f; bestB = s.vehYawDeg + o; bestOff = g; }
+            }
+            s.voxValid = true; s.voxMoving = false; s.voxFrames = 20; s.voxStampS = sim.t;
+            s.voxLegFreeM = float(best); s.voxLegBearingDeg = float(std::fmod(bestB + 360.0, 360.0));
+            sim.step(m);
+            closest = std::min(closest, room(s.estPe, s.estPn));
+        }
+        char b[200];
+        std::snprintf(b, sizeof b, "nearest %.2f m, ends %.1f m from b at %.0f s: %s", closest,
+                      std::hypot(sim.s.estPe + 12.0, sim.s.estPn - 9.0), sim.t, m.status().c_str());
+        if (!last) check("a point on the way, inside a tree: passed near it, on to the next", m.finished() && !m.failed() && sim.t < 60 && closest > 0.4, b);
+        else       check("  ...the last one is not: it goes on looking", !m.finished() && closest > 0.4, b);
+    }
+
     // A CLIMB THE CAMERA CHECKS. Boxes in the air; a camera 87 x 58 degrees that
     // remembers what it saw from where it stands (one vantage, as the voxel map),
     // and certified legs through seen, empty space alone. `overhead`: how near a

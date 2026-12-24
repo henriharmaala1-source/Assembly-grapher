@@ -1570,6 +1570,12 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
                                                                                     : tg.u + in.c);
                 const double ev = hasAlt ? wantU - s.vehAltM : 0.0;
                 if (dist <= in.a && std::fabs(ev) < 0.3) { endOp_(s); next_(pc_ + 1); continue; }
+                if (direct_ && !rampOn_ && dist <= p_.passNearM && std::fabs(ev) < 1.0 &&
+                    (way_ != Way::DIRECT || (braked_ && heldT_ >= 3.0)) && size_t(pc_ + 1) < prog_.code.size() &&
+                    prog_.code[size_t(pc_ + 1)].op == Op::GOTO) {
+                    status_ = fmt("goto: %.1f m from it, and it is blocked: passed, on to the next", dist);
+                    endOp_(s); next_(pc_ + 1); continue;
+                }
                 if (dist <= in.a) {
                     // There across, not yet at height: the rest of the way is
                     // VERTICAL -- in certified mode, what the glide could not

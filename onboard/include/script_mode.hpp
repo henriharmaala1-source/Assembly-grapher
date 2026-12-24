@@ -95,6 +95,11 @@ public:
         // is known to be open.
         bool  wayRound    = true;
         float roundAfterS = 8.f;
+        // A POINT ON THE WAY IS PASSED, NOT TOUCHED. With another goto after it, one
+        // that something stands in the way of counts as reached this near: on a
+        // VIO 3 m off, the point itself is in the tree (world 1's tour: 1.1 m from
+        // it, and 5 minutes of looking for a way to it).
+        float passNearM   = 2.5f;
         float roundOffM   = 0.8f;      // this far from where it stood, before the straight line is tried
         float backM       = 5.f;
         int   backTries   = 8;

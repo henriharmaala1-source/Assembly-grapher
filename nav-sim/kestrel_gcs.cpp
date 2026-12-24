@@ -1728,6 +1728,14 @@ void click(int id, Ui& ui, GcsLink& g, double now) {
             mav::MissionItemInt over;
             over.command = mav::CMD_NAV_WAYPOINT;
             over.x = int32_t(std::lround(hl * 1e7)); over.y = int32_t(std::lround(ho * 1e7));
+            // HOME AT THE MISSION'S HEIGHT, THEN DOWN. The 8 m point alone made the
+            // last leg a slope from the last waypoint to it: planned at 25 m, it
+            // went through the trees round the clearing 20-30 m out (kestrel sitl
+            // --spots; the planned line, not drift).
+            if (ui.wpAlt > 8.f) {
+                over.z = ui.wpAlt;
+                items.push_back(over);
+            }
             over.z = std::min(8.f, ui.wpAlt);
             items.push_back(over);
             mav::MissionItemInt land = over;

@@ -176,6 +176,35 @@ int main() {
                   b);
     }
 
+    // A CAREFUL LEG ENDS STANDING. An airframe that brakes at 1 m/s^2 (the dock's
+    // ArduPilot settings), 1.2 m/s of cruise, a certified leg of 2.5 m: how far
+    // past the leg's end does it come to rest?
+    for (const bool slow : {false, true}) {
+        MissionController::Params mp;
+        mp.useMap = false; mp.useVoxel = true; mp.settleSec = 0.3f; mp.cruise = 0.3f;
+        if (!slow) mp.voxSlowM = 0.f;
+        MissionController mc(mp);
+        WorldState w;
+        w.estValid = true; w.estEphM = 0.3f; w.vehAltM = 5.f; w.vehArmed = true; w.vehLink = true; w.missionGo = true;
+        mc.enable(true);
+        double t = 0, v = 0, y = 0, legEnd = -1, rest = -1;
+        for (int i = 0; i < 20 * 40 && rest < 0; ++i) {
+            t += 0.05;
+            w.tickMonoS = t; w.estPn = y; w.estSpeed = float(v);
+            w.voxValid = true; w.voxMoving = false; w.voxFrames = 20; w.voxStampS = t;
+            w.voxLegFreeM = legEnd < 0 ? 3.0f : 0.f; w.voxLegBearingDeg = 0.f; w.voxBlocked = false;
+            const ControlCmd c = mc.update(w, 0.05f);
+            if (mc.phase() == MissionController::Phase::MOVE && legEnd < 0) legEnd = y + 2.5;
+            const double want = 4.0 * c.pitch;
+            v += std::max(-1.0 * 0.05, std::min(1.0 * 0.05, want - v));
+            y += v * 0.05;
+            if (legEnd > 0 && mc.phase() != MissionController::Phase::MOVE && v < 0.02) rest = y - legEnd;
+        }
+        char d[64]; std::snprintf(d, sizeof d, "comes to rest %.2f m past the leg's end", rest);
+        if (slow) check("a careful leg ends standing, inside its margin", rest > -0.3 && rest < 0.25, d);
+        else      check("  (flown at cruise to its end it ran on)", rest > 0.5, d);
+    }
+
     // THE WAY ROUND. A world of round posts, seen as the depth camera sees it
     // (87 deg ahead, from where the aircraft is) and certified as the voxel
     // layer would: the longest straight leg with 0.6 m of room, nearest the goal.

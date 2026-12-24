@@ -187,6 +187,7 @@ Tunables load_tunables(Config& c) {
     t.mission.voxStaleSec      = c.f("nav.vox_stale_sec",    t.mission.voxStaleSec, 0.05f, 10.0f);
     t.mission.voxMinFrames     = c.i("nav.vox_min_frames",   t.mission.voxMinFrames, 1, 1000);
     t.mission.voxStopMarginM   = c.f("nav.vox_stop_margin_m", t.mission.voxStopMarginM, 0.0f, 20.0f);
+    t.mission.voxSlowM = c.f("nav.vox_slow_m", t.mission.voxSlowM, 0.0f, 5.0f);
     t.mission.voxMinLegM       = c.f("nav.vox_min_leg_m",    t.mission.voxMinLegM, 0.0f, 20.0f);
     t.mission.voxAlignDeg      = c.f("nav.vox_align_deg",    t.mission.voxAlignDeg, 0.5f, 90.0f);
     t.mission.voxSubpixelPx    = c.f("nav.vox_subpixel_px",  t.mission.voxSubpixelPx, 0.01f, 5.0f);

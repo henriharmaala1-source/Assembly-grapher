@@ -123,6 +123,14 @@ public:
                                        // before a surface is OCCUPIED; acting
                                        // on one frame acts on a map that has
                                        // not yet had the chance to see anything
+        // THE LEG ENDS STANDING, NOT AT CRUISE. The certificate covers the leg and
+        // nothing past it, and a leg flown at cruise to its last metre ran on: 0.9
+        // to 1.1 m at 1.0-1.2 m/s with the dock's gentle 1 m/s^2 (kestrel sitl
+        // --tour, world 1: into a tree 0.9 m past the end). Over the last voxSlowM
+        // the speed falls as a steady braking would; voxSlowMin of cruise is left,
+        // so it arrives. 0: the old way.
+        float voxSlowM       = 1.2f;
+        float voxSlowMin     = 0.25f;
         float voxStopMarginM  = 0.5f;  // leg ends this short of confirmed-free
         float voxMinLegM      = 0.75f; // a shorter certified leg is not worth
                                        // flying -- turn to look instead

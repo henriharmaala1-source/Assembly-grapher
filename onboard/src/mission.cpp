@@ -430,7 +430,11 @@ void MissionController::moveVoxel_(const WorldState& s, ControlCmd& c) {
     }
     const float err = wrap180(legBearing_ - s.vehYawDeg);
     c.yaw = clampf(p_.kpYaw * (err / 90.f), -p_.maxYawStick, p_.maxYawStick);
-    if (std::fabs(err) <= p_.voxAlignDeg) c.pitch = p_.cruise;
+    if (std::fabs(err) <= p_.voxAlignDeg) {
+        const float left = std::max(0.f, legLenM_ - legDist);
+        const float k = p_.voxSlowM > 0.f ? std::sqrt(left / p_.voxSlowM) : 1.f;
+        c.pitch = p_.cruise * clampf(k, p_.voxSlowMin, 1.f);
+    }
     // ON A GLIDE, the height follows the certified slope: where the leg is
     // along it, that far down (or up) from where it began.
     if (legGlideDeg_ != 0.f) {

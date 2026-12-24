@@ -11,8 +11,8 @@ out of date. No code was changed by the review.
 > `test_nav_map` and `test_voxel_nav`. Of part 5, items 1 and 2 are done; of
 > part 6, the service, its command line and the setup guides. Exceptions are
 > marked below. Part 4 (the ground station) was
-> fixed after that, the same day. **Still open: part 3 (the simulator's scoring
-> and its true position), and the rest of 5 and 6.**
+> fixed after that, the same day, and part 3 (the simulator) after that. **Still
+> open: the rest of 5 and 6, and what part 3's fixes brought to light.**
 
 **P** = proved by running the real sources. **T** = traced through the code, not
 run. Nothing here was run on a Pi or a real D435i; the project has neither in
@@ -124,7 +124,8 @@ And, not prototyped:
 along the whole step; the maze re-run (`CLAUDE.md`): 21 flights that touched
 something became 61 of 108, 46 of them the ground no planner is told of. `kestrel
 sitl` steers on the FC's telemetry and the aircraft's own estimator, and the
-first no-GPS tour flown that way FAILED (`dock.md`). The five faults the
+four no-GPS tours flown that way ALL FAILED (`dock.md`): stuck behind their own
+brake, then landed where they stood, one onto something. The five faults the
 estimate matters to were flown again on it: all safe.)*
 
 ## 4. The ground station

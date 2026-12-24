@@ -128,6 +128,23 @@ enough of what was learned. The matcher then refuses ("ambiguous"); it does not
 guess. Its first two fixes from 32 m had the right direction but the wrong size
 (11.5 m and 21 m), and the aircraft closed in on them: 32 → 27 → 11 → 2 m.
 
+**2026-12-24, scored for contact all the way** (it was not, before: a sortie
+through a house still "DOCKED"). `--gcs-mission`, region seed 2: docked, 0.01 m
+from the centre, no contact. `--revisit`, seed 1, real sensors, one flight of the
+new build and one of the build before it: no contact, and **neither finished
+finding the spot in its 150 s**:
+
+| | new build | the one before |
+|---|---|---|
+| back on the VIO alone, off the spot | 9.79 m | 2.98 m |
+| found from 40 m / from 15 m | 1.76 m / not in time (0.42 m at the last look) | not in time (6.41 m) |
+| matches | 39 of 41 | 21 of 21 |
+| touchdown from the pad's centre | **0.01 m, docked** | **11.22 m, missed the box** |
+
+The camera matches nearly every time; the aircraft does not settle on what it
+says. The VIO's scale wandered between x0.65 and x0.96 while it hovered. One flight
+each says nothing about which build is better, only that this is not solved.
+
 **What the downward VIO cannot do, and what that cost.** The VIO takes depth
 from one camera plus a rangefinder, as a single plane.
 

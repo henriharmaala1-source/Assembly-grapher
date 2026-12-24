@@ -161,7 +161,7 @@ ControlCmd MissionController::update(WorldState& s, float dt) {
     }
     // The checks themselves are PositionHealth, which ScriptMode runs for the
     // steps that never come through here.
-    const PositionHealth::State ph = health_.check(s, p_.maxFcEkfVar, p_.maxEphM);
+    const PositionHealth::State ph = health_.check(s, p_.maxFcEkfVar, p_.maxEphM, p_.maxStarvedS);
     const bool lostGnss = ph == PositionHealth::GNSS_LOST;
     landing_ = landing_ || (lostGnss && s.vehArmed);
     if (landing_ || lostGnss) {
@@ -181,9 +181,9 @@ ControlCmd MissionController::update(WorldState& s, float dt) {
     // THE FC'S ESTIMATOR IS FAILING (Params::maxFcEkfVar): whatever this
     // aircraft believes, the FC is the one flying the velocity commands, and
     // it cannot hold a position it does not have.
-    if (ph == PositionHealth::FC_EKF) {
+    if (ph == PositionHealth::FC_EKF || ph == PositionHealth::FC_STARVED) {
         phase_ = Phase::SETTLE; tPhase_ = 0.f;
-        s.missionPhase = "SETTLE(fc-ekf)";
+        s.missionPhase = ph == PositionHealth::FC_EKF ? "SETTLE(fc-ekf)" : "SETTLE(fc-starved)";
         return c;                   // hover; ArduPilot's EKF failsafe lands it
     }
 

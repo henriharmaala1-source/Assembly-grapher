@@ -257,7 +257,13 @@ int main() {
         std::snprintf(b, sizeof b, "nearest %.2f m; ends %.2f m off at %.0f s; %s%s%s", closest, d, sim.t,
                       round ? "went round; " : "", back ? "went back; " : "", m.status().c_str());
         if (world == 0) check("way round: a tree that stays is flown past", m.finished() && !m.failed() && d < 1.6 && closest > 0.4 && round, b);
+        const double home = std::hypot(sim.s.estPe, sim.s.estPn);
         if (world == 1) check("way round off: it stands behind the tree until the goto gives up", m.failed() && d > 8.0, b);
+        // GIVING UP IS NOT LANDING: back where it began, by its own track, and there it hovers.
+        if (world == 1 || world == 3)
+            check(world == 1 ? "  ...then goes back to where it began, and hovers" : "  ...and is back where it began, hovering",
+                  m.failed() && home < 1.2 && sim.s.fcRequest == WorldState::FcRequest::NONE &&
+                      m.status().find("back where it began") != std::string::npos, std::to_string(home));
         if (world == 2) check("way round: out of a pocket by its own track, and past it", m.finished() && !m.failed() && d < 1.6 && closest > 0.4 && back, b);
         if (world == 4) check("way round: back to the opening it passed, and out", m.finished() && !m.failed() && d < 1.6 && closest > 0.3 && back, b);
         if (world == 5) check("way round: the nearer opening is a closet: back again, to the other", m.finished() && !m.failed() && d < 1.6 && closest > 0.3 && back, b);
@@ -1142,6 +1148,22 @@ int main() {
         r.sim.s.fcEkfValid = true; r.sim.s.fcEkfVelVar = 1.5f; r.sim.s.fcEkfFlags = 0xFF;
         r.run(4);
         check((name + "...: a failing EKF stops it").c_str(), v0 > 0.5 && std::fabs(r.sim.v) < 0.1, r.sm->status());
+        // Nothing reaches the FC's estimator (it says it is fine): stop, do not
+        // land; and when it is fed again, go on.
+        Rig q(src);
+        q.run(4);
+        q.sim.s.fcPosSource = 6; q.sim.s.fcEkfValid = true; q.sim.s.fcEkfFlags = 0xFF; q.sim.s.fcEkfVelVar = 0.01f;
+        q.sim.s.fcEkfStarvedS = 2.0f;
+        q.run(2);
+        const double v1 = std::fabs(q.sim.v);
+        q.sim.s.fcEkfStarvedS = 3.0f;
+        q.run(4);
+        const double v2 = std::fabs(q.sim.v);
+        const bool landed = q.sim.s.fcRequest != WorldState::FcRequest::NONE;
+        q.sim.s.fcEkfStarvedS = 0.f;
+        q.run(4);
+        check((name + "...: an FC given nothing stops it, unlanded, until it is fed").c_str(),
+              v1 > 0.5 && v2 < 0.1 && !landed && std::fabs(q.sim.v) > 0.5, q.sm->status());
         Rig e(src);
         e.run(4);
         e.sim.s.estValid = false;

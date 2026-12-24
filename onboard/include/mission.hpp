@@ -67,6 +67,10 @@ public:
         // reaching the FC and the aircraft flew two more legs on a drifting
         // estimate before ArduPilot landed it, touching a wall on the way.
         float maxFcEkfVar    = 0.6f;
+        // Nothing has reached the FC's EKF for this long (FcTelemetry::ekfStarvedS;
+        // it reports twice a second): stand still. Healthy flights in SITL reached
+        // 1.5 s; ArduPilot gives up at 8. 0: off.
+        float maxStarvedS    = 2.5f;
         float maxEphM        = 3.0f;   // est 1σ above this = degraded (hover) —
                                        // estValid stays true while coasting
                                        // GPS-denied, so uncertainty is the gate

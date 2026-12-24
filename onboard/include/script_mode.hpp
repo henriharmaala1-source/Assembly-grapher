@@ -106,7 +106,13 @@ public:
         float backHalfWidthM = 0.35f;  // going back the brake looks this wide (the airframe): it has just flown there
         float roundMaxS   = 420.f;     // a goto's own clock stands still for at most this long
         float trailStepM  = 1.f;       // the track: a point a metre, the last trailMax of them
-        int   trailMax    = 80;
+        int   trailMax    = 500;
+        int   lookBack    = 80;        // of those, how far back another way is looked for
+        // GIVING UP IS NOT LANDING, and not hovering in the wood it gave up in
+        // either: a script that ends in failure flies back along its own track --
+        // the one way known to be open -- to where it began, and hovers there.
+        // What it cannot do: without a position (it holds, and waits for one).
+        bool  giveUpHome  = true;
         float newRadiusM   = 3.f;      // `new`: farther than this from anything visited
         // A path's anchor follows each new measurement of its object by this
         // fraction per tick it is in view (a smoothed re-grounding, not a jump).
@@ -323,12 +329,18 @@ private:
     static constexpr int kDirs = 72;             // 5 degrees each, clockwise from north
     struct TrailPt {
         double e, n;
+        float  u;                                // the height it was at
         std::array<float, kDirs> seen;           // metres to the nearest return; < 0 never seen
         std::bitset<kDirs> tried;
     };
     struct DeadPt { double e, n; };
     std::deque<DeadPt> dead_;
     bool inDeadEnd_(const WorldState& s) const;
+    // One tick back along the track, `backLeft_` metres of it. True: there.
+    bool backAlong_(WorldState& s, float dt, ControlCmd& c);
+    bool retreat_ = false;        // the script has failed: on the way back to where it began
+    std::string gaveUp_;          // ...and why
+    void giveUp_(WorldState& s, const std::string& why);
     static void markTried_(TrailPt& p, double brgDeg);
     // The way nearest `goalBrg` seen open from p and not tried; false: none.
     bool branchAt_(const TrailPt& p, float goalBrg, float& brg, float& openM) const;

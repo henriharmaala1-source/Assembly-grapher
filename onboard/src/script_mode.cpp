@@ -127,6 +127,7 @@ void ScriptMode::start_(const WorldState& s) {
     started_ = true;
     trail_.clear();
     dead_.clear();
+    retreat_ = false;
     Place& st = places_[0];
     st.set = true;
     st.e = s.estValid ? s.estPe : 0.0;
@@ -540,7 +541,7 @@ void ScriptMode::track_(const WorldState& s) {
             if (distTo(trail_[i]) < 0.6 * p_.trailStepM) { trail_.resize(i + 1); again = true; break; }
         if (!again) {
             TrailPt q;
-            q.e = s.estPe; q.n = s.estPn;
+            q.e = s.estPe; q.n = s.estPn; q.u = s.vehAltM;
             q.seen.fill(-1.f);
             if (!trail_.empty()) {
                 markTried_(trail_.back(), brgOf(trail_.back(), q.e, q.n));     // the way it went from there
@@ -593,6 +594,57 @@ bool ScriptMode::branchAt_(const TrailPt& p, float goalBrg, float& brg, float& o
     return best < 1e8;
 }
 
+bool ScriptMode::backAlong_(WorldState& s, float dt, ControlCmd& c) {
+    // Back along its own track, facing the way it goes.
+    while (trail_.size() > 1 && std::hypot(s.estPe - trail_.back().e, s.estPn - trail_.back().n) < 0.7 && backLeft_ > 0) {
+        const TrailPt& a = trail_[trail_.size() - 1];
+        const TrailPt& b = trail_[trail_.size() - 2];
+        backLeft_ -= std::hypot(a.e - b.e, a.n - b.n);
+        dead_.push_back({a.e, a.n});
+        while (dead_.size() > 400) dead_.pop_front();
+        trail_.pop_back();
+        heldT_ = 0;
+        if (backCert_) { backCert_ = false; mission_.enable(false); missionOn_ = false; }
+    }
+    const double de = trail_.back().e - s.estPe, dn = trail_.back().n - s.estPn, d = std::hypot(de, dn);
+    const bool giveIn = !retreat_ && heldT_ >= 4.0 * p_.roundAfterS;      // cannot: look from here
+    if (((backLeft_ > 0 && trail_.size() > 1) || d > 0.7) && !giveIn) {
+        const float b = float(wrap360(std::atan2(de, dn) / kD2R));
+        if (!retreat_) status_ += fmt(" -- BOXED IN: back along its track, %.0f m to go", std::max(0.0, backLeft_));
+        if (backCert_ || heldT_ >= p_.roundAfterS) {
+            backCert_ = true;
+            heldT_ += dt;
+            direct_ = false;
+            if (!faceFirst_(s, b, c)) c = fly_(s, dt, true, b, float(d), 0.f);
+            direct_ = true;
+            return false;
+        }
+        const float err = float(wrap180(b - s.vehYawDeg));
+        const float at = corridorAt_(s, b, float(d), p_.backHalfWidthM);
+        const bool blocked = at >= 0.f && at < 1.0f;
+        c = hover_();
+        c.yaw = yawTo_(err);
+        if (std::fabs(err) < 15.f && !blocked) c.pitch = 0.6f * p_.directPitch;
+        heldT_ = blocked ? heldT_ + dt : 0;
+        s.missionActive = true;
+        s.missionPhase = "DIRECT";
+        return false;
+    }
+    return true;
+}
+
+// The end of a script that failed: back to where it began, if there is a way
+// back and a position to fly it on.
+void ScriptMode::giveUp_(WorldState& s, const std::string& why) {
+    endOp_(s);
+    if (!p_.giveUpHome || retreat_ || trail_.size() < 2 || !s.estValid) { finish_(s, true, why); return; }
+    retreat_ = true;
+    gaveUp_ = why;
+    way_ = Way::BACK;
+    heldT_ = 0; backCert_ = false; taking_ = false;
+    backLeft_ = 1e9;
+}
+
 bool ScriptMode::goAround_(WorldState& s, float dt, float bearing, float dist, ControlCmd& c) {
     double off = std::hypot(s.estPe - stoodE_, s.estPn - stoodN_);     // from where it was held, or began to look
     if (way_ != Way::DIRECT) roundT_ += dt;
@@ -616,40 +668,7 @@ bool ScriptMode::goAround_(WorldState& s, float dt, float bearing, float dist, C
         look();
     }
     if (way_ == Way::BACK) {
-        // Back along its own track, facing the way it goes.
-        while (trail_.size() > 1 && std::hypot(s.estPe - trail_.back().e, s.estPn - trail_.back().n) < 0.7 && backLeft_ > 0) {
-            const TrailPt& a = trail_[trail_.size() - 1];
-            const TrailPt& b = trail_[trail_.size() - 2];
-            backLeft_ -= std::hypot(a.e - b.e, a.n - b.n);
-            dead_.push_back({a.e, a.n});
-            while (dead_.size() > 400) dead_.pop_front();
-            trail_.pop_back();
-            heldT_ = 0;
-            if (backCert_) { backCert_ = false; mission_.enable(false); missionOn_ = false; }
-        }
-        const double de = trail_.back().e - s.estPe, dn = trail_.back().n - s.estPn, d = std::hypot(de, dn);
-        if (((backLeft_ > 0 && trail_.size() > 1) || d > 0.7) && heldT_ < 4.0 * p_.roundAfterS) {
-            const float b = float(wrap360(std::atan2(de, dn) / kD2R));
-            status_ += fmt(" -- BOXED IN: back along its track, %.0f m to go", std::max(0.0, backLeft_));
-            if (backCert_ || heldT_ >= p_.roundAfterS) {
-                backCert_ = true;
-                heldT_ += dt;
-                direct_ = false;
-                if (!faceFirst_(s, b, c)) c = fly_(s, dt, true, b, float(d), 0.f);
-                direct_ = true;
-                return true;
-            }
-            const float err = float(wrap180(b - s.vehYawDeg));
-            const float at = corridorAt_(s, b, float(d), p_.backHalfWidthM);
-            const bool blocked = at >= 0.f && at < 1.0f;
-            c = hover_();
-            c.yaw = yawTo_(err);
-            if (std::fabs(err) < 15.f && !blocked) c.pitch = 0.6f * p_.directPitch;
-            heldT_ = blocked ? heldT_ + dt : 0;
-            s.missionActive = true;
-            s.missionPhase = "DIRECT";
-            return true;
-        }
+        if (!backAlong_(s, dt, c)) return true;
         if (backCert_) { backCert_ = false; mission_.enable(false); missionOn_ = false; }
         look();
         if (taking_) markTried_(trail_.back(), takeBrg_);
@@ -672,7 +691,9 @@ bool ScriptMode::goAround_(WorldState& s, float dt, float bearing, float dist, C
         // THE LAST PLACE WITH ANOTHER WAY, from here back.
         float brg = 0.f, openM = 0.f;
         int at = int(trail_.size()) - 1;
-        while (at >= 0 && !branchAt_(trail_[size_t(at)], bearing, brg, openM)) --at;
+        const int oldest = std::max(0, at - p_.lookBack);
+        while (at >= oldest && !branchAt_(trail_[size_t(at)], bearing, brg, openM)) --at;
+        if (at < oldest) at = -1;
         backLeft_ = 0;
         if (at >= 0) {
             for (int i = int(trail_.size()) - 1; i > at; --i)
@@ -780,7 +801,7 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
     // POSITION HEALTH, for every step, whatever flies it. GNSS gone while
     // flying on it: DOWN, committed, as MissionController does -- a hover
     // without a position is a drift, and that is true of `hold` as well.
-    const PositionHealth::State health = health_.check(s, p_.mission.maxFcEkfVar, p_.mission.maxEphM);
+    const PositionHealth::State health = health_.check(s, p_.mission.maxFcEkfVar, p_.mission.maxEphM, p_.mission.maxStarvedS);
     if (health == PositionHealth::GNSS_LOST && started_ && s.vehArmed &&
         s.fcRequest == WorldState::FcRequest::NONE) {
         finish_(s, true, "STOPPED: GNSS lost -- LAND handed to the flight controller");
@@ -819,13 +840,13 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
 
     const double dt = std::max(0.f, ctx.dt);
     t_ += dt;
-    if (t_ > prog_.timeoutS) {
-        finish_(s, true, fmt("STOPPED: the mission timeout (%.0f s) ran out", prog_.timeoutS));
+    if (!retreat_ && t_ > prog_.timeoutS) {
+        giveUp_(s, fmt("STOPPED: the mission timeout (%.0f s) ran out", prog_.timeoutS));
         return out(hover_());
     }
-    if (s.estValid && places_[0].set &&
+    if (!retreat_ && s.estValid && places_[0].set &&
         std::hypot(s.estPe - places_[0].e, s.estPn - places_[0].n) > prog_.fenceM) {
-        finish_(s, true, fmt("STOPPED: outside the %.0f m fence", prog_.fenceM));
+        giveUp_(s, fmt("STOPPED: outside the %.0f m fence", prog_.fenceM));
         return out(hover_());
     }
     track_(s);
@@ -859,6 +880,7 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
                 savedPc_ = pc_;
                 savedOp_ = {opT_, opAux_, opAux2_, opBegun_};
                 inHandler_ = true;
+                retreat_ = false;              // `on battery ...` outranks the way back
                 next_(prog_.handlers[h].pc);
                 status_ = "handler (line " + std::to_string(prog_.handlers[h].line) + ") fired";
                 break;
@@ -867,7 +889,7 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
     // THE STATE'S TRIGGERS: the first that holds switches state, abandoning
     // whatever the state was in the middle of. Not while a handler runs, and
     // never into the state it is already in (that would restart it each tick).
-    if (!inHandler_ && state_ >= 0) {
+    if (!inHandler_ && !retreat_ && state_ >= 0) {
         const kms::State& st = prog_.states[size_t(state_)];
         for (int k = st.transStart; k < st.transStart + st.transCount; ++k) {
             const kms::Transition& tr = prog_.transitions[size_t(k)];
@@ -901,9 +923,26 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
     auto fail = [&](const Instr& in, const std::string& why) -> bool {
         endOp_(s);
         if (in.jump >= 0) { status_ = why + " -- taking the else"; next_(in.jump); return true; }
-        finish_(s, true, "STOPPED at line " + std::to_string(in.line) + ": " + why);
+        giveUp_(s, "STOPPED at line " + std::to_string(in.line) + ": " + why);
         return false;
     };
+
+    if (retreat_) {
+        status_ = gaveUp_ + " -- going back the way it came";
+        if (health != PositionHealth::OK) {
+            s.missionActive = true; s.missionPhase = "SETTLE";
+            status_ += std::string("; holding: ") + PositionHealth::words(health);
+            return out(hover_());
+        }
+        ControlCmd c;
+        if (backAlong_(s, float(dt), c)) {
+            retreat_ = false;
+            finish_(s, true, gaveUp_ + " -- back where it began, hovering");
+            return out(hover_());
+        }
+        c.throttle = vertTo_(s, std::max(p_.minAltM, trail_.back().u));
+        return out(c);
+    }
 
     for (int steps = 0; steps < kMaxStepsPerTick; ++steps) {
         if (finished_) return out(s.fcRequest != WorldState::FcRequest::NONE ? ControlCmd{} : hover_());

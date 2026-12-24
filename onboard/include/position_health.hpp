@@ -16,6 +16,7 @@ struct PositionHealth {
         OK,
         GNSS_LOST,     // it flew on GNSS and the fix is gone: DOWN, not a hover
         NO_ESTIMATE,
+        FC_STARVED,    // the FC is being given nothing: stop while it still knows where it is
         FC_EKF,        // the flight controller's own estimator is failing
         DEGRADED,      // coasting: valid, and too uncertain to fly legs on
     };
@@ -23,11 +24,18 @@ struct PositionHealth {
     // Whether a GNSS fix has ever been flown on, kept by the caller for a flight.
     bool hadGnss = false;
 
-    State check(const WorldState& s, float maxFcEkfVar, float maxEphM) {
+    State check(const WorldState& s, float maxFcEkfVar, float maxEphM, float maxStarvedS = 0.f) {
         const bool onGnss = fcFliesOnGps(s.fcPosSource);
         hadGnss = hadGnss || (onGnss && s.vehFix >= 3);
         if (onGnss && hadGnss && s.vehFix < 3) return GNSS_LOST;
         if (!s.estValid) return NO_ESTIMATE;
+        // STOP, NOT LAND: on its inertia the FC is good to decimetres for some
+        // seconds. Standing still when they run out, it comes down (ArduPilot's
+        // failsafe, the last resort) without the 1 m/s it used to slide into
+        // things with; and if the VIO comes back first, it just flies on.
+        if (maxStarvedS > 0.f && s.vehArmed && !fcFliesOnGps(s.fcPosSource) && s.fcEkfValid &&
+            s.fcEkfStarvedS > maxStarvedS)
+            return FC_STARVED;
         if (s.fcEkfValid && (s.fcEkfVelVar > maxFcEkfVar || s.fcEkfPosVar > maxFcEkfVar ||
                              (s.fcEkfFlags & (8 | 16)) == 0))
             return FC_EKF;
@@ -40,6 +48,7 @@ struct PositionHealth {
             case OK:          return "";
             case GNSS_LOST:   return "GNSS lost";
             case NO_ESTIMATE: return "no position estimate";
+            case FC_STARVED:  return "nothing reaches the flight controller's estimator";
             case FC_EKF:      return "the flight controller's estimator is failing";
             case DEGRADED:    return "position too uncertain";
         }

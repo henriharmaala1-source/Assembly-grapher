@@ -1414,7 +1414,10 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                     target(spotN - f.spawnN(), spotE - f.spawnE(), holdD);
                     setPh(RETURN, simT);
                 }
-            } else if (ph == RETURN && arrived(0.6)) {
+            } else if (ph == RETURN && std::hypot(fcN - tgtN, fcE - tgtE) < 3.0 && fcSp < 1.5) {
+                // NEAR ENOUGH TO LOOK. It had to stand still within 0.6 m for 2 s
+                // first, and once hovered over the spot for 100 s without ever
+                // having "arrived": on a VIO alone it does not stand that still.
                 errReturn = std::hypot(tp.e - spotTrueE, tp.n - spotTrueN);
                 vioErrReturn = std::hypot(dvio.e() + pfOffE - tp.e, dvio.n() + pfOffN - tp.n);
                 std::printf("[sitl] t=%.1f s  PLACE FIXES on the way: %d tried, %d found, %d accepted, %d views learned; "
@@ -1497,7 +1500,7 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                 }
             } else if (ph == DESCEND && markerOdo && (tgtN != 0.0 || tgtE != 0.0)) {
                 target(0.0, 0.0, tgtD);                  // the marker is seen: over the pad itself
-            } else if (ph == DESCEND && arrived(0.8)) {
+            } else if (ph == DESCEND && (arrived(0.8) || (simT - phT > 40.0 && markerOdo))) {
                 plant.fc().setMode(FcMode::LAND);
                 landAsked = true;
                 setPh(LAND, simT);

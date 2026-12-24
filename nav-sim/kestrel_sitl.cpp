@@ -910,6 +910,7 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
     // VIO against the truth: its frame starts where the first valid pose was.
     bool vioAnchored = false;
     float starvedMax = 0.f;
+    bool gaveUpAway = false;                   // the script failed out there: hovering, not landed
     float vioE0 = 0, vioN0 = 0, vioErrMax = 0, ekfErrMax = 0;
     // HOLDING STILL: while the mission holds a vantage (THINK / SCAN) it
     // commands zero velocity, so any true speed there is the FC failing to
@@ -1599,7 +1600,16 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
             // The script's `land` hands LAND to the FC; the mode change comes
             // back a moment later. Ending the run in that moment (as it did)
             // never filmed the landing: ask again each second until it lands.
-            if (o.dock && f.scriptEnded() && !landStarted) {
+            // A SCRIPT THAT GAVE UP AWAY FROM THE DOCK IS NOT LANDED. This loop
+            // used to land any flight whose script had ended, wherever that was:
+            // four no-GPS tours "landed in the wood" by its order, not the
+            // aircraft's, which hovers.
+            if (o.dock && f.scriptEnded() && !landStarted && f.script() && f.script()->failed() &&
+                std::hypot(f.state().estPe - f.spawnE(), f.state().estPn - f.spawnN()) > 3.0) {
+                if (scriptEndT < 0) scriptEndT = st.timeS;
+                gaveUpAway = true;
+                if (st.timeS - scriptEndT > 10.0) break;
+            } else if (o.dock && f.scriptEnded() && !landStarted) {
                 if (scriptEndT < 0) scriptEndT = st.timeS;
                 if (plant->fc().copterMode() != mav::COPTER_LAND && st.timeS - lastLandAskT >= 1.0) {
                     lastLandAskT = st.timeS;
@@ -1683,6 +1693,9 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
         const double sq = std::fabs(std::remainder(tdYaw, 90.0));
         std::string v;
         if (rimContact) v = "HIT THE RIM";
+        else if (gaveUpAway)
+            v = "GAVE UP, hovering " + std::to_string(int(std::hypot(f.truth().e - f.spawnE(), f.truth().n - f.spawnN()))) +
+                " m from the dock";
         else if (!touchedDown) v = "NEVER TOUCHED DOWN in the dock";
         else if (std::fabs(tdE) > a || std::fabs(tdN) > a) v = "MISSED THE BOX";
         else if (sq > 30.0) v = "ON THE PAD, NOT SQUARED (pushers jam)";

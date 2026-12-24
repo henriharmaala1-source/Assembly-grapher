@@ -1,7 +1,7 @@
 name: ugv
 on:
   push:
-    paths: ['ugv/firmware/**', 'ugv/pi/**', 'ugv/tests/**', '.github/workflows/ugv.yml']
+    paths: ['ugv/firmware/**', 'ugv/pi/**', 'ugv/tests/**', 'ugv/rover.py', '.github/workflows/ugv.yml']
 jobs:
   firmware:
     runs-on: ubuntu-latest

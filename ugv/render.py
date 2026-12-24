@@ -12,7 +12,10 @@ def shot(fn, cam, zoom, off=lambda n: (0, 0, 0), hide=(), glass=(), ground=True)
 A = [(430, 380, 300), (0, 0, 65), (0, 0, 1)]
 shot('fig/rover.png', A, 1.25); shot('fig/rover_inside.png', [(330, 330, 430), (0, 0, 60), (0, 0, 1)], 1.25, glass=('cover', 'deck', 'tub'))
 def ex(n):
-    k = n.split('_')[0]; sy = 1 if n[-1] == 'L' else -1; w = dict(motor=0, coupling=55, rim=85, tyre=135).get(k); d = dict(hatch=(-70, 0, 0), battery=(0, 0, 0), deck=(0, 0, 65), pi5=(0, 0, 110), skr=(0, 0, 110), buck=(0, 0, 110), cover=(0, 0, 175), mast=(45, 0, 85), cradle=(75, 0, 110), d435i=(130, 0, 110)).get(k, (0, 0, 0))
+    k = n.split('_')[0]; sy = 1 if 'L' in n.split('_')[-1] else -1; w = dict(motor=0, mpulley=25, beltm=45, beltw=65, axle=95, rim=120, b608=150, tyre=190).get(k); d = dict(hatch=(60, 0, 0), deck=(0, 0, 75), cover=(0, 0, 190), mast=(45, 0, 85), cradle=(75, 0, 110), d435i=(110, 0, 110), battery=(0, 0, 0)).get(k, (0, 0, 115))
     return (0, sy*w, 0) if w is not None else d
-shot('fig/rover_exploded.png', [(620, 560, 520), (0, 0, 120), (0, 0, 1)], 1.15, off=ex, ground=False)
-shot('fig/rover_rear.png', [(-430, 330, 230), (0, 0, 65), (0, 0, 1)], 1.25)
+wires = tuple({n.split('_')[0] for n in Q if n.startswith(('wire', 'usb'))})
+shot('fig/rover_exploded.png', [(640, 580, 520), (0, 0, 110), (0, 0, 1)], 1.0, off=ex, hide=wires, ground=False)
+shot('fig/rover_rear.png', [(-430, 340, 250), (0, 0, 65), (0, 0, 1)], 1.2)
+shot('fig/rover_wiring.png', [(-230, 250, 420), (-22, 5, 75), (0, 0, 1)], 1.55, hide=('cover', 'stopbutton') and ('cover',), glass=('tub',))
+shot('fig/rover_drive.png', [(60, 520, 210), (0, 0, 50), (0, 0, 1)], 1.55, hide=('rim', 'tyre', 'b608', 'cover', 'mast', 'cradle', 'd435i')+wires, ground=False)

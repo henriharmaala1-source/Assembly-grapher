@@ -29,7 +29,7 @@ struct Seg {
     bool low = false;
 };
 int main(int c, char** v) {
-    const bool FAN = !std::getenv("NOFAN");
+    const bool FAN = !std::getenv("NOFAN"), OPEN = std::getenv("OPEN");
     const int s0 = c > 2 ? atoi(v[1]) : 0, s1 = c > 2 ? atoi(v[2]) : 40;
     const bool V = c > 3;
     std::map<std::string, int> R;
@@ -190,6 +190,7 @@ int main(int c, char** v) {
         E("LB", p.lookBack);
         E("NEAR", p.guard.nearM);
         E("REFUSE", p.refusedAfterS);
+        E("CREEP", p.creepAfterS);
         E("KEEP", p.route.keepWay);
         E("ROUTE", p.route.on);
         E("HARD", p.route.hardM);
@@ -278,12 +279,17 @@ int main(int c, char** v) {
             if (s.missionPhase != "THINK" && s.missionPhase != "SCAN") std::fill(s.voxFan, s.voxFan + s.voxFanN, -1.f);
             else if (i % 4 == 0)
                 for (int k = 0; k < s.voxFanN; ++k)
-                    if (std::fabs(std::remainder(k * 5. - yaw, 360.)) <= 35) s.voxFan[k] = float(ray(k * 5., .6, s.voxFanCapM));
+                    if (std::fabs(std::remainder(k * 5. - yaw, 360.)) <= 35) {
+                        // OPEN: over a field nothing confirms the air at its own height past 0.6 m.
+                        const float f = float(ray(k * 5., .6, s.voxFanCapM));
+                        s.voxFanSeenM[k] = f;
+                        s.voxFan[k] = OPEN ? std::min(f, .6f) : f;
+                    }
             s.voxValid = true;
             s.voxMoving = std::hypot(vf, vr) > .35;
             s.voxFrames = 20;
             s.voxStampS = t;
-            s.voxLegFreeM = float(legF);
+            s.voxLegFreeM = OPEN ? std::min(.6f, float(legF)) : float(legF);
             s.voxLegBearingDeg = float(std::fmod(legB + 720, 360));
             ControlCtx cx;
             cx.dt = .05f;

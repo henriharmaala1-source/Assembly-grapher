@@ -90,7 +90,8 @@ public:
     }
 
     // WHAT THE VOXEL MAP CERTIFIED FROM THIS STOP, every way it has looked: free as
-    // far as a leg goes, and dear where one ends short of what it could be.
+    // far as a leg goes, and dear where the body would come too near something SEEN
+    // (air not confirmed is neither: it stays unknown).
     void seeFan(const WorldState& s, int minFrames) {
         if (!p_.on || !s.estValid || cells_.empty() || s.voxFanN <= 0 || !s.voxValid || s.voxMoving ||
             s.voxFrames < minFrames || s.voxStampS == fanT_ || s.tickMonoS - s.voxStampS > p_.ringStaleS) return;
@@ -101,8 +102,9 @@ public:
                 const float len = s.voxFan[i];
                 if (len < 0.f) continue;
                 const float b = float(i) * bin * kRad, se = std::sin(b), cn = std::cos(b);
-                if (pass == 0 && len < s.voxFanCapM - 0.5f)
-                    for (float r = len + half; r <= len + 1.0f; r += half)
+                const float at = s.voxFanSeenM[i];
+                if (pass == 0 && at < s.voxFanCapM - 0.3f)
+                    for (float r = at + half; r <= at + 1.0f; r += half)
                         at_(idx_(s.estPe + r * se), idx_(s.estPn + r * cn)).refusedAt = flown_;
                 if (pass == 1)
                     for (float r = 0; r <= len; r += half) {

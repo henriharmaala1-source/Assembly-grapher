@@ -177,10 +177,10 @@ public:
     // length ALONG the slope. A slope steeper than the camera has looked
     // down runs through UNKNOWN cells and so certifies nothing: the field of
     // view limits it without a rule of its own.
-    // `end`: why it ends there -- as far as it is ever certified, at something SEEN,
-    // or at air nothing was seen of (an open field: the sky gives no return).
-    enum class LegEnd { CAP, SOLID, UNSEEN };
-    float straightFreeM(const CamPose& from, float azDeg, float maxM, float elDeg = 0.f, LegEnd* end = nullptr) const;
+    // `seenAt`: how far until the body would be too near something SEEN, whether or
+    // not the air before it was confirmed (an open field confirms little: the sky
+    // gives no return). maxM, or as far as legs go, when there is no such thing.
+    float straightFreeM(const CamPose& from, float azDeg, float maxM, float elDeg = 0.f, float* seenAt = nullptr) const;
     // Is every cell of the altitude layer within `r` of (x,y) confirmed FREE?
     // Cells within `r` of (sx,sy) -- the footprint the airframe is standing
     // in at the start of the leg -- are exempt: the aircraft is there, so it

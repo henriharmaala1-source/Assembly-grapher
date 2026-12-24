@@ -99,6 +99,7 @@ void ScriptMode::reset_() {
     t_ = opT_ = opAux_ = noPosT_ = 0;
     near_ = NearGuard(p_.guard);
     route_ = LocalRoute(p_.route);
+    creepM_ = 0.f; openT_ = 0;
     health_ = PositionHealth(); anchorStamp_ = -1e9; savedOp_ = Saved();
     opBegun_ = false;
     delegate_ = nullptr;
@@ -648,6 +649,26 @@ void ScriptMode::giveUp_(WorldState& s, const std::string& why) {
     backLeft_ = 1e9;
 }
 
+// Toward brg, or a little to a side of it, a way with nothing SEEN in it for `m`, on
+// which no careful leg is certified only for want of anything to see.
+bool ScriptMode::openAhead_(const WorldState& s, float brg, float m, float& way) const {
+    if (s.voxFanN <= 0 || !s.voxValid || s.voxMoving || s.tickMonoS - s.voxStampS > p_.directProxStaleS) return false;
+    const float bin = 360.f / float(s.voxFanN), need = std::min(m, s.voxFanCapM) - 0.1f;
+    const auto at = [&](int i) { return ((i % s.voxFanN) + s.voxFanN) % s.voxFanN; };
+    const int mid = int(std::lround(brg / bin));
+    for (int off = 0; off <= 5; ++off)                      // 25 deg to either side
+        for (const int side : {1, -1}) {
+            const int c = mid + side * off;
+            bool ok = true;
+            for (int k = -1; k <= 1 && ok; ++k) ok = s.voxFan[at(c + k)] >= 0.f && s.voxFanSeenM[at(c + k)] >= need;
+            if (ok && s.voxFan[at(c)] < p_.mission.voxMinLegM + p_.mission.voxStopMarginM) {
+                way = float(at(c)) * bin;
+                return true;
+            }
+        }
+    return false;
+}
+
 bool ScriptMode::goAround_(WorldState& s, float dt, float bearing, float dist, ControlCmd& c) {
     double off = std::hypot(s.estPe - stoodE_, s.estPn - stoodN_);     // from where it was held, or began to look
     if (way_ != Way::DIRECT) roundT_ += dt;
@@ -684,6 +705,47 @@ bool ScriptMode::goAround_(WorldState& s, float dt, float bearing, float dist, C
     const double gb = bearing * kD2R;
     const LocalRoute::Way w = route_.to(s, s.estPe + dist * std::sin(gb), s.estPn + dist * std::cos(gb));
     if (w.ok) taking_ = false;
+    // ACROSS OPEN GROUND, on the brake alone. A careful leg wants the air at its own
+    // height confirmed, and 4 m over a field nothing confirms it: the ground beyond is
+    // out of the camera's range and the sky gives no return. This is `nav direct`,
+    // whose author took the brake's word for the straight line; the same word is taken
+    // for a few metres of the way round -- never toward anything SEEN, by the voxel
+    // map (a hedge under the body's margin) or by the ring.
+    if (creepM_ > 0.f) {
+        const float left = creepM_ - float(std::hypot(s.estPe - creepE_, s.estPn - creepN_));
+        creepT_ += dt;
+        if (left > 0.3f && creepT_ < 12.0) c = fly_(s, dt, true, creepBrg_, left, left);
+        if (left <= 0.3f || creepT_ >= 12.0 || (braked_ && !facing_)) {
+            // Held before it had gone anywhere: not that way again.
+            if (braked_ && creepM_ - left < 0.5f) route_.refuse(s, creepBrg_);
+            creepM_ = 0.f; braked_ = false; brakeClearT_ = 0;
+            c = hover_();
+        }
+        status_ += fmt(" -- finding a way round: %.0f m, over open ground on the brake", w.lenM);
+        if (std::hypot(s.estPe - onE_, s.estPn - onN_) > 1.5) { onE_ = s.estPe; onN_ = s.estPn; nearestT_ = roundT_; }
+        return true;
+    }
+    {
+        const MissionController::Phase p = mission_.phase();
+        // Looking round for a careful leg and none found, though that way has been
+        // looked at from here. It turns onto it first: then the ring sees it too, and
+        // the brake holds before it moves if anything is there.
+        const float m = std::min({p_.creepMaxM, s.voxFanCapM, std::max(1.2f, w.legM)});
+        float way = 0.f;
+        if (w.ok && missionOn_ && p == MissionController::Phase::SCAN && s.voxFrames >= p_.mission.voxMinFrames &&
+            openAhead_(s, w.brgDeg, m, way))
+            openT_ += dt;
+        else if (p != MissionController::Phase::SCAN) openT_ = 0;
+        if (openT_ >= p_.creepAfterS) {
+            openT_ = 0; creepT_ = 0;
+            creepBrg_ = way; creepM_ = m;
+            creepE_ = s.estPe; creepN_ = s.estPn;
+            mission_.enable(false); missionOn_ = false; facing_ = false;
+            braked_ = false; brakeClearT_ = 0;
+            c = hover_();
+            return true;
+        }
+    }
     const float want = taking_ ? takeBrg_ : w.ok ? w.brgDeg : bearing;
     direct_ = false;
     s.missionLegOffDeg = w.ok ? p_.routeOffDeg : 0.f;

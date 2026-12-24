@@ -114,6 +114,8 @@ public:
         float boxedS      = 30.f;      // looking this long, and no nearer the place: boxed in
         float backHalfWidthM = 0.35f;  // going back the brake looks this wide (the airframe): it has just flown there
         float roundMaxS   = 420.f;     // a goto's own clock stands still for at most this long
+        float creepAfterS   = 0.8f;    // nothing certified only for want of seeing: this long, then on the brake...
+        float creepMaxM     = 3.f;     // ...this far at a time
         float routeOffDeg   = 50.f;    // on a way the small map found: no leg farther off it than this
         float refusedAfterS = 0.6f;    // looking the way the small map says and no leg certified: another way
         float backStuckS  = 45.f;      // giving up: this long at one point of the track, on to the next
@@ -390,10 +392,13 @@ private:
     std::deque<TrailPt> trail_;
     void track_(const WorldState& s);
     // A DIRECT goto's tick. False: boxed in, and nothing left to try.
+    bool openAhead_(const WorldState& s, float brg, float m, float& way) const;
     bool goAround_(WorldState& s, float dt, float bearing, float dist, ControlCmd& c);
     double noPosT_ = 0;
     ControlCmd step_(WorldState& s, const ControlCtx& ctx);
     int            retreatSkips_ = 0;
+    float          creepM_ = 0.f, creepBrg_ = 0.f;
+    double         creepE_ = 0, creepN_ = 0, creepT_ = 0, openT_ = 0;
     LocalRoute     route_;    // the walls it remembers, and the way through them
     double         onE_ = 1e9, onN_ = 1e9, refusedT_ = 0;
     NearGuard      near_;     // off what is right beside it, seen or remembered (near_guard.hpp)

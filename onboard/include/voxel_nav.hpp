@@ -185,7 +185,7 @@ private:
     bool              mapInit_ = false;      // persistMap: the one map exists
     int               resets_ = 0;
     std::array<float, WorldState::kProxBins> fan_{};      // the certified leg every way looked at from this stop
-    std::array<bool, WorldState::kProxBins>  fanSolid_{};
+    std::array<float, WorldState::kProxBins> fanSeen_{};
     int               fanReset_ = -1;
     // WHERE THE CAMERA IS, when vio or slam is on -- navcore's VisualPose,
     // the same object voxel_live and the demo run.

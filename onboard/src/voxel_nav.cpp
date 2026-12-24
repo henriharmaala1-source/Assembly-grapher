@@ -277,15 +277,15 @@ void VoxelNavModule::run(const cv::Mat& /*colour -- see header*/, WorldModel& wm
     if (fanReset_ != resets_) { fanReset_ = resets_; fan_.fill(-1.f); }
     std::array<float, WorldState::kProxBins> now;
     now.fill(-1.f);
-    std::array<bool, WorldState::kProxBins> solid{};
+    std::array<float, WorldState::kProxBins> seen{};
     const auto fanBin = [](float brg) { return ((int(std::lround(brg / 5.f)) % WorldState::kProxBins) + WorldState::kProxBins) % WorldState::kProxBins; };
     struct Cand { float brg, len, far, dev; };
     std::vector<Cand> cands;
     auto add = [&](float brg) {
-        sim::NavPipeline::LegEnd end;
-        const float len = nav_.straightFreeM(pose, brg, p_.legMaxM, s.missionGlideDeg, &end);
+        float seenAt = 0.f;
+        const float len = nav_.straightFreeM(pose, brg, p_.legMaxM, s.missionGlideDeg, &seenAt);
         const size_t k = size_t(fanBin(brg));
-        if (std::max(0.f, len) > now[k]) { now[k] = std::max(0.f, len); solid[k] = end == sim::NavPipeline::LegEnd::SOLID; }
+        if (std::max(0.f, len) > now[k]) { now[k] = std::max(0.f, len); seen[k] = seenAt; }
         if (len <= 0.f) return;
         float d = brg - r.azDeg;
         while (d > 180.f) d -= 360.f;
@@ -300,7 +300,7 @@ void VoxelNavModule::run(const cv::Mat& /*colour -- see header*/, WorldModel& wm
         add(pose.yawDeg + o);
 
     for (size_t i = 0; i < now.size(); ++i)
-        if (now[i] >= 0.f) { fan_[i] = now[i]; fanSolid_[i] = solid[i]; }
+        if (now[i] >= 0.f) { fan_[i] = now[i]; fanSeen_[i] = seen[i]; }
 
     float legBrg = r.azDeg, legFree = 0.f, legFar = 0.f;
     if (!cands.empty()) {
@@ -345,7 +345,7 @@ void VoxelNavModule::run(const cv::Mat& /*colour -- see header*/, WorldModel& wm
         w.voxLegBearingDeg = legBrg;
         w.voxLegFarM    = legFar;
         w.voxFrames     = nav_.frames();
-        for (int i = 0; i < WorldState::kProxBins; ++i) { w.voxFan[i] = fan_[size_t(i)]; w.voxFanSolid[i] = fanSolid_[size_t(i)]; }
+        for (int i = 0; i < WorldState::kProxBins; ++i) { w.voxFan[i] = fan_[size_t(i)]; w.voxFanSeenM[i] = fanSeen_[size_t(i)]; }
         w.voxFanN    = std::fabs(s.missionGlideDeg) < 1.f ? WorldState::kProxBins : 0;     // level legs only
         w.voxFanCapM = std::min(p_.legMaxM, nav_.legCapM());
         w.voxStampS     = monoNowS();

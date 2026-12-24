@@ -148,7 +148,7 @@ struct WorldState {
     // ring above cannot tell: a hedge under the body's margin stops a leg and is
     // not in the ring's band (script_mode's small map asks both).
     float       voxFan[kProxBins] = {};
-    bool        voxFanSolid[kProxBins] = {};   // ...ended at something seen; else at air nothing was seen of
+    float       voxFanSeenM[kProxBins] = {};   // ...and how far until something SEEN is in the way (the cap: nothing)
     float       voxFanCapM    = 0.f;   // as far as any leg is certified: this long is not an end
     int         voxFanN       = 0;
     double      voxStampS     = -1e9;  // monoNowS at last publish

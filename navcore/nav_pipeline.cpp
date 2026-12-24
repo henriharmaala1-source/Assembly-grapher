@@ -115,8 +115,8 @@ void NavPipeline::reset(const CamPose& origin) {
 }
 
 float NavPipeline::straightFreeM(const CamPose& from, float azDeg,
-                                 float maxM, float elDeg, LegEnd* end) const {
-    if (end) *end = LegEnd::CAP;
+                                 float maxM, float elDeg, float* seenAt) const {
+    if (seenAt) *seenAt = 0.f;
     if (!cam_) return 0.f;
     // NOTHING PAST THE MARKING RANGE. Returns beyond maxIntegM are never
     // marked OCCUPIED -- that is what the honest range means -- but the rays
@@ -132,15 +132,22 @@ float NavPipeline::straightFreeM(const CamPose& from, float azDeg,
     const float de = std::sin(a) * std::cos(el), dn = std::cos(a) * std::cos(el);
     const float du = std::sin(el);
     const float step = mp_.cell * 0.5f;     // no sample skips a whole cell
-    float d = 0.f;
+    float d = 0.f, ended = 0.f;
+    bool open = true;
     for (float t = step; t <= maxM + 1e-4f; t += step) {
         const float x = from.e + de * t, y = from.n + dn * t, z = from.u + du * t;
-        if (!map_.sphereClear(x, y, z, p_.robotR, p_.coreFrac)) { if (end) *end = LegEnd::SOLID; break; }
-        if (map_.stateAt(x, y, z) != VoxelMap::FREE) { if (end) *end = LegEnd::UNSEEN; break; }
-        if (p_.legCoreM > 0.f &&
-            !coreFree(x, y, z, p_.legCoreM, from.e, from.n)) { if (end) *end = LegEnd::UNSEEN; break; }
+        if (!map_.sphereClear(x, y, z, p_.robotR, p_.coreFrac)) { if (seenAt) *seenAt = t - step; return open ? d : ended; }
+        if (!open) continue;                                  // past the end: only looking for what was seen
+        bool ok = map_.stateAt(x, y, z) == VoxelMap::FREE;
+        if (ok && p_.legCoreM > 0.f) ok = coreFree(x, y, z, p_.legCoreM, from.e, from.n);
+        if (!ok) {
+            if (!seenAt) return d;
+            open = false; ended = d;
+            continue;
+        }
         d = t;
     }
+    if (seenAt) *seenAt = std::max(0.f, maxM);
     return d;
 }
 

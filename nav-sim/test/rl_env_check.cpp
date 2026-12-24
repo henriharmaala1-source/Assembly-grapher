@@ -117,6 +117,7 @@ int main() {
     // it, so this is the one reliable way to prove the penalty fires.
     {
         EnvConfig dc = c; dc.maxSteps = 200;
+        dc.knowHeight = false;          // or it is not offered the way into the ground
         VoxelEnv de(dc);
         de.reset("maze", 3);
         float worst = 0.f; bool hit = false;

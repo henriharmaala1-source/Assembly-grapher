@@ -118,32 +118,40 @@ static void bench() {
     check(agree == n, "no episode under the body's radius is scored clean");
 }
 
-// EnvConfig::knowHeight: told how high it is, a planner does not sink onto the
-// ground its camera cannot see.
+// EnvConfig::knowHeight: told how high it is, a planner is not offered the move
+// that would put it onto the ground its camera cannot see. Flown by the worst
+// pilot there is, who always takes the steepest way down on offer -- not by a
+// planner, whose choices differ in the last bit from one compiler to the next.
 static void height() {
     std::printf("the planners' height\n");
     int below[2] = {0, 0};
     float lowest = 9.f;
     for (int knows : {0, 1})
-        for (int seed : {106, 110}) {                       // both sank within 20 m
+        for (int seed : {106, 110}) {
             EnvConfig c;
-            c.objective = EnvConfig::RANGE; c.world = "maze"; c.seed = unsigned(seed); c.maxSteps = 260;
-            c.truthDepth = true; c.horizonS = 0.6f; c.knowHeight = knows != 0;
+            c.objective = EnvConfig::RANGE; c.world = "maze"; c.seed = unsigned(seed); c.maxSteps = 80;
+            c.camW = 160; c.camH = 120; c.truthDepth = true; c.horizonS = 0.6f; c.knowHeight = knows != 0;
             VoxelEnv e(c);
-            unsigned rng = unsigned(seed) * 7919u + unsigned(BaselinePolicy::FreeM) * 104729u;
             EnvStep st;
             for (int t = 0; t < c.maxSteps && !st.done; ++t) {
-                st = e.step(chooseIn(BaselinePolicy::FreeM, e, rng));
+                const auto& m = e.actionMask();
+                const auto& o = e.observation();
+                const size_t F = size_t(VoxelEnv::obsFeaturesPerPrim());
+                int act = 0;
+                float down = 9.f;
+                for (size_t i = 0; i < m.size(); ++i)
+                    if (m[i] && o[i * F + 4] < down) { down = o[i * F + 4]; act = int(i); }     // endEl
+                st = e.step(act);
                 float x, y, z;
                 e.position(x, y, z);
                 if (knows) lowest = std::min(lowest, z);
             }
             below[knows] += st.collisions && st.hitBelow;
         }
-    std::printf("  freeM onto the ground: %d of 2 not knowing, %d of 2 knowing; lowest then %.2f m\n", below[0], below[1],
-                double(lowest));
-    check(below[0] == 2, "without its height it sinks onto the ground");
-    check(below[1] == 0, "with it, it does not");
+    std::printf("  always down: onto the ground %d of 2 not knowing, %d of 2 knowing; lowest then %.2f m\n", below[0],
+                below[1], double(lowest));
+    check(below[0] == 2, "without its height it can be flown onto the ground");
+    check(below[1] == 0 && lowest > 0.6f, "with it, it cannot");
 }
 
 // An airframe moved along a path by hand, with an estimate of its own.

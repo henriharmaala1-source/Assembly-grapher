@@ -183,7 +183,11 @@ int main() {
     //   1  the same, with the way round switched off: it stands there (the bug)
     //   2  a pocket: walls ahead and to both sides, 5 m deep, open only behind
     //   3  walled in all round: it must give up and say so
-    for (int world = 0; world < 4; ++world) {
+    //   4  a fork: a corridor that leads the right way and is shut 14 m on, with
+    //      an opening in its side 9 m back, passed on the way in. Only a drone
+    //      that remembers the opening gets out
+    //   5  two openings back, the nearer one a dead end itself: then the other
+    for (int world = 0; world < 6; ++world) {
         struct Post { double e, n, r; };
         std::vector<Post> posts;
         auto wall = [&](double e0, double n0, double e1, double n1) {
@@ -193,6 +197,16 @@ int main() {
         if (world <= 1) posts.push_back({0.1, 10.0, 0.4});
         if (world == 2) { wall(-2.0, 12, 2.0, 12); wall(-2.0, 7, -2.0, 12); wall(2.0, 7, 2.0, 12); }
         if (world == 3) { wall(-2.5, 5, 2.5, 5); wall(-2.5, -3, -2.5, 5); wall(2.5, -3, 2.5, 5); wall(-2.5, -3, 2.5, -3); }
+        if (world >= 4) {
+            // The corridor: 3.6 m wide, x -1.8..1.8, from y -2 to its end at 16.
+            wall(-1.8, 16, 1.8, 16); wall(-1.8, -2, 1.8, -2);
+            wall(-1.8, -2, -1.8, 16);
+            if (world == 4) { wall(1.8, -2, 1.8, 4); wall(1.8, 8, 1.8, 16); }
+            if (world == 5) {
+                wall(1.8, -2, 1.8, 1); wall(1.8, 5, 1.8, 7); wall(1.8, 11, 1.8, 16);
+                wall(1.8, 7, 7, 7); wall(1.8, 11, 7, 11); wall(7, 7, 7, 11);      // the nearer opening: a closet
+            }
+        }
         // Metres free from (e,n) along a bearing for a body of radius `body`.
         auto ray = [&](double e, double n, double brgDeg, double body, double upTo) {
             const double a = brgDeg * 3.14159265358979 / 180, de = std::sin(a), dn = std::cos(a);
@@ -210,7 +224,8 @@ int main() {
         p.wayRound = world != 1;
         ScriptMode m(p);
         std::string err;
-        m.load(compileOk("nav direct\nlet a = enu(0, 20)\ngoto a radius 1 m\nend\n"), &err);
+        m.load(compileOk(std::string("fence 60 m\nnav direct\nlet a = enu(0, ") + (world >= 4 ? "24" : "20") + ")\ngoto a radius 1 m\nend\n"), &err);
+        const double goalN = world >= 4 ? 24.0 : 20.0;
         Sim sim; sim.init();
         m.onEnter(sim.s); sim.s.missionGo = true;
         double closest = 1e9;
@@ -237,13 +252,15 @@ int main() {
             back = back || m.status().find("BOXED IN") != std::string::npos;
             round = round || m.status().find("way round") != std::string::npos;
         }
-        const double d = std::hypot(sim.s.estPe, sim.s.estPn - 20.0);
+        const double d = std::hypot(sim.s.estPe, sim.s.estPn - goalN);
         char b[220];
         std::snprintf(b, sizeof b, "nearest %.2f m; ends %.2f m off at %.0f s; %s%s%s", closest, d, sim.t,
                       round ? "went round; " : "", back ? "went back; " : "", m.status().c_str());
         if (world == 0) check("way round: a tree that stays is flown past", m.finished() && !m.failed() && d < 1.6 && closest > 0.4 && round, b);
         if (world == 1) check("way round off: it stands behind the tree until the goto gives up", m.failed() && d > 8.0, b);
         if (world == 2) check("way round: out of a pocket by its own track, and past it", m.finished() && !m.failed() && d < 1.6 && closest > 0.4 && back, b);
+        if (world == 4) check("way round: back to the opening it passed, and out", m.finished() && !m.failed() && d < 1.6 && closest > 0.3 && back, b);
+        if (world == 5) check("way round: the nearer opening is a closet: back again, to the other", m.finished() && !m.failed() && d < 1.6 && closest > 0.3 && back, b);
         if (world == 3) check("way round: walled in, it gives up and says why", m.failed() && closest > 0.3 && m.status().find("no way round") != std::string::npos, b);
     }
 

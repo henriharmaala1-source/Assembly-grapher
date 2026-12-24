@@ -30,6 +30,8 @@
 // SCRIPT, check the status line, then GO. GO off pauses it in a hover.
 // ---------------------------------------------------------------------------
 
+#include <array>
+#include <bitset>
 #include <deque>
 #include <functional>
 #include <string>
@@ -79,19 +81,30 @@ public:
         // pass), a DIRECT goto is flown by the certified cycle instead -- the
         // voxel map, which finds a way past -- until it is a little way off and
         // the straight line is seen clear.
-        // BOXED IN, it goes back along ITS OWN TRACK, backM and then farther
-        // each time, and looks again from there, a side at a time. That needs no
-        // map of the world: over the last tens of metres the estimate is good to
-        // decimetres, and where it has just flown is known to be open.
+        // BOXED IN, it goes back along ITS OWN TRACK to the last place from which
+        // it SAW ANOTHER WAY and has not taken it, and takes that; boxed in
+        // again, to the one before -- as one walks a maze. Each point of the
+        // track (a metre apart) keeps how far was seen open in each direction
+        // from there and which directions have been tried, so nothing is tried
+        // twice and it knows when nothing is left. The track it came back along is
+        // a dead end from then on: touched again, it turns to the next way at once
+        // instead of flying it to the end. With no such place known it goes back
+        // backM, then farther, and looks round.
+        // That needs no map of the world and no SLAM: over the last tens of
+        // metres the estimate is good to decimetres, and where it has just flown
+        // is known to be open.
         bool  wayRound    = true;
         float roundAfterS = 8.f;
         float roundOffM   = 0.8f;      // this far from where it stood, before the straight line is tried
         float backM       = 5.f;
-        int   backTries   = 3;
-        float backSideDeg = 50.f;      // the first leg after going back: this far to one side, then the other
+        int   backTries   = 8;
+        int   blindTries  = 3;         // ...of those, with no other way remembered
+        float backSideDeg = 50.f;      // the first leg after such a one: this far to one side, then the other
+        float branchM     = 3.5f;      // a way: seen open this far, as wide as the brake's corridor
+        float newGroundM  = 2.2f;      // ...and ending this far from anywhere it has been
         float boxedS      = 30.f;      // looking this long, and no nearer the place: boxed in
-        float backHalfWidthM = 0.45f;  // going back the brake looks this wide: it has just flown there
-        float roundMaxS   = 240.f;     // a goto's own clock stands still for at most this long
+        float backHalfWidthM = 0.35f;  // going back the brake looks this wide (the airframe): it has just flown there
+        float roundMaxS   = 420.f;     // a goto's own clock stands still for at most this long
         float trailStepM  = 1.f;       // the track: a point a metre, the last trailMax of them
         int   trailMax    = 80;
         float newRadiusM   = 3.f;      // `new`: farther than this from anything visited
@@ -302,8 +315,23 @@ private:
     double backLeft_ = 0;         // metres of track still to go back along
     int backs_ = 0;               // times it has
     double nearest_ = 0, nearestT_ = 0;  // the nearest it has been to the place on this way round, and when
-    float side_ = 0.f;            // degrees off the goal the next leg is looked for
-    struct TrailPt { double e, n; };
+    bool  backCert_ = false;      // held on the way back too: certified legs to the next point of the track
+    bool  taking_ = false;        // a way remembered (or a side) is being taken, on takeBrg_
+    float takeBrg_ = 0.f, takeM_ = 0.f;
+    int   blind_ = 0;             // times it went back with no way remembered
+    int   branches_ = 0;          // ...and to one that was
+    static constexpr int kDirs = 72;             // 5 degrees each, clockwise from north
+    struct TrailPt {
+        double e, n;
+        std::array<float, kDirs> seen;           // metres to the nearest return; < 0 never seen
+        std::bitset<kDirs> tried;
+    };
+    struct DeadPt { double e, n; };
+    std::deque<DeadPt> dead_;
+    bool inDeadEnd_(const WorldState& s) const;
+    static void markTried_(TrailPt& p, double brgDeg);
+    // The way nearest `goalBrg` seen open from p and not tried; false: none.
+    bool branchAt_(const TrailPt& p, float goalBrg, float& brg, float& openM) const;
     std::deque<TrailPt> trail_;
     void track_(const WorldState& s);
     // A DIRECT goto's tick. False: boxed in, and nothing left to try.

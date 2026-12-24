@@ -205,19 +205,30 @@ Region, ideal sensors, no wind, four flights, none home:
 | 2 | 1.3 / 2.0 m (the old route) | 44 m | 0.44 m | braked in the wood, landed there |
 | 2 | 1.5 / 2.5 m | 289 m of 315 | 3.66 m (1.3 %) | braked 38 m from the dock, landed there |
 | 1 | 1.3 / 2.0 m (none wider) | 123 m of 323 | 1.77 m (1.4 %) | braked, landed there; 0.46 m from something |
-| 3 | 1.3 / 2.0 m (none wider) | 38 m of 278 | 0.47 m (1.3 %) | braked in the wood; **HIT SOMETHING LANDING**, over 1 m up |
+| 3 | 1.3 / 2.0 m (none wider) | 38 m of 278 | 0.47 m (1.3 %) | braked in the wood; came down on a bush |
 
 All four end the same way. `nav direct` flies straight lines, and its depth brake
-stops for anything within 0.8 m of the track; the estimate's error puts a tree or
-a house there; it stands still for good, the goto times out after 120 s, and the
-script LANDS WHERE IT IS. Two things are missing:
+stops for anything within 0.8 m of the track; it stands still for good, the goto
+times out after 120 s, and the script LANDS WHERE IT IS.
 
-- **a way round** what it stopped for, or a position fix on the way (the place
-  memory `--revisit` uses). More room is not it: two of the three regions have
-  no wider route.
-- **somewhere to land.** Giving up in a wood means coming down through it. Until
-  2026-12-23 the simulator stopped scoring when a script ended, and could not
-  have shown this.
+**What was really there**, measured in the true world at each stop:
+
+| seed, stop | in the 0.8 m corridor | nearest thing beside it | a sidestep that opens the next 4 m |
+|---|---|---|---|
+| 2, 44 m | NOTHING, facing the next waypoint (a trunk 3 m ahead while it was still turning) | a trunk 2 m on, 0.8-1.2 m to the left | none needed; 1.1 m as it first braked |
+| 2, 289 m | timber, 3.0 m ahead, dead centre | | 0.8 m |
+| 1, 123 m | NOTHING | a branch 2 m on, about 0.8 m to the left and 0.4 m up | none needed |
+| 3, 38 m | a trunk, 3.4 m ahead, dead centre | | 0.9 m |
+
+- **Two of the four held for a tree just OUTSIDE the corridor.** The brake reads
+  5 degree sectors by their middle, so at 2-3 m it can be 0.1 m out sideways, and
+  it has no second look: what it once stopped for it must see clear.
+- **A sidestep of about a metre opens all four.** Nothing tries one.
+- The dead-centre ones come of the estimate's error added to corners cut within
+  the waypoint's radius (0.6 m in the wood, 1.2 m outside).
+- The landing on seed 3 brushed the top of a leafy bush half a metre high, by
+  1 cm. A spot with 1 m of room all the way down was 0.25 m away; nothing looks
+  for one. (Until 2026-12-23 the simulator stopped scoring when a script ended.)
 
 From 2.2 m the downward camera sees 1.8-2.6 m to each side, and the estimate
 came home 2.19 m off: flying on it, the marker would just have been in view. The last leg now climbs to as much as

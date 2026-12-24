@@ -125,7 +125,7 @@ along the whole step; the maze re-run (`CLAUDE.md`): 21 flights that touched
 something became 61 of 108, 46 of them the ground no planner is told of. `kestrel
 sitl` steers on the FC's telemetry and the aircraft's own estimator, and the
 four no-GPS tours flown that way ALL FAILED (`dock.md`): stuck behind their own
-brake, then landed where they stood, one onto something. The five faults the
+brake, then landed where they stood, one onto a bush. The five faults the
 estimate matters to were flown again on it: all safe.)*
 
 ## 4. The ground station

@@ -114,6 +114,7 @@ public:
         float boxedS      = 30.f;      // looking this long, and no nearer the place: boxed in
         float backHalfWidthM = 0.35f;  // going back the brake looks this wide (the airframe): it has just flown there
         float roundMaxS   = 420.f;     // a goto's own clock stands still for at most this long
+        float routeOffDeg   = 50.f;    // on a way the small map found: no leg farther off it than this
         float refusedAfterS = 0.6f;    // looking the way the small map says and no leg certified: another way
         float backStuckS  = 45.f;      // giving up: this long at one point of the track, on to the next
         int   backSkips   = 12;        // ...and after so many, hovering where it is

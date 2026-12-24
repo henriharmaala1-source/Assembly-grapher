@@ -686,6 +686,7 @@ bool ScriptMode::goAround_(WorldState& s, float dt, float bearing, float dist, C
     if (w.ok) taking_ = false;
     const float want = taking_ ? takeBrg_ : w.ok ? w.brgDeg : bearing;
     direct_ = false;
+    s.missionLegOffDeg = w.ok ? p_.routeOffDeg : 0.f;
     if (!faceFirst_(s, want, c)) c = fly_(s, dt, true, want, taking_ ? 0.f : w.ok ? std::max(1.2f, w.legM) : dist, 0.f);
     direct_ = true;
     if (w.ok) status_ += fmt(" -- finding a way round: %.0f m by what it remembers, first to %03.0f", w.lenM, w.brgDeg);
@@ -893,7 +894,11 @@ void ScriptMode::finish_(WorldState& s, bool failed, const std::string& why) {
 }
 
 ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
-    if (p_.mission.useVoxel) route_.see(s);
+    if (p_.mission.useVoxel) {
+        route_.see(s);
+        route_.seeFan(s, p_.mission.voxMinFrames);
+    }
+    s.missionLegOffDeg = 0.f;                      // set below, when the way is a planned one
     ControlCmd c = step_(s, ctx);
     // KEPT OFF WHAT IS BESIDE IT, whatever the step: a careful leg's line and a
     // hover alike are pushed off by the wind, and nothing else answers that.

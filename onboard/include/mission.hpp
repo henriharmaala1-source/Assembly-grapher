@@ -219,11 +219,12 @@ private:
     // sweep that started the wrong way won, and a goto 3 m south-east ended
     // boxed in to the north-west.
     bool legTowardGoal_(const WorldState& s) const {
-        if (!s.missionGoalValid || awayOk_) return true;
+        const bool planned = s.missionLegOffDeg > 0.f;
+        if (!s.missionGoalValid || (awayOk_ && !planned)) return true;
         float d = s.voxLegBearingDeg - s.missionGoalBearing;
         while (d > 180.f) d -= 360.f;
         while (d <= -180.f) d += 360.f;
-        return std::fabs(d) <= 100.f;
+        return std::fabs(d) <= (planned ? s.missionLegOffDeg : 100.f);
     }
     bool legWorthIt_(const WorldState& s, float len) const {
         if (len >= p_.voxMinLegM) return true;

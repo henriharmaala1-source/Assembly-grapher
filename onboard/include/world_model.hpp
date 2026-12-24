@@ -143,6 +143,14 @@ struct WorldState {
     float       voxProx[kProxBins] = {};
     int         voxProxN      = 0;
     double      voxProxStampS = -1e9;
+    // HOW FAR A LEG IS CERTIFIED, EVERY WAY LOOKED AT FROM THIS STOP: 72 world
+    // bearings, 5 deg each, clockwise from North; < 0 not looked at yet. What the
+    // ring above cannot tell: a hedge under the body's margin stops a leg and is
+    // not in the ring's band (script_mode's small map asks both).
+    float       voxFan[kProxBins] = {};
+    bool        voxFanSolid[kProxBins] = {};   // ...ended at something seen; else at air nothing was seen of
+    float       voxFanCapM    = 0.f;   // as far as any leg is certified: this long is not an end
+    int         voxFanN       = 0;
     double      voxStampS     = -1e9;  // monoNowS at last publish
     bool voxFresh(float maxAgeS) const {
         return voxValid && (tickMonoS - voxStampS) <= maxAgeS;
@@ -176,6 +184,9 @@ struct WorldState {
     // is longer than missionLegCapM (0 = no cap). Cleared by whoever set it.
     bool        missionGoalValid = false;
     float       missionLegCapM   = 0.f;
+    // A leg no farther off the bearing asked for than this; 0: the mission's own rule
+    // (toward it if it can, away after half a scan). Set when the way is a planned one.
+    float       missionLegOffDeg = 0.f;
     // A GLIDE: legs on this elevation, deg (- = descending), certified along
     // the slope by the voxel map (straightFreeM's elDeg) and flown with the
     // throttle following it. 0 = level, as always. Set by a script going to

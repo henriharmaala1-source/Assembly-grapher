@@ -29,6 +29,7 @@ struct Seg {
     bool low = false;
 };
 int main(int c, char** v) {
+    const bool FAN = !std::getenv("NOFAN");
     const int s0 = c > 2 ? atoi(v[1]) : 0, s1 = c > 2 ? atoi(v[2]) : 40;
     const bool V = c > 3;
     std::map<std::string, int> R;
@@ -272,6 +273,12 @@ int main(int c, char** v) {
             s.voxProxN = WorldState::kProxBins;
             s.voxProxStampS = seenT;
             for (int k = 0; k < WorldState::kProxBins; ++k) s.voxProx[k] = prox[k];
+            s.voxFanN = FAN ? WorldState::kProxBins : 0;
+            s.voxFanCapM = float(std::min(4.5, range - .6));
+            if (s.missionPhase != "THINK" && s.missionPhase != "SCAN") std::fill(s.voxFan, s.voxFan + s.voxFanN, -1.f);
+            else if (i % 4 == 0)
+                for (int k = 0; k < s.voxFanN; ++k)
+                    if (std::fabs(std::remainder(k * 5. - yaw, 360.)) <= 35) s.voxFan[k] = float(ray(k * 5., .6, s.voxFanCapM));
             s.voxValid = true;
             s.voxMoving = std::hypot(vf, vr) > .35;
             s.voxFrames = 20;

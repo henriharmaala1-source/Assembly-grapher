@@ -274,10 +274,18 @@ void VoxelNavModule::run(const cv::Mat& /*colour -- see header*/, WorldModel& wm
     // the longest, ties to the planner's bearing. Params::farChoose instead
     // lets the far tier pick among near-equal legs; it measured worse and is
     // off -- the numbers are in voxel_nav.hpp.
+    if (fanReset_ != resets_) { fanReset_ = resets_; fan_.fill(-1.f); }
+    std::array<float, WorldState::kProxBins> now;
+    now.fill(-1.f);
+    std::array<bool, WorldState::kProxBins> solid{};
+    const auto fanBin = [](float brg) { return ((int(std::lround(brg / 5.f)) % WorldState::kProxBins) + WorldState::kProxBins) % WorldState::kProxBins; };
     struct Cand { float brg, len, far, dev; };
     std::vector<Cand> cands;
     auto add = [&](float brg) {
-        const float len = nav_.straightFreeM(pose, brg, p_.legMaxM, s.missionGlideDeg);
+        sim::NavPipeline::LegEnd end;
+        const float len = nav_.straightFreeM(pose, brg, p_.legMaxM, s.missionGlideDeg, &end);
+        const size_t k = size_t(fanBin(brg));
+        if (std::max(0.f, len) > now[k]) { now[k] = std::max(0.f, len); solid[k] = end == sim::NavPipeline::LegEnd::SOLID; }
         if (len <= 0.f) return;
         float d = brg - r.azDeg;
         while (d > 180.f) d -= 360.f;
@@ -290,6 +298,9 @@ void VoxelNavModule::run(const cv::Mat& /*colour -- see header*/, WorldModel& wm
     const float half = src_->camera().params().hfovDeg * 0.5f - p_.legFovMarginDeg;
     for (float o = -half; o <= half + 1e-3f; o += p_.legStepDeg)
         add(pose.yawDeg + o);
+
+    for (size_t i = 0; i < now.size(); ++i)
+        if (now[i] >= 0.f) { fan_[i] = now[i]; fanSolid_[i] = solid[i]; }
 
     float legBrg = r.azDeg, legFree = 0.f, legFar = 0.f;
     if (!cands.empty()) {
@@ -312,6 +323,7 @@ void VoxelNavModule::run(const cv::Mat& /*colour -- see header*/, WorldModel& wm
                 while (g > 180.f) g -= 360.f;
                 while (g <= -180.f) g += 360.f;
                 score = c.len - p_.goalTieM * std::fabs(g) / 90.f;
+                if (s.missionLegOffDeg > 0.f && std::fabs(g) > s.missionLegOffDeg) score -= 100.f;   // only if there is no other
             } else {
                 score = c.len - p_.legTieM * c.dev / 90.f;
             }
@@ -333,6 +345,9 @@ void VoxelNavModule::run(const cv::Mat& /*colour -- see header*/, WorldModel& wm
         w.voxLegBearingDeg = legBrg;
         w.voxLegFarM    = legFar;
         w.voxFrames     = nav_.frames();
+        for (int i = 0; i < WorldState::kProxBins; ++i) { w.voxFan[i] = fan_[size_t(i)]; w.voxFanSolid[i] = fanSolid_[size_t(i)]; }
+        w.voxFanN    = std::fabs(s.missionGlideDeg) < 1.f ? WorldState::kProxBins : 0;     // level legs only
+        w.voxFanCapM = std::min(p_.legMaxM, nav_.legCapM());
         w.voxStampS     = monoNowS();
     });
 }

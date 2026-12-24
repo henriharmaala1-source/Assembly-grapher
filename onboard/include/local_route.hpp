@@ -68,6 +68,7 @@ public:
         had_ = true; lastE_ = s.estPe; lastN_ = s.estPn;
         if (s.voxProxN <= 0 || s.voxProxStampS == ringT_ || s.tickMonoS - s.voxProxStampS > p_.ringStaleS) return;
         ringT_ = s.voxProxStampS;
+        // (hits below; then what the voxel map certified, which has the last word)
         const float bin = 360.f / float(s.voxProxN);
         for (int i = 0; i < s.voxProxN && i < WorldState::kProxBins; ++i) {
             const float d = s.voxProx[i];
@@ -86,6 +87,30 @@ public:
             c.hits = std::min(c.hits + 2, 12);
             c.e = he; c.n = hn; c.at = flown_; c.ring = ringT_; c.seen = true;
         }
+    }
+
+    // WHAT THE VOXEL MAP CERTIFIED FROM THIS STOP, every way it has looked: free as
+    // far as a leg goes, and dear where one ends short of what it could be.
+    void seeFan(const WorldState& s, int minFrames) {
+        if (!p_.on || !s.estValid || cells_.empty() || s.voxFanN <= 0 || !s.voxValid || s.voxMoving ||
+            s.voxFrames < minFrames || s.voxStampS == fanT_ || s.tickMonoS - s.voxStampS > p_.ringStaleS) return;
+        fanT_ = s.voxStampS;
+        const float bin = 360.f / float(s.voxFanN), half = 0.5f * p_.cellM;
+        for (int pass = 0; pass < 2; ++pass)                      // the ends first: beside one, free is free
+            for (int i = 0; i < s.voxFanN; ++i) {
+                const float len = s.voxFan[i];
+                if (len < 0.f) continue;
+                const float b = float(i) * bin * kRad, se = std::sin(b), cn = std::cos(b);
+                if (pass == 0 && len < s.voxFanCapM - 0.5f)
+                    for (float r = len + half; r <= len + 1.0f; r += half)
+                        at_(idx_(s.estPe + r * se), idx_(s.estPn + r * cn)).refusedAt = flown_;
+                if (pass == 1)
+                    for (float r = 0; r <= len; r += half) {
+                        Cell& c = at_(idx_(s.estPe + r * se), idx_(s.estPn + r * cn));
+                        c.refusedAt = -1e9f;
+                        c.seen = true;
+                    }
+            }
     }
 
     // The way from here to (e, n), searched again when it is due.
@@ -233,7 +258,7 @@ private:
     std::vector<int> from_, path_;
     std::vector<std::pair<int, int>> last_;                       // the way last chosen
     Way way_;
-    double wayT_ = -1e9, ringT_ = -1e9, lastE_ = 0, lastN_ = 0, ge_ = 1e9, gn_ = 1e9;
+    double wayT_ = -1e9, ringT_ = -1e9, fanT_ = -1e9, lastE_ = 0, lastN_ = 0, ge_ = 1e9, gn_ = 1e9;
     float flown_ = 0;
     bool had_ = false;
 };

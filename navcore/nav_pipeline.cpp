@@ -88,7 +88,19 @@ void NavPipeline::init(const DepthCamera& cam, const NavPipelineParams& p,
 }
 
 void NavPipeline::reset(const CamPose& origin) {
-    map_.init(mp_, origin.e, origin.n, origin.u);
+    // THE EYE IN THE MIDDLE OF ITS LAYER, not on the seam between two. A quarter of
+    // nz cells above the map's floor is a cell boundary, so the layer a leg's core
+    // is checked in was the one wholly ABOVE the camera: seen only by rays that go
+    // up and hit something. Under trees they do; in the open they meet the sky,
+    // which gives no return, and no leg was certified at all (the town, 24 headings:
+    // 0.0-0.1 m, every one ending at air not seen). In the middle, the rays that
+    // look a few degrees down on the ground confirm it.
+    float u = origin.u;
+    if (p_.legCoreM > 0.f) {
+        const float at = float(mp_.nz) * 0.25f;
+        u += (at - std::floor(at) - 0.5f) * mp_.cell;
+    }
+    map_.init(mp_, origin.e, origin.n, u);
     if (p_.seedBodyM > 0.f)
         map_.seedFree(origin.e, origin.n, origin.u, p_.seedBodyM);
     BearingFieldParams bp;
@@ -103,7 +115,8 @@ void NavPipeline::reset(const CamPose& origin) {
 }
 
 float NavPipeline::straightFreeM(const CamPose& from, float azDeg,
-                                 float maxM, float elDeg) const {
+                                 float maxM, float elDeg, LegEnd* end) const {
+    if (end) *end = LegEnd::CAP;
     if (!cam_) return 0.f;
     // NOTHING PAST THE MARKING RANGE. Returns beyond maxIntegM are never
     // marked OCCUPIED -- that is what the honest range means -- but the rays
@@ -122,10 +135,10 @@ float NavPipeline::straightFreeM(const CamPose& from, float azDeg,
     float d = 0.f;
     for (float t = step; t <= maxM + 1e-4f; t += step) {
         const float x = from.e + de * t, y = from.n + dn * t, z = from.u + du * t;
-        if (!map_.sphereClear(x, y, z, p_.robotR, p_.coreFrac)) break;
-        if (map_.stateAt(x, y, z) != VoxelMap::FREE) break;
+        if (!map_.sphereClear(x, y, z, p_.robotR, p_.coreFrac)) { if (end) *end = LegEnd::SOLID; break; }
+        if (map_.stateAt(x, y, z) != VoxelMap::FREE) { if (end) *end = LegEnd::UNSEEN; break; }
         if (p_.legCoreM > 0.f &&
-            !coreFree(x, y, z, p_.legCoreM, from.e, from.n)) break;
+            !coreFree(x, y, z, p_.legCoreM, from.e, from.n)) { if (end) *end = LegEnd::UNSEEN; break; }
         d = t;
     }
     return d;

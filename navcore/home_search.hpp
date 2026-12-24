@@ -45,6 +45,8 @@ class HomeSearch {
 public:
     struct Params {
         double awayM = 20;          // it has been this far out: a trip, and coming home means something
+        double flownM = 40;         // ...or has flown this much, near as it stayed
+        double deniedM = 4;         // gone down on a match and no marker: matches within this of it are not believed again
         double homeM = 4;           // the FC believes it is this near home: take over
         double colM = 1.0;          // "it has been here": within this of its own track
         double lookS = 8;           // hovering, before the rings
@@ -58,6 +60,8 @@ public:
         double downUpM = 8;         // the marker reads from here
         double markerS = 15;        // at that height without it: up again
         int    maxDowns = 3;
+        double lostMarkerS = 3;     // landing without seeing it for this long...
+        double lostMarkerUpM = 2;   // ...from higher than this: not landing
         double blindS = 2;          // no position from the camera for this long
         double seeS = 1;            // ...and again for this long
         int    maxResumes = 2;      // back to the mission after a blind spell, this often
@@ -112,6 +116,9 @@ public:
         if (!s.airborne) return o;
         const double raw = std::hypot(s.e, s.n);
         if (raw > p_.awayM) away_ = true;
+        if (hadLast_) flown_ += std::hypot(s.e - lastE_, s.n - lastN_);
+        lastE_ = s.e; lastN_ = s.n; hadLast_ = true;
+        if (flown_ > p_.flownM) away_ = true;
         tripUp_ = ph_ == Phase::IDLE ? std::max(tripUp_, s.up) : tripUp_;
         // Its own track, a point every half metre: where it is known to be open.
         if (s.valid && (track_.empty() || std::hypot(s.e - track_.back().e, s.n - track_.back().n) > 0.5 ||
@@ -247,13 +254,29 @@ public:
                 asked_ = Mode::LAND; had_ = false;
                 o.target = false;
             } else if (!s.marker && s.up < downUp_() + 1.5 && s.t - t0_ > p_.markerS) {
+                // GROUND THAT LOOKS LIKE HOME'S and has no box on it: not believed
+                // again. It used to go back to the same place until maxDowns, and
+                // from the hover too.
+                denied_.push_back({s.t, offE_, offN_});
                 if (++downs_ >= p_.maxDowns) { enter_(Phase::HOVER, s.t); o.say = "THE BOX WAS NOT FOUND: hovering, not landing"; }
-                else { fixes_.clear(); believed_ = false; begin_(s); enter_(Phase::LOOK, s.t); o.say = "no marker here: back up the way it came down"; }
+                else { fixes_.clear(); believed_ = false; begin_(s); enter_(Phase::RINGS, s.t); rings_(s); o.say = "no marker here: not the place; back up the way it came down, and on"; }
             } else if (s.up >= downUp_() + 1.5 && !s.marker) {
                 t0_ = s.t;
             }
             break;
-        case Phase::LAND: break;
+        case Phase::LAND:
+            // THE MARKER GONE ON THE WAY DOWN, and not because it is too near to
+            // read: pushed off it, or blind. Not on down: up its own column to it.
+            if (s.marker) lastMarkerT_ = s.t;
+            else if (s.t - std::max(lastMarkerT_, t0_) > p_.lostMarkerS && s.up > p_.lostMarkerUpM && landTries_ < p_.maxDowns) {
+                ++landTries_;
+                enter_(Phase::DOWN, s.t);
+                o.say = "the marker is lost on the way down: up to it again";
+                o.mode = Mode::GUIDED;
+                asked_ = Mode::GUIDED; had_ = false;
+                to_(o, 0, 0, downUp_());
+            }
+            break;
         case Phase::HOVER:
             to_(o, 0, 0, searchUp_);
             if (believed_) found_(o, s.t);
@@ -295,6 +318,8 @@ private:
             if (!fixes_.empty() && s.t - fixes_.back().t > p_.fixAgeS && ph_ != Phase::DOWN) { fixes_.clear(); believed_ = false; }
             return;
         }
+        for (const F& f : denied_)
+            if (std::hypot(s.fixE - s.e - f.e, s.fixN - s.n - f.n) < p_.deniedM) return;
         fixes_.push_back({s.t, s.fixE - s.e, s.fixN - s.n});
         while (int(fixes_.size()) > p_.fixes) fixes_.pop_front();
         std::vector<double> a, b;
@@ -308,6 +333,9 @@ private:
     }
     // Widening circles round where home should be, from the side it is on.
     void rings_(const In& s) {
+        // Broken off (blind, a place that was not it): on from where it was. From
+        // the start each time, a drone that kept going blind never left the first.
+        if (wp_ > 0 && wp_ < ring_.size()) return;
         ring_.clear(); wp_ = 0;
         const double a0 = std::atan2(e(s), n(s));
         ring_.push_back({0, 0});
@@ -324,6 +352,11 @@ private:
     double lastT_ = -1, t0_ = 0, began_ = 0, blind_ = 0, sees_ = 0, tripUp_ = 0, searchUp_ = 0, holdE_ = 0, holdN_ = 0;
     double offE_ = 0, offN_ = 0;
     std::deque<F> fixes_;
+    std::vector<F> denied_;               // offsets that led to no marker
+    double lastMarkerT_ = -1e9;
+    int landTries_ = 0;
+    double flown_ = 0, lastE_ = 0, lastN_ = 0;
+    bool hadLast_ = false;
     std::deque<T> track_;
     std::vector<std::pair<double, double>> ring_;
     size_t wp_ = 0;

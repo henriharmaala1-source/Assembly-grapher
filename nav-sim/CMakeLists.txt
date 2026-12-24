@@ -619,6 +619,9 @@ if(BUILD_TESTS)
   add_executable(home_search_check test/home_search_check.cpp)
   target_link_libraries(home_search_check PRIVATE navcore)
   add_test(NAME home_search_check COMMAND home_search_check)
+  add_executable(home_search_mass test/home_search_mass.cpp)
+  target_link_libraries(home_search_mass PRIVATE navcore)
+  add_test(NAME home_search_mass COMMAND home_search_mass)
   # kestrel sitl --revisit's camera half: learn the dock from 25 m, find it
   # again from up to 15 m off (dock_video's DownCam, navcore's place memory).
   add_executable(revisit_check test/revisit_check.cpp dock_video.cpp geo_world.cpp atr.cpp flight_show.cpp

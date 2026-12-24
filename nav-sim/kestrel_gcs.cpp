@@ -2455,6 +2455,8 @@ struct Station::Impl {
     int opPhase = 0, opFrame = 0, opWait = 0;
     cv::Point opFrom{640, 380}, opTo;
     double opT0 = -1;
+    int opStepAt = -1;              // the alt / speed step being clicked, and which way
+    bool opStepUp = false;
     std::string opFail, opNow;
     bool opDone = false;
     bool parseOperator(const std::string& text, std::string& err) {
@@ -2553,6 +2555,15 @@ struct Station::Impl {
             const float have = st.verb == "alt" ? ui.wpAlt : ui.wpSpeed;
             if (opPhase == 0 && std::fabs(want - have) < 0.5f) { next(); return; }
             name = st.verb == "alt" ? (want > have ? "ALT+" : "ALT-") : (want > have ? "SPD+" : "SPD-");
+            // The buttons step (5 m, 1 m/s): a value between two steps is clicked past
+            // for ever, up and down. The second turn says so.
+            if (opPhase == 0) {
+                if (opStepAt != int(opI)) { opStepAt = int(opI); opStepUp = want > have; }
+                else if ((want > have) != opStepUp) {
+                    fail(st.verb + " " + st.a[0] + ": the buttons step over it (now " + std::to_string(int(have)) + ")");
+                    return;
+                }
+            }
         } else if (st.verb == "click") name = st.a[0];
         // Where to click: found once, before the cursor moves. (A button can go
         // dark the moment it is clicked -- START does -- and the step must

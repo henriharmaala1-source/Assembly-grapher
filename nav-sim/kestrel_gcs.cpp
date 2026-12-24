@@ -2954,6 +2954,12 @@ int run(const std::vector<std::string>& args, const Host& host) {
     double& now = st.now;
 
     if (st.headless >= 0) {
+        // SAY IT AT ONCE. Into a pipe Windows holds stdout back until exit, so a
+        // run that dies says nothing: kestrel_gcs_map_gps once failed in CI with
+        // not one line of output to tell where (685d118, one Windows run; clean
+        // here under the address and thread checkers, 84 runs).
+        std::fflush(stdout);
+        std::setvbuf(stdout, nullptr, _IONBF, 0);
         g_stop = false;
         std::signal(SIGINT, onStopSignal);
         std::signal(SIGTERM, onStopSignal);

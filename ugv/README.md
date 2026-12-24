@@ -15,7 +15,7 @@
 | Torque margin turning on the spot | 2.4x | 1.7x |
 | Runtime, 4S 5 Ah | about 2.4 h | about 2.8 h |
 
-Size 230 x 226 x 139 mm, about 3.1 kg, 1 m/s, 25 mm ground clearance. Usable torque is assumed to be 55 % of holding torque (`sizing.py`).
+Size 230 x 226 x 143 mm (217 mm with the antenna), about 3.1 kg, 1 m/s, 25 mm ground clearance. Usable torque is assumed to be 55 % of holding torque (`sizing.py`).
 
 **The front wheels are hard and smooth on purpose.** They are fixed straight, so in a turn they slide sideways. With rubber tyres in front the motors would stall (1.0x margin). Best on floors, paths and short grass.
 

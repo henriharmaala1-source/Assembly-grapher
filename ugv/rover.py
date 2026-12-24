@@ -90,7 +90,7 @@ def antenna():
     z = Z1+DT+CH; x, y = ANT; s = boxz(62, 11, z, z+4, 3).translate((x+25, y, 0)); s = holes(s, [(x, y), (x+50, y)], 3.4, z-1, z+5)
     s = s.union(boxz(11, 11, z, z+8, 2).translate((x+13, y, 0))).union(boxz(7, 7, z, z+62, 1.5).translate((x+13, y, 0)))
     s = s.cut(W('XY', origin=(x+13, y, z-1)).circle(1.5).extrude(33)).cut(boxz(2.4, 5, z+5, z+70).translate((x+13, y-2.6, 0)))       # coax up the middle, antenna pressed into the slot
-    return s
+    return s.cut(boxz(4.2, 6, z+55, z+70).translate((x+13, y-2.2, 0)))
 def mast():
     top = Z1+DT; s = boxz(30, 80, top, top+4, 3).translate((CAMX-5, 0, 0)); s = holes(s, [(CAMX+dx, y) for dx in (-14, 4) for y in (24, -24)], 3.4, top-1, top+5)
     for y in (40., -35.):
@@ -181,7 +181,7 @@ def electrics():
     for k, c in enumerate((blk, grn, blu, red)):
         d = k*2; z = MZ-4.5+k*3
         add(f'wire_motor_L{k}', wire(.85, (-30.7, 30.6, z), (-26, 34+d*.5, z+6), (-27, 50+d*.8, 70), (-28, 59+d*.6, 78), (-24, 57+d*.6, 92), (-10, 44+d*.5, 105), (-2-k*.8, 20, 103+k), (-5-k*.6, T[4+k]+2, 95), (tx, T[4+k], tz)), c, 3)
-        add(f'wire_motor_R{k}', wire(.85, (-30.7, -30.6, z), (-25, -32+d*.5, z+9), (-24, -28+d*.6, 69.6), (-24, -17+d*.6, 72.6), (-25, 12+d*.6, 72.9), (-26, 33+d*.6, 73), (-27, 41+d*.6, 79), (-21, 41+d*.5, 94), (-8, 32+d*.4, 107), (0-k*.8, 4, 105+k), (-3-k*.6, T[8+k]+3, 96), (tx, T[8+k], tz)), c, 3)
+        add(f'wire_motor_R{k}', wire(.85, (-30.7, -30.6, z), (-22, -34+d*.5, 59+k*.4), (-19, -25+d*.6, 70), (-20, -4+d*.6, 72.8), (-22, 24+d*.6, 73), (-23, 41+d*.6, 78), (-20, 45+d*.5, 90), (-10, 38+d*.4, 104), (-1-k*.8, 14, 106+k*.6), (-3-k*.6, T[8+k]+6, 98), (tx, T[8+k], tz)), c, 3)
     add('usb_cable_esp', wire(1.8, (12, 60, 91.9), (11, 66, 95), (-6, 66, 106), (-32, 58, 116), (-52, 30.5, 117), (-63, 27, 106), (-63, 21.4, 98.9)), gry, 12)
     add('usb_cable_cam', wire(2.1, (30, 60, 91.9), (33, 66, 90.5), (46, 62, 86), (60, 47, 84.5), (72, 46, 85.5), (84, 60, 98), (94, 72, 114), (97, 68, 122.6), (97.6, 60.4, 121.8)), gry, 20)
     x, y = ANT[0]+13, ANT[1]; zt = top+CH                     # ELRS receiver on foam tape beside the ESP32, 4 wires and the antenna
@@ -227,7 +227,9 @@ PRINT = dict(tub=(1, None), hatch=(1, ('Y', 90)), deck=(1, None), cover=(1, ('X'
 FILL = dict(tub=.8, hatch=.9, deck=.8, cover=.95, mast=.75, cradle=.9, rimdrive=.75, rimfree=.75, tyre=.45, slick=.6, hubcap=1., antenna=1.)                    # share of solid volume after slicing (assumed)
 _P = {}
 def _load(): _P.update(build())                             # each worker builds its own copy: the CAD kernel cannot be forked
-def pair_clash(k): return vol(_P[k[0]][0].intersect(_P[k[1]][0]))
+def pair_clash(k):
+    A, B = (_P[n][0].val().BoundingBox() for n in k); lo = [max(getattr(A, a+'min'), getattr(B, a+'min'))-.1 for a in 'xyz']; hi = [min(getattr(A, a+'max'), getattr(B, a+'max'))+.1 for a in 'xyz']
+    c = W('XY').box(*[h-l for l, h in zip(lo, hi)], centered=False).translate(tuple(lo)); return vol(_P[k[0]][0].intersect(c).intersect(_P[k[1]][0])) if max(len(_P[n][0].faces().vals()) for n in k) > 100 else vol(_P[k[0]][0].intersect(_P[k[1]][0]))
 def vol(s): return sum(v.Volume() for v in s.solids().vals())
 if __name__ == '__main__':
     os.makedirs('cad/stl', exist_ok=True); P = build(); a = cq.Assembly(name='mini_ugv')

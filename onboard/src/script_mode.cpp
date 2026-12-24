@@ -97,6 +97,8 @@ void ScriptMode::reset_() {
     regs_.assign(size_t(std::max(0, prog_.registers)), 0.0);
     places_.assign(prog_.targets.size(), Place());
     t_ = opT_ = opAux_ = noPosT_ = 0;
+    near_ = NearGuard(p_.guard);
+    route_ = LocalRoute(p_.route);
     health_ = PositionHealth(); anchorStamp_ = -1e9; savedOp_ = Saved();
     opBegun_ = false;
     delegate_ = nullptr;
@@ -637,8 +639,9 @@ bool ScriptMode::backAlong_(WorldState& s, float dt, ControlCmd& c) {
 // back and a position to fly it on.
 void ScriptMode::giveUp_(WorldState& s, const std::string& why) {
     endOp_(s);
-    if (!p_.giveUpHome || retreat_ || trail_.size() < 2 || !s.estValid) { finish_(s, true, why); return; }
-    retreat_ = true;
+    if (!p_.giveUpHome || retreat_ || trail_.empty() || !s.estValid) { finish_(s, true, why); return; }
+    if (trail_.size() < 2) { finish_(s, true, why + " -- back where it began, hovering"); return; }
+    retreat_ = true; retreatSkips_ = 0;
     gaveUp_ = why;
     way_ = Way::BACK;
     heldT_ = 0; backCert_ = false; taking_ = false;
@@ -676,17 +679,26 @@ bool ScriptMode::goAround_(WorldState& s, float dt, float bearing, float dist, C
     // ROUND: the certified cycle, toward the place -- or along the way being
     // taken, until it is well into it (it would turn back into the same pocket).
     if (taking_ && off >= takeM_) { taking_ = false; nearest_ = dist; nearestT_ = roundT_; }
-    const float want = taking_ ? takeBrg_ : bearing;
+    // THE SHORTEST WAY NOT KNOWN TO BE BLOCKED, over what it remembers of the walls
+    // here (local_route.hpp): when there is one, that is the way looked at.
+    const double gb = bearing * kD2R;
+    const LocalRoute::Way w = route_.to(s, s.estPe + dist * std::sin(gb), s.estPn + dist * std::cos(gb));
+    if (w.ok) taking_ = false;
+    const float want = taking_ ? takeBrg_ : w.ok ? w.brgDeg : bearing;
     direct_ = false;
-    if (!faceFirst_(s, want, c)) c = fly_(s, dt, true, want, taking_ ? 0.f : dist, 0.f);
+    if (!faceFirst_(s, want, c)) c = fly_(s, dt, true, want, taking_ ? 0.f : w.ok ? std::max(1.2f, w.legM) : dist, 0.f);
     direct_ = true;
-    status_ += taking_ ? fmt(" -- finding a way round: the one seen to %03.0f", takeBrg_) : " -- finding a way round";
+    if (w.ok) status_ += fmt(" -- finding a way round: %.0f m by what it remembers, first to %03.0f", w.lenM, w.brgDeg);
+    else status_ += taking_ ? fmt(" -- finding a way round: the one seen to %03.0f", takeBrg_) : " -- finding a way round";
     if (dist < nearest_ - 1.0) { nearest_ = dist; nearestT_ = roundT_; }
+    // On a way it knows, going away from the place is no sign of being boxed in;
+    // not getting on is.
+    if (w.ok && std::hypot(s.estPe - onE_, s.estPn - onN_) > 1.5) { onE_ = s.estPe; onN_ = s.estPn; nearestT_ = roundT_; }
     const MissionController::Phase ph = mission_.phase();
     // Boxed in: the cycle says so, or it goes to and fro and comes no nearer
     // (in a pocket each short leg counts as progress to it, for minutes).
     if ((missionOn_ && (ph == MissionController::Phase::STUCK || roundT_ - nearestT_ > p_.boxedS)) ||
-        (!taking_ && inDeadEnd_(s))) {
+        (!taking_ && !w.ok && inDeadEnd_(s))) {
         if (backs_ >= p_.backTries || roundT_ >= p_.roundMaxS) return false;
         // THE LAST PLACE WITH ANOTHER WAY, from here back.
         float brg = 0.f, openM = 0.f;
@@ -717,7 +729,7 @@ bool ScriptMode::goAround_(WorldState& s, float dt, float bearing, float dist, C
     // Between legs, off the spot, and the straight line SEEN clear: direct again.
     const bool between = !missionOn_ || ph == MissionController::Phase::SETTLE || ph == MissionController::Phase::THINK;
     const bool seen = s.voxProxN > 0 && s.tickMonoS - s.voxProxStampS <= p_.directProxStaleS;
-    if (!taking_ && between && off >= p_.roundOffM && seen && std::fabs(wrap180(bearing - s.vehYawDeg)) < 20.0 &&
+    if (!taking_ && between && off >= p_.roundOffM && seen && (!w.ok || std::fabs(wrap180(w.brgDeg - bearing)) < 25.0) && std::fabs(wrap180(bearing - s.vehYawDeg)) < 20.0 &&
         corridorAt_(s, bearing, dist, p_.directHalfWidthM) < 0.f) {
         way_ = Way::DIRECT; heldT_ = 0; braked_ = false; brakeClearT_ = 0;
     }
@@ -877,6 +889,24 @@ void ScriptMode::finish_(WorldState& s, bool failed, const std::string& why) {
 }
 
 ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
+    if (p_.mission.useVoxel) route_.see(s);
+    ControlCmd c = step_(s, ctx);
+    // KEPT OFF WHAT IS BESIDE IT, whatever the step: a careful leg's line and a
+    // hover alike are pushed off by the wind, and nothing else answers that.
+    // Not once the flight controller has been asked to land or to go home.
+    if (!p_.mission.useVoxel || !c.valid || !s.vehArmed || s.fcRequest != WorldState::FcRequest::NONE) {
+        near_.reset();
+        return c;
+    }
+    c = near_.step(s, c, p_.mpsPerStick);
+    // Moving away is not standing still: the map of this stop starts over.
+    if (near_.active() && std::hypot(c.pitch, c.roll) * p_.mpsPerStick > 0.12f &&
+        (s.missionPhase == "THINK" || s.missionPhase == "SCAN"))
+        s.missionPhase += "(off a wall)";
+    return c;
+}
+
+ControlCmd ScriptMode::step_(WorldState& s, const ControlCtx& ctx) {
     ctx_ = ctx;
     aimValid_ = false;
     s.scriptActive = loaded_;
@@ -1027,6 +1057,21 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
             return out(hover_());
         }
         ControlCmd c;
+        // THE WAY BACK IS BLOCKED (on an estimate that has drifted, a point of its
+        // own track can lie in a wall): the next one along. It used to stand there,
+        // "going back", until the battery ended it.
+        if (backCert_ && (mission_.phase() == MissionController::Phase::STUCK || heldT_ > p_.backStuckS)) {
+            mission_.enable(false); missionOn_ = false;
+            heldT_ = p_.roundAfterS; facing_ = false;
+            if (trail_.size() < 2 || ++retreatSkips_ > p_.backSkips) {
+                retreat_ = false;
+                const double off = std::hypot(s.estPe - trail_.front().e, s.estPn - trail_.front().n);
+                finish_(s, true, gaveUp_ + (trail_.size() < 2 && off < 2.0 ? std::string(" -- back where it began, hovering")
+                                                                          : fmt(" -- and no way back: hovering %.0f m from where it began", off)));
+                return out(hover_());
+            }
+            trail_.pop_back();
+        }
         if (backAlong_(s, float(dt), c)) {
             retreat_ = false;
             finish_(s, true, gaveUp_ + " -- back where it began, hovering");

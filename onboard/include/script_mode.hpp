@@ -40,6 +40,8 @@
 #include "control_mode.hpp"
 #include "mission.hpp"
 #include "mission_program.hpp"
+#include "local_route.hpp"
+#include "near_guard.hpp"
 #include "pid.hpp"
 
 class ScriptMode : public IControlMode {
@@ -74,6 +76,8 @@ public:
         float directHalfWidthM = 0.8f;
         float directStopM      = 1.2f;   // the corridor's end: this far past the place it is going to
         float directClearS     = 1.0f;
+        LocalRoute::Params route; // the small remembered map a way round is looked for on
+        NearGuard::Params guard;   // keep off a wall beside it (only with useVoxel)
         float directProxStaleS = 0.5f;
         // THE WAY ROUND. A brake alone stands behind a tree for ever: all four
         // no-GPS tours ended so (nav-sim/docs/dock.md), a metre's sidestep from
@@ -110,6 +114,8 @@ public:
         float boxedS      = 30.f;      // looking this long, and no nearer the place: boxed in
         float backHalfWidthM = 0.35f;  // going back the brake looks this wide (the airframe): it has just flown there
         float roundMaxS   = 420.f;     // a goto's own clock stands still for at most this long
+        float backStuckS  = 45.f;      // giving up: this long at one point of the track, on to the next
+        int   backSkips   = 12;        // ...and after so many, hovering where it is
         float trailStepM  = 1.f;       // the track: a point a metre, the last trailMax of them
         int   trailMax    = 500;
         int   lookBack    = 80;        // of those, how far back another way is looked for
@@ -384,6 +390,11 @@ private:
     // A DIRECT goto's tick. False: boxed in, and nothing left to try.
     bool goAround_(WorldState& s, float dt, float bearing, float dist, ControlCmd& c);
     double noPosT_ = 0;
+    ControlCmd step_(WorldState& s, const ControlCtx& ctx);
+    int            retreatSkips_ = 0;
+    LocalRoute     route_;    // the walls it remembers, and the way through them
+    double         onE_ = 1e9, onN_ = 1e9;
+    NearGuard      near_;     // off what is right beside it, seen or remembered (near_guard.hpp)
     PositionHealth health_;   // the same checks MissionController runs (position_health.hpp)
     double anchorStamp_ = -1e9;   // the measurement the anchor last moved on
     // THE STEP A HANDLER INTERRUPTED, as it stood, for `resume`: started

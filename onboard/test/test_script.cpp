@@ -24,8 +24,8 @@
 #include "script_mode.hpp"
 
 static int fails = 0;
-static void check(const char* what, bool ok, const std::string& got = "") {
-    std::printf("  %-60s %s  %s\n", what, ok ? "ok  " : "FAIL", got.c_str());
+static void check(const std::string& what, bool ok, const std::string& got = "") {
+    std::printf("  %-60s %s  %s\n", what.c_str(), ok ? "ok  " : "FAIL", got.c_str());
     if (!ok) ++fails;
 }
 
@@ -217,6 +217,9 @@ int main() {
     //      an opening in its side 9 m back, passed on the way in. Only a drone
     //      that remembers the opening gets out
     //   5  two openings back, the nearer one a dead end itself: then the other
+    // Each once by the places it remembers alone, and once with the small map of walls
+    // (local_route.hpp): then it need not go back, only get there.
+    for (const bool map : {false, true})
     for (int world = 0; world < 6; ++world) {
         struct Post { double e, n, r; };
         std::vector<Post> posts;
@@ -252,6 +255,8 @@ int main() {
         ScriptMode::Params p = params();
         p.mission.useVoxel = true;
         p.wayRound = world != 1;
+        p.route.on = map;
+        const std::string how = map ? " (with the small map)" : "";
         ScriptMode m(p);
         std::string err;
         m.load(compileOk(std::string("fence 60 m\nnav direct\nlet a = enu(0, ") + (world >= 4 ? "24" : "20") + ")\ngoto a radius 1 m\nend\n"), &err);
@@ -286,18 +291,18 @@ int main() {
         char b[220];
         std::snprintf(b, sizeof b, "nearest %.2f m; ends %.2f m off at %.0f s; %s%s%s", closest, d, sim.t,
                       round ? "went round; " : "", back ? "went back; " : "", m.status().c_str());
-        if (world == 0) check("way round: a tree that stays is flown past", m.finished() && !m.failed() && d < 1.6 && closest > 0.4 && round, b);
+        if (world == 0) check("way round: a tree that stays is flown past" + how, m.finished() && !m.failed() && d < 1.6 && closest > 0.4 && round, b);
         const double home = std::hypot(sim.s.estPe, sim.s.estPn);
         if (world == 1) check("way round off: it stands behind the tree until the goto gives up", m.failed() && d > 8.0, b);
         // GIVING UP IS NOT LANDING: back where it began, by its own track, and there it hovers.
         if (world == 1 || world == 3)
             check(world == 1 ? "  ...then goes back to where it began, and hovers" : "  ...and is back where it began, hovering",
                   m.failed() && home < 1.2 && sim.s.fcRequest == WorldState::FcRequest::NONE &&
-                      m.status().find("back where it began") != std::string::npos, std::to_string(home));
-        if (world == 2) check("way round: out of a pocket by its own track, and past it", m.finished() && !m.failed() && d < 1.6 && closest > 0.4 && back, b);
-        if (world == 4) check("way round: back to the opening it passed, and out", m.finished() && !m.failed() && d < 1.6 && closest > 0.3 && back, b);
-        if (world == 5) check("way round: the nearer opening is a closet: back again, to the other", m.finished() && !m.failed() && d < 1.6 && closest > 0.3 && back, b);
-        if (world == 3) check("way round: walled in, it gives up and says why", m.failed() && closest > 0.3 && m.status().find("no way round") != std::string::npos, b);
+                      m.status().find("back where it began") != std::string::npos, std::to_string(home) + " m: " + m.status());
+        if (world == 2) check("way round: out of a pocket by its own track, and past it" + how, m.finished() && !m.failed() && d < 1.6 && closest > 0.4 && (back || map), b);
+        if (world == 4) check("way round: back to the opening it passed, and out" + how, m.finished() && !m.failed() && d < 1.6 && closest > 0.3 && (back || map), b);
+        if (world == 5) check("way round: the nearer opening is a closet: back again, to the other" + how, m.finished() && !m.failed() && d < 1.6 && closest > 0.3 && (back || map), b);
+        if (world == 3) check("way round: walled in, it gives up and says why" + how, m.failed() && closest > 0.3 && m.status().find("no way round") != std::string::npos, b);
     }
 
     // A POINT ON THE WAY INSIDE A TREE: near is past it, and on. The LAST point is

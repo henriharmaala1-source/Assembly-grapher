@@ -151,7 +151,8 @@ std::vector<PV> identityParams() {
         {"WPNAV_SPEED", 1000}, {"WPNAV_SPEED_UP", 150}, {"WPNAV_SPEED_DN", 150},
         {"GUID_OPTIONS", 0}, {"GUID_TIMEOUT", 1},
         {"VISO_TYPE", 3}, {"VISO_QUAL_MIN", 0}, {"VISO_DELAY_MS", 50}, {"EK3_SRC1_YAW", 1},
-        {"EK3_SRC1_VELZ", 0}, {"EK3_SRC1_VELXY", 0}, {"FS_EKF_ACTION", 1}, {"EK3_SRC1_POSXY", 3}};
+        {"EK3_SRC1_VELZ", 0}, {"EK3_SRC1_VELXY", 0}, {"FS_EKF_ACTION", 1}, {"EK3_SRC1_POSXY", 3},
+        {"EK3_GLITCH_RAD", 0}};
     static const char* rc[4][5] = {
         {"RC1_MIN", "RC1_TRIM", "RC1_MAX", "RC1_DZ", "RC1_REVERSED"},
         {"RC2_MIN", "RC2_TRIM", "RC2_MAX", "RC2_DZ", "RC2_REVERSED"},

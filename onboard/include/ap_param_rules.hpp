@@ -113,6 +113,11 @@ inline void visionLines(const Lookup& p, const Context& c, std::string& out) {
     if (c.expectVision && p("EK3_SRC1_VELZ", v) && int(v) == 6)
         line(out, "!! EK3_SRC1_VELZ 6: kestrel's VIO sends no vertical velocity (it would read "
                   "as 0). Set 0.\n");
+    // sitl/kestrel_vio.parm: the default rejected the VIO for 13-44 % of every
+    // no-GPS station trip in SITL, then snapped to it, 10-44 m at a time.
+    if (c.expectVision && p("EK3_GLITCH_RAD", v) && v > 0.f)
+        line(out, "!! EK3_GLITCH_RAD %.0f: the EKF will throw the VIO out for seconds when its scale "
+                  "is off, then jump to it. Set 0: it trims the step instead.\n", double(v));
     if (c.expectVision && p("FS_EKF_ACTION", v))
         line(out, "  FS_EKF_ACTION %.0f (%s)\n", double(v),
              int(v) == 2 ? "AltHold: a pilot takes over" : int(v) == 3 ? "Land, even in STABILIZE" : "Land");

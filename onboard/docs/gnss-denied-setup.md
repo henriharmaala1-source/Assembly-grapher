@@ -271,6 +271,7 @@ flags the ones that matter with `!!`; bench-check before flight):
 | `EK3_SRC1_VELXY` | **0 (None)** | position only. **Not 6**: measured in ArduCopter 4.7.2 SITL (`kestrel sitl --vio`, 4 seeds, below), fusing kestrel's VIO velocity -- smoothed over ~0.3 s -- made the EKF diverge (20-141 m) and the aircraft hit walls in every run; 0 hit nothing. 5 if a flow sensor is fitted |
 | `EK3_SRC1_POSZ` | 1 (Baro) | VIO height drifts; baro does not walk |
 | `EK3_SRC1_VELZ` | 0 (None) | the VIO sends no vertical velocity; 6 would fuse a constant 0 |
+| `EK3_GLITCH_RAD` | **0** | trims an implausible step instead of rejecting it. At the default 25, SITL's EKF threw the VIO out for 13-44 % of every no-GPS station trip (its scale is off for seconds at a forest's edge), flew on inertia, then jumped 10-44 m with a wrong velocity. `nav-sim/sitl/ekf_gate.py`, 4 seeds: home 1/4 -> 3/4, worst FC-to-VIO disagreement 109/27/71/42 m -> 7/25/13/4 m |
 | `EK3_SRC1_YAW` | 1 (Compass) | the Pi holds the VIO heading to it |
 | `FS_EKF_ACTION` | 1 (Land), or 2 (AltHold) with a pilot | with VIO gone there is no position: RTL is impossible |
 | `MAVx_OPTIONS` | 2 (4.7+) | do not forward 30 Hz odometry to the GCS link (was `SERIALx_OPTIONS` 1024) |

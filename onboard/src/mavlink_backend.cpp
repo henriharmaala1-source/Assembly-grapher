@@ -40,7 +40,7 @@ constexpr const char* kParamNames[] = {
     "WPNAV_SPEED", "WPNAV_SPEED_UP", "WPNAV_SPEED_DN", "GUID_OPTIONS",
     // Vision into EKF3: which backend, what it fuses, what it drops.
     "VISO_TYPE", "VISO_QUAL_MIN", "VISO_DELAY_MS", "EK3_SRC1_YAW", "EK3_SRC1_VELZ",
-    "EK3_SRC1_VELXY", "EK3_SRC1_POSXY",
+    "EK3_SRC1_VELXY", "EK3_SRC1_POSXY", "EK3_GLITCH_RAD",
     "FS_EKF_ACTION",
     // What the FC does when this companion goes quiet (aprules::companionLines).
     "GUID_TIMEOUT",

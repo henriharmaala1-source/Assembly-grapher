@@ -1121,8 +1121,8 @@ std::vector<std::string> buildArgs(const Cfg& c,
                 a.push_back("--gcs-mission"); a.push_back("default");
                 a.push_back("--photos"); a.push_back(c.sSortie == 3 ? "off" : "photos");
                 a.push_back("--spots"); a.push_back("spots.csv");      // where it touched something
-                if (c.sEst == 4 && c.sNoSearch) { a.push_back("--home-search"); a.push_back("off"); }
             }
+            if (c.sEst == 4 && c.sNoSearch && c.sSortie != 2) { a.push_back("--home-search"); a.push_back("off"); }
             if (c.sSortie == 2) a.push_back("--revisit");
             if (c.sSortie == 2 && c.sTrip) { a.push_back("--trip"); a.push_back(SITL_TRIP[c.sTrip]); }
             if (c.sSortie == 2 && c.sVioFused) { a.push_back("--vio-depth"); a.push_back("fused"); }
@@ -2450,7 +2450,7 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
         bs.push_back({cv::Rect(x + 270, 446, 180, 36), SITL_SORTIE[c.sSortie], ID_S_SORTIE, c.sSortie != 0});
         if (c.sSortie == 2)
             bs.push_back({cv::Rect(x + 455, 446, 120, 36), SITL_TRIP_NAME[c.sTrip], ID_S_TRIP, c.sTrip != 0});
-        else if (c.sSortie && c.sEst == 4)          // the station's mission without GPS: who finds the box
+        else if (c.sEst == 4 && (c.sSortie || c.sDock >= 1))   // no GPS and a box: who finds it
             bs.push_back({cv::Rect(x + 455, 446, 120, 36), c.sNoSearch ? "no box search" : "finds the box", ID_S_HSEARCH,
                           !c.sNoSearch});
     }

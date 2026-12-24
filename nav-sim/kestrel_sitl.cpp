@@ -53,6 +53,7 @@
 #include "kestrel_map.hpp"
 #include "dock_video.hpp"
 #include "flight_show.hpp"
+#include "home_search.hpp"
 #include "footage.hpp"
 #include "flight_view.hpp"
 #include "kestrel_mission.hpp"
@@ -1024,6 +1025,20 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
     // so seeing it on the way back says where the aircraft is. The correction
     // is slewed at 1 m/s: the EKF sees a drift, not a jump.
     double fixE = 0, fixN = 0, fixErr0 = -1;
+    // THE SCRIPT'S `land` WITH THE MARKER OUT OF SIGHT (--belly-vio): the tour
+    // comes home low, 3-5 m up, where the camera sees as far to each side, and
+    // world 3's landed 4.7 m beside its box. nav::HomeSearch, kept inside the
+    // dock's clearing and without a place memory: up to where the marker reads
+    // 7-10 m around, one small circle, then the landing -- or it hovers.
+    nav::HomeSearch homing([] {
+        nav::HomeSearch::Params q;
+        q.searchUpM = 8.5; q.downUpM = 7.5; q.lookS = 4;
+        q.ringStepM = 8; q.ringMaxM = 8; q.giveUpS = 120;
+        return q;
+    }());
+    double hsSendT = -1e9, hsShiftE = 0, hsShiftN = 0, hsShiftT = -1, hsYaw = 0, hsHoverT = -1;
+    bool hsSeen = false;
+    int hsUnseen = 0;
     long odomSent = 0;
     kvid::Intruder intruder;
     if (haveCross) intruder.setup(crossAt, crossFrom, f.floorZ() + patrolAlt + 0.15f);
@@ -1333,6 +1348,56 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
                         v.ve = float(dvio.ve()); v.vn = float(dvio.vn());
                     }
                     if (send) { plant->vision(v); ++odomSent; }
+                    const bool wants = f.scriptEnded() && !(f.script() && f.script()->failed()) && !touchedDown;
+                    // Seen once since the script came home: the landing has it, and a
+                    // frame without it low over the pad is not a box to look for.
+                    if (wants && down.haveFix()) hsSeen = true;
+                    hsUnseen = wants && !hsSeen ? hsUnseen + 1 : 0;
+                    if (o.homeSearch && dvio.started() && !touchedDown &&
+                        (homing.steering() || !wants || (hsUnseen >= 5 && h > 1.5f))) {
+                        using FM = nav::HomeSearch::FcMode;
+                        nav::HomeSearch::In hi;
+                        hi.t = simT;
+                        hi.fc = !homing.steering() ? (wants ? FM::MISSION : FM::OTHER)
+                              : mode == mav::COPTER_GUIDED ? FM::GUIDED : mode == mav::COPTER_ALT_HOLD ? FM::ALT_HOLD
+                              : mode == mav::COPTER_LAND ? FM::LAND : FM::OTHER;
+                        hi.airborne = liftedOff;
+                        hi.e = dvio.e() - f.spawnE(); hi.n = dvio.n() - f.spawnN(); hi.up = ekfH;
+                        hi.speed = std::hypot(double(tel.localVn), double(tel.localVe));
+                        hi.valid = dvio.valid();
+                        // The script's own word is that it is home.
+                        hi.fcHomeM = wants ? 0.0 : 1e9;
+                        double mkE = 0, mkN = 0;
+                        hi.marker = down.haveFix() &&
+                                    down.aircraftFromPad(tp, float(std::max(0.3, dvio.rangefinder())), mkE, mkN);
+                        hi.markerE = mkE; hi.markerN = mkN;
+                        const bool was = homing.steering();
+                        const nav::HomeSearch::Out hs = homing.step(hi);
+                        if (!was && homing.steering()) hsYaw = tel.yawDeg * CV_PI / 180.0;
+                        if (!hs.say.empty())
+                            std::printf("[sitl] t=%.1f s  HOME SEARCH: %s (truly %.1f E %.1f N of the box, %.1f m up)\n",
+                                        simT - simStart, hs.say.c_str(), tp.e - f.spawnE(), tp.n - f.spawnN(), double(h));
+                        if (hs.mode != nav::HomeSearch::Mode::NONE && simT - hsSendT >= 0.3) {
+                            hsSendT = simT;
+                            plant->fc().setMode(hs.mode == nav::HomeSearch::Mode::GUIDED ? FcMode::OFFBOARD
+                                              : hs.mode == nav::HomeSearch::Mode::LAND ? FcMode::LAND : FcMode::ALT_HOLD);
+                        }
+                        if (homing.phase() == nav::HomeSearch::Phase::BLIND) {
+                            ControlCmd hc;
+                            hc.valid = true; hc.throttle = float(hs.climb);
+                            plant->fc().sendControl(hc);
+                        }
+                        const double wE = homing.e(hi), wN = homing.n(hi);
+                        const double k = hsShiftT < 0 || hi.marker ? 1.0 : std::min(1.0, simT - hsShiftT);
+                        hsShiftE += k * ((tel.localE - wE) - hsShiftE); hsShiftN += k * ((tel.localN - wN) - hsShiftN);
+                        hsShiftT = simT;
+                        if (hs.target && hi.fc == FM::GUIDED && simT - hsSendT >= 0.4) {
+                            hsSendT = simT;
+                            plant->fc().sendPositionLocal(float(hs.n + hsShiftN), float(hs.e + hsShiftE),
+                                                          float(ekfD0 - hs.up), float(hsYaw));
+                        }
+                        if (homing.steering() && homing.phase() != nav::HomeSearch::Phase::LAND) landStarted = false;
+                    }
                 }
                 msDown += 1000.0 * (nowS() - td0); ++nDown;
                 // THE FORWARD RGB CAMERA, the ATR on it, and the landmark.
@@ -1636,6 +1701,11 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
                 if (scriptEndT < 0) scriptEndT = st.timeS;
                 gaveUpAway = true;
                 if (st.timeS - scriptEndT > 10.0) break;
+            } else if (homing.steering() && homing.phase() != nav::HomeSearch::Phase::LAND) {
+                // Looking for the box (above). Not found: it hovers, and the run ends.
+                scriptEndT = st.timeS;
+                if (homing.phase() != nav::HomeSearch::Phase::HOVER) hsHoverT = st.timeS;
+                if (hsHoverT >= 0 && st.timeS - hsHoverT > 10.0) { gaveUpAway = true; break; }
             } else if (o.dock && f.scriptEnded() && !landStarted) {
                 if (scriptEndT < 0) scriptEndT = st.timeS;
                 if (plant->fc().copterMode() != mav::COPTER_LAND && st.timeS - lastLandAskT >= 1.0) {

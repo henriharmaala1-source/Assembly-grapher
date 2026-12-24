@@ -294,6 +294,8 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         found: it hovers and says so, it does not land. If the camera goes blind
         (branches), it levels, climbs out and comes home. --home-search off (the
         window: "no box search") leaves it all to ArduPilot.
+        A script's tour (--tour --belly-vio) looks for its box too when its
+        `land` comes with the marker out of sight: up to 8.5 m, one circle of 8 m.
         SORTIES ARDUPILOT FLIES ITSELF (the window: the "sortie" button, in
         the fault's place; both fly --world region unless told otherwise):
         --gcs-mission STEPS: THE MISSION FROM THE GROUND STATION. A ground

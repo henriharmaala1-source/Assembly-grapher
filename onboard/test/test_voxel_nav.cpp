@@ -413,6 +413,61 @@ int main() {
     }
 
     // ---------------------------------------------------------------- 2b
+    std::printf("a window is not a way\n");
+    {
+        // A wall square across the nose, `at` m off, a pane 2 m wide in the middle.
+        const auto ring = [](float at, float half, float slope) {
+            std::vector<float> r(72, -1.f);
+            for (int k = -8; k <= 8; ++k) {
+                const float a = float(k) * 5.f * kPi / 180.f, x = at * std::tan(a);
+                if (std::fabs(x) > half) r[size_t((k + 72) % 72)] = at / std::cos(a) * (1.f + slope * float(k));
+            }
+            return r;
+        };
+        std::vector<float> w = ring(3.f, 1.f, 0.f);
+        CHECK(w[0] < 0.f);
+        CHECK(sim::closeWindows(w) > 0 && std::fabs(w[0] - 3.f) < 0.1f && std::fabs(w[2] - 3.05f) < 0.1f && w[36] < 0.f);
+        std::vector<float> door = ring(3.f, 1.f, 0.f);                      // something is seen through it: an opening
+        for (int k : {71, 0, 1}) door[size_t(k)] = 7.f;
+        sim::closeWindows(door);
+        CHECK(door[0] == 7.f && door[1] == 7.f);
+        std::vector<float> trunks(72, -1.f);                                // two trunks, the sky between them
+        for (int k : {65, 66, 6, 7}) trunks[size_t(k)] = 3.f;
+        CHECK(sim::closeWindows(trunks) == 0);
+        std::vector<float> two(72, -1.f);                                   // two walls, not one: a street's end
+        for (int k : {64, 65, 66}) two[size_t(k)] = 3.f;
+        for (int k : {6, 7, 8}) two[size_t(k)] = 6.f;
+        CHECK(sim::closeWindows(two) == 0);
+        CHECK(sim::closeWindows(two) == 0 && two[0] < 0.f);
+    }
+
+    std::printf("a wall the camera gets no return from: the ground ends at its foot\n");
+    {
+        sim::VoxelWorld open, walled; buildRoom(open, 40.f, 4.f, 0.2f); buildRoom(walled, 40.f, 4.f, 0.2f);
+        box(walled, 8.f, 13.0f, 32.f, 13.4f, 4.f, kWallTex);        // a house front 3 m ahead
+        sim::CamPose at; at.e = 20.f; at.n = 10.f; at.u = 1.5f;
+        for (const bool wall : {false, true}) {
+            sim::SimFrameSource cam(wall ? walled : open, cp, true);
+            cam.setPose(at);
+            cv::Mat d; sim::PoseHint h;
+            cam.next(d, h);
+            // ...smooth plaster: nothing comes back from the wall itself, only from the ground.
+            const sim::CamRot rot(at);
+            for (int v = 0; v < d.rows; ++v)
+                for (int u = 0; u < d.cols; ++u) {
+                    float x, y, z;
+                    cam.camera().rayFor(rot, u, v, x, y, z);
+                    if (d.at<float>(v, u) > 0.f && at.u + z * d.at<float>(v, u) > 0.3f) d.at<float>(v, u) = -1.f;
+                }
+            std::vector<float> r = sim::obstacleDistanceFromFrame(d, cam.camera(), at);
+            CHECK(r[0] < 0.f || (!wall && r[0] > 8.f));              // the ring alone: nothing near, wall or not
+            const int n = sim::closeUnseen(r, sim::groundSeenFromFrame(d, cam.camera(), at), cam.camera(), at, 1.5f);
+            std::printf("  %s: %d sectors closed, ahead %.2f m\n", wall ? "3 m off a wall" : "open ground   ", n, r[0]);
+            if (wall) CHECK(n >= 9 && std::fabs(r[0] - 3.f) < 0.5f && r[36] < 0.f);
+            else      CHECK(n == 0);
+        }
+    }
+
     std::printf("proximity from one frame (OBSTACLE_DISTANCE shape)\n");
     {
         sim::VoxelWorld w; buildRoom(w, 16.f, 4.f, 0.2f);

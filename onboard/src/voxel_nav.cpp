@@ -167,9 +167,12 @@ void VoxelNavModule::run(const cv::Mat& /*colour -- see header*/, WorldModel& wm
         } else {
             att.rollDeg = s.vehRollDeg; att.pitchDeg = s.vehPitchDeg + p_.mountTiltDeg;
         }
-        const std::vector<float> prox =
+        std::vector<float> prox =
             sim::obstacleDistanceFromFrame(depth, src_->camera(), att,
                                            WorldState::kProxBins);
+        sim::closeUnseen(prox, sim::groundSeenFromFrame(depth, src_->camera(), att, WorldState::kProxBins), src_->camera(), att,
+                         s.vehAltM);
+        sim::closeWindows(prox);
         wm.with([&](WorldState& w) {
             for (int i = 0; i < WorldState::kProxBins; ++i) w.voxProx[i] = prox[size_t(i)];
             w.voxProxN = WorldState::kProxBins;

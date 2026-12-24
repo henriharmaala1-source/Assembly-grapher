@@ -125,6 +125,27 @@ std::vector<float> obstacleDistanceFromFrame(const cv::Mat& depthM,
                                              int minPixels = 12, int stride = 2,
                                              float maxM = 20.f);
 
+// HOW FAR THE GROUND IS SEEN, every way: per sector the farthest level distance that
+// `minPixels` returns from below the horizon reach. < 0: none at all. A surface that
+// gives no return (glass, smooth plaster) still hides the ground behind it: there it
+// ends at the foot of the wall, where over open ground it goes on to the camera's range.
+std::vector<float> groundSeenFromFrame(const cv::Mat& depthM, const DepthCamera& cam, const CamPose& attitude,
+                                       int bins = 72, int minPixels = 6, int stride = 4, float maxM = 25.f);
+// ...and into the ring: a sector in view without a return, whose ground ends nearer than
+// `needM`, has something standing there. Only from a height that ground at half the
+// camera's range is in view from. Returns the sectors filled.
+int closeUnseen(std::vector<float>& ring, const std::vector<float>& groundTo, const DepthCamera& cam,
+                const CamPose& attitude, float heightM, float needM = 5.f);
+
+// A WINDOW IS NOT A WAY. Glass gives a depth camera no return, so in the ring a pane
+// in a wall is a gap -- and the brake flew at one at 1.4 m/s (the town, seed 6). An
+// opening shows what is behind it; a gap with NO return at all, in the middle of one
+// flat surface seen on both sides (three sectors each, on one line), is filled with
+// that surface. Unknown stays unknown everywhere else. Costs: an open gate in a wall
+// with nothing behind it within the camera's range is taken for closed.
+// Returns the number of sectors filled.
+int closeWindows(std::vector<float>& ring, float maxGapM = 4.f, float maxRangeM = 8.f);
+
 // THE MAP CONFIGURATION, ONE COPY. Every number is derived from the camera
 // that is actually producing the frames rather than typed in:
 //   maxIntegM   honest marking range, sqrt(cell * f * B / sigma) -- the range

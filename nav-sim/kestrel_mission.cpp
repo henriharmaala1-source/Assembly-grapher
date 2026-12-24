@@ -135,6 +135,7 @@ int sim(const std::vector<std::string>& a) {
     kshow::FlightShow f(fp);
     if (!f.script()) return 1;
     std::string last;
+    int hits = 0;
     const int maxTicks = int(seconds / kshow::FlightShow::kDt);
     for (int t = 0; t < maxTicks && !f.scriptEnded(); ++t) {
         f.tick();
@@ -143,6 +144,14 @@ int sim(const std::vector<std::string>& a) {
                                            w.scriptState.empty() ? "" : "  state ",
                                            w.scriptState.c_str(), f.script()->status().c_str());
         // Print a line when the instruction or state changes, not every tick.
+        // IT TOUCHED SOMETHING: when, where, what, and what it was doing.
+        if (f.stats().collisions != hits) {
+            hits = f.stats().collisions;
+            const kshow::FlightStats& q = f.stats();
+            std::printf("  t=%6.1f s  *** CONTACT %d: at %.1f, %.1f up %.1f hdg %03.0f, %.2f m/s; nearest so far %.2f m (material %d)  %s  %s\n",
+                        q.timeS, hits, w.estPe, w.estPn, w.vehAltM, std::fmod(w.vehYawDeg + 360.f, 360.f), w.estSpeed, q.minClearM,
+                        q.minClearMaterial, w.missionPhase.c_str(), f.script()->status().c_str());
+        }
         const std::string key = cv::format("%d|%s", w.scriptLine, w.scriptState.c_str());
         if (key != last) {
             std::printf("  t=%6.1f s  %s\n", f.stats().timeS, now.c_str());

@@ -68,6 +68,111 @@ std::vector<float> obstacleDistanceFromFrame(const cv::Mat& depthM,
     return out;
 }
 
+std::vector<float> groundSeenFromFrame(const cv::Mat& depthM, const DepthCamera& cam, const CamPose& attitude,
+                                       int bins, int minPixels, int stride, float maxM) {
+    std::vector<float> out(size_t(std::max(1, bins)), -1.f);
+    if (depthM.empty() || depthM.type() != CV_32F) return out;
+    CamPose body;
+    body.rollDeg = attitude.rollDeg;
+    body.pitchDeg = attitude.pitchDeg;
+    const CamRot rot(body);
+    const float res = 0.25f;
+    const int nb = int(maxM / res) + 1;
+    std::vector<int> hist(out.size() * size_t(nb), 0);
+    for (int v = 0; v < depthM.rows; v += stride) {
+        const float* row = depthM.ptr<float>(v);
+        for (int u = 0; u < depthM.cols; u += stride) {
+            const float r = row[u];
+            if (!(r > 0.f)) continue;
+            float dx, dy, dz;
+            cam.rayFor(rot, u, v, dx, dy, dz);
+            if (dz > -0.017f) continue;                           // from a degree below level down
+            const float h = r * std::sqrt(std::max(0.f, 1.f - dz * dz));
+            float az = std::atan2(dx, dy) * 180.f / 3.14159265f;
+            if (az < 0.f) az += 360.f;
+            const int b = int(az / (360.f / float(bins)) + 0.5f) % bins;
+            ++hist[size_t(b) * size_t(nb) + size_t(std::min(nb - 1, int(h / res)))];
+        }
+    }
+    for (size_t b = 0; b < out.size(); ++b)
+        for (int i = nb - 1, acc = 0; i >= 0; --i)
+            if ((acc += hist[b * size_t(nb) + size_t(i)]) >= minPixels) { out[b] = (float(i) + 0.5f) * res; break; }
+    return out;
+}
+
+int closeUnseen(std::vector<float>& ring, const std::vector<float>& groundTo, const DepthCamera& cam,
+                const CamPose& attitude, float heightM, float needM) {
+    const int n = int(ring.size());
+    if (n == 0 || groundTo.size() != ring.size() || heightM < 0.5f) return 0;
+    CamPose body;
+    body.rollDeg = attitude.rollDeg;
+    body.pitchDeg = attitude.pitchDeg;
+    const CamRot rot(body);
+    // The nearest ground in view, and how far one pixel of disparity reaches.
+    float dx, dy, dz;
+    cam.rayFor(rot, cam.params().width / 2, cam.params().height - 1, dx, dy, dz);
+    if (dz > -0.05f) return 0;
+    const float nearest = heightM * std::sqrt(1.f - dz * dz) / -dz;
+    const float range = std::min(20.f, cam.fpx() * cam.params().baselineM);
+    if (nearest > 0.5f * range || needM > 0.7f * range) return 0;       // too high to say
+    const float half = cam.params().hfovDeg * 0.5f - 4.f, bin = 360.f / float(n);
+    int filled = 0;
+    for (int i = 0; i < n; ++i) {
+        const float a = i <= n / 2 ? float(i) * bin : float(i - n) * bin;
+        if (std::fabs(a) > half || ring[size_t(i)] > 0.f || groundTo[size_t(i)] >= needM) continue;
+        ring[size_t(i)] = groundTo[size_t(i)] > 0.f ? std::max(0.6f, groundTo[size_t(i)]) : 0.5f * needM;
+        ++filled;
+    }
+    return filled;
+}
+
+int closeWindows(std::vector<float>& ring, float maxGapM, float maxRangeM) {
+    const int n = int(ring.size());
+    if (n < 12) return 0;
+    const float bin = 2.f * 3.14159265f / float(n);
+    const std::vector<float> in = ring;
+    const auto at = [&](int i) { return in[size_t(((i % n) + n) % n)]; };
+    const auto known = [&](int i) { const float d = at(i); return d > 0.f && d <= maxRangeM; };
+    const int flank = 3;
+    int filled = 0;
+    for (int i = 0; i < n; ++i) {
+        if (at(i) > 0.f || !known(i - 1)) continue;             // a run without a return begins here
+        int len = 1;
+        while (len < n / 4 && !(at(i + len) > 0.f)) ++len;
+        bool wall = true;
+        for (int k = 1; k <= flank && wall; ++k) wall = known(i - k) && known(i + len - 1 + k);
+        if (!wall) continue;
+        // One straight line through three points on either side of it.
+        double sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
+        const int m = 2 * flank;
+        float px[2 * 3], py[2 * 3];
+        for (int k = 0; k < m; ++k) {
+            const int j = k < flank ? i - flank + k : i + len + (k - flank);
+            const float a = float(j) * bin, d = at(j);
+            px[k] = d * std::sin(a); py[k] = d * std::cos(a);
+            sx += px[k]; sy += py[k];
+        }
+        sx /= m; sy /= m;
+        for (int k = 0; k < m; ++k) {
+            sxx += (px[k] - sx) * (px[k] - sx); syy += (py[k] - sy) * (py[k] - sy); sxy += (px[k] - sx) * (py[k] - sy);
+        }
+        const double th = 0.5 * std::atan2(2 * sxy, sxx - syy), nx = -std::sin(th), ny = std::cos(th);   // its normal
+        const double c = nx * sx + ny * sy;
+        double worst = 0;
+        for (int k = 0; k < m; ++k) worst = std::max(worst, std::fabs(nx * px[k] + ny * py[k] - c));
+        const float gap = std::hypot(px[flank] - px[flank - 1], py[flank] - py[flank - 1]);
+        if (worst > 0.05 + 0.03 * std::sqrt(sx * sx + sy * sy) || gap > maxGapM) continue;
+        for (int k = 0; k < len; ++k) {
+            const float a = float(i + k) * bin;
+            const double q = nx * std::sin(a) + ny * std::cos(a);
+            if (std::fabs(q) < 1e-3) continue;
+            const float d = float(c / q);
+            if (d > 0.f && d <= maxRangeM * 1.5f) { ring[size_t(((i + k) % n + n) % n)] = d; ++filled; }
+        }
+    }
+    return filled;
+}
+
 void NavPipeline::init(const DepthCamera& cam, const NavPipelineParams& p,
                        const CamPose& origin) {
     cam_ = &cam;

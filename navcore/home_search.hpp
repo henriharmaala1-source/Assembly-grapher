@@ -206,6 +206,7 @@ public:
     }
 
 private:
+    static constexpr double kTurn = 6.283185307179586;      // (M_PI is not in MSVC)
     struct F { double t, e, n; };
     void enter_(Phase p, double t) { ph_ = p; t0_ = t; }
     void begin_(const In& s) {
@@ -244,8 +245,8 @@ private:
         const double a0 = std::atan2(e(s), n(s));
         ring_.push_back({0, 0});
         for (double r = p_.ringStepM; r <= p_.ringMaxM + 0.1; r += p_.ringStepM) {
-            const int k = std::max(6, int(std::ceil(2 * M_PI * r / p_.ringStepM)));
-            for (int i = 0; i <= k; ++i) ring_.push_back({r * std::sin(a0 + 2 * M_PI * i / k), r * std::cos(a0 + 2 * M_PI * i / k)});
+            const int k = std::max(6, int(std::ceil(kTurn * r / p_.ringStepM)));
+            for (int i = 0; i <= k; ++i) ring_.push_back({r * std::sin(a0 + kTurn * i / k), r * std::cos(a0 + kTurn * i / k)});
         }
     }
 

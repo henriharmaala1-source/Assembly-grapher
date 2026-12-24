@@ -65,6 +65,7 @@ public:
         FcMode fc = FcMode::OTHER;
         bool   airborne = false;
         double e = 0, n = 0, up = 0, speed = 0;   // the camera's odometry, uncorrected
+        double fcHomeM = 1e9;                     // how far from home the FC thinks it is: ITS belief starts the descent
         bool   valid = true;                      // ...is being measured, not coasted
         bool   marker = false;                    // the box's marker is in view, and by it:
         double markerE = 0, markerN = 0;          // where the aircraft is
@@ -117,7 +118,7 @@ public:
                 enter_(Phase::BLIND, s.t);
                 fromMission_ = true;
                 o.say = "the camera is blind: off the mission, level, and up if it is low";
-            } else if (raw < p_.homeM) {
+            } else if (raw < p_.homeM || s.fcHomeM < p_.homeM) {
                 begin_(s);
                 enter_(Phase::LOOK, s.t);
                 o.say = "home by the odometry: taking over, looking for the box";
@@ -160,7 +161,7 @@ public:
         }
         switch (ph_) {
         case Phase::BLIND:
-            o.climb = s.up < searchUp_ ? 0.5 : 0.0;
+            o.climb = s.up < searchUp_ ? 1.0 : 0.0;     // quickly: the wind has it meanwhile
             if (sees_ >= p_.seeS && s.up > searchUp_ - 2.0 && fromMission_ && resumes_ < p_.maxResumes) {
                 ++resumes_;
                 fromMission_ = false;
@@ -168,7 +169,16 @@ public:
                 o.say = "the camera sees again: on with the mission";
                 o.mode = Mode::MISSION;
                 o.climb = 0;
-            } else if (sees_ >= p_.seeS && s.up > searchUp_ - 2.0) {
+            } else if (sees_ >= p_.seeS && s.up <= searchUp_ - 2.0) {
+                // Low, among whatever blinded it: hold THIS SPOT and go on up.
+                // Climbing on without a position, 3 m/s of wind took it 25 m.
+                holdE_ = pe; holdN_ = pn;
+                enter_(Phase::LOOK, s.t);
+                o.say = "the camera sees again: holding here, up over the trees";
+                o.mode = Mode::GUIDED;
+                o.climb = 0;
+                asked_ = Mode::GUIDED; had_ = false;
+            } else if (sees_ >= p_.seeS) {
                 enter_(Phase::RINGS, s.t);              // from its middle: home first, then round it
                 rings_(s);
                 o.say = "the camera sees again: home from here";

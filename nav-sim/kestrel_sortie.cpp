@@ -576,6 +576,7 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                         hi.e = dvio.e() - f.spawnE(); hi.n = dvio.n() - f.spawnN(); hi.up = ekfH;
                         hi.speed = std::hypot(double(tel.localVn), double(tel.localVe));
                         hi.valid = dvio.valid();
+                        hi.fcHomeM = tel.localValid ? std::hypot(double(tel.localE), double(tel.localN)) : 1e9;
                         hi.marker = marker; hi.markerE = mkE; hi.markerN = mkN;
                         hi.fix = haveFixNew; hi.fixE = fixE; hi.fixN = fixN;
                         haveFixNew = false;

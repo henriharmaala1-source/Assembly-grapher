@@ -101,6 +101,14 @@ struct FcTelemetry {
     // opinion from a different estimator, and it should gate the speed budget:
     // an EKF that does not trust its own velocity is not one to fly fast on.
     bool   ekfValid     = false;  // a report has been seen
+    // HOW LONG THE EKF HAS BEEN GIVEN NOTHING. Its velocity and position test
+    // ratios are worked out when a measurement is fused, and keep their last
+    // value to the bit when none is. While they move it is being fed; both
+    // standing still is the one sign that the VIO's poses no longer arrive -- the
+    // values themselves stay excellent and the flags good for 8 s more, until
+    // ArduPilot's failsafe lands it with no position at all. Seconds, on the FC's
+    // clock; 0 with every report that brings new ones.
+    float  ekfStarvedS  = 0.f;
     float  ekfVelVar    = 0.f;    // >1.0 is ArduPilot's own "unhealthy" line
     float  ekfPosHorizVar = 0.f, ekfPosVertVar = 0.f, ekfCompassVar = 0.f;
     uint16_t ekfFlags   = 0;

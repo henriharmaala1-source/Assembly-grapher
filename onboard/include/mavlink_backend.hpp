@@ -412,6 +412,7 @@ private:
     long     fcTextCount_ = 0;
     int      simTruthHz_ = 0;
     uint32_t fcTimeMs_ = 0;
+    uint32_t ekfFedMs_ = 0;                // when the EKF's test ratios last changed (ekfStarvedS)
     int      imuHz_ = 0;
     static constexpr int kImuRing = 512;
     ImuSample imuRing_[kImuRing];

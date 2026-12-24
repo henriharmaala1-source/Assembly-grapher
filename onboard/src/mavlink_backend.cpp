@@ -542,6 +542,9 @@ void MavlinkBackend::onMessage(const mav::Msg& m) {
     case mav::MSG_EKF_STATUS_REPORT: {
         mav::EkfStatusReport e;
         mav::decode(m, e);
+        if (!tel_.ekfValid || e.velVar != tel_.ekfVelVar || e.posHorizVar != tel_.ekfPosHorizVar)
+            ekfFedMs_ = fcTimeMs_;
+        tel_.ekfStarvedS    = float(uint32_t(fcTimeMs_ - ekfFedMs_)) * 1e-3f;
         tel_.ekfVelVar      = e.velVar;
         tel_.ekfPosHorizVar = e.posHorizVar;
         tel_.ekfPosVertVar  = e.posVertVar;

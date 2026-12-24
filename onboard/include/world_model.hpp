@@ -241,6 +241,7 @@ struct WorldState {
     // horizontal-position test ratios (ArduPilot fails over 1.0, its EKF
     // failsafe at FS_EKF_THRESH 0.8) and flags. fcEkfValid: one has arrived.
     bool        fcEkfValid   = false;
+    float       fcEkfStarvedS = 0.f;   // how long it has been given nothing (FcTelemetry::ekfStarvedS)
     float       fcEkfVelVar  = 0.f, fcEkfPosVar = 0.f;
     uint16_t    fcEkfFlags   = 0;
     std::string vehMode      = "SIM";

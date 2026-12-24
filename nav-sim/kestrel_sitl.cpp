@@ -909,8 +909,7 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
     std::string lastPhase;
     // VIO against the truth: its frame starts where the first valid pose was.
     bool vioAnchored = false;
-    VisionAgreement agree;
-    float apartMax = 0.f;
+    float starvedMax = 0.f;
     float vioE0 = 0, vioN0 = 0, vioErrMax = 0, ekfErrMax = 0;
     // HOLDING STILL: while the mission holds a vantage (THINK / SCAN) it
     // commands zero velocity, so any true speed there is the FC failing to
@@ -1426,10 +1425,9 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
             tickSum += tickS; tickMax = std::max(tickMax, tickS);
             if (vioErr >= 0.f) vioErrMax = std::max(vioErrMax, vioErr);
             if (ekfErr >= 0.f) ekfErrMax = std::max(ekfErrMax, ekfErr);
-            // By how much the FC's position and the VIO part (PositionHealth's
-            // FC_ADRIFT): what a healthy flight reaches is what its limit is set by.
-            agree.update(f.state());
-            if (!faultOn) apartMax = std::max(apartMax, agree.apartM);
+            // How long the EKF goes unfed in a healthy flight: what the limit
+            // on it (PositionHealth's FC_STARVED) is set by.
+            if (!faultOn) starvedMax = std::max(starvedMax, f.state().fcEkfStarvedS);
             const std::string ph = f.state().missionPhase;
             if (ph == "THINK" || ph == "SCAN") {
                 const MavlinkBackend::SimTruth& tr = plant->fc().simTruth();
@@ -1471,8 +1469,8 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
                     float vv = 0, pv = 0;
                     uint16_t fl = 0;
                     if (plant->fcEkf(vv, pv, fl))
-                        std::printf("[sitl] t=%.1f s  FC EKF: vel var %.2f, pos var %.2f, flags 0x%03x, %.2f m from the VIO, phase %s\n",
-                                    double(st.timeS), double(vv), double(pv), unsigned(fl), double(agree.apartM),
+                        std::printf("[sitl] t=%.1f s  FC EKF: vel var %.2f, pos var %.2f, flags 0x%03x, unfed %.1f s, phase %s\n",
+                                    double(st.timeS), double(vv), double(pv), unsigned(fl), double(f.state().fcEkfStarvedS),
                                     f.state().missionPhase.c_str());
                 }
                 if (faultOn && !faultCleared && (o.fault == "link-stall" || o.fault == "gust") &&
@@ -1750,8 +1748,8 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
                     "(horizontal, against SITL's truth); %ld ODOMETRY frames sent\n",
                     o.fp.slam ? "ORB-SLAM3" : "VIO", o.fp.slam ? "SLAM" : "VIO", double(vioErrMax), double(ekfErrMax), plant->visionSent());
     if (o.fp.vio || o.fp.slam)
-        std::printf("[sitl] the FC against the VIO it flies on: at most %.2f m apart in %zu frames%s\n", double(apartMax),
-                    VisionAgreement::kFrames, o.fault.empty() ? "" : " before the fault");
+        std::printf("[sitl] the FC's EKF unfed for at most %.2f s in the air%s\n", double(starvedMax),
+                    o.fault.empty() ? "" : " before the fault");
     if (!o.csv.empty()) {
         std::ifstream probe(o.csv);
         const bool fresh = !probe.good();

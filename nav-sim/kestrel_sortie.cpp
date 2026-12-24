@@ -830,7 +830,9 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
     double spotE = 0, spotN = 0, spotTrueE = 0, spotTrueN = 0;   // the spot: in the VIO's frame, and (score) truly
     int learnN = 0;
     size_t leg = 0;
-    double tgtN = 0, tgtE = 0, tgtD = 0;                          // the target, FC local NED
+    double tgtN = 0, tgtE = 0, tgtD = 0;                          // the goal, metres from the take-off point
+    double meN = 0, meE = 0;                                      // where the companion says it is, likewise
+    double shiftN = 0, shiftE = 0, shiftT = -1;                   // the FC's frame against that one
     bool haveTgt = false;
     double errReturn = -1, errFound = -1, vioErrReturn = -1;
     int finds = 0, findOk = 0;
@@ -1258,7 +1260,7 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                             ++pfLearned;
                         }
                     }
-                    // The correction, slewed into what is sent at 1 m/s at most.
+                    // The correction, slewed in at 1 m/s at most.
                     double we, wn;
                     pf.world(dvio.e(), dvio.n(), we, wn);
                     const double dE = (we - dvio.e()) - pfOffE, dN = (wn - dvio.n()) - pfOffN, dd = std::hypot(dE, dN);
@@ -1268,13 +1270,8 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                 }
                 if (dvio.started() && (ph == FIND || ph == DESCEND) && !fixes.empty()) {
                     // OVER THE SPOT THE CAMERA CORRECTS THE POSITION, all the
-                    // time, slewed as on the trip; the target stands still.
-                    double oe, on;
-                    fixMedian(oe, on);
-                    const double dE = oe - pfOffE, dN = on - pfOffN, dd = std::hypot(dE, dN);
-                    const double mx = 0.1;                    // 1 m/s at 10 Hz
-                    const double k = dd > mx ? mx / dd : 1.0;
-                    pfOffE += k * dE; pfOffN += k * dN;
+                    // time; the goal stands still.
+                    fixMedian(pfOffE, pfOffN);
                 }
                 VisionOdom v;
                 v.rollDeg = tel.rollDeg; v.pitchDeg = tel.pitchDeg; v.yawDeg = tel.yawDeg;
@@ -1313,10 +1310,18 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                     v.u = float(ekfH);
                 } else if (dvio.started() && ph != DOWN) {
                     if (!dvio.valid() && !anchored) send = false;
-                    v.e = float(dvio.e() + pfOffE - f.spawnE()); v.n = float(dvio.n() + pfOffN - f.spawnN()); v.u = float(ekfH);
+                    // THE ODOMETRY AS IT IS, WITHOUT THE CAMERA'S CORRECTION. That
+                    // went in here once: a position walking at 1 m/s beside a
+                    // velocity that said "still". The EKF believed the velocity,
+                    // lagged 9 m behind, and held 11.6 m from the spot believing
+                    // it was there. What the camera knows moves the GOAL instead
+                    // (shiftE / shiftN, below).
+                    v.e = float(dvio.e() - f.spawnE()); v.n = float(dvio.n() - f.spawnN()); v.u = float(ekfH);
                     v.ve = float(dvio.ve()); v.vn = float(dvio.vn());
                 }
                 if (send) { plant.vision(v); ++odomSent; }
+                if (markerOdo) { meE = v.e - mkOffE; meN = v.n - mkOffN; }
+                else if (dvio.started()) { meE = dvio.e() + pfOffE - f.spawnE(); meN = dvio.n() + pfOffN - f.spawnN(); }
                 if (dvio.started() && liftedOff) {
                     pathTrue.push_back({tp.e - f.spawnE(), tp.n - f.spawnN()});
                     pathEst.push_back({float(dvio.e() - f.spawnE()), float(dvio.n() - f.spawnN())});
@@ -1330,7 +1335,19 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
             }
             // THE SORTIE.
             const bool flying = plant.stage() == SitlPlant::Stage::FLYING;
-            const double fcN = tel.localN, fcE = tel.localE;
+            // TWO FRAMES. The FC flies in its odometry's, which drifts; goals are
+            // in the world's, from the take-off point. Between them is a shift
+            // that changes slowly -- where the companion says it is (the camera's
+            // fixes in it, the pad's marker once that is seen), against where the
+            // FC does. fcE / fcN below are the FC's position brought into the
+            // world's frame, and what is sent to it is brought back.
+            if (tel.localValid && dvio.started() && simT > shiftT) {
+                const double k = shiftT < 0 ? 1.0 : std::min(1.0, simT - shiftT);      // 1 s
+                shiftN += k * ((tel.localN - meN) - shiftN);
+                shiftE += k * ((tel.localE - meE) - shiftE);
+                shiftT = simT;
+            }
+            const double fcN = tel.localN - shiftN, fcE = tel.localE - shiftE;
             const double fcSp = std::hypot(tel.localVn, tel.localVe);
             auto arrived = [&](double tol) {
                 const bool at = std::hypot(fcN - tgtN, fcE - tgtE) < tol && std::fabs(tel.localD - tgtD) < 1.0 && fcSp < 0.3;
@@ -1478,6 +1495,8 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                         setPh(DESCEND, simT);
                     }
                 }
+            } else if (ph == DESCEND && markerOdo && (tgtN != 0.0 || tgtE != 0.0)) {
+                target(0.0, 0.0, tgtD);                  // the marker is seen: over the pad itself
             } else if (ph == DESCEND && arrived(0.8)) {
                 plant.fc().setMode(FcMode::LAND);
                 landAsked = true;
@@ -1512,7 +1531,7 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                 if (holdingAtt) { ControlCmd c; c.valid = true; plant.fc().sendControl(c); }
             }
             if (haveTgt && flying && !holdingAtt && ph >= LEARN && ph <= DESCEND && simT - lastSendT >= 0.5) {
-                plant.fc().sendPositionLocal(float(tgtN), float(tgtE), float(tgtD), float(padYawRad));
+                plant.fc().sendPositionLocal(float(tgtN + shiftN), float(tgtE + shiftE), float(tgtD), float(padYawRad));
                 lastSendT = simT;
             }
             // THE BOX, on the truth.

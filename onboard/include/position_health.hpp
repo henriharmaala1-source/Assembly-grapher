@@ -21,7 +21,11 @@
 // still" at up to 1.2 m/s over the ground (kestrel sitl --fault vio-lost: 5-6 m
 // of it, one time in a few dozen into something). Only the Pi can see it.
 // So: by how much the gap between the two has changed over the last `kFrames`
-// VIO frames. Slow drift is in both and cancels.
+// VIO frames. Slow drift is in both and cancels. THE VIO'S NORTH IS NOT THE
+// FC'S (it starts from a guess; ArduPilot logged shifts of 6 to 17 degrees and
+// flies on the VIO turned by them): its steps are turned by the difference of
+// the two headings first. Unturned, healthy flights reached 0.99 m and the
+// fault 0.90 -- no limit would have told them apart.
 struct VisionAgreement {
     static constexpr size_t kFrames = 45;
     float apartM = 0.f;               // now
@@ -29,11 +33,20 @@ struct VisionAgreement {
         if (s.fcPosSource != kExternalNav || !s.estValid || !s.vioValid || s.vioResets != resets_) {
             gap_.clear(); apartM = 0.f;
             resets_ = s.vioResets;
+            have_ = false;
             return;
         }
         if (s.vioStampS == stamp_) return;
         stamp_ = s.vioStampS;
-        gap_.push_back({double(s.estPe) - s.vioPe, double(s.estPn) - s.vioPn});
+        if (have_) {
+            const double a = (s.vehYawDeg - s.vioYawDeg) * 3.14159265358979 / 180.0;      // clockwise
+            const double de = s.vioPe - lastE_, dn = s.vioPn - lastN_;
+            turnedE_ += de * std::cos(a) + dn * std::sin(a);
+            turnedN_ += dn * std::cos(a) - de * std::sin(a);
+        }
+        have_ = true;
+        lastE_ = s.vioPe; lastN_ = s.vioPn;
+        gap_.push_back({double(s.estPe) - turnedE_, double(s.estPn) - turnedN_});
         while (gap_.size() > kFrames) gap_.pop_front();
         apartM = float(std::hypot(gap_.back().e - gap_.front().e, gap_.back().n - gap_.front().n));
     }
@@ -41,7 +54,8 @@ private:
     static constexpr int kExternalNav = 6;        // EK3_SRC1_POSXY
     struct Gap { double e, n; };
     std::deque<Gap> gap_;
-    double stamp_ = -1e9;
+    double stamp_ = -1e9, turnedE_ = 0, turnedN_ = 0, lastE_ = 0, lastN_ = 0;
+    bool have_ = false;
     int resets_ = 0;
 };
 

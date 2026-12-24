@@ -176,11 +176,84 @@ int main() {
                   b);
     }
 
+    // THE WAY ROUND. A world of round posts, seen as the depth camera sees it
+    // (87 deg ahead, from where the aircraft is) and certified as the voxel
+    // layer would: the longest straight leg with 0.6 m of room, nearest the goal.
+    //   0  a tree in the track that stays
+    //   1  the same, with the way round switched off: it stands there (the bug)
+    //   2  a pocket: walls ahead and to both sides, 5 m deep, open only behind
+    //   3  walled in all round: it must give up and say so
+    for (int world = 0; world < 4; ++world) {
+        struct Post { double e, n, r; };
+        std::vector<Post> posts;
+        auto wall = [&](double e0, double n0, double e1, double n1) {
+            const double L = std::hypot(e1 - e0, n1 - n0);
+            for (double t = 0; t <= L; t += 0.2) posts.push_back({e0 + (e1 - e0) * t / L, n0 + (n1 - n0) * t / L, 0.15});
+        };
+        if (world <= 1) posts.push_back({0.1, 10.0, 0.4});
+        if (world == 2) { wall(-2.0, 12, 2.0, 12); wall(-2.0, 7, -2.0, 12); wall(2.0, 7, 2.0, 12); }
+        if (world == 3) { wall(-2.5, 5, 2.5, 5); wall(-2.5, -3, -2.5, 5); wall(2.5, -3, 2.5, 5); wall(-2.5, -3, 2.5, -3); }
+        // Metres free from (e,n) along a bearing for a body of radius `body`.
+        auto ray = [&](double e, double n, double brgDeg, double body, double upTo) {
+            const double a = brgDeg * 3.14159265358979 / 180, de = std::sin(a), dn = std::cos(a);
+            double free = upTo;
+            for (const Post& q : posts) {
+                const double x = q.e - e, y = q.n - n, along = x * de + y * dn, R = q.r + body;
+                const double across2 = x * x + y * y - along * along;
+                if (along <= 0 || across2 >= R * R) continue;
+                free = std::min(free, std::max(0.0, along - std::sqrt(R * R - across2)));
+            }
+            return free;
+        };
+        ScriptMode::Params p = params();
+        p.mission.useVoxel = true;
+        p.wayRound = world != 1;
+        ScriptMode m(p);
+        std::string err;
+        m.load(compileOk("nav direct\nlet a = enu(0, 20)\ngoto a radius 1 m\nend\n"), &err);
+        Sim sim; sim.init();
+        m.onEnter(sim.s); sim.s.missionGo = true;
+        double closest = 1e9;
+        bool back = false, round = false;
+        for (int i = 0; i < 20 * 900 && !m.finished(); ++i) {
+            WorldState& s = sim.s;
+            s.voxProxN = WorldState::kProxBins; s.voxProxStampS = sim.t;
+            for (int k = 0; k < WorldState::kProxBins; ++k) {
+                const double a = std::fmod(k * 5.0 + 180.0, 360.0) - 180.0;
+                double d = 20.0;
+                for (double o : {-2.0, -1.0, 0.0, 1.0, 2.0}) d = std::min(d, ray(s.estPe, s.estPn, s.vehYawDeg + a + o, 0.0, 20.0));
+                s.voxProx[k] = std::fabs(a) <= 43.5 ? float(d) : -1.f;
+            }
+            double best = 0, bestB = s.vehYawDeg, bestOff = 1e9;
+            for (double o = -40; o <= 40; o += 5) {
+                const double f = ray(s.estPe, s.estPn, s.vehYawDeg + o, 0.6, 4.5);
+                const double g = std::fabs(std::remainder(s.vehYawDeg + o - s.missionGoalBearing, 360.0));
+                if (f >= 1.5 && g < bestOff) { best = f; bestB = s.vehYawDeg + o; bestOff = g; }
+            }
+            s.voxValid = true; s.voxMoving = false; s.voxFrames = 20; s.voxStampS = sim.t;
+            s.voxLegFreeM = float(best); s.voxLegBearingDeg = float(std::fmod(bestB + 360.0, 360.0));
+            sim.step(m);
+            for (const Post& q : posts) closest = std::min(closest, std::hypot(q.e - s.estPe, q.n - s.estPn) - q.r);
+            back = back || m.status().find("BOXED IN") != std::string::npos;
+            round = round || m.status().find("way round") != std::string::npos;
+        }
+        const double d = std::hypot(sim.s.estPe, sim.s.estPn - 20.0);
+        char b[220];
+        std::snprintf(b, sizeof b, "nearest %.2f m; ends %.2f m off at %.0f s; %s%s%s", closest, d, sim.t,
+                      round ? "went round; " : "", back ? "went back; " : "", m.status().c_str());
+        if (world == 0) check("way round: a tree that stays is flown past", m.finished() && !m.failed() && d < 1.6 && closest > 0.4 && round, b);
+        if (world == 1) check("way round off: it stands behind the tree until the goto gives up", m.failed() && d > 8.0, b);
+        if (world == 2) check("way round: out of a pocket by its own track, and past it", m.finished() && !m.failed() && d < 1.6 && closest > 0.4 && back, b);
+        if (world == 3) check("way round: walled in, it gives up and says why", m.failed() && closest > 0.3 && m.status().find("no way round") != std::string::npos, b);
+    }
+
     // ...and it looks no farther than it is going. A post 2.5 m past a TURN is
     // not in the way (the route bends before it); one 0.6 m past the place is,
     // since the aircraft needs that room to stop.
     for (const double past : {2.5, 0.6}) {
-        ScriptMode m(params());
+        ScriptMode::Params bp = params();
+        bp.wayRound = false;               // the brake alone
+        ScriptMode m(bp);
         std::string err;
         m.load(compileOk("nav direct\nlet a = enu(0, 12)\nlet b = enu(12, 12)\ngoto a radius 0.6 m\ngoto b radius 1 m\nend\n"), &err);
         Sim sim; sim.init();

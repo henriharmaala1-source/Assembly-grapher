@@ -125,6 +125,7 @@ void ScriptMode::onExit(WorldState& s) {
 // --------------------------------------------------------------- places
 void ScriptMode::start_(const WorldState& s) {
     started_ = true;
+    trail_.clear();
     Place& st = places_[0];
     st.set = true;
     st.e = s.estValid ? s.estPe : 0.0;
@@ -459,6 +460,28 @@ float ScriptMode::yawTo_(float errDeg) const {
     return std::max(-p_.maxYaw, std::min(p_.maxYaw, p_.yawKp * errDeg / 90.f));
 }
 
+// The nearest return inside the corridor a DIRECT leg would sweep, or -1. Each
+// proximity bin is a direction (5 deg, clockwise from the nose) and a range;
+// split it along the track and across it.
+float ScriptMode::corridorAt_(const WorldState& s, float bearing, float endM, float halfWidthM) const {
+    float at = -1.f;
+    if (s.voxProxN <= 0 || s.tickMonoS - s.voxProxStampS > p_.directProxStaleS) return at;
+    const float track = float(wrap180(bearing - s.vehYawDeg));
+    const float binDeg = 360.f / float(s.voxProxN);
+    // Only as far as it is going: past the place (and the room to stop
+    // there) is not swept. A tree 3 m beyond a turn held it short of
+    // that turn for good -- nothing it could do would clear it.
+    const float reach = endM > 0.f ? std::min(p_.directBrakeM, endM + p_.directStopM) : p_.directBrakeM;
+    for (int i = 0; i < s.voxProxN && i < WorldState::kProxBins; ++i) {
+        const float d = s.voxProx[i];
+        if (!(d > 0.f)) continue;
+        const float rel = float(wrap180(i * binDeg - track)) * float(kD2R);
+        const float along = d * std::cos(rel), across = std::fabs(d * std::sin(rel));
+        if (along > 0.f && along < reach && across < halfWidthM && (at < 0.f || along < at)) at = along;
+    }
+    return at;
+}
+
 ControlCmd ScriptMode::fly_(WorldState& s, float dt, bool goal, float bearing, float capM, float endM) {
     if (direct_ && goal) {
         // DIRECT: no cycle, no certificate -- turn onto the bearing and fly
@@ -470,27 +493,7 @@ ControlCmd ScriptMode::fly_(WorldState& s, float dt, bool goal, float bearing, f
         ControlCmd c = hover_();
         c.yaw = yawTo_(err);
         // THE DEPTH BRAKE: the nearest return inside the corridor ahead.
-        // Each proximity bin is a direction (5 deg, clockwise from the nose)
-        // and a range; split it along the track and across it.
-        brakeAtM_ = -1.f;
-        const bool proxFresh = s.voxProxN > 0 && s.tickMonoS - s.voxProxStampS <= p_.directProxStaleS;
-        if (proxFresh) {
-            const float track = float(wrap180(bearing - s.vehYawDeg));
-            const float binDeg = 360.f / float(s.voxProxN);
-            // Only as far as it is going: past the place (and the room to stop
-            // there) is not swept. A tree 3 m beyond a turn held it short of
-            // that turn for good -- nothing it could do would clear it.
-            const float reach = endM > 0.f ? std::min(p_.directBrakeM, endM + p_.directStopM) : p_.directBrakeM;
-            for (int i = 0; i < s.voxProxN && i < WorldState::kProxBins; ++i) {
-                const float d = s.voxProx[i];
-                if (!(d > 0.f)) continue;
-                const float rel = float(wrap180(i * binDeg - track)) * float(kD2R);
-                const float along = d * std::cos(rel), across = std::fabs(d * std::sin(rel));
-                if (along > 0.f && along < reach && across < p_.directHalfWidthM &&
-                    (brakeAtM_ < 0.f || along < brakeAtM_))
-                    brakeAtM_ = along;
-            }
-        }
+        brakeAtM_ = corridorAt_(s, bearing, endM, p_.directHalfWidthM);
         if (brakeAtM_ >= 0.f) { braked_ = true; brakeClearT_ = 0; }
         else if (braked_ && (brakeClearT_ += dt) >= p_.directClearS) braked_ = false;
         if (braked_) {
@@ -516,6 +519,100 @@ ControlCmd ScriptMode::fly_(WorldState& s, float dt, bool goal, float bearing, f
     s.missionLegCapM = goal ? capM : 0.f;
     s.missionGo = true;
     return mission_.update(s, dt);
+}
+
+// Where it has been: a point a metre, the last trailMax. Coming back to an
+// earlier point drops the loop between.
+void ScriptMode::track_(const WorldState& s) {
+    if (!s.estValid || way_ == Way::BACK) return;
+    if (!trail_.empty() &&
+        std::hypot(s.estPe - trail_.back().e, s.estPn - trail_.back().n) < p_.trailStepM) return;
+    for (size_t i = 0; i + 2 < trail_.size(); ++i)
+        if (std::hypot(s.estPe - trail_[i].e, s.estPn - trail_[i].n) < 0.9 * p_.trailStepM) {
+            trail_.resize(i);
+            break;
+        }
+    trail_.push_back({s.estPe, s.estPn});
+    while (int(trail_.size()) > p_.trailMax) trail_.pop_front();
+}
+
+bool ScriptMode::goAround_(WorldState& s, float dt, float bearing, float dist, ControlCmd& c) {
+    const double off = std::hypot(s.estPe - stoodE_, s.estPn - stoodN_);
+    if (way_ != Way::DIRECT) roundT_ += dt;
+    if (way_ == Way::DIRECT) {
+        c = fly_(s, dt, true, bearing, dist, dist);
+        // Held, or creeping up to it and held again: the same place.
+        if (braked_) heldT_ += dt;
+        else if (off > 2.0 * p_.roundOffM) heldT_ = 0;
+        if (braked_ && heldT_ <= dt + 1e-6) { stoodE_ = s.estPe; stoodN_ = s.estPn; }
+        if (!p_.wayRound || heldT_ < p_.roundAfterS || roundT_ >= p_.roundMaxS) return true;
+        way_ = Way::ROUND; heldT_ = 0;
+        stoodE_ = s.estPe; stoodN_ = s.estPn;
+        nearest_ = dist; nearestT_ = roundT_;
+        return true;
+    }
+    if (way_ == Way::BACK) {
+        // Back along its own track, facing the way it goes: the brake still looks.
+        while (!trail_.empty() && std::hypot(s.estPe - trail_.back().e, s.estPn - trail_.back().n) < 0.7) {
+            if (trail_.size() > 1) {
+                const TrailPt& a = trail_[trail_.size() - 1];
+                const TrailPt& b = trail_[trail_.size() - 2];
+                backLeft_ -= std::hypot(a.e - b.e, a.n - b.n);
+            }
+            trail_.pop_back();
+        }
+        if (backLeft_ > 0 && !trail_.empty() && heldT_ < p_.roundAfterS) {
+            const double de = trail_.back().e - s.estPe, dn = trail_.back().n - s.estPn;
+            const float b = float(wrap360(std::atan2(de, dn) / kD2R)), d = float(std::hypot(de, dn));
+            const float err = float(wrap180(b - s.vehYawDeg));
+            const float at = corridorAt_(s, b, d, p_.backHalfWidthM);
+            const bool blocked = at >= 0.f && at < 1.5f;
+            c = hover_();
+            c.yaw = yawTo_(err);
+            if (std::fabs(err) < 15.f && !blocked) c.pitch = 0.6f * p_.directPitch;
+            heldT_ = blocked ? heldT_ + dt : 0;
+            s.missionActive = true;
+            s.missionPhase = "DIRECT";
+            status_ += fmt(" -- BOXED IN: back along its track, %.0f m to go", backLeft_);
+            return true;
+        }
+        way_ = Way::ROUND; heldT_ = 0; braked_ = false;
+        stoodE_ = s.estPe; stoodN_ = s.estPn;
+        nearest_ = dist; nearestT_ = roundT_;
+    }
+    // ROUND: the certified cycle, toward the place (or to a side of it).
+    const float want = float(wrap360(bearing + side_));
+    direct_ = false;
+    if (!faceFirst_(s, want, c)) c = fly_(s, dt, true, want, side_ != 0.f ? 0.f : dist, 0.f);
+    direct_ = true;
+    status_ += " -- finding a way round";
+    // Off to that side it went, by most of what it came back (or it would turn
+    // straight into the same pocket again): now for the place.
+    if (side_ != 0.f && off > std::max(2.0, 0.8 * p_.backM * backs_)) {
+        side_ = 0.f;
+        nearest_ = dist; nearestT_ = roundT_;
+    }
+    if (dist < nearest_ - 1.0) { nearest_ = dist; nearestT_ = roundT_; }
+    const MissionController::Phase ph = mission_.phase();
+    // Boxed in: the cycle says so, or it goes to and fro and comes no nearer
+    // (in a pocket each short leg counts as progress to it, for minutes).
+    if (missionOn_ && (ph == MissionController::Phase::STUCK || roundT_ - nearestT_ > p_.boxedS)) {
+        if (backs_ >= p_.backTries || trail_.size() < 2 || roundT_ >= p_.roundMaxS) return false;
+        side_ = (backs_ % 2 == 0 ? 1.f : -1.f) * p_.backSideDeg;
+        backLeft_ = p_.backM * ++backs_;
+        way_ = Way::BACK; heldT_ = 0;
+        if (missionOn_) { mission_.enable(false); missionOn_ = false; }
+        return true;
+    }
+    // Between legs, off the spot, and the straight line SEEN clear (fly_ looks
+    // along it): direct again.
+    const bool between = !missionOn_ || ph == MissionController::Phase::SETTLE || ph == MissionController::Phase::THINK;
+    const bool seen = s.voxProxN > 0 && s.tickMonoS - s.voxProxStampS <= p_.directProxStaleS;
+    if (between && off >= p_.roundOffM && seen && std::fabs(wrap180(bearing - s.vehYawDeg)) < 20.0 &&
+        corridorAt_(s, bearing, dist, p_.directHalfWidthM) < 0.f) {
+        way_ = Way::DIRECT; heldT_ = 0; braked_ = false; brakeClearT_ = 0; side_ = 0.f;
+    }
+    return true;
 }
 
 bool ScriptMode::faceFirst_(const WorldState& s, float bearing, ControlCmd& c) {
@@ -568,6 +665,7 @@ void ScriptMode::next_(int pc) {
     // Each step starts its loops from rest: no integral carried over, no
     // derivative kick from where the last one left the target point.
     pidYaw_.reset(); pidStrafe_.reset(); pidVert_.reset(); pidRange_.reset(); pidTrack_.reset();
+    way_ = Way::DIRECT; heldT_ = roundT_ = backLeft_ = 0; backs_ = 0; side_ = 0.f;
 }
 
 void ScriptMode::finish_(WorldState& s, bool failed, const std::string& why) {
@@ -642,6 +740,7 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
         finish_(s, true, fmt("STOPPED: outside the %.0f m fence", prog_.fenceM));
         return out(hover_());
     }
+    track_(s);
     // OBJECT MEMORY: every watched object measured this tick is remembered
     // where it was seen -- and stays remembered, for memoryS, once it leaves
     // the view (under the aircraft, behind it).
@@ -1261,8 +1360,18 @@ ControlCmd ScriptMode::update(WorldState& s, const ControlCtx& ctx) {
                     s.missionGlideDeg = float(std::max(-double(p_.maxGlideDeg),
                                                        std::min(double(p_.maxGlideDeg), g)));
                 }
-                ControlCmd c = fly_(s, float(dt), true, float(brg), float(dist), float(dist));
-                if (hasAlt && direct_) c.throttle = vertTo_(s, wantU);   // DIRECT: together
+                ControlCmd c;
+                if (direct_) {
+                    if (!goAround_(s, float(dt), float(brg), float(dist), c)) {
+                        if (!fail(in, "boxed in on the way: no way round, and none from further back")) return out(hover_());
+                        continue;
+                    }
+                    // Looking for a way is not flying there: the goto's clock waits.
+                    if (way_ != Way::DIRECT && roundT_ < p_.roundMaxS) opT_ = std::max(0.0, opT_ - dt);
+                    if (hasAlt) c.throttle = vertTo_(s, wantU);          // together
+                } else {
+                    c = fly_(s, float(dt), true, float(brg), float(dist), float(dist));
+                }
                 if (hasAlt) status_ += fmt(", height %.1f -> %.1f m", s.vehAltM, wantU);
                 return out(c);
             }

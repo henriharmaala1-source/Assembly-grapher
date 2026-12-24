@@ -276,6 +276,15 @@ struct EnvConfig {
     // always available in known-free space). Off by default, so every
     // number measured before it stays comparable.
     bool  brakeMask = false;
+    // THE AIRCRAFT KNOWS ITS HEIGHT over where it stood (the FC's baro), and
+    // never goes under a floor (ScriptMode's minAltM). The planners here were
+    // told nothing: a camera looking ahead never sees the ground under it, so
+    // unknown passed the veto and they sank from 1.5 m until the body touched --
+    // 46 of the maze's 61 contacts. So no primitive may take the body nearer
+    // than heightMarginM to the level of the ground at the start. Level ground is
+    // what it assumes; where the ground rises, only the camera can tell.
+    bool  knowHeight = true;
+    float heightMarginM = 0.10f;
 
     // A WAY TO STOP IN WHAT IS KNOWN (bench --backup CORE; SUPER, Ren et al.,
     // Science Robotics 2025). A primitive may run on into unknown space, but

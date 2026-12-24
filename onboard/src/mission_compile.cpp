@@ -938,8 +938,8 @@ private:
             if (m == "direct" && !warnedDirect_) {
                 warnedDirect_ = true;
                 warn(L, t.col, "nav direct: goto, over and approach fly straight lines that only a depth "
-                               "BRAKE checks -- it stops for what the camera sees in the way, it does not "
-                               "go round it; fly above them (climb) and keep the fence tight");
+                               "BRAKE checks -- it stops for what the camera sees in the way. Only a goto "
+                               "then looks for a way round; fly above things (climb) and keep the fence tight");
             }
             endStatement(); return false;
         }

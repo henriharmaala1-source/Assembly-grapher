@@ -757,7 +757,23 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
     // (LocaliseParams::flatLevelsUp).
     geo::LocaliseParams lpFind = lp;
     lpFind.flatLevelsUp = 2;
-    double findLogT = -1e9;
+    double findLogT = -1e9, fixLogT = -1e9;
+    // What the last looks said: the position in the learned frame, and what it
+    // makes of the VIO's (fix minus VIO), which is what drifts slowly.
+    struct FindFix { double t, dE, dN, e, n; bool fine; };
+    static constexpr size_t kFixes = 7;
+    std::deque<FindFix> fixes;
+    auto fixMedian = [&](double& oe, double& on) {
+        std::vector<double> es, ns;
+        for (const FindFix& q : fixes) if (q.fine) { es.push_back(q.dE); ns.push_back(q.dN); }
+        if (es.size() < 3) {                       // too few fine ones: all of them
+            es.clear(); ns.clear();
+            for (const FindFix& q : fixes) { es.push_back(q.dE); ns.push_back(q.dN); }
+        }
+        std::sort(es.begin(), es.end());
+        std::sort(ns.begin(), ns.end());
+        oe = es[es.size() / 2]; on = ns[ns.size() / 2];
+    };
     // MID-TRIP PLACE FIXES (docs/place_and_vio.md, section 7): on the trip and
     // the way back, once a second, the camera localised against the spot and
     // the views this flight learned on the way (learned while trusted, used
@@ -817,10 +833,9 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
     double tgtN = 0, tgtE = 0, tgtD = 0;                          // the target, FC local NED
     bool haveTgt = false;
     double errReturn = -1, errFound = -1, vioErrReturn = -1;
-    int finds = 0, findOk = 0, corrSteps = 0;
+    int finds = 0, findOk = 0;
     std::string findWhy;
     double lastCorr = -1;
-    std::vector<cv::Point2d> fixBuf;      // close in: fine fixes since the last move (E, N corrections)
     bool findLow = false;                 // the second look, from 15 m
     double errHigh = -1;                  // truly off the spot when found from high up
     cv::Mat learnImg;
@@ -1251,6 +1266,16 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                     const double k = dd > mx ? mx / dd : 1.0;
                     pfOffE += k * dE; pfOffN += k * dN;
                 }
+                if (dvio.started() && (ph == FIND || ph == DESCEND) && !fixes.empty()) {
+                    // OVER THE SPOT THE CAMERA CORRECTS THE POSITION, all the
+                    // time, slewed as on the trip; the target stands still.
+                    double oe, on;
+                    fixMedian(oe, on);
+                    const double dE = oe - pfOffE, dN = on - pfOffN, dd = std::hypot(dE, dN);
+                    const double mx = 0.1;                    // 1 m/s at 10 Hz
+                    const double k = dd > mx ? mx / dd : 1.0;
+                    pfOffE += k * dE; pfOffN += k * dN;
+                }
                 VisionOdom v;
                 v.rollDeg = tel.rollDeg; v.pitchDeg = tel.pitchDeg; v.yawDeg = tel.yawDeg;
                 v.quality = 80;
@@ -1387,17 +1412,23 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                             "down on the VIO alone\n", simT - simStart, findOk, finds, findWhy.c_str());
                 target(fcN, fcE, ekfD0 - 8.0);
                 setPh(DESCEND, simT);
-            } else if (ph == FIND && simT - lastFindT >= 0.4 && simT - phT > 1.0 && arrived(0.6)) {
-                // SETTLED (2 s slow at the target): where does the camera say we
-                // are, in the frame it learned in? Far off (> 5 m), the first
-                // fix is flown at once; close in, only fine ones (level <= 2,
-                // >= 25 inliers) count, and the MEDIAN of three is flown -- the
-                // first sortie took single fixes and two noisy ones (a coarse
-                // level-3, 4.7 m for a true 1.5) walked it from 1.1 m to 2.9.
+            } else if (ph == FIND && simT - lastFindT >= 0.4 && simT - phT > 1.0 && dvio.valid() && fcSp < 1.5 &&
+                       std::hypot(dvio.imuRoll(), dvio.imuPitch()) < 12.0) {
+                // WHERE DOES THE CAMERA SAY IT IS, in the frame it learned in? Asked
+                // two and a half times a second and held against the VIO: the median
+                // of the last fixes' offsets is the position from then on (above),
+                // and ArduPilot holds the spot on it.
+                //
+                // It used to wait until the aircraft stood still, take three
+                // fixes, move the TARGET by their median and wait again. Between
+                // times it hovered on the VIO, whose scale is wrong over the
+                // clearing: 0.4 to 1.5 m off and hunting, for 45 s, over a spot
+                // the camera had to within 0.3 m in 39 looks of 41 (2026-12-24).
                 lastFindT = simT;
                 ++finds;
                 const geo::Fix fx = geo::localise(down.grey(), down.cam(), prior(), 40.0, mem, lpFind);
                 lastFix = fx;
+                if (!fx.ok) findWhy = "no match: " + fx.why;
                 if (!fx.ok && simT - findLogT >= 10.0) {
                     findLogT = simT;
                     std::printf("[sitl] t=%.1f s  looking (%d of %d matched): level %d, %d textured cells -- %s\n",
@@ -1405,64 +1436,47 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                 }
                 if (fx.ok) {
                     ++findOk;
-                    // The fix is the camera's ground point; the spot was too.
-                    const double cE = spotE - fx.e, cN = spotN - fx.n;
-                    lastCorr = std::hypot(cE, cN);
+                    lastCorr = std::hypot(spotE - fx.e, spotN - fx.n);     // the fix is the camera's ground point; the spot was too
                     char wb[64];
                     std::snprintf(wb, sizeof wb, "the camera says %.2f m off", lastCorr);
                     findWhy = wb;
-                    std::printf("[sitl] t=%.1f s  FOUND: the camera says %.2f m off the spot (%d inliers, level %d); "
-                                "truly %.2f m\n", simT - simStart, lastCorr, fx.inliers, fx.level,
-                                std::hypot(tp.e - spotTrueE, tp.n - spotTrueN));
                     // FINE: from the finest level this height supports, or the next.
                     const int lh = geo::levelFor(float(std::max(1.0, dvio.rangefinder())) / down.cam().fx);
-                    const bool fine = fx.level <= lh + 1 && fx.inliers >= 25;
-                    auto fly = [&](double dN, double dE) {
-                        // The FC's frame is the VIO's: the same offset in it is the way to the spot.
-                        target(fcN + dN, fcE + dE, holdD);
-                        slowSince = -1;
-                        fixBuf.clear();
-                        ++corrSteps;
-                    };
-                    if (lastCorr > 5.0) fly(cN, cE);
-                    else if (fine) {
-                        fixBuf.push_back({cE, cN});
-                        if (fixBuf.size() >= 3) {
-                            std::vector<double> es, ns;
-                            for (const cv::Point2d& q : fixBuf) { es.push_back(q.x); ns.push_back(q.y); }
-                            std::sort(es.begin(), es.end());
-                            std::sort(ns.begin(), ns.end());
-                            const double mE = es[es.size() / 2], mN = ns[ns.size() / 2];
-                            const double tol = findLow ? 0.4 : 1.5;
-                            if (std::hypot(mE, mN) < tol || corrSteps >= 12) {
-                                const double now = std::hypot(tp.e - spotTrueE, tp.n - spotTrueN);
-                                if (!findLow) {
-                                    // FOUND FROM HIGH UP: down to 15 m over it and again, finer.
-                                    errHigh = now;
-                                    std::printf("[sitl] t=%.1f s  FOUND IT FROM %.0f m (median of 3: %.2f m): truly %.2f m off "
-                                                "(was %.2f m); down to 15 m to look closer\n", simT - simStart,
-                                                double(a.altM), std::hypot(mE, mN), now, errReturn);
-                                    findLow = true;
-                                    holdD = ekfD0 - 15.0;
-                                    target(fcN, fcE, holdD);
-                                    slowSince = -1;
-                                    fixBuf.clear();
-                                    corrSteps = 0;
-                                } else {
-                                    errFound = now;
-                                    std::printf("[sitl] t=%.1f s  OVER THE SPOT by the camera (median of 3: %.2f m): truly "
-                                                "%.2f m off it (was %.2f m)\n", simT - simStart, std::hypot(mE, mN), errFound,
-                                                errReturn);
-                                    target(fcN, fcE, ekfD0 - 8.0);   // 8 m over the take-off height
-                                    setPh(DESCEND, simT);
-                                }
-                            } else {
-                                fly(mN, mE);
-                            }
-                        }
+                    fixes.push_back({simT, fx.e - dvio.e(), fx.n - dvio.n(), fx.e, fx.n,
+                                     fx.level <= lh + 1 && fx.inliers >= 25});
+                    while (fixes.size() > kFixes) fixes.pop_front();
+                    if (simT - fixLogT >= 2.0) {
+                        fixLogT = simT;
+                        std::printf("[sitl] t=%.1f s  the camera says %.2f m off the spot (%d inliers, level %d); truly %.2f m\n",
+                                    simT - simStart, lastCorr, fx.inliers, fx.level,
+                                    std::hypot(tp.e - spotTrueE, tp.n - spotTrueN));
                     }
-                } else {
-                    findWhy = "no match: " + fx.why;
+                    // THERE: the last seven looks, all taken in the last 5 s, put it
+                    // on the spot by their median, and it is slow.
+                    std::vector<double> es, ns;
+                    int fine = 0;
+                    for (const FindFix& q : fixes) { es.push_back(q.e); ns.push_back(q.n); fine += q.fine; }
+                    std::sort(es.begin(), es.end());
+                    std::sort(ns.begin(), ns.end());
+                    const double off = std::hypot(es[es.size() / 2] - spotE, ns[ns.size() / 2] - spotN);
+                    const bool there = fixes.size() >= kFixes && simT - fixes.front().t <= 5.0 && 2 * fine > int(kFixes) &&
+                                       fcSp < 0.5 && off < (findLow ? 0.4 : 1.5);
+                    if (there && !findLow) {
+                        // FROM HIGH UP: down to 15 m over it and again, finer.
+                        errHigh = std::hypot(tp.e - spotTrueE, tp.n - spotTrueN);
+                        std::printf("[sitl] t=%.1f s  FOUND IT FROM %.0f m (median of %zu: %.2f m): truly %.2f m off "
+                                    "(was %.2f m); down to 15 m to look closer\n", simT - simStart, double(a.altM), kFixes,
+                                    off, errHigh, errReturn);
+                        findLow = true;
+                        holdD = ekfD0 - 15.0;
+                        target(spotN - f.spawnN(), spotE - f.spawnE(), holdD);
+                    } else if (there && std::fabs(tel.localD - holdD) < 1.0) {
+                        errFound = std::hypot(tp.e - spotTrueE, tp.n - spotTrueN);
+                        std::printf("[sitl] t=%.1f s  OVER THE SPOT by the camera (median of %zu: %.2f m): truly "
+                                    "%.2f m off it (was %.2f m)\n", simT - simStart, kFixes, off, errFound, errReturn);
+                        target(spotN - f.spawnN(), spotE - f.spawnE(), ekfD0 - 8.0);   // 8 m over the take-off height
+                        setPh(DESCEND, simT);
+                    }
                 }
             } else if (ph == DESCEND && arrived(0.8)) {
                 plant.fc().setMode(FcMode::LAND);

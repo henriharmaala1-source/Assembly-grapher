@@ -30,6 +30,7 @@
 // SCRIPT, check the status line, then GO. GO off pauses it in a hover.
 // ---------------------------------------------------------------------------
 
+#include <deque>
 #include <functional>
 #include <string>
 #include <vector>
@@ -72,6 +73,27 @@ public:
         float directStopM      = 1.2f;   // the corridor's end: this far past the place it is going to
         float directClearS     = 1.0f;
         float directProxStaleS = 0.5f;
+        // THE WAY ROUND. A brake alone stands behind a tree for ever: all four
+        // no-GPS tours ended so (nav-sim/docs/dock.md), a metre's sidestep from
+        // an open way. Held for roundAfterS (a person or a car gets that long to
+        // pass), a DIRECT goto is flown by the certified cycle instead -- the
+        // voxel map, which finds a way past -- until it is a little way off and
+        // the straight line is seen clear.
+        // BOXED IN, it goes back along ITS OWN TRACK, backM and then farther
+        // each time, and looks again from there, a side at a time. That needs no
+        // map of the world: over the last tens of metres the estimate is good to
+        // decimetres, and where it has just flown is known to be open.
+        bool  wayRound    = true;
+        float roundAfterS = 8.f;
+        float roundOffM   = 0.8f;      // this far from where it stood, before the straight line is tried
+        float backM       = 5.f;
+        int   backTries   = 3;
+        float backSideDeg = 50.f;      // the first leg after going back: this far to one side, then the other
+        float boxedS      = 30.f;      // looking this long, and no nearer the place: boxed in
+        float backHalfWidthM = 0.45f;  // going back the brake looks this wide: it has just flown there
+        float roundMaxS   = 240.f;     // a goto's own clock stands still for at most this long
+        float trailStepM  = 1.f;       // the track: a point a metre, the last trailMax of them
+        int   trailMax    = 80;
         float newRadiusM   = 3.f;      // `new`: farther than this from anything visited
         // A path's anchor follows each new measurement of its object by this
         // fraction per tick it is in view (a smoothed re-grounding, not a jump).
@@ -205,6 +227,7 @@ private:
     // `endM` > 0: the leg ENDS there (a goto's place), so DIRECT's brake looks
     // no farther; a leg cap that is not a destination leaves it at 0.
     ControlCmd fly_(WorldState& s, float dt, bool goal, float bearing, float capM, float endM = 0.f);
+    float corridorAt_(const WorldState& s, float bearing, float endM, float halfWidthM) const;
     // Turn onto `bearing` first, if it is outside what the camera can certify
     // -- but only BETWEEN legs (op start, or the cycle settling after one),
     // never mid-leg and never while the cycle is looking round (THINK/SCAN):
@@ -270,6 +293,21 @@ private:
     bool braked_ = false;     // `nav direct`'s depth brake is holding it
     double brakeClearT_ = 0;  // ...and how long the corridor has been clear
     float brakeAtM_ = -1.f;   // nearest return in the corridor, this tick (-1 none)
+    // The way round (Params::wayRound).
+    enum class Way { DIRECT, ROUND, BACK };
+    Way way_ = Way::DIRECT;
+    double heldT_ = 0;            // held by the brake, without a break
+    double roundT_ = 0;           // ...and spent on ways round, in this goto
+    double stoodE_ = 0, stoodN_ = 0;     // where it was held
+    double backLeft_ = 0;         // metres of track still to go back along
+    int backs_ = 0;               // times it has
+    double nearest_ = 0, nearestT_ = 0;  // the nearest it has been to the place on this way round, and when
+    float side_ = 0.f;            // degrees off the goal the next leg is looked for
+    struct TrailPt { double e, n; };
+    std::deque<TrailPt> trail_;
+    void track_(const WorldState& s);
+    // A DIRECT goto's tick. False: boxed in, and nothing left to try.
+    bool goAround_(WorldState& s, float dt, float bearing, float dist, ControlCmd& c);
     double noPosT_ = 0;
     PositionHealth health_;   // the same checks MissionController runs (position_health.hpp)
     double anchorStamp_ = -1e9;   // the measurement the anchor last moved on

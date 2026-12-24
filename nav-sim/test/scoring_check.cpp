@@ -118,6 +118,34 @@ static void bench() {
     check(agree == n, "no episode under the body's radius is scored clean");
 }
 
+// EnvConfig::knowHeight: told how high it is, a planner does not sink onto the
+// ground its camera cannot see.
+static void height() {
+    std::printf("the planners' height\n");
+    int below[2] = {0, 0};
+    float lowest = 9.f;
+    for (int knows : {0, 1})
+        for (int seed : {106, 110}) {                       // both sank within 20 m
+            EnvConfig c;
+            c.objective = EnvConfig::RANGE; c.world = "maze"; c.seed = unsigned(seed); c.maxSteps = 260;
+            c.truthDepth = true; c.horizonS = 0.6f; c.knowHeight = knows != 0;
+            VoxelEnv e(c);
+            unsigned rng = unsigned(seed) * 7919u + unsigned(BaselinePolicy::FreeM) * 104729u;
+            EnvStep st;
+            for (int t = 0; t < c.maxSteps && !st.done; ++t) {
+                st = e.step(chooseIn(BaselinePolicy::FreeM, e, rng));
+                float x, y, z;
+                e.position(x, y, z);
+                if (knows) lowest = std::min(lowest, z);
+            }
+            below[knows] += st.collisions && st.hitBelow;
+        }
+    std::printf("  freeM onto the ground: %d of 2 not knowing, %d of 2 knowing; lowest then %.2f m\n", below[0], below[1],
+                double(lowest));
+    check(below[0] == 2, "without its height it sinks onto the ground");
+    check(below[1] == 0, "with it, it does not");
+}
+
 // An airframe moved along a path by hand, with an estimate of its own.
 struct Rails : kshow::Plant {
     bool passenger = false;
@@ -190,6 +218,7 @@ static void flights() {
 int main() {
     clearance();
     bench();
+    height();
     flights();
     std::printf(fails ? "scoring_check: %d FAILED\n" : "scoring_check: all passed\n", fails);
     return fails ? 1 : 0;

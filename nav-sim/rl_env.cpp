@@ -92,6 +92,7 @@ struct VoxelEnv::Impl {
     bool  egoKHavePrev = false;
     float egoKPrev[3] = {0, 0, 0};
     float startZ = 0.f;
+    float groundZ = -1e9f;                   // under the start: see EnvConfig::knowHeight
 
     Impl(const TrajParams& tp) : traj(tp) {}
 
@@ -924,6 +925,14 @@ void VoxelEnv::reset(const std::string& world, unsigned seed) {
     // sampling and the clearance nudge have all had their say. Seeding the
     // trail any earlier drew a line from the previous episode's last position.
     I.startX = I.px; I.startY = I.py; I.startZ = I.pz;
+    // The ground it took off from: the lowest thing under the start and round
+    // it, so that a branch below is not taken for the ground.
+    I.groundZ = 1e9f;
+    for (int k = 0; k < 9; ++k) {
+        const float th = k * sim::PI_F / 4.f, r = k < 8 ? 1.5f : 0.f;
+        I.groundZ = std::min(I.groundZ, I.pz - I.world.raycast(I.px + r * std::cos(th), I.py + r * std::sin(th), I.pz,
+                                                                0.f, 0.f, -1.f, 60.f));
+    }
     {
         EgoParams ep;
         ep.robotR = cfg_.robotR;
@@ -1225,6 +1234,11 @@ void VoxelEnv::buildObservation() {
             ok = v * tp.reactS + v * v / (2.f * tp.decelMs2) <= usable;
         }
         if (ok && backupNow) ok = backupClear(size_t(i), e.speed);
+        if (ok && cfg_.knowHeight) {
+            // Never lower than the body needs; and if it is already lower, only up.
+            const float least = std::min(I.groundZ + cfg_.robotR + cfg_.heightMarginM, I.pz) - 1e-3f;
+            for (const auto& q : I.traj.primPoints(size_t(i))) ok = ok && I.pz + q[2] >= least;
+        }
         if (ok) ++nAdm;
         if (ok || !cfg_.maskUnsafe) mask_[i] = 1;
         sumFree += e.freeM; maxFree = std::max(maxFree, e.freeM);

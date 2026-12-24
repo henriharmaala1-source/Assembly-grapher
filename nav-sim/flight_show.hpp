@@ -264,7 +264,7 @@ private:
     std::unique_ptr<ScriptMode> script_;
     bool scriptEnded_ = false;
     WorldModel wm_;
-    float v_ = 0.f;
+    float v_ = 0.f, vr_ = 0.f;     // forward, and to the right
     int   ticks_ = 0, lastResets_ = -1;
     std::string phase_;
     bool  inContact_ = false;

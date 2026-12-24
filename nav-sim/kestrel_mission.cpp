@@ -147,6 +147,10 @@ int sim(const std::vector<std::string>& a) {
         if (key != last) {
             std::printf("  t=%6.1f s  %s\n", f.stats().timeS, now.c_str());
             last = key;
+        } else if (t % int(10.f / kshow::FlightShow::kDt) == 0) {
+            // ...and where it is, every 10 s: a flight that gives up is read back from this.
+            std::printf("  t=%6.1f s    at %.1f, %.1f up %.1f hdg %03.0f  %-7s %s\n", f.stats().timeS, w.estPe, w.estPn,
+                        w.vehAltM, std::fmod(w.vehYawDeg + 360.f, 360.f), w.missionPhase.c_str(), f.script()->status().c_str());
         }
     }
     const kshow::FlightStats& st = f.stats();

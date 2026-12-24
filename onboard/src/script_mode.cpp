@@ -691,10 +691,14 @@ bool ScriptMode::goAround_(WorldState& s, float dt, float bearing, float dist, C
     if (w.ok) status_ += fmt(" -- finding a way round: %.0f m by what it remembers, first to %03.0f", w.lenM, w.brgDeg);
     else status_ += taking_ ? fmt(" -- finding a way round: the one seen to %03.0f", takeBrg_) : " -- finding a way round";
     if (dist < nearest_ - 1.0) { nearest_ = dist; nearestT_ = roundT_; }
+    // Facing the way it was told, and nothing certified there: not asked again.
+    const MissionController::Phase ph = mission_.phase();
+    if (w.ok && missionOn_ && ph == MissionController::Phase::SCAN && std::fabs(wrap180(w.brgDeg - s.vehYawDeg)) < 20.0) {
+        if ((refusedT_ += dt) > p_.refusedAfterS) { route_.refuse(s, w.brgDeg); refusedT_ = 0; }
+    } else if (ph != MissionController::Phase::SCAN) refusedT_ = 0;
     // On a way it knows, going away from the place is no sign of being boxed in;
     // not getting on is.
     if (w.ok && std::hypot(s.estPe - onE_, s.estPn - onN_) > 1.5) { onE_ = s.estPe; onN_ = s.estPn; nearestT_ = roundT_; }
-    const MissionController::Phase ph = mission_.phase();
     // Boxed in: the cycle says so, or it goes to and fro and comes no nearer
     // (in a pocket each short leg counts as progress to it, for minutes).
     if ((missionOn_ && (ph == MissionController::Phase::STUCK || roundT_ - nearestT_ > p_.boxedS)) ||

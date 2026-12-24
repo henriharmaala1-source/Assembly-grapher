@@ -217,9 +217,9 @@ void FlightShow::telemetry() {
         s.tickMonoS = monoNowS();
         s.missionGo = true;
         if (p_.plant && p_.plant->telemetry(s.tickMonoS, s)) return;      // what the aircraft knows
-        s.vehYawDeg = truth_.yawDeg; s.vehGroundspeed = std::fabs(v_);
+        s.vehYawDeg = truth_.yawDeg; s.vehGroundspeed = std::hypot(v_, vr_);
         s.estValid = true; s.estPe = truth_.e; s.estPn = truth_.n;
-        s.estSpeed = std::fabs(v_);
+        s.estSpeed = std::hypot(v_, vr_);
         s.vehAltM = truth_.u - floorZ_;
         if (p_.vio || p_.slam) { s.vehRollDeg = truth_.rollDeg; s.vehPitchDeg = truth_.pitchDeg; }
         s.vehArmed = true;                 // it only runs airborne
@@ -397,7 +397,9 @@ void FlightShow::tick() {
         legs_.push_back(l);
     }
     phase_ = s.missionPhase;
-    if (phase_ == "STUCK") {
+    // The end of a MissionController flight -- not of a script's: that goes back and
+    // tries elsewhere. (It stopped the clock under it, and the retreat with it.)
+    if (phase_ == "STUCK" && !script_) {
         stats_.stuck = true;
         if (p_.plant) score(true, false, dt);
         return;
@@ -420,7 +422,10 @@ void FlightShow::tick() {
         // into the floor slab.
         truth_.u = std::max(floorZ_ + 0.2f, truth_.u + c.throttle * 0.8f * dt);
         const float a = truth_.yawDeg * kPi / 180.f;
-        truth_.e += std::sin(a) * v_ * dt; truth_.n += std::cos(a) * v_ * dt;
+        // ...and roll -> sideways, the same: the script keeps off a wall beside it.
+        vr_ += (c.roll * vPerPitch - vr_) * dt / tau;
+        truth_.e += (std::sin(a) * v_ + std::cos(a) * vr_) * dt;
+        truth_.n += (std::cos(a) * v_ - std::sin(a) * vr_) * dt;
     }
     ++ticks_;
     score(true, false, dt);

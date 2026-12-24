@@ -36,6 +36,9 @@ public:
         float nearCost = 2.5f;
         float staleM   = 60.f;     // flown since a wall was seen: no longer certain...
         float staleCost = 8.f;     // ...passable at this
+        float refusedCost = 10.f;  // where the voxel map would not certify a leg (refuse())
+        float refusedForM = 25.f;  // ...until this much has been flown since
+        float keepWay  = 0.7f;     // the way last chosen costs this much of its price: two of a length do not take turns
         float lookM    = 5.f;      // how far along the way the bearing is taken
         double everyS  = 1.5;      // a search
         double ringStaleS = 0.5;
@@ -50,7 +53,7 @@ public:
 
     LocalRoute() = default;
     explicit LocalRoute(const Params& p) : p_(p) {}
-    void reset() { cells_.clear(); had_ = false; way_ = Way(); wayT_ = -1e9; flown_ = 0; }
+    void reset() { cells_.clear(); last_.clear(); had_ = false; way_ = Way(); wayT_ = -1e9; flown_ = 0; }
     bool on() const { return p_.on; }
 
     // Every tick: what the ring sees now.
@@ -94,12 +97,26 @@ public:
         return way_;
     }
 
+    // THE VOXEL MAP WOULD NOT CERTIFY A LEG THAT WAY (undergrowth, a branch, air it
+    // has not confirmed: the ring sees none of them). Dear for a while, so that the
+    // next search looks elsewhere instead of asking again.
+    void refuse(const WorldState& s, float brgDeg) {
+        if (cells_.empty()) return;
+        const float b = brgDeg * kRad, se = std::sin(b), cn = std::cos(b);
+        for (float r = 0.7f; r <= 2.4f; r += 0.5f * p_.cellM)
+            for (float q = -0.5f; q <= 0.51f; q += 0.25f) {
+                Cell& c = at_(idx_(s.estPe + r * se + q * cn), idx_(s.estPn + r * cn - q * se));
+                c.refusedAt = flown_;
+            }
+        wayT_ = -1e9;
+    }
+
 private:
     static constexpr float kRad = 3.14159265f / 180.f;
     static constexpr int kMargin = 2;
     struct Cell {
         int32_t x = INT32_MIN, y = INT32_MIN;                     // whose cell this slot holds
-        float e = 0, n = 0, at = 0;
+        float e = 0, n = 0, at = 0, refusedAt = -1e9f;
         double ring = -1e9;
         int hits = 0;
         bool seen = false;
@@ -126,6 +143,7 @@ private:
             for (int i = 0; i < N; ++i) {
                 const Cell* c = get_(x0 + i, y0 + j);
                 if (c && c->seen) cost_[L(i, j)] = 1.f;
+                if (c && flown_ - c->refusedAt < p_.refusedForM) cost_[L(i, j)] = p_.refusedCost;
             }
         const int R = int(std::ceil(p_.softM / p_.cellM)) + 1;
         for (int j = 0; j < N; ++j)
@@ -148,6 +166,11 @@ private:
             for (int a = -1; a <= 1; ++a)
                 if (cost_[L(sx + a, sy + b)] < 0) cost_[L(sx + a, sy + b)] = p_.staleCost;
 
+        for (const auto& c : last_) {
+            const int i = c.first - x0, j = c.second - y0;
+            if (i >= 0 && j >= 0 && i < N && j < N && cost_[L(i, j)] > 0) cost_[L(i, j)] *= p_.keepWay;
+        }
+
         // The place, or the edge of the map on the way to it.
         double te = ge, tn = gn;
         const double half = (N / 2 - kMargin) * p_.cellM, farM = std::max(std::fabs(ge - s.estPe), std::fabs(gn - s.estPn));
@@ -155,7 +178,7 @@ private:
         const int tx = std::clamp(idx_(te) - x0, 0, N - 1), ty = std::clamp(idx_(tn) - y0, 0, N - 1);
 
         // A*, from here to within 1.2 m of it.
-        const auto h = [&](int i, int j) { return std::hypot(float(i - tx), float(j - ty)); };
+        const auto h = [&](int i, int j) { return p_.keepWay * std::hypot(float(i - tx), float(j - ty)); };
         dist_.assign(size_t(N * N), 1e9f);
         from_.assign(size_t(N * N), -1);
         using Q = std::pair<float, int>;
@@ -168,7 +191,7 @@ private:
             open.pop();
             const int i = k % N, j = k / N;
             if (f > dist_[size_t(k)] + h(i, j) + 1e-3f) continue;
-            if (h(i, j) * p_.cellM <= 1.2f) { end = k; break; }
+            if (h(i, j) * p_.cellM <= 1.2f * p_.keepWay) { end = k; break; }
             for (int b = -1; b <= 1; ++b)
                 for (int a = -1; a <= 1; ++a) {
                     if (!a && !b) continue;
@@ -183,6 +206,8 @@ private:
         path_.clear();
         for (int k = end; k >= 0; k = from_[size_t(k)]) path_.push_back(k);
         std::reverse(path_.begin(), path_.end());
+        last_.clear();
+        for (const int k : path_) last_.push_back({x0 + k % N, y0 + k / N});
         way_.ok = true;
         way_.lenM = float(path_.size()) * p_.cellM;
         // The farthest point of it in a straight line from here.
@@ -206,6 +231,7 @@ private:
     std::vector<Cell> cells_;
     std::vector<float> cost_, dist_;
     std::vector<int> from_, path_;
+    std::vector<std::pair<int, int>> last_;                       // the way last chosen
     Way way_;
     double wayT_ = -1e9, ringT_ = -1e9, lastE_ = 0, lastN_ = 0, ge_ = 1e9, gn_ = 1e9;
     float flown_ = 0;

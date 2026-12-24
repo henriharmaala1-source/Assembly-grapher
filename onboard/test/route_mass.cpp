@@ -24,6 +24,9 @@
 #include "script_mode.hpp"
 struct Seg {
     double e0, n0, e1, n1, r;
+    // Just over or under the height it flies at: too near for the certified leg's 3-D
+    // body, not in the ring's band, and not in the way.
+    bool low = false;
 };
 int main(int c, char** v) {
     const int s0 = c > 2 ? atoi(v[1]) : 0, s1 = c > 2 ? atoi(v[2]) : 40;
@@ -37,10 +40,18 @@ int main(int c, char** v) {
         std::mt19937 g(seed * 104729u + 7);
         auto U = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(g); };
         std::vector<Seg> W;
-        const int kind = int(U(0, 5));
-        const char* KN[] = {"wood", "walls", "corridors", "courtyards", "mixed"};
+        int kind = int(U(0, 6));
+        if (const char* q = std::getenv("KIND")) kind = std::atoi(q);
+        const char* KN[] = {"wood", "walls", "corridors", "courtyards", "mixed", "undergrowth"};
         auto post = [&](double e, double n, double r) { W.push_back({e, n, e, n, r}); };
         auto wall = [&](double a, double b, double d, double e) { W.push_back({a, b, d, e, 0.15}); };
+        if (kind == 5) {
+            int k = int(U(25, 60));
+            for (int i = 0; i < k; ++i) {
+                post(U(-18, 18), U(3, 42), U(.1, .5));
+                W.back().low = U(0, 1) < .45;
+            }
+        }
         if (kind == 0 || kind == 4) {
             int k = int(U(8, 46));
             for (int i = 0; i < k; ++i) post(U(-18, 18), U(3, 42), U(.1, .5));
@@ -84,9 +95,10 @@ int main(int c, char** v) {
                 w4(e, n + b, e, n, side == 3);
             }
         }
-        auto room = [&](double e, double n) {
+        auto room = [&](double e, double n, bool low = true) {
             double d = 1e9;
             for (auto& s : W) {
+                if (s.low && !low) continue;
                 double x = s.e1 - s.e0, y = s.n1 - s.n0, L = x * x + y * y,
                        t = L > 0 ? std::clamp(((e - s.e0) * x + (n - s.n0) * y) / L, 0., 1.) : 0;
                 d = std::min(d, std::hypot(e - s.e0 - t * x, n - s.n0 - t * y) - s.r);
@@ -176,6 +188,8 @@ int main(int c, char** v) {
         E("BM", p.branchM);
         E("LB", p.lookBack);
         E("NEAR", p.guard.nearM);
+        E("REFUSE", p.refusedAfterS);
+        E("KEEP", p.route.keepWay);
         E("ROUTE", p.route.on);
         E("HARD", p.route.hardM);
         E("UNK", p.route.unknown);
@@ -207,7 +221,7 @@ int main(int c, char** v) {
         auto ray = [&](double b, double body, double mx) {
             double f = 0, sb = std::sin(b * 3.14159265358979 / 180), cb = std::cos(b * 3.14159265358979 / 180);
             for (int k = 0; k < 200 && f < mx; ++k) {
-                double q = room(e + f * sb, n + f * cb) - body;
+                double q = room(e + f * sb, n + f * cb, body > 0) - body;
                 if (q < .02) break;
                 f += std::max(.04, q);
             }
@@ -296,7 +310,7 @@ int main(int c, char** v) {
             offM = std::max(offM, std::hypot(ox, oy));
             oe += de + drift * std::hypot(de, dn) * std::sin(dA);
             on += dn + drift * std::hypot(de, dn) * std::cos(dA);
-            double q = room(e, n);
+            double q = room(e, n, false);
             if (q < nearest) nearest = q;
             if (q < .3 && tHit < 0) {
                 tHit = t;

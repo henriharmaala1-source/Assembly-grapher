@@ -1,1 +1,3 @@
 __pycache__/
+.pio/
+firmware/sdkconfig.esp32dev

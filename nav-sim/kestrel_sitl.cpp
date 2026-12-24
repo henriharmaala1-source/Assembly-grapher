@@ -1028,12 +1028,12 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
     // THE SCRIPT'S `land` WITH THE MARKER OUT OF SIGHT (--belly-vio): the tour
     // comes home low, 3-5 m up, where the camera sees as far to each side, and
     // world 3's landed 4.7 m beside its box. nav::HomeSearch, kept inside the
-    // dock's clearing and without a place memory: up to where the marker reads
-    // 7-10 m around, one small circle, then the landing -- or it hovers.
+    // dock's clearing and without a place memory: two small circles AT THE HEIGHT
+    // IT CAME AT (nothing on it looks up), then the landing -- or it hovers.
     nav::HomeSearch homing([] {
         nav::HomeSearch::Params q;
-        q.searchUpM = 8.5; q.downUpM = 7.5; q.lookS = 4;
-        q.ringStepM = 8; q.ringMaxM = 8; q.giveUpS = 120;
+        q.lookS = 4;
+        q.ringStepM = 5; q.ringMaxM = 10; q.giveUpS = 180;
         return q;
     }());
     double hsSendT = -1e9, hsShiftE = 0, hsShiftN = 0, hsShiftT = -1, hsYaw = 0, hsHoverT = -1;
@@ -1384,7 +1384,7 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
                         }
                         if (homing.phase() == nav::HomeSearch::Phase::BLIND) {
                             ControlCmd hc;
-                            hc.valid = true; hc.throttle = float(hs.climb);
+                            hc.valid = true;
                             plant->fc().sendControl(hc);
                         }
                         const double wE = homing.e(hi), wN = homing.n(hi);

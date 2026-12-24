@@ -117,7 +117,7 @@ One run of each. The VIO itself is no better: 13-142 m off at worst before,
   `sitl/ekf_gate.py` measures it without a camera.
 - **Nothing looked for the box.** From 8 m up the marker is out of the picture
   beyond 7-9 m. `navcore/home_search.hpp` takes over (GUIDED) where the FC or
-  the VIO says home is, at 25 m or the trip's height: the ground learned at
+  the VIO says home is, at the trip's height: the ground learned at
   take-off, widening circles to 88 m, over the box, down to the marker, LAND.
   Not found: it hovers. `--home-search off` leaves it out.
 - **A blind spell ended in a landing.** ArduPilot's EKF failsafe orders LAND and

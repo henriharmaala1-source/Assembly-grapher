@@ -605,8 +605,8 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                         }
                         landingAsked = homing.phase() == nav::HomeSearch::Phase::LAND;
                         if (homing.phase() == nav::HomeSearch::Phase::BLIND) {
-                            ControlCmd c;                       // level, and up out of the branches
-                            c.valid = true; c.throttle = float(hsOut.climb);
+                            ControlCmd c;                       // level, at this height: it cannot see up
+                            c.valid = true;
                             plant.fc().sendControl(c);
                         }
                         // TWO FRAMES, as runRevisit: the FC's drifts, the target is the box's.

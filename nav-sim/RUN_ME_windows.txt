@@ -288,14 +288,16 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         --belly-vio the mission is flown without GPS (the window: the
         "no GPS: belly VIO" button together with the GCS mission sortie).
         COMING HOME WITHOUT GPS: back where the position says home is, kestrel
-        takes over from ArduPilot at the trip's height (25 m or more) and looks
+        takes over from ArduPilot at the height it is flying at and looks
         for the box by the ground it learned at take-off, circling out to 88 m;
         goes over it, down to where the marker reads, and lands on that. Not
         found: it hovers and says so, it does not land. If the camera goes blind
-        (branches), it levels, climbs out and comes home. --home-search off (the
+        (branches), it holds level and goes on when it sees again. It never climbs
+        where it has not itself been: nothing on it looks up. --home-search off (the
         window: "no box search") leaves it all to ArduPilot.
         A script's tour (--tour --belly-vio) looks for its box too when its
-        `land` comes with the marker out of sight: up to 8.5 m, one circle of 8 m.
+        `land` comes with the marker out of sight: circles of 5 and 10 m, at the
+        height it came at.
         SORTIES ARDUPILOT FLIES ITSELF (the window: the "sortie" button, in
         the fault's place; both fly --world region unless told otherwise):
         --gcs-mission STEPS: THE MISSION FROM THE GROUND STATION. A ground

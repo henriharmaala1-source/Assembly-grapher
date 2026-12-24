@@ -9,7 +9,7 @@
 // nothing looked for it.
 //
 // This does. It watches while the FC flies (IDLE); when the FC believes it is
-// home it takes over (GUIDED), at the search height, over the trees:
+// home it takes over (GUIDED), at the height it is flying at:
 //   LOOK    the camera's frame against the ground it learned at take-off
 //           (geo_memory); several answers that agree are the position from then on
 //   RINGS   no answer: widening circles round where home should have been
@@ -17,12 +17,18 @@
 //   LAND    over the marker: the FC's precision landing
 //   HOVER   not found: it stays up and says so. IT NEVER LANDS UNFOUND.
 // The camera going blind in the air (branches before the lens): stop flying on a
-// position that is only guessed, level, climb out of the trees, and go on with
-// the mission when it sees again (a third time: come home). At 25 m, well over
+// position that is only guessed, level at that height, and go on with the
+// mission when it sees again (a third time: come home). At 25 m, well over
 // the trees, one trip lost its camera for 8 s: ArduPilot's EKF failsafe ordered a
 // landing 195 m out, and landed there with the camera long back. Out of a mode
 // that flies on a position before that, the failsafe has nothing to act on.
 // Someone else changing the mode takes it back at once (YIELDED).
+//
+// NEVER UP WHERE IT HAS NOT BEEN. No camera on this aircraft looks up, so a climb
+// is a climb into the unknown: a branch overhead is found by hitting it. It
+// searches at the height it came at, and goes higher only in a column it has
+// itself flown through (its own track, colM around). Blind, it holds its height;
+// low when it sees again, it goes back the way it came, the one way known open.
 //
 // Decisions only: no camera, no link, no clock of its own. Metres from the box,
 // east / north / up over the take-off point.
@@ -40,7 +46,7 @@ public:
     struct Params {
         double awayM = 20;          // it has been this far out: a trip, and coming home means something
         double homeM = 4;           // the FC believes it is this near home: take over
-        double searchUpM = 25;      // look from here, or from the trip's height if that is more
+        double colM = 1.0;          // "it has been here": within this of its own track
         double lookS = 8;           // hovering, before the rings
         double ringStepM = 22;      // the camera sees +-30 x 22 m from 25 m up
         double ringMaxM = 88;
@@ -56,7 +62,7 @@ public:
         double seeS = 1;            // ...and again for this long
         int    maxResumes = 2;      // back to the mission after a blind spell, this often
     };
-    enum class Phase { IDLE, BLIND, LOOK, RINGS, GOTO, DOWN, LAND, HOVER, YIELDED, RESUME };
+    enum class Phase { IDLE, BLIND, LOOK, RINGS, GOTO, DOWN, LAND, HOVER, YIELDED, RESUME, BACK };
     enum class Mode { NONE, GUIDED, ALT_HOLD, LAND, MISSION };   // what the FC should be in; NONE: leave it
     enum class FcMode { MISSION, GUIDED, ALT_HOLD, LAND, OTHER };   // MISSION: AUTO or RTL
 
@@ -76,7 +82,6 @@ public:
         Mode   mode = Mode::NONE;
         bool   target = false;                    // go to e, n, up (true metres from the box)
         double e = 0, n = 0, up = 0;
-        double climb = 0;                         // ALT_HOLD: climb stick, 0..1
         std::string say;                          // once, when something changes
     };
 
@@ -85,10 +90,10 @@ public:
 
     Phase phase() const { return ph_; }
     static const char* name(Phase p) {
-        static const char* k[] = {"watching", "BLIND: climbing out", "LOOKING for the box", "CIRCLING for the box",
+        static const char* k[] = {"watching", "BLIND: holding level", "LOOKING for the box", "CIRCLING for the box",
                                   "going to the box", "down to the marker", "landing on the marker",
                                   "BOX NOT FOUND: hovering", "yielded",
-                                  "back to the mission"};
+                                  "back to the mission", "back the way it came"};
         return k[int(p)];
     }
     bool steering() const { return ph_ != Phase::IDLE && ph_ != Phase::YIELDED && ph_ != Phase::RESUME; }
@@ -108,6 +113,12 @@ public:
         const double raw = std::hypot(s.e, s.n);
         if (raw > p_.awayM) away_ = true;
         tripUp_ = ph_ == Phase::IDLE ? std::max(tripUp_, s.up) : tripUp_;
+        // Its own track, a point every half metre: where it is known to be open.
+        if (s.valid && (track_.empty() || std::hypot(s.e - track_.back().e, s.n - track_.back().n) > 0.5 ||
+                        std::fabs(s.up - track_.back().up) > 0.5)) {
+            if (ph_ != Phase::BACK) track_.push_back({s.e, s.n, s.up});
+            while (track_.size() > 1200) track_.pop_front();
+        }
         blind_ = s.valid || s.marker ? 0 : blind_ + dt;
         sees_ = s.valid || s.marker ? sees_ + dt : 0;
 
@@ -117,7 +128,7 @@ public:
                 begin_(s);
                 enter_(Phase::BLIND, s.t);
                 fromMission_ = true;
-                o.say = "the camera is blind: off the mission, level, and up if it is low";
+                o.say = "the camera is blind: off the mission, holding level";
             } else if (raw < p_.homeM || s.fcHomeM < p_.homeM) {
                 begin_(s);
                 enter_(Phase::LOOK, s.t);
@@ -149,6 +160,7 @@ public:
         const double pe = e(s), pn = n(s);
         if (ph_ != Phase::BLIND && ph_ != Phase::LAND && blind_ >= p_.blindS) {
             enter_(Phase::BLIND, s.t);
+            fromMission_ = false;
             o.say = "the camera is blind: holding level";
             o.mode = Mode::ALT_HOLD;
             asked_ = Mode::ALT_HOLD; had_ = false;
@@ -161,34 +173,42 @@ public:
         }
         switch (ph_) {
         case Phase::BLIND:
-            o.climb = s.up < searchUp_ ? 1.0 : 0.0;     // quickly: the wind has it meanwhile
-            if (sees_ >= p_.seeS && s.up > searchUp_ - 2.0 && fromMission_ && resumes_ < p_.maxResumes) {
+            if (sees_ < p_.seeS) return o;
+            o.mode = Mode::GUIDED;
+            if (s.up < tripUp_ - 3.0 && track_.size() > 4) {
+                // LOW, among whatever blinded it: back along its own track to
+                // where it still had its height. Not straight up.
+                enter_(Phase::BACK, s.t);
+                o.say = "the camera sees again, low: back the way it came";
+            } else if (fromMission_ && resumes_ < p_.maxResumes) {
                 ++resumes_;
                 fromMission_ = false;
                 enter_(Phase::RESUME, s.t);
                 o.say = "the camera sees again: on with the mission";
                 o.mode = Mode::MISSION;
-                o.climb = 0;
-            } else if (sees_ >= p_.seeS && s.up <= searchUp_ - 2.0) {
-                // Low, among whatever blinded it: hold THIS SPOT and go on up.
-                // Climbing on without a position, 3 m/s of wind took it 25 m.
-                holdE_ = pe; holdN_ = pn;
-                enter_(Phase::LOOK, s.t);
-                o.say = "the camera sees again: holding here, up over the trees";
-                o.mode = Mode::GUIDED;
-                o.climb = 0;
-                asked_ = Mode::GUIDED; had_ = false;
-            } else if (sees_ >= p_.seeS) {
+            } else {
+                begin_(s);
                 enter_(Phase::RINGS, s.t);              // from its middle: home first, then round it
                 rings_(s);
                 o.say = "the camera sees again: home from here";
-                o.mode = Mode::GUIDED;
-                asked_ = Mode::GUIDED; had_ = false;
             }
+            asked_ = o.mode; had_ = false;
             return o;
+        case Phase::BACK: {
+            while (track_.size() > 1 && std::hypot(track_.back().e - s.e, track_.back().n - s.n) < 1.0 &&
+                   std::fabs(track_.back().up - s.up) < 1.0) track_.pop_back();
+            to_(o, track_.back().e + offE_, track_.back().n + offN_, track_.back().up);
+            if (s.up > tripUp_ - 2.0 || s.t - t0_ > 60.0) {
+                begin_(s);
+                enter_(Phase::RINGS, s.t);
+                rings_(s);
+                o.say = "back at its height: home from here";
+            }
+            break;
+        }
         case Phase::LOOK:
             to_(o, holdE_, holdN_, searchUp_);
-            if (s.up < searchUp_ - 2.0) { t0_ = s.t; }          // up there first
+            if (s.up < searchUp_ - 2.0) { t0_ = s.t; }          // back up its own column first
             if (believed_) found_(o, s.t);
             else if (s.t - t0_ > p_.lookS) { enter_(Phase::RINGS, s.t); rings_(s); o.say = "no match here: widening circles"; }
             break;
@@ -218,18 +238,18 @@ public:
             break;
         }
         case Phase::DOWN:
-            to_(o, 0, 0, p_.downUpM);
+            to_(o, 0, 0, downUp_());
             if (s.marker) { t0_ = s.t; }
-            if (s.marker && std::hypot(pe, pn) < 0.8 && s.speed < 0.5 && std::fabs(s.up - p_.downUpM) < 1.5) {
+            if (s.marker && std::hypot(pe, pn) < 0.8 && s.speed < 0.5 && std::fabs(s.up - downUp_()) < 1.5) {
                 enter_(Phase::LAND, s.t);
                 o.say = "over the marker: LAND";
                 o.mode = Mode::LAND;
                 asked_ = Mode::LAND; had_ = false;
                 o.target = false;
-            } else if (!s.marker && s.up < p_.downUpM + 1.5 && s.t - t0_ > p_.markerS) {
+            } else if (!s.marker && s.up < downUp_() + 1.5 && s.t - t0_ > p_.markerS) {
                 if (++downs_ >= p_.maxDowns) { enter_(Phase::HOVER, s.t); o.say = "THE BOX WAS NOT FOUND: hovering, not landing"; }
-                else { fixes_.clear(); believed_ = false; holdE_ = pe; holdN_ = pn; enter_(Phase::LOOK, s.t); o.say = "no marker here: up again"; }
-            } else if (s.up >= p_.downUpM + 1.5 && !s.marker) {
+                else { fixes_.clear(); believed_ = false; begin_(s); enter_(Phase::LOOK, s.t); o.say = "no marker here: back up the way it came down"; }
+            } else if (s.up >= downUp_() + 1.5 && !s.marker) {
                 t0_ = s.t;
             }
             break;
@@ -246,12 +266,21 @@ public:
 private:
     static constexpr double kTurn = 6.283185307179586;      // (M_PI is not in MSVC)
     struct F { double t, e, n; };
+    struct T { double e, n, up; };        // its track, in the odometry
     void enter_(Phase p, double t) { ph_ = p; t0_ = t; }
     void begin_(const In& s) {
-        began_ = s.t;
-        searchUp_ = std::max(p_.searchUpM, tripUp_);
+        if (began_ <= 0) began_ = s.t;
+        searchUp_ = knownUp_(s);
         holdE_ = e(s); holdN_ = n(s);
     }
+    // As high as it has itself been within colM of here; at least where it is.
+    double knownUp_(const In& s) const {
+        double u = s.up;
+        for (const T& q : track_) if (std::hypot(q.e - s.e, q.n - s.n) <= p_.colM) u = std::max(u, q.up);
+        return u;
+    }
+    // Down to where the marker reads -- never up to it.
+    double downUp_() const { return std::min(p_.downUpM, searchUp_); }
     static void to_(Out& o, double e, double n, double up) { o.target = true; o.e = e; o.n = n; o.up = up; }
     void found_(Out& o, double t) { enter_(Phase::GOTO, t); o.say = "the camera knows this ground: going to the box"; }
     // The correction: the marker's, else the median of the looks that agree.
@@ -292,9 +321,10 @@ private:
     Phase ph_ = Phase::IDLE;
     Mode asked_ = Mode::NONE;
     bool had_ = false, away_ = false, corrected_ = false, believed_ = false;
-    double lastT_ = -1, t0_ = 0, began_ = 0, blind_ = 0, sees_ = 0, tripUp_ = 0, searchUp_ = 25, holdE_ = 0, holdN_ = 0;
+    double lastT_ = -1, t0_ = 0, began_ = 0, blind_ = 0, sees_ = 0, tripUp_ = 0, searchUp_ = 0, holdE_ = 0, holdN_ = 0;
     double offE_ = 0, offN_ = 0;
     std::deque<F> fixes_;
+    std::deque<T> track_;
     std::vector<std::pair<double, double>> ring_;
     size_t wp_ = 0;
     int downs_ = 0, resumes_ = 0;

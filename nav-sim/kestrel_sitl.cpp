@@ -1732,6 +1732,7 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
                             double(st.timeS), w.missionPhase.c_str(), double(p.e), double(p.n),
                             double(p.u - f.floorZ()), double(p.yawDeg), double(f.speed()),
                             double(st.travelM), double(st.netM), double(st.minClearM));
+                if (f.script()) std::printf("[sitl]          script: %s\n", f.script()->status().c_str());
                 if (o.fp.vio || o.fp.slam)
                     std::printf("[sitl]          VIO error %.2f m (%d tracked)  EKF error %.2f m  "
                                 "ODOMETRY sent %ld\n", double(vioErr), w.vioTracked,

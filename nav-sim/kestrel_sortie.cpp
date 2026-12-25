@@ -570,7 +570,10 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                                                           float(std::max(1.0, dvio.rangefinder())), dvio.imuRoll(),
                                                           dvio.imuPitch(), dvio.imuYaw());
                     };
-                    const bool level = std::hypot(dvio.imuRoll(), dvio.imuPitch()) < 12.0;
+                    // As far as it may lean (ATC_ANGLE_MAX 25). It was 12, and 12 m/s of wind takes
+                    // more than that to stand in: 12 looks in two minutes of circling, past the
+                    // box at 10 m with its eyes shut (region 1). The projection knows the lean.
+                    const bool level = std::hypot(dvio.imuRoll(), dvio.imuPitch()) < 28.0;
                     // LEARNED ON THE WAY UP AND OVER THE BOX, where the marker has
                     // just said where it is; not on the trip, whose drift it would learn.
                     if (search && dvio.started() && dvio.valid() && level && h > 3.f && flownM < 8.0 && simT - lastLearnT >= 0.7) {
@@ -1760,7 +1763,7 @@ int runRevisit(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, cons
                 target(fcN, fcE, ekfD0 - 8.0);
                 setPh(DESCEND, simT);
             } else if (ph == FIND && simT - lastFindT >= 0.4 && simT - phT > 1.0 && dvio.valid() && fcSp < 1.5 &&
-                       std::hypot(dvio.imuRoll(), dvio.imuPitch()) < 12.0) {
+                       std::hypot(dvio.imuRoll(), dvio.imuPitch()) < 28.0) {
                 // WHERE DOES THE CAMERA SAY IT IS, in the frame it learned in? Asked
                 // two and a half times a second and held against the VIO: the median
                 // of the last fixes' offsets is the position from then on (above),

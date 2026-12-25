@@ -189,6 +189,7 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
     double lastLearnT = -1e9, lastFindT = -1e9, lastSendT = -1e9, fixLogT = -1e9, shiftE = 0, shiftN = 0, shiftT = -1;
     double lastOffE = 0, lastOffN = 0, padYaw = 0;
     int finds = 0, findOk = 0, learned = 0;
+    bool learnTrip = true;
     double hoverT = 0, notFoundM = -1;
     bool haveFixNew = false, landingAsked = false, sendingTarget = false;
     double fixE = 0, fixN = 0;
@@ -587,6 +588,25 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                     // On the way too, where the odometry may be wrong enough to be near home: once a second.
                     const bool passing = homing.phase() == nav::HomeSearch::Phase::IDLE && flownM > 60.0 &&
                                          std::hypot(dvio.e() - f.spawnE(), dvio.n() - f.spawnN()) < 40.0 + 0.25 * flownM;
+                    // AND THE FIRST OF THE TRIP, the drift still small: only what lies outside the
+                    // box's own ground, which is better known. A trip came back 34 m off beside
+                    // trees and never had known ground in view (region 4, 12 m/s). The camera
+                    // blind once, the position is a guess: no more.
+                    if (flownM >= 8.0 && !dvio.valid()) learnTrip = false;
+                    if (search && learnTrip && homing.phase() == nav::HomeSearch::Phase::IDLE && dvio.started() && dvio.valid() && level &&
+                        h > 8.f && flownM >= 8.0 && flownM < 70.0 && simT - lastLearnT >= 1.0) {
+                        lastLearnT = simT;
+                        const geo::CamPose ps = pose();
+                        const int l0 = geo::levelFor(float(ps.agl) / down.cam().fx);
+                        for (int L = l0; L >= 0 && L <= l0 + 2 && L < geo::kLevels; ++L) {
+                            geo::GroundPatch g = geo::orthorectify(down.grey(), down.cam(), ps, L);
+                            if (!g.ok()) continue;
+                            const cv::Point2f c(float((f.spawnE() - g.e0) / g.gsd), float((g.n0 - f.spawnN()) / g.gsd));
+                            cv::circle(g.valid, cv::Point(cvRound(c.x), cvRound(c.y)), int(1.1 * h / g.gsd), cv::Scalar(0), cv::FILLED);
+                            mem.learn(g, 1, float(simT - simStart));
+                        }
+                        ++learned;
+                    }
                     if (search && (homing.steering() || passing) && !landingAsked && dvio.valid() && level &&
                         simT - lastFindT >= (passing ? 1.0 : 0.5)) {
                         lastFindT = simT;

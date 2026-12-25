@@ -86,7 +86,9 @@ public:
                                     // taken on the way out a trip turned with 60 % left and docked with 40.)
         double emptyCharge = 0.10;  // off the mission: down, gently, here; sooner if the way down needs more than
         double openFlatM = 0.7;     // coming down for want of charge: where the ground was this even under the trip...
-        double openSpanM = 3;       // ...so far each way,
+        double openSpanM = 4;       // ...so far each way,
+        double openLowM = 1.5;      // ...and no higher than this over the lowest within openLowSpanM: not a crown or a roof
+        double openLowSpanM = 15;
         double openGoM = 40;        // no farther off than this
         int    maxTreetops = 10;    // so many stops on one mission: it is flown among the treetops, home
         double lastCharge = 0.06;   // what is above this (region 1: at 10 % from 20 m up the pack died 5 m short)
@@ -266,7 +268,14 @@ public:
         // SEEING, not just anywhere: over the nearest ground the trip found even (over
         // trees the rangefinder jumps). Straight down it came through a spruce (region 3).
         if (ph_ == Phase::EMPTY && going_) {
-            if (blind_ >= p_.blindS || std::hypot(s.e - openE_, s.n - openN_) < 1.0 || s.t - t0_ > 14 || s.marker) going_ = false;
+            const bool there = std::hypot(s.e - openE_, s.n - openN_) < 1.0;
+            // What is under it now is what was there? (The position drifts on the way: 7 m, and into a tree.)
+            if (there && s.agl >= 0 && s.up - s.agl > openG_ + 2.0 && opens_ < 3) {
+                shut_.push_back({s.e, s.n});
+                if (openNear_(s)) { ++opens_; t0_ = s.t; o.say = "not open here after all: to the next"; }
+                else going_ = false;
+            }
+            else if (blind_ >= p_.blindS || there || s.t - t0_ > 14 || s.marker) going_ = false;
             else {
                 if (asked_ != Mode::GUIDED) { asked_ = Mode::GUIDED; had_ = false; }
                 if (s.fc == FcMode::GUIDED) had_ = true;
@@ -547,6 +556,9 @@ private:
             const T& q = track_[size_t(i)];
             const double d = std::hypot(q.e - s.e, q.n - s.n);
             if (d >= best || q.agl < 0) continue;
+            bool shut = false;
+            for (const auto& h : shut_) shut = shut || std::hypot(q.e - h.first, q.n - h.second) < 6.0;
+            if (shut) continue;
             double lo = 1e9, hi = -1e9, span[2] = {0, 0};
             bool ok = true;
             for (int side = 0; side < 2 && ok; ++side)
@@ -559,7 +571,10 @@ private:
                     lo = std::min(lo, g); hi = std::max(hi, g);
                 }
             if (!ok || span[0] <= 0 || span[1] <= 0 || hi - lo > p_.openFlatM) continue;
-            best = d; openE_ = q.e; openN_ = q.n; any = true;
+            double low = lo;
+            for (const T& r : track_) if (r.agl >= 0 && std::hypot(r.e - q.e, r.n - q.n) < p_.openLowSpanM) low = std::min(low, r.up - r.agl);
+            if (hi - low > p_.openLowM) continue;
+            best = d; openE_ = q.e; openN_ = q.n; openG_ = hi; any = true;
         }
         return any;
     }
@@ -640,7 +655,9 @@ private:
     bool fromMission_ = false;
     bool going_ = false;
     int treetops_ = 0, skips_ = 0;
-    double openE_ = 0, openN_ = 0, skipT_ = -1e9;
+    int opens_ = 0;
+    std::vector<std::pair<double, double>> shut_;      // found not open after all
+    double openG_ = 0, openE_ = 0, openN_ = 0, skipT_ = -1e9;
     double airT_ = -1, charge0_ = -1, lowS_ = 0, emptyS_ = 0;
     bool landNow_ = false;
     Phase after_ = Phase::IDLE;           // what something in the way interrupted

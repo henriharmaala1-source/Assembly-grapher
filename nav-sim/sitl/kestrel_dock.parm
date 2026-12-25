@@ -30,9 +30,13 @@ PRX1_TYPE 0
 # the place memory) and the gimbal hang under the airframe, and they look where
 # it leans: on ArduPilot's defaults a 5 m/s leg leaned 20-25 deg in roll and
 # pitch (measured: SITL's truth and the FC's ATTITUDE agreed), so the downward
-# camera looked 25 deg off straight down. At most 15 deg, accelerating 1 m/s^2.
+# camera looked 25 deg off straight down. It is the ACCELERATION that is kept
+# gentle, 1 m/s^2: in still air that is 6 deg on top of the cruise's own lean.
+# The lean itself is what holds it against the wind, and 15 deg (as it was) is
+# all spent on 9 m/s of it: a trip hung in the air at 0.2 m/s until its battery
+# would have ended it. 25 deg stands against some 12 m/s.
 # 4.7 names, then the older ones (whichever this firmware has is taken).
-ATC_ANGLE_MAX 15
+ATC_ANGLE_MAX 25
 WP_ACC 1.0
-ANGLE_MAX 1500
+ANGLE_MAX 2500
 WPNAV_ACCEL 100

@@ -21,6 +21,7 @@ struct World {
     double up = 20;                    // the height it comes home at
     double dipAt = -1;                 // ArduPilot starts down on the way, from here
     double fcOffE = 0;                 // the FC believes it is this far from where the odometry says
+    bool   windHolds = false;          // on the mission it gets nowhere: 0.05 m/s
     double lostNear = 0;               // no answers within this of the box (after the first few)
     bool   lookAlike = false;          // the memory answers everywhere, each time somewhere else
 };
@@ -64,7 +65,7 @@ static End fly(const World& w, const HomeSearch::Params& prm = {}) {
         else if (mode == HomeSearch::FcMode::LAND) { tu = 0; te = 0; tn = 0; }
         else if (mode == HomeSearch::FcMode::ALT_HOLD) tu = up;
         if (mode == HomeSearch::FcMode::MISSION && w.dipAt > 0 && t > w.dipAt && t < w.blindFrom) tu = 8;
-        const double d = std::hypot(te - e, tn - n), v = std::min(4.0, d);
+        const double d = std::hypot(te - e, tn - n), v = std::min(w.windHolds && mode == HomeSearch::FcMode::MISSION ? 0.05 : 4.0, d);
         ve = d > 1e-6 ? (te - e) / d * v : 0; vn = d > 1e-6 ? (tn - n) / d * v : 0;
         e += ve * 0.05; n += vn * 0.05; up += std::max(w.dipAt > 0 && mode == HomeSearch::FcMode::MISSION ? -4.0 : -1.0, std::min(1.5, tu - up)) * 0.05;
         if (std::hypot(e, n) > 6) r.minUpUnfound = std::min(r.minUpUnfound, up);
@@ -100,6 +101,8 @@ int main() {
     { World w; w.driftE = 10; w.blindFrom = 5; w.blindTo = 14; const End r = fly(w); check("blind on the way home: level, up, on with the mission, into the box", r.landed && r.modeAlt > 0 && r.resumed == 1 && std::hypot(r.e, r.n) < 0.5, str(r)); }
     { World w; w.driftE = 10; w.blindFrom = 5; w.blindTo = 400; const End r = fly(w); check("blind for minutes: level all that time, then home", r.landed && std::hypot(r.e, r.n) < 0.5, str(r)); }
     { World w; w.driftE = 10; w.fcOffE = 15; const End r = fly(w); check("the FC thinks it is home 15 m before the odometry does: not down there", r.landed && std::hypot(r.e, r.n) < 0.5 && r.minUpUnfound > 7, str(r)); }
+    { World w; w.driftE = 10; w.windHolds = true; const End r = fly(w); check("held by the wind on the mission: home, not hanging there", r.landed && std::hypot(r.e, r.n) < 0.5 && r.said.find("NO HEADWAY") != std::string::npos && r.t < 200, str(r)); }
+    { World w; w.driftE = 10; const End r = fly(w); check("...and a mission that gets on is left alone", r.landed && r.said.find("NO HEADWAY") == std::string::npos, str(r)); }
     { World w; w.driftE = 30; w.takeoverBySomeone = 25; const End r = fly(w); check("someone changes the mode: it lets go", r.ph == P::YIELDED, str(r)); }
     { World w; w.driftE = 6; w.up = 4; w.sees = 0;
       HomeSearch::Params q; q.lookS = 4; q.ringStepM = 5; q.ringMaxM = 10; q.giveUpS = 180;     // kestrel sitl --tour's

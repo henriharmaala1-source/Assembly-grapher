@@ -45,6 +45,8 @@ class HomeSearch {
 public:
     struct Params {
         double awayM = 20;          // it has been this far out: a trip, and coming home means something
+        double headwayM = 10;       // a mission that gets no farther than this...
+        double headwayS = 75;       // ...in this long is held by the wind: home
         double flownM = 40;         // ...or has flown this much, near as it stayed
         double deniedM = 4;         // gone down on a match and no marker: matches within this of it are not believed again
         double homeM = 4;           // the FC believes it is this near home: take over
@@ -136,6 +138,14 @@ public:
                 enter_(Phase::BLIND, s.t);
                 fromMission_ = true;
                 o.say = "the camera is blind: off the mission, holding level";
+            } else if (raw > 2 * p_.homeM && heldByWind_(s)) {
+                // THE WIND HOLDS IT. ArduPilot leans as far as it may and gets nowhere (9 m/s
+                // against 15 degrees: 0.2 m/s for two minutes and more), and would until the
+                // battery ends it. Out is optional, home is not: home, while there is charge.
+                begin_(s);
+                enter_(Phase::RINGS, s.t);
+                rings_(s);
+                o.say = "NO HEADWAY against the wind: off the mission, home from here";
             } else if (raw < p_.homeM || s.fcHomeM < p_.homeM) {
                 begin_(s);
                 enter_(Phase::LOOK, s.t);
@@ -222,7 +232,8 @@ public:
         case Phase::RINGS:
             if (believed_) { found_(o, s.t); break; }
             if (wp_ < ring_.size() && std::hypot(pe - ring_[wp_].first, pn - ring_[wp_].second) < 3.0) ++wp_;
-            if (wp_ >= ring_.size() || s.t - began_ > p_.giveUpS) {
+            // (The clock is for the search. The way home to its middle may be long, and upwind.)
+            if (wp_ >= ring_.size() || s.t - began_ > (wp_ == 0 ? 4.0 : 1.0) * p_.giveUpS) {
                 enter_(Phase::HOVER, s.t);
                 o.say = "THE BOX WAS NOT FOUND: hovering where home should be, not landing";
                 break;
@@ -351,6 +362,15 @@ private:
     bool had_ = false, away_ = false, corrected_ = false, believed_ = false;
     double lastT_ = -1, t0_ = 0, began_ = 0, blind_ = 0, sees_ = 0, tripUp_ = 0, searchUp_ = 0, holdE_ = 0, holdN_ = 0;
     double offE_ = 0, offN_ = 0;
+    // Not once headwayM from where it was, for headwayS.
+    bool heldByWind_(const In& s) {
+        if (!s.valid || windT_ < 0 || std::hypot(s.e - windE_, s.n - windN_) > p_.headwayM) {
+            windE_ = s.e; windN_ = s.n; windT_ = s.t;
+            return false;
+        }
+        return s.t - windT_ > p_.headwayS;
+    }
+    double windE_ = 0, windN_ = 0, windT_ = -1;
     std::deque<F> fixes_;
     std::vector<F> denied_;               // offsets that led to no marker
     double lastMarkerT_ = -1e9;

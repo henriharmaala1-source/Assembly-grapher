@@ -135,6 +135,45 @@ What still fails is the trip at 10 m: it is below the treetops between the box a
 the town, and the clearing learned from 10 m is not recognised from 25. Plan 20 m
 or more near this forest.
 
+### Looking for what breaks (2026-12-24/25)
+
+Station trips and obstacle routes flown one after another, no GPS, real sensors,
+gusting wind, regions 1-8, until something failed; then that was fixed and the
+same trip flown again. Every flight, the failed ones too, one of each:
+`station_campaign_wind.csv`. **The versions differ down the table** (`version`):
+a docked trip says that version docked it once, not that the last one would.
+
+What failed, in the order it was found:
+
+| what happened | why | now |
+|---|---|---|
+| 9 m/s: hung in the air at 0.2 m/s | 15 deg of lean was the limit set here | 25 deg (`kestrel_dock.parm`); no headway for 75 s: home |
+| 20 m over a wood: flew into spruces at 18-19 m (regions 3, 4) | 11 and 17 m off its line, and nothing looked ahead | the forward depth camera brakes it, it steps past or goes home (`navcore/ahead_guard.hpp`, `--look-ahead`) |
+| "box not found: hovering", then fell at 13.5 m/s | nothing watched the battery; the simulator stopped 15 s into the hover and never showed it | home while the charge lasts for the way, down under control before it ends (`--battery`) |
+| downward camera dead for good: 3.5 m/s with the wind, two spruces, fell 553 m away | blind it held level, and level goes with the wind | leans against the wind as the trip has shown it (`navcore/wind_hold.hpp`): 0.2-0.5 m/s, down at 0.5 m/s |
+| 9 m/s over the ground on the way home, blind, 5 -> 22 m off | a mission's speed holds in AUTO only; GUIDED flew at ArduPilot's 10 m/s | `WP_SPD 5` |
+| 12 m/s: circled its box for two minutes | it looked only when leaning under 12 deg, and standing in that wind takes more: 12 looks | looks at any lean the FC may take |
+| 12 m/s: 49 m off, flew by its box at 4 m | it looked only where the odometry said home | looks on the way too; on the last leg straight to the box |
+| emergency landing through a spruce, through leaves | straight down where it was; "even ground" was a crown | the nearest even, lowest ground of its own track, checked on arrival |
+| obstacle route: 1 -> 31 m off in 120 m over flat grass | the height under it took steps under 0.3 m or over 1.5 m, and the ground had dropped 1.4 m | ground that stays even for 2 s is the ground |
+
+The height step, old and new on the same pictures (`kestrel vio export`, 4 m up,
+278 m, real sensors, 6 m/s): regions 4, 5, 6 about the same (ATE 1.5 / 2.4 / 1.6 m
+before, 1.4 / 2.2 / 1.9 after); region 7 24 m off at the far end before, 4 m
+after. Its END is worse, 13 -> 20 m: both go wrong at one spot on the way
+back, and the old one's two errors partly cancel.
+
+What is left:
+
+- **The Pi dead**: ArduPilot's EKF failsafe lands it where it is, blind, going
+  with the wind: 117 m from the box, through leaves. Nothing here can help it.
+- **The camera dead for good**: it cannot find the box, and touched down sliding
+  at 1.7 m/s.
+- **The position itself** still goes 10-50 m off on a trip. The search makes up
+  for it; it is not cured.
+- **All of this is the simulator's companion.** The home search, the look ahead
+  and the wind hold are in `navcore/`, but `onboard/`'s program does not call them.
+
 ## 2. `--revisit`: find the same spot again by camera, with no GPS at all
 
 ```

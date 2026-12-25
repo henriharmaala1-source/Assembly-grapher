@@ -197,6 +197,7 @@ void MavlinkBackend::requestStreams() {
         { mav::MSG_GLOBAL_POSITION_INT,   5 },
         { mav::MSG_LOCAL_POSITION_NED,   10 },   // leg odometry (flow-aided EKF3)
         { mav::MSG_GPS_RAW_INT,           2 },
+        { mav::MSG_MISSION_CURRENT,       1 },   // on its last leg home?
         { mav::MSG_SYS_STATUS,            2 },   // battery, and the failsafe reads it
         { mav::MSG_RC_CHANNELS,          10 },   // assist-mode baseline comes from here
         // THE FC'S OWN ESTIMATOR'S HEALTH. Parsed since the start and never
@@ -551,6 +552,11 @@ void MavlinkBackend::onMessage(const mav::Msg& m) {
         tel_.ekfCompassVar  = e.compassVar;
         tel_.ekfFlags       = e.flags;
         tel_.ekfValid       = true;
+        break;
+    }
+    case mav::MSG_MISSION_CURRENT: {
+        mav::MissionCurrent c;
+        if (mav::decode(m, c)) { tel_.missionSeq = c.seq; tel_.missionTotal = c.total == 0xFFFF ? 0 : c.total; }
         break;
     }
     case mav::MSG_SYS_STATUS: {

@@ -21,6 +21,7 @@ struct World {
     double up = 20;                    // the height it comes home at
     double dipAt = -1;                 // ArduPilot starts down on the way, from here
     double fcOffE = 0;                 // the FC believes it is this far from where the odometry says
+    bool   lastLeg = false;            // the FC says the mission is on its last leg
     bool   windHolds = false;          // on the mission it gets nowhere: 0.05 m/s
     double lostNear = 0;               // no answers within this of the box (after the first few)
     double charge = -1, perS = 0;      // what is in the battery at the start, and what a second takes
@@ -46,6 +47,7 @@ static End fly(const World& w, const HomeSearch::Params& prm = {}) {
         s.e = e - w.driftE; s.n = n - w.driftN; s.up = up; s.speed = std::hypot(ve, vn); s.valid = !blind;
         s.charge = w.charge < 0 ? -1 : std::max(0.0, w.charge - w.perS * t); s.agl = w.trees && std::fabs(e - 40) > 8 ? std::max(0.5, up - 8 * u()) : up;
         if (s.charge == 0) { r.said += "FELL"; break; }
+        s.homeward = w.lastLeg;
         s.fcHomeM = std::hypot(e - w.driftE - w.fcOffE, n - w.driftN);
         s.marker = !blind && up < 9.5 && std::hypot(e, n) < std::min(6.0, 0.9 * up); s.markerE = e; s.markerN = n;
         if (!blind && i % 10 == 0 && up > 7) {
@@ -110,6 +112,12 @@ int main() {
     { World w; w.driftE = 10; w.blindFrom = 5; w.blindTo = 9999; w.charge = 0.9; w.perS = 0.002; const End r = fly(w); check("blind for good: holds till the battery's end, then down slowly", r.landed && r.ph == P::EMPTY && r.said.find("blind: down slowly") != std::string::npos && r.said.find("FELL") == std::string::npos, str(r)); }
     { World w; w.driftE = 10; w.windHolds = true; w.charge = 0.5; w.perS = 0.004; const End r = fly(w); check("the charge for the way home left: breaks off the mission for it", r.landed && std::hypot(r.e, r.n) < 0.5 && r.said.find("CHARGE LEFT") != std::string::npos, str(r)); }
     { World w; w.driftE = 10; w.charge = 0.9; w.perS = 0.001; const End r = fly(w); check("...and with charge to spare is left alone", r.landed && std::hypot(r.e, r.n) < 0.5 && r.said.find("CHARGE") == std::string::npos, str(r)); }
+    for (const bool last : {true, false}) {
+        World w; w.driftE = -20; w.lastLeg = last; w.sees = 15;      // on the way home it flies over its box, and on by 20 m
+        const End r = fly(w);
+        check(last ? "over its box on the last leg, 20 m off: knows the ground, to the box" : "...in mid-mission: remembers how far off it is, no more",
+              r.landed && std::hypot(r.e, r.n) < 0.5 && (r.said.find("KNOWN GROUND") != std::string::npos) == last, str(r));
+    }
     { World w; w.driftE = 10; w.windHolds = true; const End r = fly(w); check("held by the wind on the mission: home, not hanging there", r.landed && std::hypot(r.e, r.n) < 0.5 && r.said.find("NO HEADWAY") != std::string::npos && r.t < 200, str(r)); }
     { World w; w.driftE = 10; const End r = fly(w); check("...and a mission that gets on is left alone", r.landed && r.said.find("NO HEADWAY") == std::string::npos, str(r)); }
     { World w; w.driftE = 30; w.takeoverBySomeone = 25; const End r = fly(w); check("someone changes the mode: it lets go", r.ph == P::YIELDED, str(r)); }

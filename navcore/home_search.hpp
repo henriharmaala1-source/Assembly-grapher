@@ -10,6 +10,9 @@
 //
 // This does. It watches while the FC flies (IDLE); when the FC believes it is
 // home it takes over (GUIDED), at the height it is flying at:
+//   (on the way: the same look. Ground it knows says how far off the position is
+//           long before the odometry thinks it is home, and on the last leg it goes
+//           straight to the box: a trip 49 m off flew by its box at 4 m, not looking)
 //   LOOK    the camera's frame against the ground it learned at take-off
 //           (geo_memory); several answers that agree are the position from then on
 //   RINGS   no answer: widening circles round where home should have been
@@ -93,6 +96,7 @@ public:
         double onwardM = 14;        // the way is open again: this far
         int    maxSteps = 8;        // so many without getting stepsM on: no way past
         double stepsM = 25;
+        double passM = 45;          // on the last leg, this near by what the camera knows: to the box
         double nearGroundM = 2.5;   // blind and down to this over the ground: LAND does the rest
         int    maxResumes = 2;      // back to the mission after a blind spell, this often
     };
@@ -111,6 +115,7 @@ public:
         double markerE = 0, markerN = 0;          // where the aircraft is
         bool   fix = false;                       // a NEW answer from the place memory:
         double fixE = 0, fixN = 0;
+        bool   homeward = false;                  // the mission is on its last leg, or in RTL
         double charge = -1;                       // left in the battery, 0..1; -1: not known
         double vE = 0, vN = 0;                    // how it moves
         double heading = 0;                       // degrees clockwise from north
@@ -202,6 +207,19 @@ public:
         }
         if (ph_ == Phase::IDLE) {
             if (s.fc != FcMode::MISSION || !away_) return o;
+            // KNOWN GROUND ON THE WAY. What it says the drift is must be a drift: not more
+            // than a quarter of the way flown.
+            const double wasE = offE_, wasN = offN_;
+            const bool wasC = corrected_;
+            if (s.fix || s.marker) take_(s);
+            if (std::hypot(offE_, offN_) > 10 + 0.25 * flown_) { offE_ = wasE; offN_ = wasN; corrected_ = wasC; believed_ = false; fixes_.clear(); }
+            else if (believed_ && !fixes_.empty() && s.t - fixes_.back().t < 2.0 && s.homeward && std::hypot(e(s), n(s)) < p_.passM && s.up > 5) {
+                begin_(s);
+                enter_(Phase::GOTO, s.t);
+                o.say = "KNOWN GROUND on the way home, the position " + std::to_string(int(std::lround(std::hypot(offE_, offN_)))) + " m off: to the box";
+            }
+        }
+        if (ph_ == Phase::IDLE) {
             if (blind_ >= p_.blindS) {
                 begin_(s);
                 enter_(Phase::BLIND, s.t);

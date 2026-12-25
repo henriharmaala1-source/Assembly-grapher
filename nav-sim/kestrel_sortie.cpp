@@ -584,7 +584,11 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                             mem.learn(geo::orthorectify(down.grey(), down.cam(), ps, L), 1, float(simT - simStart));
                         ++learned;
                     }
-                    if (search && homing.steering() && !landingAsked && dvio.valid() && level && simT - lastFindT >= 0.5) {
+                    // On the way too, where the odometry may be wrong enough to be near home: once a second.
+                    const bool passing = homing.phase() == nav::HomeSearch::Phase::IDLE && flownM > 60.0 &&
+                                         std::hypot(dvio.e() - f.spawnE(), dvio.n() - f.spawnN()) < 40.0 + 0.25 * flownM;
+                    if (search && (homing.steering() || passing) && !landingAsked && dvio.valid() && level &&
+                        simT - lastFindT >= (passing ? 1.0 : 0.5)) {
                         lastFindT = simT;
                         ++finds;
                         const geo::Fix fx = geo::localise(down.grey(), down.cam(), pose(), 120.0, mem, lpFind);
@@ -631,6 +635,7 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                         haveFixNew = false;
                         hi.vE = double(tel.localVe); hi.vN = double(tel.localVn); hi.heading = double(tel.yawDeg);
                         if (a.lookAhead && h > 3.f && !landing && f.aheadRing(aheadRing)) hi.ring = &aheadRing;
+                        hi.homeward = mode == mav::COPTER_RTL || (tel.missionTotal > 2 && tel.missionSeq >= tel.missionTotal - 2);
                         hi.charge = tel.battV > 0.f ? double(tel.battPct) : -1.0;
                         hi.agl = dvio.rangefinderOk() ? dvio.rangefinder() : -1.0;
                         double pE, pN;

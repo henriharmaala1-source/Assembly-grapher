@@ -408,19 +408,22 @@ int main() {
     {
         auto msgs = decodeAll(drainMaster(mfd));
         CHECK(findMsg(msgs, mav::MSG_HEARTBEAT) != nullptr);
-        // Seven SET_MESSAGE_INTERVAL commands, one per stream it consumes --
+        // Eight SET_MESSAGE_INTERVAL commands, one per stream it consumes --
         // LOCAL_POSITION_NED the flow-aided leg odometry, and EKF_STATUS_REPORT
         // the FC estimator's health the mission holds on (it was parsed but
-        // never asked for, so nothing built on it ever saw a value).
+        // never asked for, so nothing built on it ever saw a value), and
+        // MISSION_CURRENT whether the mission is on its last leg home.
         int intervals = 0;
-        bool ekf = false;
+        bool ekf = false, cur = false;
         for (const mav::Msg& m : msgs)
             if (m.id == mav::MSG_COMMAND_LONG && m.u16(28) == mav::CMD_SET_MESSAGE_INTERVAL) {
                 ++intervals;
                 if (std::lround(m.f32(0)) == mav::MSG_EKF_STATUS_REPORT) ekf = true;
+                if (std::lround(m.f32(0)) == mav::MSG_MISSION_CURRENT) cur = true;
             }
-        CHECK(intervals == 7);
+        CHECK(intervals == 8);
         CHECK(ekf);
+        CHECK(cur);
         std::printf("  connect: heartbeat + %d stream requests\n", intervals);
     }
 
@@ -446,6 +449,11 @@ int main() {
         fcSend(mfd, mav::MSG_SYS_STATUS, p);
     }
     {
+        mav::Payload p;                            // MISSION_CURRENT: item 8 of 10
+        p.u16(8); p.u16(10);
+        fcSend(mfd, mav::MSG_MISSION_CURRENT, p);
+    }
+    {
         mav::Payload p;                            // RC_CHANNELS, 8 channels
         p.u32(1000);
         const uint16_t ch[18] = {1500, 1600, 1100, 1400, 1000, 2000, 1500, 1500};
@@ -466,6 +474,7 @@ int main() {
     CHECK(std::fabs(t.yawDeg - 89.954f) < 0.01f);
     CHECK(std::fabs(t.battV - 22.2f) < 1e-3f);
     CHECK(std::fabs(t.battPct - 0.77f) < 1e-3f);
+    CHECK(t.missionSeq == 8 && t.missionTotal == 10);
     CHECK(t.rcCount == 8);                       // the offset bug lands here
     CHECK(t.rc[0] == 1500 && t.rc[3] == 1400 && t.rc[7] == 1500);
     std::printf("  telemetry: ACRO, armed, %.1f V %.0f%%, %d RC channels\n",

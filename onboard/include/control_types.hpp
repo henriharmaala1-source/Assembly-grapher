@@ -118,6 +118,7 @@ struct FcTelemetry {
     // EKF_STATUS will not set POS_HORIZ_REL. Read, never fed back: one filter.
     bool   localValid   = false;
     float  localN = 0.f, localE = 0.f, localD = 0.f;
+    int    missionSeq = -1, missionTotal = 0;     // MISSION_CURRENT: the item AUTO is on, of how many (0: not told)
     float  localVn = 0.f, localVe = 0.f;
     double localStampS  = -1e9;    // monoNowS-compatible steady seconds
     bool   linkUp       = false;   // FC serial link alive

@@ -73,6 +73,7 @@ int main(int c, char** v) {
             const double d = std::hypot(e, n);
             const double fe = oe + fcOff * std::sin(fcA), fn = on + fcOff * std::cos(fcA);
             s.fcHomeM = std::hypot(fe, fn);
+            s.homeward = true;
             s.marker = !blind && up < 10 && d < std::min(8.0, mk * up) && U(0, 1) < 0.7;
             s.markerE = e + U(-.05, .05);
             s.markerN = n + U(-.05, .05);

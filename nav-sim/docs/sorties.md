@@ -155,13 +155,20 @@ What failed, in the order it was found:
 | 12 m/s: circled its box for two minutes | it looked only when leaning under 12 deg, and standing in that wind takes more: 12 looks | looks at any lean the FC may take |
 | 12 m/s: 49 m off, flew by its box at 4 m | it looked only where the odometry said home | looks on the way too; on the last leg straight to the box |
 | emergency landing through a spruce, through leaves | straight down where it was; "even ground" was a crown | the nearest even, lowest ground of its own track, checked on arrival |
-| obstacle route: 1 -> 31 m off in 120 m over flat grass | the height under it took steps under 0.3 m or over 1.5 m, and the ground had dropped 1.4 m | ground that stays even for 2 s is the ground |
+| obstacle route: 1 -> 31 m off in 120 m over flat grass | the height under it took steps under 0.3 m or over 1.5 m, and the ground had dropped 1.4 m | below 8 m, farther ground that stays even for 2 s is the ground |
 
 The height step, old and new on the same pictures (`kestrel vio export`, 4 m up,
 278 m, real sensors, 6 m/s): regions 4, 5, 6 about the same (ATE 1.5 / 2.4 / 1.6 m
 before, 1.4 / 2.2 / 1.9 after); region 7 24 m off at the far end before, 4 m
 after. Its END is worse, 13 -> 20 m: both go wrong at one spot on the way
 back, and the old one's two errors partly cancel.
+
+**Not above 8 m.** At 20 m (530 m, the same four regions) the same rule changed
+nothing on regions 4-6 and took region 7 from 22 to 32 m off. The ground height
+it found was right; with it the houses stood just over the 4 m at which
+`surfaceAware_`, made for the forest's canopy, takes what is under the beam for the
+surface, and 10 m of roof at a time were measured a third short. From 20 m the
+camera sees 48 m across and the beam one point: there it is left as it was.
 
 What is left:
 

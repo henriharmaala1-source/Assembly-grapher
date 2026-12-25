@@ -1629,13 +1629,15 @@ bool DownVio::step(const DownCam& dc, const sim::CamPose& a, double ekfHeightM, 
     // the gate refused stayed refused: over flat grass 5.1 m under it a tour went on by
     // the 3.6 m of a rise it had left, 28 % short on every metre, 1 -> 31 m off in 120 m
     // (region 5, 2026-12-25). Over bushes and crowns the reading jumps: not taken.
-    // FARTHER is what lies past the end of a thing; NEARER is a thing, a roof most of
-    // all (taken after 2 s too, from 20 m up it lost a third of the way over a village):
-    // that has to last 6 s and 20 m before it is a terrace.
+    // FARTHER is what lies past the end of a thing; NEARER is a thing until it has
+    // lasted 6 s and 20 m.
+    // LOW DOWN ONLY, where the camera sees what the beam does. From 20 m it sees 48 m
+    // across and one point says little: there the right ground height took the roofs of a
+    // village over surfaceAware_'s 4 m, and region 7 went 22 -> 32 m off.
     if (rfOk_) evenHist_.push_back({t, rf_ - ekfHeightM, std::hypot(ve_, vn_)});
     while (!evenHist_.empty() && evenHist_.front().x < t - 6.0) evenHist_.pop_front();
     const double need = rf_ > pred ? 2.0 : 6.0;
-    if (gated_ && rfOk_ && !evenHist_.empty() && t - evenHist_.front().x > need - 0.3) {
+    if (gated_ && rfOk_ && std::max(rf_, pred) < 8.0 && !evenHist_.empty() && t - evenHist_.front().x > need - 0.3) {
         std::vector<double> d;
         double sp = 0;
         for (const cv::Point3d& q : evenHist_) if (q.x >= t - need) { d.push_back(q.y); sp += q.z; }

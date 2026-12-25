@@ -143,10 +143,20 @@ same trip flown again. Every flight, the failed ones too, one of each:
 `station_campaign_wind.csv`. **The versions differ down the table** (`version`):
 a docked trip says that version docked it once, not that the last one would.
 
-76 flights, 41.6 km: 61 docked (all within 0.08 m of the centre, none after a
-contact); 8 failed whole and sound, each since docked by a later version on the
-same trip; 7 had the camera, the Pi or the battery taken from them. The longest,
-1.3 km at 30 m on regions 1-4, came home 22-47 m off and docked, all four.
+**135 flights, 63.7 km, in three winds.** (Five were stopped by hand, beyond saving;
+they are in the table as what had happened to them.)
+
+| versions | the wind | flights | docked | the rest |
+|---|---|---|---|---|
+| to k22 | half of what it said, steady | 88 | 72 | 8 with the camera, the Pi or the battery taken from them; 8 failed, each since docked by a later version |
+| k23-k28 | as said, steady | 27 | 19 | 6 in 9-12 m/s or among treetops, each led to a rule below; 2 with the camera dead |
+| k29-k33 | as said, and gusting | 20 | 19 | 1 blown into a conifer at 12 m/s, before it felt the wind first |
+
+Docked is within 0.17 m of the centre (0.08 before the gusts) with nothing touched on the
+way. In the gusts it went out on 8 of the 19 and docked from all 8, up to 43 m off on the
+way, three of them sent home early by the charge that was left (it goes by the second, 0.25 %
+of it, and against the wind the metres are slow). The other 11 were turned back over the box: 5 at 8-12 m/s, 6 at
+6-7, of which 5 by rules loosened since.
 
 **THE WIND WAS HALF OF WHAT IT SAID.** SITL takes `SIM_WIND_SPD` as the wind at
 60 m and scales it by the root of the height below that. Every "12 m/s" up to

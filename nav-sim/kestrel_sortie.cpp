@@ -969,7 +969,7 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                     "the FC %.1f m off; %s\n", i + 1, q.what.c_str(), q.e, q.n, q.up, q.agl, q.t, q.off,
                     q.believed < kTouchR ? "PLANNED LINE" : "DRIFT");
     }
-    char nearest[24] = "never near anything,";
+    char nearest[24] = "nothing else";
     if (minClear < 1e6) std::snprintf(nearest, sizeof nearest, "%.2f m", double(minClear));
     std::printf("[sitl] TOUCHED %zu thing(s) in %.0f m flown; closest %s away from the dock%s\n", spots.size(), flownM,
                 nearest, a.noGps ? (", VIO at most " + std::to_string(int(std::lround(vioErrMax))) + " m off").c_str() : "");

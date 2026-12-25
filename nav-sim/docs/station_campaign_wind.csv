@@ -127,3 +127,10 @@ flight,version,route,region,wind_setting,wind_at_that_height_mps,extra,result,co
 151,k30,forest 25 m,2,12,12.0,,stopped by hand: blown into a conifer on the climb,3,,0.3,53
 151b,k31,forest 25 m,2,12,12.0,,DOCKED,0,0.08,0.4,12
 152,k31,cross 20 m,4,6,6.0,,DOCKED,0,0.05,0.0,4
+153,k33,town 20 m,5,6,6.0,,DOCKED,0,0.06,15.7,585
+154,k33,town 20 m,4,6,6.0,,DOCKED,0,0.05,19.5,543
+155,k33,forest 25 m,4,7,7.0,,DOCKED,0,0.09,0.0,3
+156,k33,forest 25 m,3,9,9.0,,DOCKED,0,0.17,0.0,4
+157,k33,town 20 m,2,7,7.0,,DOCKED,0,0.11,21.6,567
+158,k33,town 20 m,7,12,12.0,,DOCKED,0,0.09,0.0,5
+159,k33,forest 25 m,6,8,8.0,,DOCKED,0,0.07,0.0,4

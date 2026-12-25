@@ -45,3 +45,7 @@ WPNAV_ACCEL 100
 # nobody would. 5 % of a 3300 mAh pack: SET IT FOR YOURS, with BATT_CAPACITY.
 BATT_CRT_MAH 165
 BATT_FS_CRT_ACT 1
+# THE NOSE WHERE IT FLIES, on the way home too: the forward depth camera is what
+# stops it before a treetop (navcore/ahead_guard.hpp). Home, it turns back to the
+# heading it took off on, which is the box's.
+WP_YAW_BEHAVIOR 1

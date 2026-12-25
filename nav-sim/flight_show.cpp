@@ -263,6 +263,16 @@ void FlightShow::score(bool counted, bool ground, float dt) {
 
 // Each NEW valid VIO/SLAM pose to the plant, once (fc_odometry.hpp, as
 // main.cpp), and the module's proximity with it (main.cpp's FcLink path).
+bool FlightShow::aheadRing(std::vector<float>& ring) {
+    cv::Mat depth;
+    sim::PoseHint hint;
+    if (!src_ || !src_->next(depth, hint) || depth.empty()) return false;
+    sim::CamPose att;
+    att.rollDeg = hint.pose.rollDeg; att.pitchDeg = hint.pose.pitchDeg;
+    ring = sim::obstacleDistanceFromFrame(depth, src_->camera(), att, 72, 8.f, 12, 2, 20.f, 0.8f);
+    return true;
+}
+
 void FlightShow::cameraFault(int mode) {
     if (!src_) return;
     src_->fault = mode;

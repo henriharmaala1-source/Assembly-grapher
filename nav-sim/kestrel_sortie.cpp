@@ -193,6 +193,7 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
     bool haveFixNew = false, landingAsked = false, sendingTarget = false;
     double fixE = 0, fixN = 0;
     nav::HomeSearch::Out hsOut;
+    std::vector<float> aheadRing;
     bool broken = false;     // --fault, now
     double lowVh = 0, lowVd = 0;                // the last speeds before the ground: how it came down
     if (a.batteryMah > 0.f) {
@@ -607,7 +608,7 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                         using FM = nav::HomeSearch::FcMode;
                         hi.fc = mode == mav::COPTER_AUTO || mode == mav::COPTER_RTL ? FM::MISSION
                               : mode == mav::COPTER_GUIDED ? FM::GUIDED : mode == mav::COPTER_ALT_HOLD ? FM::ALT_HOLD
-                              : mode == mav::COPTER_LAND ? FM::LAND : FM::OTHER;
+                              : mode == mav::COPTER_LAND ? FM::LAND : mode == mav::COPTER_BRAKE ? FM::BRAKE : FM::OTHER;
                         hi.airborne = liftedOff;
                         hi.e = dvio.e() - f.spawnE(); hi.n = dvio.n() - f.spawnN(); hi.up = ekfH;
                         hi.speed = std::hypot(double(tel.localVn), double(tel.localVe));
@@ -616,6 +617,8 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                         hi.marker = marker; hi.markerE = mkE; hi.markerN = mkN;
                         hi.fix = haveFixNew; hi.fixE = fixE; hi.fixN = fixN;
                         haveFixNew = false;
+                        hi.vE = double(tel.localVe); hi.vN = double(tel.localVn); hi.heading = double(tel.yawDeg);
+                        if (a.lookAhead && h > 3.f && !landing && f.aheadRing(aheadRing)) hi.ring = &aheadRing;
                         hi.charge = tel.battV > 0.f ? double(tel.battPct) : -1.0;
                         hi.agl = dvio.rangefinderOk() ? dvio.rangefinder() : -1.0;
                         double pE, pN;
@@ -631,7 +634,8 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                             lastSendT = simT;
                             plant.fc().setMode(hsOut.mode == nav::HomeSearch::Mode::GUIDED ? FcMode::OFFBOARD
                                              : hsOut.mode == nav::HomeSearch::Mode::LAND ? FcMode::LAND
-                                             : hsOut.mode == nav::HomeSearch::Mode::MISSION ? FcMode::MISSION : FcMode::ALT_HOLD);
+                                             : hsOut.mode == nav::HomeSearch::Mode::MISSION ? FcMode::MISSION
+                                             : hsOut.mode == nav::HomeSearch::Mode::BRAKE ? FcMode::BRAKE : FcMode::ALT_HOLD);
                         }
                         landingAsked = homing.phase() == nav::HomeSearch::Phase::LAND;
                         if (homing.phase() == nav::HomeSearch::Phase::BLIND || hsOut.sink) {
@@ -657,7 +661,7 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                         if (sendingTarget && simT - lastSendT >= 0.4) {
                             lastSendT = simT;
                             plant.fc().sendPositionLocal(float(hsOut.n + shiftN), float(hsOut.e + shiftE),
-                                                         float(ekfD0 - hsOut.up), float(padYaw));
+                                                         float(ekfD0 - hsOut.up), float(hsOut.turn ? hsOut.yaw * kPi / 180.0 : padYaw));
                         }
                     }
                     if (dvio.started() && liftedOff && !markerOdo) {

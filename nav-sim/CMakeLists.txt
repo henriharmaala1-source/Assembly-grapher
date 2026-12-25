@@ -622,6 +622,10 @@ if(BUILD_TESTS)
   add_executable(home_search_mass test/home_search_mass.cpp)
   target_link_libraries(home_search_mass PRIVATE navcore)
   add_test(NAME home_search_mass COMMAND home_search_mass)
+  # ...and on a trip over treetops: nav::AheadGuard.
+  add_executable(trip_ahead_mass test/trip_ahead_mass.cpp)
+  target_link_libraries(trip_ahead_mass PRIVATE navcore)
+  add_test(NAME trip_ahead_mass COMMAND trip_ahead_mass)
   # nav::WindHold: standing still with the camera gone.
   add_executable(wind_hold_check test/wind_hold_check.cpp)
   target_link_libraries(wind_hold_check PRIVATE navcore)

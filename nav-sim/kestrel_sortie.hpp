@@ -76,6 +76,7 @@ struct SortieArgs {
     // mission on the downward camera's VIO (ODOMETRY), as --revisit does.
     bool noGps = false;
     bool homeSearch = true;           // --home-search on|off (noGps): nav::HomeSearch takes over at home
+    bool lookAhead = true;            // --look-ahead on|off (noGps): the forward camera stops AUTO before a treetop
     int gcsPort = 5762;               // the FC's second port: --connect's + 2 (SITL -I10 is 5860 / 5862)
     std::string spotsCsv;             // --spots FILE: every place it touched something, one line each
     float windMps = 0.f;              // --wind: SITL's own wind (SIM_WIND_*), with gusts

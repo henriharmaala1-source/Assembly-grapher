@@ -216,6 +216,9 @@ public:
     // depth frame (2) -- a stalled driver; 0 is healthy. And the VIO's poses
     // stop reaching the flight controller.
     void cameraFault(int mode);
+    // The forward depth camera's ring now (obstacleDistanceFromFrame), for a flight
+    // the FC flies itself (a passenger: tick() runs no module). False: no frame.
+    bool aheadRing(std::vector<float>& ring);
     void visionMuted(bool on) { visionMuted_ = on; }
 
     // The module and what it is working from. The map is in the VANTAGE

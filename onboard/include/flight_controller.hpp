@@ -20,7 +20,8 @@
 // for ANGLE, which is Betaflight/iNAV's normal mode -- and on ArduPilot maps to
 // STABILIZE, where mid stick is half throttle instead of "hold this height".
 enum class FcMode { STABILIZE, ALT_HOLD, OFFBOARD, ANGLE, LOITER, RTL, LAND, RESUME, UNKNOWN,
-                    MISSION /* ArduPilot AUTO: on with the uploaded mission*/ };
+                    MISSION /* ArduPilot AUTO: on with the uploaded mission*/,
+                    BRAKE /* stop, as hard as it may, and hold */ };
 
 class IFlightController {
 public:

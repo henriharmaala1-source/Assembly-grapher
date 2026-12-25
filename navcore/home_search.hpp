@@ -26,6 +26,10 @@
 // the trees, one trip lost its camera for 8 s: ArduPilot's EKF failsafe ordered a
 // landing 195 m out, and landed there with the camera long back. Out of a mode
 // that flies on a position before that, the failsafe has nothing to act on.
+// SOMETHING IN THE WAY (navcore/ahead_guard.hpp, the forward depth camera's ring):
+// brake, step past it the way that is open, on with what it was doing (AROUND).
+// No way past: home from there. Going anywhere itself it turns its nose there
+// first, so the camera looks where it flies.
 // Someone else changing the mode takes it back at once (YIELDED).
 //
 // NEVER UP WHERE IT HAS NOT BEEN. No camera on this aircraft looks up, so a climb
@@ -42,6 +46,8 @@
 #include <deque>
 #include <string>
 #include <vector>
+
+#include "ahead_guard.hpp"
 
 namespace nav {
 
@@ -75,12 +81,15 @@ public:
         double wayBack = 1.6;       // ...a metre of it (upwind, and the search) taken as this many flown so far
         double emptyCharge = 0.10;  // off the mission: down, gently, here
         double chargeS = 5;         // for this long, not one sagging reading
+        double aroundM = 7;         // one step past something in the way
+        int    maxSteps = 6;        // so many without getting stepsM on: no way past
+        double stepsM = 25;
         double nearGroundM = 2.5;   // blind and down to this over the ground: LAND does the rest
         int    maxResumes = 2;      // back to the mission after a blind spell, this often
     };
-    enum class Phase { IDLE, BLIND, LOOK, RINGS, GOTO, DOWN, LAND, HOVER, YIELDED, RESUME, BACK, EMPTY };
-    enum class Mode { NONE, GUIDED, ALT_HOLD, LAND, MISSION };   // what the FC should be in; NONE: leave it
-    enum class FcMode { MISSION, GUIDED, ALT_HOLD, LAND, OTHER };   // MISSION: AUTO or RTL
+    enum class Phase { IDLE, BLIND, LOOK, RINGS, GOTO, DOWN, LAND, HOVER, YIELDED, RESUME, BACK, EMPTY, AROUND };
+    enum class Mode { NONE, GUIDED, ALT_HOLD, LAND, MISSION, BRAKE };   // what the FC should be in; NONE: leave it
+    enum class FcMode { MISSION, GUIDED, ALT_HOLD, LAND, OTHER, BRAKE };   // MISSION: AUTO or RTL
 
     struct In {
         double t = 0;
@@ -94,12 +103,17 @@ public:
         bool   fix = false;                       // a NEW answer from the place memory:
         double fixE = 0, fixN = 0;
         double charge = -1;                       // left in the battery, 0..1; -1: not known
+        double vE = 0, vN = 0;                    // how it moves
+        double heading = 0;                       // degrees clockwise from north
+        const std::vector<float>* ring = nullptr; // the forward camera's sectors, a NEW frame; null: none now
         double agl = -1;                          // over whatever is under it (the rangefinder); -1: not known
     };
     struct Out {
         Mode   mode = Mode::NONE;
         bool   target = false;                    // go to e, n, up (true metres from the box)
         double e = 0, n = 0, up = 0;
+        bool   turn = false;                      // ...with the nose on yaw (else the box's own heading)
+        double yaw = 0;
         bool   sink = false;                      // ALT_HOLD, blind: come down slowly while holding against the wind
         std::string say;                          // once, when something changes
     };
@@ -113,7 +127,7 @@ public:
                                   "going to the box", "down to the marker", "landing on the marker",
                                   "BOX NOT FOUND: hovering", "yielded",
                                   "back to the mission", "back the way it came",
-                                  "BATTERY AT ITS END: coming down here"};
+                                  "BATTERY AT ITS END: coming down here", "round something in the way"};
         return k[int(p)];
     }
     bool steering() const { return ph_ != Phase::IDLE && ph_ != Phase::YIELDED && ph_ != Phase::RESUME; }
@@ -149,6 +163,30 @@ public:
         blind_ = s.valid || s.marker ? 0 : blind_ + dt;
         sees_ = s.valid || s.marker ? sees_ + dt : 0;
 
+        // SOMETHING IN THE WAY: two frames that say so, at a height where it is not
+        // the ground, and going somewhere. (Not on its own track back, known open.)
+        dt_ = dt;
+        if (s.ring) {
+            seesAhead_ = true;
+            guard.see(s.t, s.e, s.n, s.heading, *s.ring);
+            const double sp = std::hypot(s.vE, s.vN);
+            const bool going = ph_ == Phase::IDLE ? s.fc == FcMode::MISSION
+                                                  : ph_ == Phase::RINGS || ph_ == Phase::GOTO || (ph_ == Phase::HOVER && !stuck_) || (ph_ == Phase::AROUND && step_ == Step::GO);
+            const double course = std::atan2(s.vE, s.vN) / kDeg;
+            threat_ = going && s.up > 3 && sp > 0.7 && guard.threat(s.e, s.n, course, sp, ph_ == Phase::AROUND) ? threat_ + 1 : 0;
+            if (threat_ >= 2) {
+                threat_ = 0;
+                if (ph_ != Phase::AROUND) {
+                    after_ = ph_; goalDeg_ = course;
+                    if (ph_ == Phase::IDLE) { begin_(s); asked_ = Mode::NONE; had_ = false; }
+                }
+                if (steps_ == 0 || std::hypot(s.e - stepE_, s.n - stepN_) > p_.stepsM) { steps_ = 0; stepE_ = s.e; stepN_ = s.n; }
+                ++steps_; ++rounds_;
+                enter_(Phase::AROUND, s.t);
+                step_ = Step::STOP; looks_ = 0; stillS_ = 0;
+                o.say = "SOMETHING IN THE WAY: braking";
+            }
+        }
         if (ph_ == Phase::IDLE) {
             if (s.fc != FcMode::MISSION || !away_) return o;
             if (blind_ >= p_.blindS) {
@@ -178,8 +216,8 @@ public:
             }
         }
         if (ph_ == Phase::RESUME) {
-            if (s.fc == FcMode::MISSION) { ph_ = Phase::IDLE; asked_ = Mode::NONE; had_ = false; return o; }
-            if (s.fc != FcMode::ALT_HOLD) { ph_ = Phase::YIELDED; o.say = "the mode was changed: yielding"; return o; }
+            if (s.fc == FcMode::MISSION) { ph_ = Phase::IDLE; asked_ = Mode::NONE; had_ = false; began_ = 0; windT_ = -1; return o; }
+            if (s.fc != FcMode::ALT_HOLD && s.fc != FcMode::GUIDED) { ph_ = Phase::YIELDED; o.say = "the mode was changed: yielding"; return o; }
             o.mode = Mode::MISSION;
             return o;
         }
@@ -194,9 +232,10 @@ public:
         if (ph_ == Phase::EMPTY && !landNow_ && (blind_ <= 0 || (s.agl >= 0 && s.agl < p_.nearGroundM))) landNow_ = true;
         // Taken back by someone: only once the mode asked for had arrived.
         const Mode want = ph_ == Phase::BLIND || (ph_ == Phase::EMPTY && !landNow_) ? Mode::ALT_HOLD
-                        : ph_ == Phase::LAND || ph_ == Phase::EMPTY ? Mode::LAND : Mode::GUIDED;
+                        : ph_ == Phase::LAND || ph_ == Phase::EMPTY ? Mode::LAND
+                        : ph_ == Phase::AROUND && step_ == Step::STOP ? Mode::BRAKE : Mode::GUIDED;
         const bool isIt = (want == Mode::ALT_HOLD && s.fc == FcMode::ALT_HOLD) || (want == Mode::LAND && s.fc == FcMode::LAND) ||
-                          (want == Mode::GUIDED && s.fc == FcMode::GUIDED);
+                          (want == Mode::GUIDED && s.fc == FcMode::GUIDED) || (want == Mode::BRAKE && s.fc == FcMode::BRAKE);
         if (want != asked_) { asked_ = want; had_ = false; }
         if (isIt) had_ = true;
         else if (had_) {
@@ -210,15 +249,16 @@ public:
         take_(s);
         const double pe = e(s), pn = n(s);
         if (ph_ != Phase::BLIND && ph_ != Phase::LAND && blind_ >= p_.blindS) {
+            fromMission_ = ph_ == Phase::AROUND && after_ == Phase::IDLE;
             enter_(Phase::BLIND, s.t);
-            fromMission_ = false;
             o.say = "the camera is blind: holding level";
             o.mode = Mode::ALT_HOLD;
             asked_ = Mode::ALT_HOLD; had_ = false;
             return o;
         }
         // The marker outranks everything: it IS the box.
-        if (s.marker && (ph_ == Phase::LOOK || ph_ == Phase::RINGS || ph_ == Phase::GOTO || ph_ == Phase::HOVER)) {
+        if (s.marker && (ph_ == Phase::LOOK || ph_ == Phase::RINGS || ph_ == Phase::GOTO || ph_ == Phase::HOVER ||
+                         (ph_ == Phase::AROUND && after_ != Phase::IDLE))) {
             enter_(Phase::DOWN, s.t);
             o.say = "the box's marker is in view";
         }
@@ -245,6 +285,7 @@ public:
             }
             asked_ = o.mode; had_ = false;
             return o;
+        case Phase::AROUND: around_(o, s); break;
         case Phase::BACK: {
             while (track_.size() > 1 && std::hypot(track_.back().e - s.e, track_.back().n - s.n) < 1.0 &&
                    std::fabs(track_.back().up - s.up) < 1.0) track_.pop_back();
@@ -323,18 +364,99 @@ public:
             }
             break;
         case Phase::HOVER:
+            if (stuck_) { to_(o, holdE_, holdN_, searchUp_); break; }
             to_(o, 0, 0, searchUp_);
             if (believed_) found_(o, s.t);
             break;
         default: break;
         }
+        look_(o, s);
         return o;
     }
+
+    AheadGuard guard;
 
 private:
     static constexpr double kTurn = 6.283185307179586;      // (M_PI is not in MSVC)
     struct F { double t, e, n; };
     struct T { double e, n, up; };        // its track, in the odometry
+    static constexpr double kDeg = 0.017453292519943295;
+    enum class Step { STOP, LOOK, GO };
+    // Stopped before it: look, turn and look, step past, on with what it was doing.
+    void around_(Out& o, const In& s) {
+        const double sp = std::hypot(s.vE, s.vN);
+        if (step_ == Step::STOP) {
+            stillS_ = sp < 0.6 ? stillS_ + dt_ : 0;
+            if (s.t - t0_ < 1.0 || (stillS_ < 0.3 && s.t - t0_ < (sp < 1.2 ? 3.0 : 7.0))) return;
+            step_ = Step::LOOK; lookT_ = s.t; looks_ = 0; atE_ = s.e; atN_ = s.n; lookYaw_ = s.heading;
+            turnT_ = -1; asked_ = Mode::GUIDED; had_ = false; o.mode = Mode::GUIDED;
+        }
+        o.turn = true;
+        if (step_ == Step::LOOK) {
+            double aE, aN;
+            if (guard.away(s.e, s.n, aE, aN)) { atE_ = s.e + aE; atN_ = s.n + aN; }
+            to_(o, atE_ + offE_, atN_ + offN_, searchUp_);
+            o.yaw = lookYaw_;
+            if (s.fc != FcMode::GUIDED || std::fabs(AheadGuard::wrap(lookYaw_ - s.heading)) > 8) {      // still turning (8 s at most)
+                if (turnT_ < 0) turnT_ = s.t;
+                if (s.t - turnT_ < 8) { lookT_ = s.t; return; }
+            }
+            if (s.t - lookT_ < 0.8 || !s.ring) return;
+            double rel = 0;
+            const bool open = guard.pick(s.e, s.n, s.heading, goalDeg_, rel) && steps_ <= p_.maxSteps && rounds_ <= 30;
+            if (!open) {
+                // To each side of where it was going, then no.
+                static const double kSide[] = {55, -55, 110, -110};
+                if (looks_ < 4 && steps_ <= p_.maxSteps) { lookYaw_ = goalDeg_ + kSide[looks_++]; lookT_ = s.t; turnT_ = -1; return; }
+                o.turn = false;
+                steps_ = 0;
+                if (rounds_ > 30) {
+                    stuck_ = true; holdE_ = e(s); holdN_ = n(s);
+                    enter_(Phase::HOVER, s.t);
+                    o.say = "NO WAY PAST IT, thirty times over: hovering here, not landing";
+                    return;
+                }
+                if (after_ == Phase::RINGS && wp_ < ring_.size()) ++wp_;          // that corner of the search is in a tree
+                if (after_ == Phase::GOTO) { fixes_.clear(); believed_ = false; if (wp_ > 0 && wp_ < ring_.size()) ++wp_; }
+                begin_(s);
+                enter_(Phase::RINGS, s.t);
+                rings_(s);
+                o.say = after_ == Phase::IDLE ? "NO WAY PAST IT at this height: home from here" : "no way past it: the search goes on elsewhere";
+                return;
+            }
+            const double b = rel * kDeg;
+            goE_ = s.e + p_.aroundM * std::sin(b); goN_ = s.n + p_.aroundM * std::cos(b); goYaw_ = rel;
+            step_ = Step::GO; goT_ = s.t;
+            o.say = "past it, " + std::to_string(int(std::lround(AheadGuard::wrap(goYaw_ - goalDeg_)))) + " degrees off the way";
+        }
+        to_(o, goE_ + offE_, goN_ + offN_, searchUp_);
+        o.yaw = goYaw_;
+        // Nose first, then go: it flies where the camera looks.
+        if (std::fabs(AheadGuard::wrap(goYaw_ - s.heading)) > 15 && s.t - goT_ < 5) { to_(o, atE_ + offE_, atN_ + offN_, searchUp_); return; }
+        if (std::hypot(s.e - goE_, s.n - goN_) < 1.5 || s.t - goT_ > 20) {
+            o.turn = false; o.target = false;
+            if (after_ == Phase::IDLE) {
+                enter_(Phase::RESUME, s.t);
+                o.say = "past it: on with the mission";
+                o.mode = Mode::MISSION;
+            } else {
+                enter_(after_, s.t);
+                o.say = "past it: on";
+            }
+            asked_ = o.mode; had_ = false;
+        }
+    }
+    // Its nose where it is going, before it goes there.
+    void look_(Out& o, const In& s) {
+        if (!o.target || (ph_ != Phase::RINGS && ph_ != Phase::GOTO && ph_ != Phase::BACK && ph_ != Phase::HOVER) || !seesAhead_) { aimT_ = -1; return; }
+        const double dE = o.e - e(s), dN = o.n - n(s);
+        if (std::hypot(dE, dN) < 3) return;
+        o.turn = true;
+        o.yaw = std::atan2(dE, dN) / kDeg;
+        if (std::fabs(AheadGuard::wrap(o.yaw - s.heading)) < 25) { aimT_ = -1; return; }
+        if (aimT_ < 0) { aimT_ = s.t; aimE_ = s.e; aimN_ = s.n; }
+        if (s.t - aimT_ < 6) to_(o, aimE_ + offE_, aimN_ + offN_, o.up);
+    }
     void enter_(Phase p, double t) { ph_ = p; t0_ = t; }
     void begin_(const In& s) {
         if (began_ <= 0) began_ = s.t;
@@ -418,6 +540,12 @@ private:
     bool fromMission_ = false;
     double charge0_ = -1, lowS_ = 0, emptyS_ = 0;
     bool landNow_ = false;
+    Phase after_ = Phase::IDLE;           // what something in the way interrupted
+    Step step_ = Step::STOP;
+    int threat_ = 0, steps_ = 0, rounds_ = 0, looks_ = 0;
+    bool stuck_ = false, seesAhead_ = false;
+    double dt_ = 0, goalDeg_ = 0, stepE_ = 0, stepN_ = 0, stillS_ = 0, lookT_ = 0, turnT_ = -1, lookYaw_ = 0, atE_ = 0, atN_ = 0;
+    double goE_ = 0, goN_ = 0, goYaw_ = 0, goT_ = 0, aimT_ = -1, aimE_ = 0, aimN_ = 0;
 };
 
 }  // namespace nav

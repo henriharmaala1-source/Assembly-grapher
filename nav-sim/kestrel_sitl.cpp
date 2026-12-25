@@ -122,6 +122,7 @@ struct Options {
     // baseline, and it had 0 points to track (SITL: EKF failsafe, LAND).
     bool bellyVio = false;
     bool homeSearch = true;       // --home-search on|off (--gcs-mission --belly-vio)
+    bool lookAhead = true;        // --look-ahead on|off (the same)
     std::string spots;            // --spots FILE (--gcs-mission): where it touched something
     // --gcs-map DIR: write the map folder of THIS flight for the ground station
     // (kmapsynth::writeFlightMap: its world and seed, the dock, the spawn at
@@ -229,6 +230,11 @@ bool parse(const std::vector<std::string>& a, Options& o) {
         }
         else if (a[i] == "--photos" && more) o.photos = a[++i];
         else if (a[i] == "--spots" && more) o.spots = a[++i];
+        else if (a[i] == "--look-ahead" && more) {
+            const std::string v = a[++i];
+            if (v != "on" && v != "off") { std::fprintf(stderr, "[sitl] --look-ahead takes on or off\n"); return false; }
+            o.lookAhead = v == "on";
+        }
         else if (a[i] == "--home-search" && more) {
             const std::string v = a[++i];
             if (v != "on" && v != "off") { std::fprintf(stderr, "[sitl] --home-search takes on or off\n"); return false; }
@@ -633,6 +639,9 @@ const char* usageText() {
         "              `default`: a loop over --world region's town (west of its dock)\n"
         "              With --belly-vio (and kestrel_vio.parm) the mission is flown\n"
         "              WITHOUT GPS, on the downward camera's VIO\n"
+        "  --look-ahead on|off  (--gcs-mission --belly-vio, default on) the forward depth\n"
+        "              camera watches the line ArduPilot flies: brake before a treetop,\n"
+        "              step past it, on with the mission; no way past: home\n"
         "  --home-search on|off  (--gcs-mission --belly-vio, default on) back where the\n"
         "              odometry says home is, kestrel takes over (GUIDED): it finds the\n"
         "              box by the ground learned at take-off, circling wider if it must,\n"
@@ -879,6 +888,7 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
         sa.spotsCsv = o.spots;
         sa.noGps = o.bellyVio;
         sa.homeSearch = o.homeSearch;
+        sa.lookAhead = o.lookAhead;
         // The station's port on the same SITL: instance N has 5760 + 10 N and the next but one.
         if (o.sitl.connect.rfind("tcp:", 0) == 0) {
             const size_t c = o.sitl.connect.rfind(':');

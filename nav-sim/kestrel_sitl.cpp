@@ -666,7 +666,7 @@ const char* usageText() {
         "              rangefinder's cone and dropouts, IMU and compass biases,\n"
         "              latency and frame jitter; ideal: none of them. A --tour's are\n"
         "              ideal unless `--sensors real` is said\n"
-        "  --battery MAH  (--gcs-mission) a pack that runs out (SITL's own never does):\n"
+        "  --battery MAH  (--gcs-mission) a pack this big (SITL's own lasts some 400 s):\n"
         "              does it break off for home in time, and come down before it falls?\n"
         "              On a --gcs-mission --fault is belly-stop (with --belly-vio: the\n"
         "              downward camera goes black, T s after lift-off (default 60) for D s,\n"

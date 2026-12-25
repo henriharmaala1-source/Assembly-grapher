@@ -85,7 +85,7 @@ struct SortieArgs {
     // for faultFor s (0: for good).
     std::string fault;
     float faultAt = 60.f, faultFor = 0.f;
-    float batteryMah = 0.f;           // --battery: the pack's real charge (0: SITL's own, never empty)
+    float batteryMah = 0.f;           // --battery: the pack's real charge (0: SITL's own, some 400 s of flight)
 };
 
 // After the plant is connected and the FlightShow built (its world). 0: the

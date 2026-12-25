@@ -81,6 +81,10 @@ public:
         double homeS = 25;
         double wayBack = 1.6;       // ...a metre of it (upwind, and the search) taken as this many flown so far
         double emptyCharge = 0.10;  // off the mission: down, gently, here; sooner if the way down needs more than
+        double openFlatM = 0.7;     // coming down for want of charge: where the ground was this even under the trip...
+        double openSpanM = 3;       // ...so far each way,
+        double openGoM = 40;        // no farther off than this
+        int    maxTreetops = 10;    // so many stops on one mission: it is flown among the treetops, home
         double lastCharge = 0.06;   // what is above this (region 1: at 10 % from 20 m up the pack died 5 m short)
         double downMps = 0.6, downS = 10;   // LAND's pace, its last metres slower
         double chargeS = 5;         // for this long, not one sagging reading
@@ -157,14 +161,14 @@ public:
         // Its own track, a point every half metre: where it is known to be open.
         if (s.valid && (track_.empty() || std::hypot(s.e - track_.back().e, s.n - track_.back().n) > 0.5 ||
                         std::fabs(s.up - track_.back().up) > 0.5)) {
-            if (ph_ != Phase::BACK) track_.push_back({s.e, s.n, s.up});
+            if (ph_ != Phase::BACK) track_.push_back({s.e, s.n, s.up, s.agl});
             while (track_.size() > 1200) track_.pop_front();
         }
         if (s.charge >= 0 && charge0_ < 0) charge0_ = s.charge;
         const double perM = flown_ > 60 && s.charge >= 0 ? std::max(0.0, charge0_ - s.charge) / flown_ : 0;
         if (airT_ < 0) airT_ = s.t;
         const double perS = s.t - airT_ > 20 && s.charge >= 0 ? std::max(0.0, charge0_ - s.charge) / (s.t - airT_) : 0;
-        const double down = perS * (p_.downS + std::max(0.0, std::max(s.agl, s.up)) / p_.downMps);
+        const double down = perS * (p_.downS + (seesAhead_ || s.agl >= 0 ? 8 : 0) + std::max(0.0, std::max(s.agl, s.up)) / p_.downMps);
         lowS_ = s.charge >= 0 && s.charge < std::max(p_.homeCharge, p_.homeReserve + down + p_.homeS * perS + p_.wayBack * perM * raw) ? lowS_ + dt : 0;
         emptyS_ = s.charge >= 0 && s.charge < std::max(p_.emptyCharge, p_.lastCharge + down) ? emptyS_ + dt : 0;
         blind_ = s.valid || s.marker ? 0 : blind_ + dt;
@@ -184,6 +188,7 @@ public:
             threat_ = going && s.up > 3 && sp > 0.7 && guard.threat(s.e, s.n, course, sp, ph_ == Phase::AROUND) ? threat_ + 1 : 0;
             if (threat_ >= 2) {
                 threat_ = 0;
+                if (ph_ == Phase::IDLE) ++treetops_;
                 if (ph_ != Phase::AROUND) {
                     after_ = ph_; goalDeg_ = course;
                     if (ph_ == Phase::IDLE) { begin_(s); asked_ = Mode::NONE; had_ = false; }
@@ -231,11 +236,27 @@ public:
         }
         // THE BATTERY AT ITS END, and not over the box: down while it can still be
         // flown down. (Over the marker it is landing anyway.)
-        if (emptyS_ >= p_.chargeS && ph_ != Phase::EMPTY && ph_ != Phase::LAND && ph_ != Phase::DOWN) {      // (DOWN is on its way down, over the box)
+        // (The box known and near is as quickly reached as open ground is.)
+        const bool toBox = ph_ == Phase::GOTO && believed_ && std::hypot(e(s), n(s)) < 25;
+        if (emptyS_ >= p_.chargeS + (toBox ? 10 : 0) && ph_ != Phase::EMPTY && ph_ != Phase::LAND && ph_ != Phase::DOWN) {      // (DOWN is on its way down, over the box)
             enter_(Phase::EMPTY, s.t);
             landNow_ = blind_ < p_.blindS;
-            o.say = landNow_ ? "THE BATTERY IS AT ITS END and the box not found: landing here, it would fall"
+            going_ = landNow_ && openNear_(s);
+            o.say = going_ ? "THE BATTERY IS AT ITS END and the box not found: to open ground it has seen, " + std::to_string(int(std::hypot(openE_ - s.e, openN_ - s.n))) + " m, and down" : landNow_ ? "THE BATTERY IS AT ITS END and the box not found: landing here, it would fall"
                              : "THE BATTERY IS AT ITS END and the camera blind: down slowly here, it would fall";
+        }
+        // SEEING, not just anywhere: over the nearest ground the trip found even (over
+        // trees the rangefinder jumps). Straight down it came through a spruce (region 3).
+        if (ph_ == Phase::EMPTY && going_) {
+            if (blind_ >= p_.blindS || std::hypot(s.e - openE_, s.n - openN_) < 1.0 || s.t - t0_ > 14 || s.marker) going_ = false;
+            else {
+                if (asked_ != Mode::GUIDED) { asked_ = Mode::GUIDED; had_ = false; }
+                if (s.fc == FcMode::GUIDED) had_ = true;
+                else if (had_) { ph_ = Phase::YIELDED; o.say = "the mode was changed: yielding"; return o; }
+                o.mode = s.fc == FcMode::GUIDED ? Mode::NONE : Mode::GUIDED;
+                to_(o, openE_ + offE_, openN_ + offN_, s.up);
+                return o;
+            }
         }
         if (ph_ == Phase::EMPTY && !landNow_ && (blind_ <= 0 || (s.agl >= 0 && s.agl < p_.nearGroundM))) landNow_ = true;
         // Taken back by someone: only once the mode asked for had arrived.
@@ -387,7 +408,7 @@ public:
 private:
     static constexpr double kTurn = 6.283185307179586;      // (M_PI is not in MSVC)
     struct F { double t, e, n; };
-    struct T { double e, n, up; };        // its track, in the odometry
+    struct T { double e, n, up, agl; };        // its track, in the odometry
     static constexpr double kDeg = 0.017453292519943295;
     enum class Step { STOP, LOOK, GO };
     // Stopped before it: look, turn and look, step past, on with what it was doing.
@@ -396,6 +417,26 @@ private:
         if (step_ == Step::STOP) {
             stillS_ = sp < 0.6 ? stillS_ + dt_ : 0;
             if (s.t - t0_ < 1.0 || (stillS_ < 0.3 && s.t - t0_ < (sp < 1.2 ? 3.0 : 7.0))) return;
+            // A corner of the search with a tree in it: the next one, twice; then past it.
+            if (after_ == Phase::RINGS && wp_ > 0 && wp_ + 1 < ring_.size()) {
+                if (s.t - skipT_ > 40) skips_ = 0;
+                skipT_ = s.t;
+                if (++skips_ <= 2) {
+                    ++wp_;
+                    enter_(Phase::RINGS, s.t);
+                    asked_ = Mode::GUIDED; had_ = false; o.mode = Mode::GUIDED;
+                    o.say = "a tree in that corner of the search: to the next";
+                    return;
+                }
+            }
+            if (after_ == Phase::IDLE && treetops_ > p_.maxTreetops) {
+                begin_(s);
+                enter_(Phase::RINGS, s.t);
+                rings_(s);
+                asked_ = Mode::GUIDED; had_ = false; o.mode = Mode::GUIDED;
+                o.say = "THIS TRIP IS FLOWN AMONG THE TREETOPS: home from here; fly it higher";
+                return;
+            }
             step_ = Step::LOOK; lookT_ = s.t; looks_ = 0; atE_ = s.e; atN_ = s.n; lookYaw_ = s.heading;
             turnT_ = -1; asked_ = Mode::GUIDED; had_ = false; o.mode = Mode::GUIDED;
         }
@@ -479,6 +520,31 @@ private:
         searchUp_ = knownUp_(s);
         holdE_ = e(s); holdN_ = n(s);
     }
+    // The nearest of its own track where what was under it lay even.
+    bool openNear_(const In& s) {
+        double best = p_.openGoM;
+        bool any = false;
+        const int N = int(track_.size());
+        for (int i = 0; i < N; ++i) {
+            const T& q = track_[size_t(i)];
+            const double d = std::hypot(q.e - s.e, q.n - s.n);
+            if (d >= best || q.agl < 0) continue;
+            double lo = 1e9, hi = -1e9, span[2] = {0, 0};
+            bool ok = true;
+            for (int side = 0; side < 2 && ok; ++side)
+                for (int j = i; j >= 0 && j < N; j += side ? 1 : -1) {
+                    const T& r = track_[size_t(j)];
+                    const double x = std::hypot(r.e - q.e, r.n - q.n);
+                    if (x > p_.openSpanM) { span[side] = p_.openSpanM; break; }
+                    if (r.agl < 0) { ok = false; break; }
+                    const double g = r.up - r.agl;          // the ground's height
+                    lo = std::min(lo, g); hi = std::max(hi, g);
+                }
+            if (!ok || span[0] <= 0 || span[1] <= 0 || hi - lo > p_.openFlatM) continue;
+            best = d; openE_ = q.e; openN_ = q.n; any = true;
+        }
+        return any;
+    }
     // As high as it has itself been within colM of here; at least where it is.
     double knownUp_(const In& s) const {
         double u = s.up;
@@ -554,6 +620,9 @@ private:
     size_t wp_ = 0;
     int downs_ = 0, resumes_ = 0;
     bool fromMission_ = false;
+    bool going_ = false;
+    int treetops_ = 0, skips_ = 0;
+    double openE_ = 0, openN_ = 0, skipT_ = -1e9;
     double airT_ = -1, charge0_ = -1, lowS_ = 0, emptyS_ = 0;
     bool landNow_ = false;
     Phase after_ = Phase::IDLE;           // what something in the way interrupted

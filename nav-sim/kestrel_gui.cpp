@@ -2514,7 +2514,7 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
                       ID_S_VIODEPTH, c.sVioFused});
     else if (c.trip())             // nor has the station's trip on the VIO: its battery
         bs.push_back({cv::Rect(x + 210, 492, 180, 36), c.sBatt ? std::string("battery ") + SITL_BATT[c.sBatt] + " mAh"
-                                                               : std::string("battery: never empty"), ID_S_BATT, c.sBatt != 0});
+                                                               : std::string("battery: SITL's own"), ID_S_BATT, c.sBatt != 0});
     else
         bs.push_back({cv::Rect(x + 210, 492, 180, 36),
                       c.sGps ? std::string("GNSS drift ") + SITL_GPS[c.sGps] + " m" : std::string("GNSS drift: default"),

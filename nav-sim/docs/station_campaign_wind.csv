@@ -1,77 +1,89 @@
-flight,version,route,region,wind_mps,extra,result,contacts_on_the_way,touchdown_m_from_pad,position_off_at_most_m,flown_m
-001,k2,obstacle route,1,6,,DOCKED,0,0.01,3.16,341.9
-002,k2,forest 25 m,1,6,,DOCKED,0,0.05,31.5,483
-003,k1,town 20 m,1,6,,DOCKED,0,0.04,13.6,503
-004,k2,obstacle route,2,6,,DOCKED,0,0.02,4.7,344.1
-005,k3,forest 25 m,2,6,,DOCKED,0,0.01,28.0,481
-006,k2,town 20 m,2,6,,DOCKED,0,0.02,25.6,515
-007,k3,obstacle route,3,6,,DOCKED,0,0.01,3.15,296.9
-008,k5,forest 25 m,3,6,,DOCKED,0,0.04,30.6,481
-009,k5,town 20 m,3,6,,DOCKED,0,0.02,27.6,501
-010,k6,obstacle route,4,6,,DOCKED,0,0.05,2.61,324.4
-011,k6,forest 25 m,4,6,,DOCKED,0,0.04,30.5,498
-012,k6,town 20 m,4,6,,DOCKED,0,0.05,15.8,484
-013,k8,obstacle route,1,9,,DOCKED,0,0.04,3.35,339.0
-014,k8,forest 25 m,1,9,,DOCKED,0,0.04,28.0,475
-015,k8,town 20 m,1,9,,DOCKED,0,0.08,10.3,501
-016,k8,obstacle route,2,9,,DOCKED,0,0.05,4.12,384.7
-017,k8,forest 25 m,2,9,,DOCKED,0,0.05,21.8,482
-018,k8,town 20 m,2,9,,DOCKED,0,0.04,29.2,522
-019,k8,obstacle route,3,9,,DOCKED,0,0.04,2.66,297.2
-020,k8,forest 25 m,3,9,,DOCKED,0,0.04,27.4,488
-021,k8,town 20 m,3,9,,DOCKED,0,0.05,36.0,927
-022,k8,obstacle route,4,9,,DOCKED,0,0.02,12.97,379.8
-023,k8,forest 25 m,4,9,,DOCKED,0,0.06,23.1,499
-024,k8,town 20 m,4,9,,DOCKED,0,0.04,14.0,511
-025,k8,north 30 m,1,3,,DOCKED,0,0.04,37.0,514
-026,k8,north 30 m,2,3,,DOCKED,0,0.04,20.2,513
-027,k8,north 30 m,3,3,,DOCKED,0,0.04,22.6,526
-028,k8,north 30 m,4,3,,DOCKED,0,0.01,24.9,516
-029,k8,cross 20 m,1,3,,DOCKED,0,0.04,17.5,712
-030,k8,cross 20 m,2,3,,DOCKED,0,0.02,12.1,727
-031,k8,cross 20 m,3,3,,HIT THE WORLD on the way,2,0.01,18.0,374
-032,k8,cross 20 m,4,3,,HIT THE WORLD on the way,1,0.04,22.6,659
-032a,k9,town 20 m,1,6,--fault belly-stop@60 --battery 2500,FELL: battery empty (13-14 m/s),4,,564.4,930
-032b1,k11,cross 20 m,4,3,,DOCKED,0,0.04,38.3,609
-032b2,k11,cross 20 m,3,3,,DOCKED,0,0.01,22.7,276
-032b,k9,town 20 m,1,6,--fault companion-crash@60,HIT THE WORLD on the way,1,117.14,86.1,315
-032c,k9,town 20 m,1,6,--battery 1200,FELL: battery empty (13-14 m/s),0,,13.3,434
-032d,k11,town 20 m,1,6,--fault belly-stop@60 --battery 2500,HIT THE WORLD on the way,1,236.68,182.3,333
-032e,k11,town 20 m,1,6,--battery 1200,FELL: battery empty (13-14 m/s),0,,24.0,465
-032f,k11,town 20 m,1,6,--fault belly-stop@60:20,DOCKED,0,0.04,22.2,596
-032g,k12,cross 20 m,3,3,,HIT THE WORLD on the way,3,58.70,32.5,1005
-032h,k12,cross 20 m,4,3,,DOCKED,0,0.02,22.2,318
-032i,k13,town 20 m,1,6,--fault belly-stop@60 --battery 2500,MISSED THE BOX,0,187.37,100.1,251
-032j,k13,town 20 m,1,6,--battery 1800,DOCKED,0,0.04,9.0,412
-032k,k15,cross 20 m,3,3,,DOCKED,0,0.01,25.1,563
-032l,k15,town 20 m,1,6,--fault belly-stop@60 --battery 2500,MISSED THE BOX,0,180.83,268.7,294
-033,k12,forest 25 m,1,12,,MISSED THE BOX,0,33.19,33.5,761
-033b,k16,forest 25 m,1,12,,DOCKED,0,0.06,28.1,577
-034,k12,town 20 m,1,12,,HIT THE WORLD on the way,1,52.16,32.1,804
-034b,k16,town 20 m,1,12,,DOCKED,0,0.07,10.7,506
-035,k16,forest 25 m,2,12,,DOCKED,0,0.03,29.9,567
-036,k16,town 20 m,2,12,,DOCKED,0,0.05,21.7,530
-037,k16,forest 25 m,3,12,,DOCKED,0,0.04,31.4,598
-038,k16,town 20 m,3,12,,DOCKED,0,0.02,33.8,666
-039,k16,forest 25 m,4,12,,MISSED THE BOX,0,87.27,67.6,676
-040,k17,town 20 m,4,12,,HIT THE WORLD on the way,2,30.61,40.1,801
-041,k17,obstacle route,5,6,,MISSED THE BOX,0,36.25,32.95,365.3
-042,k17,forest 25 m,5,6,,DOCKED,0,0.04,27.5,530
-042b,k18,forest 25 m,4,12,,DOCKED,0,0.04,48.3,522
-043,k17,town 20 m,5,6,,DOCKED,0,0.05,36.9,636
-044,k18,obstacle route,6,6,,DOCKED,0,0.04,7.49,377.1
-044b,k19,town 20 m,4,12,,DOCKED,0,0.03,25.4,613
-044b,k19,forest 25 m,4,12,,DOCKED,0,0.04,41.0,523
-045,k19,forest 25 m,6,6,,DOCKED,0,0.05,44.1,455
-046,k19,town 20 m,6,6,,DOCKED,0,0.04,31.5,467
-047,k19,obstacle route,7,6,,DOCKED,0,0.04,4.26,326.8
-048,k19,forest 25 m,7,6,,DOCKED,0,0.04,19.3,466
-049,k19,town 20 m,7,6,,DOCKED,0,0.02,17.8,502
-050,k19,obstacle route,8,6,,DOCKED,0,0.02,3.18,338.7
-051,k19,forest 25 m,8,6,,DOCKED,0,0.04,39.2,473
-051b,k20,obstacle route,5,6,,DOCKED,0,0.05,5.92,340.7
-052,k20,town 20 m,8,6,,DOCKED,0,0.05,20.3,496
-053,k21,long 30 m,1,6,--battery 8000,DOCKED,0,0.03,50.7,1297
-054,k21,long 30 m,2,6,--battery 8000,DOCKED,0,0.04,68.0,1280
-055,k21,long 30 m,3,6,--battery 8000,DOCKED,0,0.06,58.6,1350
-056,k22,long 30 m,4,6,--battery 8000,DOCKED,0,0.03,39.9,1325
+flight,version,route,region,wind_setting,wind_at_that_height_mps,extra,result,contacts_on_the_way,touchdown_m_from_pad,position_off_at_most_m,flown_m
+001,k2,obstacle route,1,6,1.5,,DOCKED,0,0.01,3.16,341.9
+002,k2,forest 25 m,1,6,3.9,,DOCKED,0,0.05,31.5,483
+003,k1,town 20 m,1,6,3.5,,DOCKED,0,0.04,13.6,503
+004,k2,obstacle route,2,6,1.5,,DOCKED,0,0.02,4.7,344.1
+005,k3,forest 25 m,2,6,3.9,,DOCKED,0,0.01,28.0,481
+006,k2,town 20 m,2,6,3.5,,DOCKED,0,0.02,25.6,515
+007,k3,obstacle route,3,6,1.5,,DOCKED,0,0.01,3.15,296.9
+008,k5,forest 25 m,3,6,3.9,,DOCKED,0,0.04,30.6,481
+009,k5,town 20 m,3,6,3.5,,DOCKED,0,0.02,27.6,501
+010,k6,obstacle route,4,6,1.5,,DOCKED,0,0.05,2.61,324.4
+011,k6,forest 25 m,4,6,3.9,,DOCKED,0,0.04,30.5,498
+012,k6,town 20 m,4,6,3.5,,DOCKED,0,0.05,15.8,484
+013,k8,obstacle route,1,9,2.3,,DOCKED,0,0.04,3.35,339.0
+014,k8,forest 25 m,1,9,5.8,,DOCKED,0,0.04,28.0,475
+015,k8,town 20 m,1,9,5.2,,DOCKED,0,0.08,10.3,501
+016,k8,obstacle route,2,9,2.3,,DOCKED,0,0.05,4.12,384.7
+017,k8,forest 25 m,2,9,5.8,,DOCKED,0,0.05,21.8,482
+018,k8,town 20 m,2,9,5.2,,DOCKED,0,0.04,29.2,522
+019,k8,obstacle route,3,9,2.3,,DOCKED,0,0.04,2.66,297.2
+020,k8,forest 25 m,3,9,5.8,,DOCKED,0,0.04,27.4,488
+021,k8,town 20 m,3,9,5.2,,DOCKED,0,0.05,36.0,927
+022,k8,obstacle route,4,9,2.3,,DOCKED,0,0.02,12.97,379.8
+023,k8,forest 25 m,4,9,5.8,,DOCKED,0,0.06,23.1,499
+024,k8,town 20 m,4,9,5.2,,DOCKED,0,0.04,14.0,511
+025,k8,north 30 m,1,3,2.1,,DOCKED,0,0.04,37.0,514
+026,k8,north 30 m,2,3,2.1,,DOCKED,0,0.04,20.2,513
+027,k8,north 30 m,3,3,2.1,,DOCKED,0,0.04,22.6,526
+028,k8,north 30 m,4,3,2.1,,DOCKED,0,0.01,24.9,516
+029,k8,cross 20 m,1,3,1.7,,DOCKED,0,0.04,17.5,712
+030,k8,cross 20 m,2,3,1.7,,DOCKED,0,0.02,12.1,727
+031,k8,cross 20 m,3,3,1.7,,HIT THE WORLD on the way,2,0.01,18.0,374
+032,k8,cross 20 m,4,3,1.7,,HIT THE WORLD on the way,1,0.04,22.6,659
+032a,k9,town 20 m,1,6,3.5,--fault belly-stop@60 --battery 2500,FELL: battery empty (13-14 m/s),4,,564.4,930
+032b1,k11,cross 20 m,4,3,1.7,,DOCKED,0,0.04,38.3,609
+032b2,k11,cross 20 m,3,3,1.7,,DOCKED,0,0.01,22.7,276
+032b,k9,town 20 m,1,6,3.5,--fault companion-crash@60,HIT THE WORLD on the way,1,117.14,86.1,315
+032c,k9,town 20 m,1,6,3.5,--battery 1200,FELL: battery empty (13-14 m/s),0,,13.3,434
+032d,k11,town 20 m,1,6,3.5,--fault belly-stop@60 --battery 2500,HIT THE WORLD on the way,1,236.68,182.3,333
+032e,k11,town 20 m,1,6,3.5,--battery 1200,FELL: battery empty (13-14 m/s),0,,24.0,465
+032f,k11,town 20 m,1,6,3.5,--fault belly-stop@60:20,DOCKED,0,0.04,22.2,596
+032g,k12,cross 20 m,3,3,1.7,,HIT THE WORLD on the way,3,58.70,32.5,1005
+032h,k12,cross 20 m,4,3,1.7,,DOCKED,0,0.02,22.2,318
+032i,k13,town 20 m,1,6,3.5,--fault belly-stop@60 --battery 2500,MISSED THE BOX,0,187.37,100.1,251
+032j,k13,town 20 m,1,6,3.5,--battery 1800,DOCKED,0,0.04,9.0,412
+032k,k15,cross 20 m,3,3,1.7,,DOCKED,0,0.01,25.1,563
+032l,k15,town 20 m,1,6,3.5,--fault belly-stop@60 --battery 2500,MISSED THE BOX,0,180.83,268.7,294
+033,k12,forest 25 m,1,12,7.7,,MISSED THE BOX,0,33.19,33.5,761
+033b,k16,forest 25 m,1,12,7.7,,DOCKED,0,0.06,28.1,577
+034,k12,town 20 m,1,12,6.9,,HIT THE WORLD on the way,1,52.16,32.1,804
+034b,k16,town 20 m,1,12,6.9,,DOCKED,0,0.07,10.7,506
+035,k16,forest 25 m,2,12,7.7,,DOCKED,0,0.03,29.9,567
+036,k16,town 20 m,2,12,6.9,,DOCKED,0,0.05,21.7,530
+037,k16,forest 25 m,3,12,7.7,,DOCKED,0,0.04,31.4,598
+038,k16,town 20 m,3,12,6.9,,DOCKED,0,0.02,33.8,666
+039,k16,forest 25 m,4,12,7.7,,MISSED THE BOX,0,87.27,67.6,676
+040,k17,town 20 m,4,12,6.9,,HIT THE WORLD on the way,2,30.61,40.1,801
+041,k17,obstacle route,5,6,1.5,,MISSED THE BOX,0,36.25,32.95,365.3
+042,k17,forest 25 m,5,6,3.9,,DOCKED,0,0.04,27.5,530
+042b,k18,forest 25 m,4,12,7.7,,DOCKED,0,0.04,48.3,522
+043,k17,town 20 m,5,6,3.5,,DOCKED,0,0.05,36.9,636
+044,k18,obstacle route,6,6,1.5,,DOCKED,0,0.04,7.49,377.1
+044b,k19,town 20 m,4,12,6.9,,DOCKED,0,0.03,25.4,613
+044b,k19,forest 25 m,4,12,7.7,,DOCKED,0,0.04,41.0,523
+045,k19,forest 25 m,6,6,3.9,,DOCKED,0,0.05,44.1,455
+046,k19,town 20 m,6,6,3.5,,DOCKED,0,0.04,31.5,467
+047,k19,obstacle route,7,6,1.5,,DOCKED,0,0.04,4.26,326.8
+048,k19,forest 25 m,7,6,3.9,,DOCKED,0,0.04,19.3,466
+049,k19,town 20 m,7,6,3.5,,DOCKED,0,0.02,17.8,502
+050,k19,obstacle route,8,6,1.5,,DOCKED,0,0.02,3.18,338.7
+051,k19,forest 25 m,8,6,3.9,,DOCKED,0,0.04,39.2,473
+051b,k20,obstacle route,5,6,1.5,,DOCKED,0,0.05,5.92,340.7
+052,k20,town 20 m,8,6,3.5,,DOCKED,0,0.05,20.3,496
+053,k21,long 30 m,1,6,4.2,--battery 8000,DOCKED,0,0.03,50.7,1297
+054,k21,long 30 m,2,6,4.2,--battery 8000,DOCKED,0,0.04,68.0,1280
+055,k21,long 30 m,3,6,4.2,--battery 8000,DOCKED,0,0.06,58.6,1350
+056,k22,long 30 m,4,6,4.2,--battery 8000,DOCKED,0,0.03,39.9,1325
+061,k22,forest 25 m,4,12,7.7,,DOCKED,0,0.06,30.3,526
+062,k22,town 20 m,4,12,6.9,,DOCKED,0,0.04,18.0,614
+063,k22,cross 20 m,4,6,3.5,,DOCKED,0,0.04,25.2,343
+064,k22,long 30 m,4,9,6.4,--battery 8000,DOCKED,0,0.04,37.9,1306
+065,k22,cross 20 m,3,6,3.5,,DOCKED,0,0.02,18.4,836
+066,k22,obstacle route,5,9,2.3,,DOCKED,0,0.03,3.97,336.8
+067,k22,long 30 m,5,9,6.4,--battery 8000,DOCKED,0,0.04,35.9,1336
+068,k22,town 20 m,5,12,6.9,,DOCKED,0,0.06,20.5,630
+069,k22,forest 25 m,1,12,7.7,,DOCKED,0,0.06,45.9,545
+070,k22,town 20 m,1,6,3.5,--battery 1800,DOCKED,0,0.01,12.9,293
+071,k22,town 20 m,1,9,5.2,--fault belly-stop@60 --battery 2500,HIT THE WORLD on the way,1,221.46,96.2,301
+072,k22,town 20 m,1,9,5.2,--fault belly-stop@60:20,DOCKED,0,0.05,31.6,685

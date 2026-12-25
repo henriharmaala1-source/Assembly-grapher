@@ -671,7 +671,7 @@ const char* usageText() {
         "              On a --gcs-mission --fault is belly-stop (with --belly-vio: the\n"
         "              downward camera goes black, T s after lift-off (default 60) for D s,\n"
         "              without :D for good) or companion-crash (nothing more from the Pi)\n"
-        "  --wind M/S  (--gcs-mission, --revisit, --tour) SITL's own wind, from 240 deg, gusting\n"
+        "  --wind M/S  (--gcs-mission, --revisit, --tour) SITL's own wind, at 10 m and above (less below), from 240 deg, gusting\n"
         "  --vio-depth plane|fused  the downward VIO's depth (--revisit): plane (default)\n"
         "              is one flat plane at the rangefinder's height; fused, the\n"
         "              baro-and-rangefinder surface plus the rangefinder's remembered\n"
@@ -989,10 +989,8 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
     // crowns, the rangefinder's cone, the IMU's and the compass's biases.
     const bool tourReal = o.sensorsSaid && o.realSensors;
     if (o.windMps > 0.f) {
-        plant->fc().setParam("SIM_WIND_SPD", o.windMps);
-        plant->fc().setParam("SIM_WIND_DIR", 240.f);
-        plant->fc().setParam("SIM_WIND_TURB", 1.f);
-        std::printf("[sitl] WIND %.0f m/s from 240 deg, gusting\n", double(o.windMps));
+        plant->setWind(o.windMps, 240.f, std::max(1.f, 0.15f * o.windMps));
+        std::printf("[sitl] WIND %.0f m/s at 10 m from 240 deg, gusting\n", double(o.windMps));
     }
     if (tourReal) {
         kvid::DownCam::Realism dr;

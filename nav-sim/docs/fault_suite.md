@@ -21,7 +21,7 @@ nav-sim/sitl/ci_faults.sh [KIND...]                     (all seven, fresh SITL e
 | `gps-log-lost` | the aircraft as it will fly (`--vio`): a GPS fitted only to be LOGGED loses its fix | `kestrel_gpslog.parm`, then `SIM_GPS1_ENABLE 0` |
 | `companion-crash` | nothing the Pi sends reaches the FC | the backend's send muted, for good |
 | `link-stall` | the same, for D s (default 5), then back | |
-| `gust` | 8 m/s side wind with turbulence, for D s | `SIM_WIND_SPD/DIR/TURB` |
+| `gust` | 8 m/s side wind with turbulence, for D s (some 1.5 m/s before 2026-12-25: SITL thins its wind near the ground) | `SIM_WIND_SPD/DIR/TURB`, `SIM_WIND_T 1` |
 
 **WHEN:** from T s (default 20; the suite uses 15), at the first moment the
 aircraft is MOVING faster than 0.5 m/s, so the fault lands mid-leg. A fault

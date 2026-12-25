@@ -93,6 +93,8 @@ sensor and arming refuses with "PRX1: No Data" otherwise.
 
 Four seeds per arm. Seed sets the box's yaw, the sun, and the drift's
 bearing. Final code, 2026-12-10; raw: [dock_matrix.txt](dock_matrix.txt).
+**The winds here are at 60 m** (SITL's own rule, found 2026-12-25): "8 m/s" was 2.9
+at the 8 m hold and 1.5 at 2 m, its gusts as they stand. Since then `--wind` is at 10 m.
 
 | condition | arm | docked | off centre | off square | rotors' nearest wall | outcome |
 |---|---|---|---|---|---|---|

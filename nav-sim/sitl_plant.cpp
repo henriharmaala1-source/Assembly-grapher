@@ -280,9 +280,18 @@ bool SitlPlant::telemetry(double now, WorldState& s) {
     return true;
 }
 
+void SitlPlant::setWind(float mps, float fromDeg, float turb) {
+    fc_.setParam("SIM_WIND_T", 0.f);
+    fc_.setParam("SIM_WIND_T_ALT", 10.f);
+    fc_.setParam("SIM_WIND_DIR", fromDeg);
+    fc_.setParam("SIM_WIND_TURB", turb);
+    fc_.setParam("SIM_WIND_SPD", mps);
+}
+
 void SitlPlant::fault(const std::string& kind, bool on) {
     if (kind == "gps-lost" || kind == "gps-log-lost") fc_.setParam("SIM_GPS1_ENABLE", on ? 0.f : 1.f);
     else if (kind == "gust") {
+        fc_.setParam("SIM_WIND_T", 1.f);        // 8 m/s where it flies, however low
         fc_.setParam("SIM_WIND_DIR", 90.f);
         fc_.setParam("SIM_WIND_TURB", on ? 2.f : 0.f);
         fc_.setParam("SIM_WIND_SPD", on ? 8.f : 0.f);

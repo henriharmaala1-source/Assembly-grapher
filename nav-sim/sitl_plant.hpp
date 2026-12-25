@@ -100,6 +100,11 @@ public:
     // switched off), gust (an 8 m/s wind with turbulence), companion-crash /
     // link-stall (nothing this companion sends reaches the FC).
     void fault(const std::string& kind, bool on);
+
+    // THE WIND, AS A FORECAST GIVES IT: at 10 m, and by the square root of the
+    // height below that. SITL's own default takes SIM_WIND_SPD as the wind at
+    // 60 m, so "12 m/s" was 6.9 at 20 m and 2.2 at the dock (until 2026-12-25).
+    void setWind(float mps, float fromDeg, float turb);
     bool fcEkf(float& velVar, float& posVar, uint16_t& flags) const;
     bool telemetry(double nowS, WorldState& s) override;
     long proximitySent() const { return proxSent_; }

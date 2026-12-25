@@ -148,7 +148,15 @@ contact); 8 failed whole and sound, each since docked by a later version on the
 same trip; 7 had the camera, the Pi or the battery taken from them. The longest,
 1.3 km at 30 m on regions 1-4, came home 22-47 m off and docked, all four.
 
-What failed, in the order it was found:
+**THE WIND WAS HALF OF WHAT IT SAID.** SITL takes `SIM_WIND_SPD` as the wind at
+60 m and scales it by the root of the height below that. Every "12 m/s" up to
+version k22, here and in the table, was 6.9 m/s at 20 m and 2.2 at the box; "9" was
+5.2, "6" was 3.5 (1.5 on the obstacle route, at 4 m). The table's
+`wind_at_that_height_mps` is what they flew in. From k23 `--wind` is the wind at
+10 m and above, as a forecast gives it, less below (`SitlPlant::setWind`); so is
+`kestrel dock`'s, and `--fault gust` is 8 m/s at the aircraft, not 1.5.
+
+What failed, in the order it was found (winds as they were set then):
 
 | what happened | why | now |
 |---|---|---|
@@ -165,7 +173,7 @@ What failed, in the order it was found:
 The height step, old and new on the same pictures (`kestrel vio export`, 4 m up,
 278 m, real sensors, 6 m/s): on regions 4, 5 and 6 the rule never had cause to act,
 the same to the centimetre; region 7 was 24 m off at the far end before, 4 m
-after. Its END is worse, 13 -> 20 m: both go wrong at one spot on the way
+after. Its END is worse, 13 -> 21 m: both go wrong at one spot on the way
 back, and the old one's two errors partly cancel. In the air: region 5's obstacle
 route, down 36 m from its box before, docked 4.5 m off after.
 
@@ -175,6 +183,14 @@ it found was right; with it the houses stood just over the 4 m at which
 `surfaceAware_`, made for the forest's canopy, takes what is under the beam for the
 surface, and 10 m of roof at a time were measured a third short. From 20 m the
 camera sees 48 m across and the beam one point: there it is left as it was.
+
+The last of them came out of the wind being less lower down, which is also how the
+line above was found. With the camera dead it stood against the wind of 20 m
+(0.4 m/s), kept that lean on the way down, and flew into the wind that was no
+longer there: 3 m/s at 1.4 m up, into a house. `WindHold` now takes the wind to
+fall with the height (the log law over rough ground). In `wind_hold_check`, coming
+down blind from 20 m in 9 m/s, it slides at 1.0 m/s at the ground (6.1 with one
+lean), and at 1.7 (3.4) where the wind falls off more slowly than it reckons.
 
 What is left:
 

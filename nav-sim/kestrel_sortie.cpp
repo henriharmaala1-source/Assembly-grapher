@@ -107,10 +107,8 @@ struct Photo {
 // camera's realism (its motion fed from SITL's truth each frame).
 void setupWorldRealism(const SortieArgs& a, SitlPlant& plant, kvid::DownCam& down) {
     if (a.windMps > 0.f) {
-        plant.fc().setParam("SIM_WIND_SPD", a.windMps);
-        plant.fc().setParam("SIM_WIND_DIR", 240.f);
-        plant.fc().setParam("SIM_WIND_TURB", 1.f);
-        std::printf("[sitl] WIND %.0f m/s from 240 deg, gusting (SITL's SIM_WIND_*)\n", double(a.windMps));
+        plant.setWind(a.windMps, 240.f, std::max(1.f, 0.15f * a.windMps));
+        std::printf("[sitl] WIND %.0f m/s at 10 m from 240 deg, gusting (SITL's SIM_WIND_*)\n", double(a.windMps));
     }
     kvid::DownCam::Realism r;
     r.on = a.realSensors;
@@ -660,7 +658,8 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                         hi.agl = dvio.rangefinderOk() ? dvio.rangefinder() : -1.0;
                         double pE, pN;
                         nav::WindHold::push(double(tel.rollDeg), double(tel.pitchDeg), double(tel.yawDeg), pE, pN);
-                        windHold.step(simT, dvio.valid() && tel.localValid && liftedOff, pE, pN, double(tel.localVe), double(tel.localVn));
+                        windHold.step(simT, dvio.valid() && tel.localValid && liftedOff, pE, pN, double(tel.localVe), double(tel.localVn),
+                                      hi.agl > 0 ? hi.agl : hi.up);
                         hsOut = homing.step(hi);
                         if (!hsOut.say.empty()) {
                             std::printf("[sitl] t=%.1f s  HOME SEARCH: %s (truly %.1f E %.1f N of the box, %.1f m up)\n",

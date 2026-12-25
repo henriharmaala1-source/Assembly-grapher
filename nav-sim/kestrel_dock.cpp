@@ -86,7 +86,7 @@ void usage() {
         "  --out       how far it flies out (default 120 m), at --alt (default 20 m)\n"
         "  --approach  the height it holds over home before landing (default 8 m)\n"
         "  --gps-error how far GNSS has drifted by the return (default 2.5 m; 0 = none)\n"
-        "  --wind      steady wind with turbulence (default 3 m/s)\n"
+        "  --wind      wind at 10 m, less below, with turbulence (default 3 m/s)\n"
         "  --no-camera the baseline: the same sortie, landing on GNSS alone\n"
         "  --sun, --box-yaw   the light and the box's rotation (default: from the seed)\n"
         "  --radius    the rotors' reach (default 0.33 m: a 7-inch quad)\n"
@@ -188,9 +188,7 @@ int run(const std::vector<std::string>& args) {
     fc.poll(tel);
     const double t0 = plant.timeS();
     std::printf("[dock] t=%.0f s  airborne at %.0f m; LID CLOSES\n", 0.0, double(truth.u));
-    fc.setParam("SIM_WIND_DIR", float(windDir));
-    fc.setParam("SIM_WIND_SPD", o.wind);
-    fc.setParam("SIM_WIND_TURB", o.wind > 0 ? 0.5f * o.wind : 0.f);
+    plant.setWind(o.wind, float(windDir), o.wind > 0 ? 0.5f * o.wind : 0.f);
 
     // The run.
     enum Phase { OUT, HOME, HOLD, LAND, DONE } phase = OUT;

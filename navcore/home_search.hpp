@@ -82,7 +82,8 @@ public:
         double emptyCharge = 0.10;  // off the mission: down, gently, here
         double chargeS = 5;         // for this long, not one sagging reading
         double aroundM = 7;         // one step past something in the way
-        int    maxSteps = 6;        // so many without getting stepsM on: no way past
+        double onwardM = 14;        // the way is open again: this far
+        int    maxSteps = 8;        // so many without getting stepsM on: no way past
         double stepsM = 25;
         double nearGroundM = 2.5;   // blind and down to this over the ground: LAND does the rest
         int    maxResumes = 2;      // back to the mission after a blind spell, this often
@@ -180,7 +181,7 @@ public:
                     after_ = ph_; goalDeg_ = course;
                     if (ph_ == Phase::IDLE) { begin_(s); asked_ = Mode::NONE; had_ = false; }
                 }
-                if (steps_ == 0 || std::hypot(s.e - stepE_, s.n - stepN_) > p_.stepsM) { steps_ = 0; stepE_ = s.e; stepN_ = s.n; }
+                if (steps_ == 0 || std::hypot(s.e - stepE_, s.n - stepN_) > p_.stepsM) { steps_ = 0; side_ = 0; stepE_ = s.e; stepN_ = s.n; }
                 ++steps_; ++rounds_;
                 enter_(Phase::AROUND, s.t);
                 step_ = Step::STOP; looks_ = 0; stillS_ = 0;
@@ -403,17 +404,17 @@ private:
             }
             if (s.t - lookT_ < 0.8 || !s.ring) return;
             double rel = 0;
-            const bool open = guard.pick(s.e, s.n, s.heading, goalDeg_, rel) && steps_ <= p_.maxSteps && rounds_ <= 30;
+            const bool open = guard.pick(s.e, s.n, s.heading, goalDeg_, side_, rel) && steps_ <= p_.maxSteps && rounds_ <= 60;
             if (!open) {
                 // To each side of where it was going, then no.
                 static const double kSide[] = {55, -55, 110, -110};
                 if (looks_ < 4 && steps_ <= p_.maxSteps) { lookYaw_ = goalDeg_ + kSide[looks_++]; lookT_ = s.t; turnT_ = -1; return; }
                 o.turn = false;
                 steps_ = 0;
-                if (rounds_ > 30) {
+                if (rounds_ > 60) {
                     stuck_ = true; holdE_ = e(s); holdN_ = n(s);
                     enter_(Phase::HOVER, s.t);
-                    o.say = "NO WAY PAST IT, thirty times over: hovering here, not landing";
+                    o.say = "NO WAY PAST IT, sixty times over: hovering here, not landing";
                     return;
                 }
                 if (after_ == Phase::RINGS && wp_ < ring_.size()) ++wp_;          // that corner of the search is in a tree
@@ -427,6 +428,8 @@ private:
             const double b = rel * kDeg;
             goE_ = s.e + p_.aroundM * std::sin(b); goN_ = s.n + p_.aroundM * std::cos(b); goYaw_ = rel;
             step_ = Step::GO; goT_ = s.t;
+            const double off = AheadGuard::wrap(rel - goalDeg_);
+            if (std::fabs(off) > 6) side_ = off > 0 ? 1 : -1;
             o.say = "past it, " + std::to_string(int(std::lround(AheadGuard::wrap(goYaw_ - goalDeg_)))) + " degrees off the way";
         }
         to_(o, goE_ + offE_, goN_ + offN_, searchUp_);
@@ -434,6 +437,12 @@ private:
         // Nose first, then go: it flies where the camera looks.
         if (std::fabs(AheadGuard::wrap(goYaw_ - s.heading)) > 15 && s.t - goT_ < 5) { to_(o, atE_ + offE_, atN_ + offN_, searchUp_); return; }
         if (std::hypot(s.e - goE_, s.n - goN_) < 1.5 || s.t - goT_ > 20) {
+            // Not back onto the way while what stood in it still does: another step.
+            if (guard.freeAlong(s.e, s.n, goalDeg_, p_.onwardM, guard.halfWidthM) < p_.onwardM - 0.1 && steps_ < p_.maxSteps && rounds_ < 60) {
+                ++steps_; ++rounds_;
+                step_ = Step::LOOK; looks_ = 0; lookT_ = s.t; turnT_ = -1; lookYaw_ = goalDeg_; atE_ = s.e; atN_ = s.n;
+                return;
+            }
             o.turn = false; o.target = false;
             if (after_ == Phase::IDLE) {
                 enter_(Phase::RESUME, s.t);
@@ -542,7 +551,7 @@ private:
     bool landNow_ = false;
     Phase after_ = Phase::IDLE;           // what something in the way interrupted
     Step step_ = Step::STOP;
-    int threat_ = 0, steps_ = 0, rounds_ = 0, looks_ = 0;
+    int threat_ = 0, steps_ = 0, rounds_ = 0, looks_ = 0, side_ = 0;
     bool stuck_ = false, seesAhead_ = false;
     double dt_ = 0, goalDeg_ = 0, stepE_ = 0, stepN_ = 0, stillS_ = 0, lookT_ = 0, turnT_ = -1, lookYaw_ = 0, atE_ = 0, atN_ = 0;
     double goE_ = 0, goN_ = 0, goYaw_ = 0, goT_ = 0, aimT_ = -1, aimE_ = 0, aimN_ = 0;

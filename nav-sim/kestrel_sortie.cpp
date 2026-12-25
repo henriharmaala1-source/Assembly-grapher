@@ -212,7 +212,7 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
     // radius the PLANNED LINE goes through the thing, else the drift took it there.
     struct Spot { double t, e, n, up, agl, clear, believed, off; std::string what; };
     std::vector<Spot> spots;
-    bool touching = false;
+    bool touching = false, nearBy = false;
     float lastAt[3] = {0, 0, 0};
     bool haveLastAt = false;
     double minClear = 1e9;
@@ -473,6 +473,15 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                                     q.believed < body ? "the planned line goes through it" : "drift took it there");
                         spots.push_back(q);
                     }
+                    else if (cl < 0.6f && !touching && !nearBy) {
+                        std::printf("[sitl] t=%.1f s  near miss: %.2f m from %s at %.0f E %.0f N, %.1f m up, %.1f m/s, nose %.0f deg, "
+                                    "it is %.0f deg from north, %+.1f m up of it; %s\n", simT - simStart, double(cl),
+                                    nr.any && f.world().hasMaterials() ? sim::materialName(nr.mat) : "something", tp.e - f.spawnE(),
+                                    tp.n - f.spawnN(), double(h), lowVh, double(tp.yawDeg),
+                                    std::atan2(double(nr.x - tp.e), double(nr.y - tp.n)) * 180.0 / kPi, double(nr.z - tp.u), phase.c_str());
+                        nearBy = true;
+                    }
+                    if (cl > 1.f) nearBy = false;
                     // Out of it again when a metre clear of everything: one tree is one spot.
                     if (cl < body) touching = true;
                     else if (cl > 1.f) touching = false;

@@ -74,13 +74,15 @@ public:
         return freeAlong(e, n, courseDeg, 40, onPicked ? tightM : halfWidthM) < stop;
     }
     // The open bearing, in view, nearest to goalDeg: wide if there is one, else tight. False: none.
-    bool pick(double e, double n, double headingDeg, double goalDeg, double& bearingDeg) const {
+    // side: -1 left, 1 right of the goal, the last step's; the other one costs, or it goes
+    // to and fro before the same tree. 0: either.
+    bool pick(double e, double n, double headingDeg, double goalDeg, int side, double& bearingDeg) const {
         for (const double half : {halfWidthM, 0.5 * (halfWidthM + tightM)}) {
             double best = 1e9;
             for (double r = -viewDeg; r <= viewDeg + 0.1; r += 4) {
                 const double b = headingDeg + r;
                 if (freeAlong(e, n, b, openM, half) < openM - 0.01) continue;
-                const double c = std::fabs(wrap(b - goalDeg));
+                const double w = wrap(b - goalDeg), c = std::fabs(w) + (side && w * side < -2 ? 45 : 0);
                 if (c < best) { best = c; bearingDeg = b; }
             }
             if (best < 1e8) return true;

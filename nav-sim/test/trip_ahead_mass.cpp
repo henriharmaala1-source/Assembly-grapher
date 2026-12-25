@@ -16,7 +16,7 @@
 using nav::HomeSearch;
 using P = HomeSearch::Phase;
 using FM = HomeSearch::FcMode;
-struct Result { int touched = 0; double nearest = 99, t = 0, d = 0, up = 0; bool landed = false; P ph = P::IDLE; int detours = 0; std::string said; };
+struct Result { int touched = 0; double nearest = 99, t = 0, d = 0, up = 0; bool landed = false, whole = false; P ph = P::IDLE; int detours = 0; std::string said; };
 static Result fly(int seed, bool eyes, bool V) {
     std::mt19937 g(unsigned(seed) * 7919u + 5);
     auto U = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(g); };
@@ -118,13 +118,14 @@ static Result fly(int seed, bool eyes, bool V) {
         if (up < 0.1) { r.landed = true; break; }
         if (hs.phase() == P::HOVER && r.said.size() > 4 && s.speed < 0.5 && t > 1200) break;
     }
+    r.whole = wp + 1 >= wps.size();
     r.t = t; r.d = std::hypot(e, n); r.up = up; r.ph = hs.phase();
     return r;
 }
 int main(int c, char** v) {
     const int s0 = c > 2 ? std::atoi(v[1]) : 0, s1 = c > 2 ? std::atoi(v[2]) : 300;
     const bool V = c > 3;
-    int touched[2] = {0, 0}, box[2] = {0, 0}, close = 0, det = 0;
+    int touched[2] = {0, 0}, box[2] = {0, 0}, close = 0, det = 0, whole = 0;
     std::map<std::string, std::vector<int>> ex;
     double T[2] = {0, 0};
     for (int s = s0; s < s1; ++s)
@@ -134,14 +135,14 @@ int main(int c, char** v) {
             const bool in = r.landed && r.d < 1.0;
             box[eyes] += in; T[eyes] += r.t;
             if (eyes) {
-                close += r.nearest < 0.6; det += r.detours;
+                close += r.nearest < 0.6; det += r.detours; whole += r.whole;
                 if (r.touched) ex["touched something"].push_back(s);
                 if (!in) ex[r.landed ? "landed off the box" : std::string("ends: ") + HomeSearch::name(r.ph)].push_back(s);
             }
         }
     const int N = s1 - s0;
     std::printf("%d trips: touched a treetop %d without the camera, %d with it (%d nearer than 0.6 m); in the box %d, %d; %.0f s, %.0f s on average; "
-                "%.1f stops a trip\n", N, touched[0], touched[1], close, box[0], box[1], T[0] / N, T[1] / N, double(det) / N);
+                "%.1f stops a trip, the whole mission flown by %d\n", N, touched[0], touched[1], close, box[0], box[1], T[0] / N, T[1] / N, double(det) / N, whole);
     for (auto& [k, q] : ex) {
         std::printf("   %-50s %4zu  e.g.", k.c_str(), q.size());
         for (size_t i = 0; i < std::min<size_t>(8, q.size()); ++i) std::printf(" %d", q[i]);

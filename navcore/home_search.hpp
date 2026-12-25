@@ -79,7 +79,8 @@ public:
         double homeCharge = 0.25;   // on the mission with this left at most: home...
         double homeReserve = 0.06;  // ...or with this more than the way home, homeS of looking and coming down take,
         double homeS = 25;
-        double wayBack = 1.6;       // ...a metre of it (upwind, and the search) taken as this many flown so far
+        double homeMps = 2.5;       // ...the way home at this: 5 m/s, and it may be upwind. (By what a metre had
+                                    // taken on the way out a trip turned with 60 % left and docked with 40.)
         double emptyCharge = 0.10;  // off the mission: down, gently, here; sooner if the way down needs more than
         double openFlatM = 0.7;     // coming down for want of charge: where the ground was this even under the trip...
         double openSpanM = 3;       // ...so far each way,
@@ -165,11 +166,10 @@ public:
             while (track_.size() > 1200) track_.pop_front();
         }
         if (s.charge >= 0 && charge0_ < 0) charge0_ = s.charge;
-        const double perM = flown_ > 60 && s.charge >= 0 ? std::max(0.0, charge0_ - s.charge) / flown_ : 0;
         if (airT_ < 0) airT_ = s.t;
         const double perS = s.t - airT_ > 20 && s.charge >= 0 ? std::max(0.0, charge0_ - s.charge) / (s.t - airT_) : 0;
         const double down = perS * (p_.downS + (seesAhead_ || s.agl >= 0 ? 8 : 0) + std::max(0.0, std::max(s.agl, s.up)) / p_.downMps);
-        lowS_ = s.charge >= 0 && s.charge < std::max(p_.homeCharge, p_.homeReserve + down + p_.homeS * perS + p_.wayBack * perM * raw) ? lowS_ + dt : 0;
+        lowS_ = s.charge >= 0 && s.charge < std::max(p_.homeCharge, p_.homeReserve + down + perS * (p_.homeS + raw / p_.homeMps)) ? lowS_ + dt : 0;
         emptyS_ = s.charge >= 0 && s.charge < std::max(p_.emptyCharge, p_.lastCharge + down) ? emptyS_ + dt : 0;
         blind_ = s.valid || s.marker ? 0 : blind_ + dt;
         sees_ = s.valid || s.marker ? sees_ + dt : 0;

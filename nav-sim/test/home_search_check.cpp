@@ -23,6 +23,7 @@ struct World {
     double fcOffE = 0;                 // the FC believes it is this far from where the odometry says
     bool   lastLeg = false;            // the FC says the mission is on its last leg
     bool   windHolds = false;          // on the mission it gets nowhere: 0.05 m/s
+    double windUse = -1;               // what standing still takes of its lean, from 3 s on
     double lostNear = 0;               // no answers within this of the box (after the first few)
     double charge = -1, perS = 0;      // what is in the battery at the start, and what a second takes
     bool   trees = false;              // jagged under it, but for a clearing round (40, y)
@@ -47,7 +48,7 @@ static End fly(const World& w, const HomeSearch::Params& prm = {}) {
         s.e = e - w.driftE; s.n = n - w.driftN; s.up = up; s.speed = std::hypot(ve, vn); s.valid = !blind;
         s.charge = w.charge < 0 ? -1 : std::max(0.0, w.charge - w.perS * t); s.agl = w.trees && std::fabs(e - 40) > 8 ? std::max(0.5, up - 8 * u()) : up;
         if (s.charge == 0) { r.said += "FELL"; break; }
-        s.homeward = w.lastLeg;
+        s.homeward = w.lastLeg; s.windUse = t > 3 ? w.windUse : -1;
         s.fcHomeM = std::hypot(e - w.driftE - w.fcOffE, n - w.driftN);
         s.marker = !blind && up < 9.5 && std::hypot(e, n) < std::min(6.0, 0.9 * up); s.markerE = e; s.markerN = n;
         if (!blind && i % 10 == 0 && up > 7) {
@@ -119,6 +120,9 @@ int main() {
               r.landed && std::hypot(r.e, r.n) < 0.5 && (r.said.find("KNOWN GROUND") != std::string::npos) == last, str(r));
     }
     { World w; w.driftE = 10; w.windHolds = true; const End r = fly(w); check("held by the wind on the mission: home, not hanging there", r.landed && std::hypot(r.e, r.n) < 0.5 && r.said.find("NO HEADWAY") != std::string::npos && r.t < 200, str(r)); }
+    { World w; w.driftE = 10; w.windUse = 0.7; const End r = fly(w); check("too much wind to come back against: home at once", r.landed && std::hypot(r.e, r.n) < 0.5 && r.said.find("TOO MUCH WIND") != std::string::npos, str(r)); }
+    { World w; w.driftE = 10; w.windUse = 0.5; const End r = fly(w); check("...a wind it can fly against: on with it", r.landed && r.said.find("TOO MUCH WIND") == std::string::npos, str(r)); }
+    { World w; w.driftE = 10; w.windUse = 0.9; w.lastLeg = true; const End r = fly(w); check("...and on its way home anyway: left to it", r.landed && std::hypot(r.e, r.n) < 0.5 && r.said.find("TOO MUCH WIND") == std::string::npos, str(r)); }
     { World w; w.driftE = 10; const End r = fly(w); check("...and a mission that gets on is left alone", r.landed && r.said.find("NO HEADWAY") == std::string::npos, str(r)); }
     { World w; w.driftE = 30; w.takeoverBySomeone = 25; const End r = fly(w); check("someone changes the mode: it lets go", r.ph == P::YIELDED, str(r)); }
     { World w; w.driftE = 6; w.up = 4; w.sees = 0;

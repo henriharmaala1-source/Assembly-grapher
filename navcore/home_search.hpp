@@ -33,6 +33,10 @@
 // brake, step past it the way that is open, on with what it was doing (AROUND).
 // No way past: home from there. Going anywhere itself it turns its nose there
 // first, so the camera looks where it flies.
+// TOO MUCH WIND TO COME BACK AGAINST is known from the lean it takes to stand
+// still, seconds into the climb, not from having been carried off: 9 m/s let a trip
+// go 170 m downwind and hung it there, 12 m/s took one 280 m and on (2026-12-25).
+// Out is optional: home while the box is near.
 // Someone else changing the mode takes it back at once (YIELDED).
 //
 // NEVER UP WHERE IT HAS NOT BEEN. No camera on this aircraft looks up, so a climb
@@ -60,6 +64,8 @@ public:
         double awayM = 20;          // it has been this far out: a trip, and coming home means something
         double headwayM = 10;       // a mission that gets no farther than this...
         double headwayS = 75;       // ...in this long is held by the wind: home
+        double windUse = 0.6;       // standing still takes more than this much of all it may lean: too much wind.
+        double windUseS = 4;        // (Drag goes as the square: at 0.6 it still makes 0.3 of the wind's speed against it.)
         double flownM = 40;         // ...or has flown this much, near as it stayed
         double deniedM = 4;         // gone down on a match and no marker: matches within this of it are not believed again
         double homeM = 4;           // the FC believes it is this near home: take over
@@ -120,6 +126,7 @@ public:
         bool   homeward = false;                  // the mission is on its last leg, or in RTL
         double charge = -1;                       // left in the battery, 0..1; -1: not known
         double vE = 0, vN = 0;                    // how it moves
+        double windUse = -1;                      // of the push it may lean for, what standing still here takes; -1: not known
         double heading = 0;                       // degrees clockwise from north
         const std::vector<float>* ring = nullptr; // the forward camera's sectors, a NEW frame; null: none now
         double agl = -1;                          // over whatever is under it (the rangefinder); -1: not known
@@ -206,6 +213,15 @@ public:
                 step_ = Step::STOP; looks_ = 0; stillS_ = 0;
                 o.say = "SOMETHING IN THE WAY: braking";
             }
+        }
+        // (By what is asked of it now, near the box too; on its way home it is on its way home.)
+        windy_ = ph_ == Phase::IDLE && s.fc == FcMode::MISSION && !s.homeward && s.valid && s.up > 5 && s.windUse > p_.windUse ? windy_ + dt : 0;
+        if (windy_ >= p_.windUseS) {
+            windy_ = 0;
+            begin_(s);
+            enter_(Phase::RINGS, s.t);
+            rings_(s);
+            o.say = "TOO MUCH WIND to come back against: standing still takes " + std::to_string(int(std::lround(100 * s.windUse))) + " % of its lean: off the mission, home";
         }
         if (ph_ == Phase::IDLE) {
             if (s.fc != FcMode::MISSION || !away_) return o;
@@ -658,7 +674,7 @@ private:
     int opens_ = 0;
     std::vector<std::pair<double, double>> shut_;      // found not open after all
     double openG_ = 0, openE_ = 0, openN_ = 0, skipT_ = -1e9;
-    double airT_ = -1, charge0_ = -1, lowS_ = 0, emptyS_ = 0;
+    double airT_ = -1, charge0_ = -1, lowS_ = 0, windy_ = 0, emptyS_ = 0;
     bool landNow_ = false;
     Phase after_ = Phase::IDLE;           // what something in the way interrupted
     Step step_ = Step::STOP;

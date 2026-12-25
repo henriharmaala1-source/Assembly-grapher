@@ -80,6 +80,10 @@ public:
     double windN() const { return s_ * wN_; }
     double pushE() const { return at_(0, 0) * -s_ * wE_; }      // what stands against the wind
     double pushN() const { return at_(0, 0) * -s_ * wN_; }
+    // The FC's own limit on the lean: a degree inside it.
+    void maxLean(double deg) { p_.maxA = kG * std::tan((deg - 1) * 0.017453292519943295); }
+    // Of the push it may lean for, how much of it standing still takes here; -1: not known yet.
+    double use(double maxLeanDeg) const { return ready() ? std::hypot(pushE(), pushN()) / (kG * std::tan(maxLeanDeg * 0.017453292519943295)) : -1; }
     double vE() const { return vE_; }          // measured, or carried on since it was
     double vN() const { return vN_; }
 

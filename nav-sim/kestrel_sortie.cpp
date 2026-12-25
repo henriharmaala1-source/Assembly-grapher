@@ -180,6 +180,7 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
     // of the ground on the way up, and who steers over the last of the trip.
     nav::HomeSearch homing;
     nav::WindHold windHold;            // the lean that stands still, for when the camera is blind
+    double windUse = -1;               // ...of the lean the FC may take
     const bool search = a.noGps && a.homeSearch;
     geo::Memory mem;
     geo::LocaliseParams lpFind;
@@ -660,6 +661,10 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                         nav::WindHold::push(double(tel.rollDeg), double(tel.pitchDeg), double(tel.yawDeg), pE, pN);
                         windHold.step(simT, dvio.valid() && tel.localValid && liftedOff, pE, pN, double(tel.localVe), double(tel.localVn),
                                       hi.agl > 0 ? hi.agl : hi.up);
+                        float lim = 0.f;                    // (4.7's ATC_ANGLE_MAX answers to it)
+                        if (plant.fc().param("ANGLE_MAX", lim)) lim /= 100.f;
+                        if (lim > 1.f) { windHold.maxLean(double(lim)); hi.windUse = windHold.use(double(lim)); }
+                        windUse = hi.windUse;
                         hsOut = homing.step(hi);
                         if (!hsOut.say.empty()) {
                             std::printf("[sitl] t=%.1f s  HOME SEARCH: %s (truly %.1f E %.1f N of the box, %.1f m up)\n",
@@ -680,8 +685,6 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                             // STANDING STILL, NOT LEVEL: against the wind as the trip has shown it.
                             double roll, down_;
                             windHold.lean(double(tel.yawDeg), roll, down_);
-                            float lim = 0.f;
-                            if (plant.fc().param("ANGLE_MAX", lim)) lim /= 100.f;      // (4.7's ATC_ANGLE_MAX answers to it)
                             if (lim > 1.f) { c.roll = float(roll) / lim; c.pitch = float(down_) / lim; }
                             if (hsOut.sink) c.throttle = -0.9f;      // some 0.75 m/s (-0.5 was 0.41 in SITL: the pack ended first)
                             plant.fc().sendControl(c);
@@ -876,6 +879,10 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                                 "the box, %.1f m/s, battery %.0f %% (%.1f V)\n", vioErr, vioErrMax, odomSent, spots.size(), dHome,
                                 std::hypot(double(plant.fc().simTruth().vN), double(plant.fc().simTruth().vE)),
                                 100.0 * double(tel.battPct), double(tel.battV));
+                if (a.noGps && windUse >= 0)
+                    std::printf("[sitl]          WIND by the lean: %.1f m/s towards %.0f deg, standing still takes %.0f %% of it; leaning %.0f deg\n",
+                                std::hypot(windHold.windE(), windHold.windN()), std::fmod(360.0 + std::atan2(windHold.windE(), windHold.windN()) * 180.0 / kPi, 360.0),
+                                100.0 * windUse, std::hypot(double(tel.rollDeg), double(tel.pitchDeg)));
                 std::printf("[sitl]          ms: tick %.0f  down %.0f  gimbal %.0f  ATR %.0f  station %.0f  film %.0f  "
                             "(SIM_SPEEDUP %.2f)\n", msTick / std::max(1L, nTick), msDown / std::max(1L, nDown),
                             msGimbal / std::max(1L, nGimbal), msAtr / std::max(1L, nGimbal),

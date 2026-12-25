@@ -192,6 +192,15 @@ fall with the height (the log law over rough ground). In `wind_hold_check`, comi
 down blind from 20 m in 9 m/s, it slides at 1.0 m/s at the ground (6.1 with one
 lean), and at 1.7 (3.4) where the wind falls off more slowly than it reckons.
 
+**In 9 m/s and more of honest wind a trip did not come back** (k23, lean limit
+25 deg). At 9 one stood still 112 m out against it, one went 170 m downwind and
+hung there; at 12 one was carried 280 m and on; with the camera dead at 9 it
+drifted into a conifer. The lean that standing still takes says so seconds into
+the climb. Over 0.6 of what it may lean, the trip is broken off near the box
+("TOO MUCH WIND", `HomeSearch::Params::windUse`): drag goes as the square, so at 0.6
+it still makes 0.3 of the wind's speed against it. `kestrel dock` docked 4/4 at
+8 m/s, and at 12 never came down (it stayed up).
+
 What is left:
 
 - **The Pi dead**: ArduPilot's EKF failsafe lands it where it is, blind, going

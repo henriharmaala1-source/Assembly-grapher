@@ -14,13 +14,13 @@
 // scale; a wind that has changed says so on every heading. An extended Kalman filter,
 // six states: v (2), wind (2), ln scale, ln drag.
 //
-// WHAT IT IS WORTH, AND WHY IT IS OFF UNLESS ASKED FOR (kestrel sitl --lean-speed on).
-// Off-line on 81 trips' logs the position was 13.4 m off (rms) for 17.6 by the camera.
-// But the wind of those trips stood still: SITL's turbulence averages out within a
-// second. In a wind that gusts for seconds, as wind does, the lean says as much about
-// the gust as about the speed: at 1 m/s (sd) of gusts in 6 it is hardly better than
-// taking 5 % off the camera's metres (19.7 for 20.8, camera 25.0; lean_speed_check's
-// aircraft). The drag is SITL's quad; `ln drag` starts there and learns.
+// WHAT IT IS WORTH, off-line on station trips' logs, rms over the way:
+//   81 trips in SITL's steady wind      17.6 m by the camera, 13.4 with the lean
+//   9 trips in wind that gusts (18 %)   18.1 m,               13.7 (better by 4.4 +- 2.1,
+//                                       on 7 of 9; 5 % off the camera's metres: +0.3 +- 1.1)
+// On lean_speed_check's aircraft, whose gusts are 1 m/s in 6 whatever the drag, it is
+// hardly better than that constant. Off unless asked for (kestrel sitl --lean-speed on)
+// until it has been flown. The drag is SITL's quad; `ln drag` starts there and learns.
 //
 // East / north, metres, seconds. No link, no clock, no camera of its own.
 // ---------------------------------------------------------------------------

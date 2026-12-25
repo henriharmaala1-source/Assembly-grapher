@@ -143,18 +143,18 @@ same trip flown again. Every flight, the failed ones too, one of each:
 `station_campaign_wind.csv`. **The versions differ down the table** (`version`):
 a docked trip says that version docked it once, not that the last one would.
 
-**135 flights, 63.7 km, in three winds.** (Five were stopped by hand, beyond saving;
+**136 flights, 64.6 km, in three winds.** (Five were stopped by hand, beyond saving;
 they are in the table as what had happened to them.)
 
 | versions | the wind | flights | docked | the rest |
 |---|---|---|---|---|
 | to k22 | half of what it said, steady | 88 | 72 | 8 with the camera, the Pi or the battery taken from them; 8 failed, each since docked by a later version |
 | k23-k28 | as said, steady | 27 | 19 | 6 in 9-12 m/s or among treetops, each led to a rule below; 2 with the camera dead |
-| k29-k33 | as said, and gusting | 20 | 19 | 1 blown into a conifer at 12 m/s, before it felt the wind first |
+| k29-k33 | as said, and gusting | 21 | 20 | 1 blown into a conifer at 12 m/s, before it felt the wind first |
 
 Docked is within 0.17 m of the centre (0.08 before the gusts) with nothing touched on the
-way. In the gusts it went out on 8 of the 19 and docked from all 8, up to 43 m off on the
-way, three of them sent home early by the charge that was left (it goes by the second, 0.25 %
+way. In the gusts it went out on 9 of the 20 and docked from all 9, up to 43 m off on the
+way, four of them sent home early by the charge that was left (it goes by the second, 0.25 %
 of it, and against the wind the metres are slow). The other 11 were turned back over the box: 5 at 8-12 m/s, 6 at
 6-7, of which 5 by rules loosened since.
 
@@ -253,7 +253,7 @@ aircraft 1-2 m too low: leaning 20-30 deg, ArduPilot's filter believed its own
 integration over the barometer, which had it right. On region 7 it was 4.6 m, among
 the crowns at 14 m instead of 20, and into one at 5.3 m/s. `EK3_ALT_M_NSE` 0.5 for its
 2.0 (`kestrel_vio.parm`): 1.0 m off (95 %) -> 0.4, eight seeds of `ekf_gate.py`; in the
-air, in gusts, 0.1-0.3 m on four trips (95 %).
+air, in gusts, 0.1-0.4 m on nine trips (95 %).
 
 **`ATC_ANGLE_MAX` 30**, ArduPilot's own, for 25: at 25 a trip was turned back in 6 m/s,
 and in five pairs of the same trip the position was no worse at 30.
@@ -263,11 +263,13 @@ averages out within a second. From k29 the wind itself goes up and down by 18 % 
 over some 8 s and swings 10 deg over 15 (`SitlPlant::setWind`). Every flight before that
 flew in a steady stream.
 
-**Tried: the speed by the lean** (`navcore/lean_speed.hpp`, `--lean-speed on`). Over trees
+**Under trial: the speed by the lean** (`navcore/lean_speed.hpp`, `--lean-speed on`). Over trees
 the camera counts 1.4-1.6 m for a metre, for 5-15 s at a time (it sees crowns, the
 rangefinder the ground between), and that is most of the drift. The lean knows the speed
-through the air. On 81 trips' logs: 17.6 m off (rms) -> 13.4. In a gusting wind, on
-`lean_speed_check`'s aircraft: hardly better than taking 5 % off the camera. Off by default.
+through the air. Off-line on the logs: 17.6 m off (rms) -> 13.4 on 81 trips in the steady
+wind; 18.1 -> 13.7 on the nine that went out in gusts (better by 4.4 +- 2.1, on 7 of 9;
+taking a constant 5 % off the camera: 0.3 +- 1.1). On `lean_speed_check`'s aircraft in
+harder gusts it is hardly better than that constant. Off by default until it has flown.
 
 What is left:
 

@@ -647,7 +647,7 @@ const char* usageText() {
         "              WITHOUT GPS, on the downward camera's VIO\n"
         "  --lean-speed on|off  (--gcs-mission --belly-vio, default off) the speed the downward\n"
         "              camera reads is checked against the lean: over trees it reads 1.5 times\n"
-        "              the metres; a clear gain in steady wind, little in gusts\n"
+        "              the metres; a quarter off the drift on the logs, not yet flown\n"
         "  --look-ahead on|off  (--gcs-mission --belly-vio, default on) the forward depth\n"
         "              camera watches the line ArduPilot flies: brake before a treetop,\n"
         "              step past it, on with the mission; no way past: home\n"

@@ -96,3 +96,11 @@ flight,version,route,region,wind_setting,wind_at_that_height_mps,extra,result,co
 103,k24,forest 25 m,1,6,6.0,,DOCKED,0,0.09,31.3,551
 104,k25,forest 25 m,1,6,6.0,,DOCKED,0,0.07,23.1,469
 105,k25,forest 25 m,4,12,12.0,,stopped by hand: turned back 60 m downwind; carried on out,0,,38.8,414
+105b,k26,forest 25 m,4,12,12.0,,DOCKED,0,0.13,0.0,28
+105c,k26,forest 25 m,1,12,12.0,,DOCKED,0,0.11,0.0,28
+105d,k26,forest 25 m,7,12,12.0,,DOCKED,0,0.14,0.0,45
+105e,k26,forest 25 m,2,9,9.0,,DOCKED,0,0.11,0.0,4
+106,k25,cross 20 m,4,6,6.0,,DOCKED,0,0.03,13.1,582
+107,k25,cross 20 m,4,6,6.0,,HIT THE WORLD on the way,1,134.23,21.2,540
+108,k25,long 30 m,3,6,6.0,,DOCKED,0,0.04,46.4,953
+110,k26,town 20 m,5,6,6.0,,DOCKED,0,0.06,0.0,3

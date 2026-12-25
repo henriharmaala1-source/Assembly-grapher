@@ -43,7 +43,7 @@ static Result fly(int seed, bool eyes, bool V) {
     Result r;
     std::vector<float> ring;
     HomeSearch::Out o;
-    const double dt = 0.05, lag = U(0.1, 0.5);
+    const double dt = 0.05, lag = U(0.1, 0.5), charge0 = U(0.6, 1.0);
     for (int i = 0; i < 20 * 1500; ++i) {
         t += dt;
         // the camera, 10 a second
@@ -69,7 +69,7 @@ static Result fly(int seed, bool eyes, bool V) {
         s.e = oe; s.n = on; s.up = up; s.speed = std::hypot(ve, vn); s.valid = true;
         s.vE = ve; s.vN = vn; s.heading = hdg;
         s.ring = eyes && i % 2 == 0 ? &ring : nullptr;
-        s.fcHomeM = std::hypot(oe, on);
+        s.fcHomeM = std::hypot(oe, on); s.charge = std::max(0.0, charge0 - 0.0026 * t);      // SITL's, on the 3 kg quad
         s.marker = up < 10 && d < 0.9 * up; s.markerE = e; s.markerN = n;
         if (i % 10 == 0 && up > 7 && d < 30 && U(0, 1) < 0.7) { s.fix = true; s.fixE = e + U(-.5, .5); s.fixN = n + U(-.5, .5); }
         o = hs.step(s);
@@ -125,7 +125,7 @@ static Result fly(int seed, bool eyes, bool V) {
 int main(int c, char** v) {
     const int s0 = c > 2 ? std::atoi(v[1]) : 0, s1 = c > 2 ? std::atoi(v[2]) : 300;
     const bool V = c > 3;
-    int touched[2] = {0, 0}, box[2] = {0, 0}, close = 0, det = 0, whole = 0;
+    int touched[2] = {0, 0}, box[2] = {0, 0}, close = 0, det = 0, whole = 0, flat = 0;
     std::map<std::string, std::vector<int>> ex;
     double T[2] = {0, 0};
     for (int s = s0; s < s1; ++s)
@@ -135,20 +135,21 @@ int main(int c, char** v) {
             const bool in = r.landed && r.d < 1.0;
             box[eyes] += in; T[eyes] += r.t;
             if (eyes) {
-                close += r.nearest < 0.6; det += r.detours; whole += r.whole;
+                close += r.nearest < 0.6; flat += r.said.find("AT ITS END") != std::string::npos; det += r.detours; whole += r.whole;
                 if (r.touched) ex["touched something"].push_back(s);
+                if (r.said.find("AT ITS END") != std::string::npos) ex["the battery at its end first"].push_back(s);
                 if (!in) ex[r.landed ? "landed off the box" : std::string("ends: ") + HomeSearch::name(r.ph)].push_back(s);
             }
         }
     const int N = s1 - s0;
     std::printf("%d trips: touched a treetop %d without the camera, %d with it (%d nearer than 0.6 m); in the box %d, %d; %.0f s, %.0f s on average; "
-                "%.1f stops a trip, the whole mission flown by %d\n", N, touched[0], touched[1], close, box[0], box[1], T[0] / N, T[1] / N, double(det) / N, whole);
+                "%.1f stops a trip, the whole mission flown by %d; the battery's end came first for %d\n", N, touched[0], touched[1], close, box[0], box[1], T[0] / N, T[1] / N, double(det) / N, whole, flat);
     for (auto& [k, q] : ex) {
         std::printf("   %-50s %4zu  e.g.", k.c_str(), q.size());
         for (size_t i = 0; i < std::min<size_t>(8, q.size()); ++i) std::printf(" %d", q[i]);
         std::printf("\n");
     }
-    const bool ok = V || (touched[1] * 10 <= touched[0] && box[1] * 10 >= N * 9);
+    const bool ok = V || (touched[1] * 10 <= touched[0] && box[1] * 10 >= N * 9 && flat * 50 <= N);
     std::printf(ok ? "trip_ahead_mass: ok\n" : "trip_ahead_mass: FAILED\n");
     return !ok;
 }

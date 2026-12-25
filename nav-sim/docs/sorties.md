@@ -212,6 +212,16 @@ at 6 m/s, 16 % at 7, 51 % at 8, 85 % at 9, all at 12. At 25 deg: 4, 43, 79, 96 %
 `kestrel dock` docked 4/4 at
 8 m/s and 0/4 at 12: it never got back over the box.
 
+With all that, 12 m/s on regions 1, 4 and 7 and 9 m/s on 2: up, back down, docked
+0.11-0.14 m off, nothing touched.
+
+**Dodging treetops until the battery ended** (region 4, 20 m, 6 m/s): stepping to and
+fro 150 m out for three minutes, home 13 % too late, down through a crown. The rule
+that keeps the charge for the way home did not count while it was stepping round
+something. Now it does; where it has had to stop for trees it reckons the way home at
+1.2 m/s, not 2.5; and 100 s without getting 30 m on is home. `trip_ahead_mass`, now
+with a battery: the end came first in 5 trips of 800 before, 1 of 1600 after.
+
 What is left:
 
 - **The Pi dead**: ArduPilot's EKF failsafe lands it where it is, blind, going

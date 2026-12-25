@@ -71,6 +71,8 @@ public:
         double windUseS = 0.8;       // (Drag goes as the square: at 0.6 it still makes 0.3 of the wind's speed against it.)
         double flownM = 40;         // ...or has flown this much, near as it stayed
         double deniedM = 4;         // gone down on a match and no marker: matches within this of it are not believed again
+        double nowhereM = 30;       // on the mission among treetops, no farther than this...
+        double nowhereS = 100;      // ...in this long: home
         double homeM = 4;           // the FC believes it is this near home: take over
         double colM = 1.0;          // "it has been here": within this of its own track
         double lookS = 8;           // hovering, before the rings
@@ -93,6 +95,7 @@ public:
         double homeS = 25;
         double homeMps = 2.5;       // ...the way home at this: 5 m/s, and it may be upwind. (By what a metre had
                                     // taken on the way out a trip turned with 60 % left and docked with 40.)
+        double homeTreesMps = 1.2;  // ...and at this where it has had to stop for trees: the way back is the same wood
         double emptyCharge = 0.10;  // off the mission: down, gently, here; sooner if the way down needs more than
         double openFlatM = 0.7;     // coming down for want of charge: where the ground was this even under the trip...
         double openSpanM = 4;       // ...so far each way,
@@ -186,7 +189,7 @@ public:
         if (airT_ < 0) airT_ = s.t;
         const double perS = s.t - airT_ > 20 && s.charge >= 0 ? std::max(0.0, charge0_ - s.charge) / (s.t - airT_) : 0;
         const double down = perS * (p_.downS + (seesAhead_ || s.agl >= 0 ? 8 : 0) + std::max(0.0, std::max(s.agl, s.up)) / p_.downMps);
-        lowS_ = s.charge >= 0 && s.charge < std::max(p_.homeCharge, p_.homeReserve + down + perS * (p_.homeS + raw / p_.homeMps)) ? lowS_ + dt : 0;
+        lowS_ = s.charge >= 0 && s.charge < std::max(p_.homeCharge, p_.homeReserve + down + perS * (p_.homeS + raw / (treetops_ >= 3 ? p_.homeTreesMps : p_.homeMps))) ? lowS_ + dt : 0;
         emptyS_ = s.charge >= 0 && s.charge < std::max(p_.emptyCharge, p_.lastCharge + down) ? emptyS_ + dt : 0;
         blind_ = s.valid || s.marker ? 0 : blind_ + dt;
         sees_ = s.valid || s.marker ? sees_ + dt : 0;
@@ -254,6 +257,7 @@ public:
                 o.say = "KNOWN GROUND on the way home, the position " + std::to_string(int(std::lround(std::hypot(offE_, offN_)))) + " m off: to the box";
             }
         }
+        if (std::hypot(s.e - nowE_, s.n - nowN_) > p_.nowhereM || nowT_ < 0 || treetops_ == 0) { nowE_ = s.e; nowN_ = s.n; nowT_ = s.t; }
         if (ph_ == Phase::IDLE) {
             if (blind_ >= p_.blindS) {
                 begin_(s);
@@ -374,7 +378,23 @@ public:
             }
             asked_ = o.mode; had_ = false;
             return o;
-        case Phase::AROUND: around_(o, s); break;
+        case Phase::AROUND:
+            // STEPPING ROUND TREES IS STILL THE MISSION, and it ends as one does. One trip stepped to
+            // and fro 150 m out for three minutes, the charge for the way home long spent, and came
+            // down in a crown (region 4, 6 m/s, 2026-12-25).
+            if (after_ == Phase::IDLE && step_ != Step::STOP && (lowS_ >= p_.chargeS || nowhere_(s))) {      // (stopped first: one mode change at a time)
+                const bool low = lowS_ >= p_.chargeS;
+                begin_(s);
+                after_ = Phase::RINGS; steps_ = 0; side_ = 0;
+                enter_(Phase::RINGS, s.t);
+                rings_(s);
+                asked_ = Mode::GUIDED; had_ = false; o.mode = Mode::GUIDED;
+                o.say = low ? "THE CHARGE LEFT IS FOR THE WAY HOME: off the mission, home from here"
+                            : "GETTING NOWHERE AMONG THE TREETOPS: home from here; fly it higher";
+                break;
+            }
+            around_(o, s);
+            break;
         case Phase::BACK: {
             while (track_.size() > 1 && std::hypot(track_.back().e - s.e, track_.back().n - s.n) < 1.0 &&
                    std::fabs(track_.back().up - s.up) < 1.0) track_.pop_back();
@@ -664,10 +684,12 @@ private:
     Phase ph_ = Phase::IDLE;
     Mode asked_ = Mode::NONE;
     bool blown_ = false;
+    double nowE_ = 0, nowN_ = 0, nowT_ = -1;
     bool had_ = false, away_ = false, corrected_ = false, believed_ = false;
     double lastT_ = -1, t0_ = 0, began_ = 0, blind_ = 0, sees_ = 0, tripUp_ = 0, searchUp_ = 0, holdE_ = 0, holdN_ = 0;
     double offE_ = 0, offN_ = 0;
     // Not once headwayM from where it was, for headwayS.
+    bool nowhere_(const In& s) const { return treetops_ >= 2 && s.t - nowT_ > p_.nowhereS; }
     bool heldByWind_(const In& s) {
         if (!s.valid || windT_ < 0 || std::hypot(s.e - windE_, s.n - windN_) > p_.headwayM) {
             windE_ = s.e; windN_ = s.n; windT_ = s.t;

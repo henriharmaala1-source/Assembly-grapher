@@ -1172,6 +1172,7 @@ void DownVio::reset(const sim::CamPose& a, double ekfHeightM, const sim::VoxelWo
     lastGoodT_ = -1e9;
     refusedRun_ = 0;
     hist_.clear();
+    evenHist_.clear();
     rf_ = rangeDown(a, w);
     offset_ = rf_ - ekfHeightM;       // the ground under the start, against the EKF's zero
     hUsed_ = rf_;
@@ -1624,7 +1625,24 @@ bool DownVio::step(const DownCam& dc, const sim::CamPose& a, double ekfHeightM, 
     const double pred = ekfHeightM + offset_;
     gated_ = !rfOk_ || std::fabs(rf_ - pred) > 0.3;
     if (!gated_) offset_ += 0.3 * (rf_ - pred);
-    hUsed_ = gated_ ? pred : rf_;
+    // EVEN FOR TWO SECONDS OF FLYING, that is the ground, whatever it was before. A step
+    // the gate refused stayed refused: over flat grass 5.1 m under it a tour went on by
+    // the 3.6 m of a rise it had left, 28 % short on every metre, 1 -> 31 m off in 120 m
+    // (region 5, 2026-12-25). Over bushes and crowns the reading jumps: not taken.
+    if (rfOk_) evenHist_.push_back({t, rf_ - ekfHeightM, std::hypot(ve_, vn_)});
+    while (!evenHist_.empty() && evenHist_.front().x < t - 2.0) evenHist_.pop_front();
+    if (gated_ && rfOk_ && evenHist_.size() >= 12 && t - evenHist_.front().x > 1.7) {
+        std::vector<double> d;
+        double sp = 0;
+        for (const cv::Point3d& q : evenHist_) { d.push_back(q.y); sp += q.z; }
+        std::sort(d.begin(), d.end());
+        const size_t k = d.size();
+        if (d[k * 9 / 10] - d[k / 10] < std::max(0.35, 0.02 * rf_) && 2.0 * sp / double(k) > 1.0) {
+            offset_ = d[k / 2];
+            gated_ = std::fabs(rf_ - ekfHeightM - offset_) > 0.3;
+        }
+    }
+    hUsed_ = gated_ ? ekfHeightM + offset_ : rf_;
     onSurface_ = false;
     if (surfaceAware_) {
         rfHist_.push_back({t, rf_, pred});

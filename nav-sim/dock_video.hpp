@@ -526,6 +526,7 @@ private:
     double lastGoodT_ = -1e9;
     int imuRejects_ = 0, coasts_ = 0, refusedRun_ = 0, resyncs_ = 0;
     std::deque<cv::Point3d> rfHist_;    // (t, rangefinder, ground prediction)
+    std::deque<cv::Point3d> evenHist_;  // (t, rangefinder less the EKF's height, speed): the ground is even here
     int inliers_ = 0, tracked_ = 0, lost_ = 0;
     unsigned noise_ = 1;
     std::deque<cv::Point3d> hist_;  // (t, e, n)

@@ -160,7 +160,8 @@ text menu rather than dying. A build without OpenCV highgui does the same.
                [--fault-limit S] [--fault-when moving|still]
                [--dock [--tour [--intruder]] [--belly-vio]] [--gps-error M] [--video FILE [--look film|blocks|both]]
                [--gcs-mission STEPS|default [--photos DIR|off] [--spots FILE]
-                [--belly-vio [--home-search on|off]]]
+                [--belly-vio [--home-search on|off] [--look-ahead on|off]]
+                [--fault belly-stop|companion-crash[@T[:D]]] [--battery MAH]]
                [--revisit [--trip N,E;N,E...] [--vio-depth plane|fused]
                 [--vio-heading compass|vio] [--vio-scale imu|off]]
                [--sensors real|ideal] [--wind M/S]
@@ -302,6 +303,17 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         (branches), it holds level and goes on when it sees again. It never climbs
         where it has not itself been: nothing on it looks up. --home-search off (the
         window: "no box search") leaves it all to ArduPilot.
+        LOOKING AHEAD ON THE WAY: the forward depth camera watches the line
+        ArduPilot flies. A treetop in it: brake, step past, on with the mission;
+        no way past: home. --look-ahead off (the window: "flies blind ahead")
+        flies the line regardless, as it used to.
+        THE BATTERY: it breaks off for home while the charge lasts for the way,
+        and at 10 % with no box found it comes down under control rather than
+        fall. --battery 1200 (the window: "battery ...") flies a small pack that
+        really empties. BREAKING SOMETHING ON SUCH A TRIP (the window: "nothing
+        breaks", clicked on): --fault belly-stop@60 turns the downward camera
+        black 60 s after lift-off, for good, belly-stop@60:20 for 20 s;
+        companion-crash@60 stops everything the Pi sends.
         A script's tour (--tour --belly-vio) looks for its box too when its
         `land` comes with the marker out of sight: circles of 5 and 10 m, at the
         height it came at.

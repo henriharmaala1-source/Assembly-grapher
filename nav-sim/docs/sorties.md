@@ -143,6 +143,11 @@ same trip flown again. Every flight, the failed ones too, one of each:
 `station_campaign_wind.csv`. **The versions differ down the table** (`version`):
 a docked trip says that version docked it once, not that the last one would.
 
+76 flights, 41.6 km: 61 docked (all within 0.08 m of the centre, none after a
+contact); 8 failed whole and sound, each since docked by a later version on the
+same trip; 7 had the camera, the Pi or the battery taken from them. The longest,
+1.3 km at 30 m on regions 1-4, came home 22-47 m off and docked, all four.
+
 What failed, in the order it was found:
 
 | what happened | why | now |

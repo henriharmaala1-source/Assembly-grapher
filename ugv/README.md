@@ -40,14 +40,16 @@ Size 230 x 226 x 143 mm (217 mm with the antenna), about 3.1 kg, 1 m/s, 25 mm gr
 | slick (front) | 2 | PETG or PLA | hard: not TPU. Stretch over the ridge, or sand it if it is too tight |
 | hubcap | 4 | PETG | press fit |
 
+## Already here
+
+Two generic NEMA 17 motors, Raspberry Pi 5, ESP32, D435i. The numbers above assume known motors: check yours against the motor list in "Measure before printing".
+
 ## Buy
 
 | Part | Qty |
 |---|---|
-| NEMA 17, 48 mm long, 2 A, 5 mm D-shaft 24 mm, 0.59 N m (17HS19-2004S1 type) | 2 |
 | 5 mm rigid flange coupling, 22 mm flange, 4x M3 on a 16 mm circle | 2 |
 | Front axles: M8 x 45 bolt, lock nut, 608 bearing x2, 8 x 12 mm spacers 3 mm and 7 mm | 2 sets |
-| ESP32 DevKit (ESP32-WROOM-32) | 1 |
 | TMC2209 module with heatsink | 2 (+1 spare) |
 | ELRS receiver with serial (CRSF) output and a T antenna | 1 |
 | 5 V converter, Pololu D36V50F5 | 1 |
@@ -56,7 +58,7 @@ Size 230 x 226 x 143 mm (217 mm with the antenna), about 3.1 kg, 1 m/s, 25 mm gr
 | Perfboard 70 x 90 mm, 12-way 5 mm screw terminal; capacitors 2x 100 µF 35 V, 1x 470 µF 35 V, 1x 100 nF; resistors 1 k, 10 k, 15 k, 100 k | 1 set |
 | Heat-set inserts M3 / M2.5 | 24 / 8 |
 | Screws: M3x6 4, M3x8 26, M3x10 8, M3x5 (camera) 2, M2.5x6 8 | |
-| Raspberry Pi 5 with active cooler, D435i, USB 3 A-to-C cable, USB cable for the ESP32 | 1 each |
+| Active cooler for the Pi 5, short USB 3 A-to-C cable, USB cable for the ESP32, if missing | 1 each |
 
 ## Assemble
 
@@ -69,5 +71,7 @@ Size 230 x 226 x 143 mm (217 mm with the antenna), about 3.1 kg, 1 m/s, 25 mm gr
 
 ## Measure before printing
 
+- Motors: body at most 48 mm long, 5 mm shaft reaching at least 18 mm past the mounting face, M3 holes 31 mm apart, two coils (4 wires).
+- ESP32: the firmware is for the original ESP32 (ESP32-WROOM-32). An S3, C3 or C6 needs other pins and firmware changes.
 - D435i: rear M3 threads assumed 45 mm apart and at most 3 mm deep. USB-C port drawn on the camera's left end: not confirmed, both ends are open.
 - ESP32 DevKit width (28.5 mm assumed), coupling hole circle and length, motor shaft length, and your battery's size.

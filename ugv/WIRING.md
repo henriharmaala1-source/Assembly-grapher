@@ -29,7 +29,7 @@ Two TMC2209 modules (BTT V1.3 or similar) on a 70 x 90 mm perfboard with an ESP3
 - **UART pin:** marked PDN, PDN_UART or RX depending on the maker. If the firmware reports a driver fault, try the neighbouring pin first.
 - **Capacitors:** 100 µF 35 V right at each driver's VM and GND, 470 µF 35 V where the motor supply comes onto the board.
 - **Heatsinks** on both drivers. They sit under the vented cover.
-- **Current** is set in firmware: 1.38 A rms for 48 mm motors. For 40 mm motors set `IRUN_A = 1.0` and `IHOLD_A = 0.5` in `firmware/include/rover_core.h`. It assumes 0.11 ohm sense resistors, which I could not confirm for the BTT module: check yours.
+- **Current** is set by `IRUN_A` and `IHOLD_A` in `firmware/include/rover_core.h`. It starts at a cautious 0.8 A, which gives only about half torque on a 1.5-1.7 A motor. Read the rated current on the motor label: go up to about 70 % of it (at most 1.4 A, the module's practical limit), with `IHOLD_A` at half of that. **If the label says less than 0.8 A, lower it before the first power-up.** It assumes 0.11 ohm sense resistors, which I could not confirm for the BTT module: check yours.
 
 | Wire | Size |
 |---|---|

@@ -45,7 +45,7 @@ def test_tmc_frames(lib):
     f = (C.c_uint8*8)(); lib.frame_read(f, 0, 0); assert list(f)[:4] == [5, 0, 0, 0x48]                      # reference request from the TMC2209 protocol
     regs = {}
     for i in range(4): r = C.c_int(); v = lib.conf(i, C.byref(r)); regs[r.value] = v
-    assert regs[0x10] >> 8 & 31 == lib.scale(1.38) == 24 and regs[0x6C] >> 24 & 15 == 4; assert .325/.13*25/32/math.sqrt(2) == pytest.approx(1.38, abs=.05)
+    run = float(re.search(r'IRUN_A = ([\d.]+)f', open(HERE+'/../firmware/include/rover_core.h').read())[1]); assert lib.scale(1.38) == 24 and regs[0x10] >> 8 & 31 == lib.scale(run) and regs[0x6C] >> 24 & 15 == 4; assert .325/.13*25/32/math.sqrt(2) == pytest.approx(1.38, abs=.05)
     body = bytes([5, 255, 0])+regs[0].to_bytes(4, 'big'); reply = bytes(f[:4])+body+bytes([lib.crc(body, 7)]); v = C.c_uint32(); assert lib.frame_parse(reply, 12, 0, C.byref(v)) and v.value == 0x1C4
     assert not lib.frame_parse(reply, 11, 0, C.byref(v)) and not lib.frame_parse(reply[:-1]+b'\0', 12, 0, C.byref(v)) and not lib.frame_parse(reply, 12, 2, C.byref(v))
 def test_firmware_talks_to_the_pi(lib):

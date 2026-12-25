@@ -16,7 +16,7 @@ constexpr float VMAX = 1000, ACC = 800;                               // mm/s, m
 constexpr float VMIN = 5;                                             // below this the wheels stand still
 constexpr uint32_t HOST_TIMEOUT = 300, EMPTY_DELAY = 3000;            // ms
 constexpr float V_WARN = 14000, V_EMPTY = 13200, V_USB = 6000;        // mV for 4S: 3.5 and 3.3 V per cell; under 6 V there is only USB power
-constexpr float IRUN_A = 1.38f, IHOLD_A = 0.6f, RSENSE = 0.11f;       // A rms; use 1.0 / 0.5 for 40 mm motors
+constexpr float IRUN_A = 0.8f, IHOLD_A = 0.4f, RSENSE = 0.11f;        // A rms, cautious start for an unknown motor: never above its rated current. See WIRING.md
 enum Flag { STOP_BUTTON = 1, DRIVER_FAULT = 2, BATTERY_LOW = 4, BATTERY_EMPTY = 8, HOST_SILENT = 16, RC_MANUAL = 32, RC_STOP = 64 };
 constexpr uint32_t RC_TIMEOUT = 500;                                  // ms without channels -> stop
 constexpr float RC_SPEED = 800, RC_TURN = 350, RC_DEADBAND = 0.05f;   // mm/s at full stick

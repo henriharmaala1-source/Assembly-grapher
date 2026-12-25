@@ -29,7 +29,7 @@ namespace nav {
 class WindHold {
 public:
     struct Params {
-        double windowS = 1.5;       // lean and speed averaged over this before they are compared
+        double windowS = 1.0;       // lean and speed averaged over this before they are compared
         double memoryS = 90;        // older flight counts less
         double a = 0.12, b = 0.02;  // 1/s, 1/m: the drag, until the flight has said otherwise...
         double priorW = 3;          // ...as much as this many looks
@@ -37,6 +37,7 @@ public:
         double brake = 0.8;         // 1/s: how fast the carried speed is taken out
         double maxA = 4.4;          // m/s^2, 24 deg: the FC's own limit is 25
         double minS = 8;            // of flight before it is believed
+        double useS = 2;            // ...before use() is
         double refM = 20, roughM = 0.5;   // the wind is the wind at refM; hedges, houses, wood edges
     };
     WindHold() = default;
@@ -71,8 +72,8 @@ public:
         n_ = 0;
         seenS_ += T;
         q_.push_back({t, uE, uN, yE, yN, us});
-        while (q_.size() > 90 || t - q_.front().t > 1.5 * p_.memoryS) q_.pop_front();
-        if (ready()) fit_(t);
+        while (q_.size() > 140 || t - q_.front().t > 1.5 * p_.memoryS) q_.pop_front();
+        if (seenS_ >= p_.useS) fit_(t);
     }
 
     bool   ready() const { return seenS_ >= p_.minS; }
@@ -83,7 +84,13 @@ public:
     // The FC's own limit on the lean: a degree inside it.
     void maxLean(double deg) { p_.maxA = kG * std::tan((deg - 1) * 0.017453292519943295); }
     // Of the push it may lean for, how much of it standing still takes here; -1: not known yet.
-    double use(double maxLeanDeg) const { return ready() ? std::hypot(pushE(), pushN()) / (kG * std::tan(maxLeanDeg * 0.017453292519943295)) : -1; }
+    // Sooner than the rest is believed: standing still is what a climb out of the box measures.
+    // climbing: what it will take at refM, if that is higher than here.
+    double use(double maxLeanDeg, bool climbing = false) const {
+        if (seenS_ < p_.useS) return -1;
+        const double s = climbing ? std::max(1.0, s_) : s_, w = s * std::hypot(wE_, wN_);
+        return (a_ + b_ * w) * w / (kG * std::tan(maxLeanDeg * 0.017453292519943295));
+    }
     double vE() const { return vE_; }          // measured, or carried on since it was
     double vN() const { return vN_; }
 

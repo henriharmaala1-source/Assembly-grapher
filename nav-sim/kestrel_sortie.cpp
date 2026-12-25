@@ -181,6 +181,8 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
     nav::HomeSearch homing;
     nav::WindHold windHold;            // the lean that stands still, for when the camera is blind
     double windUse = -1;               // ...of the lean the FC may take
+    double climbT = -1, climbH = 0;
+    bool climbing = false;
     const bool search = a.noGps && a.homeSearch;
     geo::Memory mem;
     geo::LocaliseParams lpFind;
@@ -537,7 +539,7 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                     }
                     if (dvio.started() && !anchored && !touchedDown) dvio.step(down, tp, ekfH, f.world(), simT);
                     double mkE = 0, mkN = 0;
-                    const bool marker = liftedOff && flownM > 20.0 && down.haveFix() && dvio.started() &&
+                    const bool marker = liftedOff && (flownM > 20.0 || homing.steering()) && down.haveFix() && dvio.started() &&
                                         down.aircraftFromPad(tp, float(std::max(0.3, dvio.rangefinder())), mkE, mkN);
                     if (marker && !markerSeen) {
                         markerSeen = true;
@@ -647,7 +649,7 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                         hi.airborne = liftedOff;
                         hi.e = dvio.e() - f.spawnE(); hi.n = dvio.n() - f.spawnN(); hi.up = ekfH;
                         hi.speed = std::hypot(double(tel.localVn), double(tel.localVe));
-                        hi.valid = dvio.valid();
+                        hi.valid = dvio.valid() || anchored || (simT - liftT < 8 && flownM < 5);      // (on the way up, over the marker, the camera's speed takes a while)
                         hi.fcHomeM = tel.localValid ? std::hypot(double(tel.localE), double(tel.localN)) : 1e9;
                         hi.marker = marker; hi.markerE = mkE; hi.markerN = mkN;
                         hi.fix = haveFixNew; hi.fixE = fixE; hi.fixN = fixN;
@@ -659,11 +661,13 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                         hi.agl = dvio.rangefinderOk() ? dvio.rangefinder() : -1.0;
                         double pE, pN;
                         nav::WindHold::push(double(tel.rollDeg), double(tel.pitchDeg), double(tel.yawDeg), pE, pN);
-                        windHold.step(simT, dvio.valid() && tel.localValid && liftedOff, pE, pN, double(tel.localVe), double(tel.localVn),
+                        // (Climbing out it still stands over the box: the FC's own speed does until the camera's is there.)
+                        windHold.step(simT, (hi.valid || simT - liftT < 12) && tel.localValid && liftedOff, pE, pN, double(tel.localVe), double(tel.localVn),
                                       hi.agl > 0 ? hi.agl : hi.up);
+                        if (simT - climbT > 0.8) { climbing = climbT > 0 && ekfH - climbH > 0.4 * (simT - climbT); climbT = simT; climbH = ekfH; }
                         float lim = 0.f;                    // (4.7's ATC_ANGLE_MAX answers to it)
                         if (plant.fc().param("ANGLE_MAX", lim)) lim /= 100.f;
-                        if (lim > 1.f) { windHold.maxLean(double(lim)); hi.windUse = windHold.use(double(lim)); }
+                        if (lim > 1.f) { windHold.maxLean(double(lim)); hi.windUse = windHold.use(double(lim), climbing); }
                         windUse = hi.windUse;
                         hsOut = homing.step(hi);
                         if (!hsOut.say.empty()) {

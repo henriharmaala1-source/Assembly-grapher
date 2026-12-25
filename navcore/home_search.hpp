@@ -36,7 +36,8 @@
 // TOO MUCH WIND TO COME BACK AGAINST is known from the lean it takes to stand
 // still, seconds into the climb, not from having been carried off: 9 m/s let a trip
 // go 170 m downwind and hung it there, 12 m/s took one 280 m and on (2026-12-25).
-// Out is optional: home while the box is near.
+// Out is optional: home while the box is near. DECIDED ON THE CLIMB, by the wind it
+// is climbing into: 15 s later one was 60 m downwind of its box, leaning all it could.
 // Someone else changing the mode takes it back at once (YIELDED).
 //
 // NEVER UP WHERE IT HAS NOT BEEN. No camera on this aircraft looks up, so a climb
@@ -65,7 +66,9 @@ public:
         double headwayM = 10;       // a mission that gets no farther than this...
         double headwayS = 75;       // ...in this long is held by the wind: home
         double windUse = 0.6;       // standing still takes more than this much of all it may lean: too much wind.
-        double windUseS = 4;        // (Drag goes as the square: at 0.6 it still makes 0.3 of the wind's speed against it.)
+        double upFromM = 8;         // still over the box, on the way up
+        double windDownM = 4;       // ...then the marker is read from here: 0.6 of the wind it was turned back by
+        double windUseS = 0.8;       // (Drag goes as the square: at 0.6 it still makes 0.3 of the wind's speed against it.)
         double flownM = 40;         // ...or has flown this much, near as it stayed
         double deniedM = 4;         // gone down on a match and no marker: matches within this of it are not believed again
         double homeM = 4;           // the FC believes it is this near home: take over
@@ -218,14 +221,24 @@ public:
         // (Stepping round a tree does not start the count again: that took one trip 64 m out before it turned.)
         const bool onMission = ph_ == Phase::IDLE && s.fc == FcMode::MISSION;
         if (onMission || (ph_ == Phase::AROUND && after_ == Phase::IDLE))
-            windy_ = !s.homeward && s.valid && s.up > 5 && s.windUse > p_.windUse ? windy_ + dt : 0;
+            windy_ = !s.homeward && blind_ < p_.blindS && s.up > 5 && s.windUse > p_.windUse ? windy_ + dt : 0;
         else if (ph_ != Phase::IDLE && ph_ != Phase::RESUME) windy_ = 0;
         if (onMission && windy_ >= p_.windUseS) {
             windy_ = 0;
             begin_(s);
-            enter_(Phase::RINGS, s.t);
-            rings_(s);
-            o.say = "TOO MUCH WIND to come back against: standing still takes " + std::to_string(int(std::lround(100 * s.windUse))) + " % of its lean: off the mission, home";
+            const std::string what = "TOO MUCH WIND to come back against: standing still takes " + std::to_string(int(std::lround(100 * s.windUse))) + " % of its lean: ";
+            if (raw < p_.upFromM && !away_) {
+                // Still over its box: back down the air it came up through. There is less wind there, and
+                // at the top there may be more than it can stand against at all.
+                blown_ = true;
+                enter_(Phase::DOWN, s.t);
+                o.say = what + "back down into the box";
+            } else {
+                enter_(Phase::RINGS, s.t);
+                rings_(s);
+                o.say = what + "off the mission, home";
+            }
+            return o;
         }
         if (ph_ == Phase::IDLE) {
             if (s.fc != FcMode::MISSION || !away_) return o;
@@ -605,7 +618,7 @@ private:
         return u;
     }
     // Down to where the marker reads -- never up to it.
-    double downUp_() const { return std::min(p_.downUpM, searchUp_); }
+    double downUp_() const { return std::min(blown_ ? p_.windDownM : p_.downUpM, searchUp_); }
     static void to_(Out& o, double e, double n, double up) { o.target = true; o.e = e; o.n = n; o.up = up; }
     void found_(Out& o, double t) { enter_(Phase::GOTO, t); o.say = "the camera knows this ground: going to the box"; }
     // The correction: the marker's, else the median of the looks that agree.
@@ -650,6 +663,7 @@ private:
     Params p_;
     Phase ph_ = Phase::IDLE;
     Mode asked_ = Mode::NONE;
+    bool blown_ = false;
     bool had_ = false, away_ = false, corrected_ = false, believed_ = false;
     double lastT_ = -1, t0_ = 0, began_ = 0, blind_ = 0, sees_ = 0, tripUp_ = 0, searchUp_ = 0, holdE_ = 0, holdN_ = 0;
     double offE_ = 0, offN_ = 0;

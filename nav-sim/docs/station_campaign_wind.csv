@@ -87,3 +87,12 @@ flight,version,route,region,wind_setting,wind_at_that_height_mps,extra,result,co
 070,k22,town 20 m,1,6,3.5,--battery 1800,DOCKED,0,0.01,12.9,293
 071,k22,town 20 m,1,9,5.2,--fault belly-stop@60 --battery 2500,HIT THE WORLD on the way,1,221.46,96.2,301
 072,k22,town 20 m,1,9,5.2,--fault belly-stop@60:20,DOCKED,0,0.05,31.6,685
+081,k23,town 20 m,1,9,9.0,--fault belly-stop@60 --battery 2500,stopped by hand: drifted into a conifer,2,,459.1,200
+082,k23,town 20 m,4,9,9.0,,stopped by hand: stood still against the wind,0,,18.5,128
+083,k23,forest 25 m,1,9,9.0,,HIT THE WORLD on the way,2,88.78,31.5,357
+084,k23,forest 25 m,4,12,12.0,,stopped by hand: carried off; 900 m out,0,,576.4,938
+101,k24,town 20 m,4,9,9.0,,DOCKED,0,0.11,3.0,44
+102,k24,town 20 m,4,9,9.0,,DOCKED,0,0.08,20.9,207
+103,k24,forest 25 m,1,6,6.0,,DOCKED,0,0.09,31.3,551
+104,k25,forest 25 m,1,6,6.0,,DOCKED,0,0.07,23.1,469
+105,k25,forest 25 m,4,12,12.0,,stopped by hand: turned back 60 m downwind; carried on out,0,,38.8,414

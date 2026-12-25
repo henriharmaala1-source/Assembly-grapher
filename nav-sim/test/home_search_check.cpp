@@ -24,16 +24,18 @@ struct World {
     bool   lastLeg = false;            // the FC says the mission is on its last leg
     bool   windHolds = false;          // on the mission it gets nowhere: 0.05 m/s
     double windUse = -1;               // what standing still takes of its lean, from 3 s on
+    bool   climb = false;              // it has only just left the box, straight up; then the mission takes it off
     double lostNear = 0;               // no answers within this of the box (after the first few)
     double charge = -1, perS = 0;      // what is in the battery at the start, and what a second takes
     bool   trees = false;              // jagged under it, but for a clearing round (40, y)
     bool   lookAlike = false;          // the memory answers everywhere, each time somewhere else
 };
-struct End { P ph; double e, n, up, t, minUpUnfound; int modeAlt; bool landed; int resumed; double blindClimb; std::string said; };
+struct End { P ph; double e, n, up, t, minUpUnfound; int modeAlt; bool landed; int resumed; double blindClimb; std::string said; double farthest; };
 static End fly(const World& w, const HomeSearch::Params& prm = {}) {
     HomeSearch hs(prm);
     HomeSearch::In s;
     double e = w.driftE + 70, n = w.driftN, up = w.up, t = 0, ve = 0, vn = 0;      // truth
+    if (w.climb) { e = n = 0; up = 2; }
     auto mode = HomeSearch::FcMode::MISSION;
     End r{}; r.minUpUnfound = 99;
     unsigned rs = 7;
@@ -72,11 +74,13 @@ static End fly(const World& w, const HomeSearch::Params& prm = {}) {
         else if (mode == HomeSearch::FcMode::LAND) { tu = 0; if (hs.phase() != P::EMPTY) { te = 0; tn = 0; } }
         else if (mode == HomeSearch::FcMode::ALT_HOLD) tu = o.sink ? up - 0.7 : up;
         if (mode == HomeSearch::FcMode::MISSION && w.dipAt > 0 && t > w.dipAt && t < w.blindFrom) tu = 8;
+        if (w.climb && mode == HomeSearch::FcMode::MISSION) { te = up > 19.5 ? 200 : 0; tn = 0; tu = 20; }
         const double d = std::hypot(te - e, tn - n), v = std::min(w.windHolds && mode == HomeSearch::FcMode::MISSION ? 0.05 : 4.0, d);
         ve = d > 1e-6 ? (te - e) / d * v : 0; vn = d > 1e-6 ? (tn - n) / d * v : 0;
         e += ve * 0.05; n += vn * 0.05; up += std::max(w.dipAt > 0 && mode == HomeSearch::FcMode::MISSION ? -4.0 : -1.0, std::min(1.5, tu - up)) * 0.05;
         if (std::hypot(e, n) > 6) r.minUpUnfound = std::min(r.minUpUnfound, up);
         if (mode == HomeSearch::FcMode::LAND && up < 0.1) { r.landed = true; break; }
+        r.farthest = std::max(r.farthest, std::hypot(e, n));
         if (hs.phase() == P::YIELDED) break;
         last = o;
         // UP ONLY WHERE IT HAS BEEN: nothing on it looks up.
@@ -121,6 +125,7 @@ int main() {
     }
     { World w; w.driftE = 10; w.windHolds = true; const End r = fly(w); check("held by the wind on the mission: home, not hanging there", r.landed && std::hypot(r.e, r.n) < 0.5 && r.said.find("NO HEADWAY") != std::string::npos && r.t < 200, str(r)); }
     { World w; w.driftE = 10; w.windUse = 0.7; const End r = fly(w); check("too much wind to come back against: home at once", r.landed && std::hypot(r.e, r.n) < 0.5 && r.said.find("TOO MUCH WIND") != std::string::npos, str(r)); }
+    { World w; w.climb = true; w.windUse = 1.1; const End r = fly(w); check("...known on the climb: back down into the box, from there", r.landed && std::hypot(r.e, r.n) < 0.5 && r.said.find("back down into the box") != std::string::npos && r.farthest < 8 && r.t < 60, str(r)); }
     { World w; w.driftE = 10; w.windUse = 0.5; const End r = fly(w); check("...a wind it can fly against: on with it", r.landed && r.said.find("TOO MUCH WIND") == std::string::npos, str(r)); }
     { World w; w.driftE = 10; w.windUse = 0.9; w.lastLeg = true; const End r = fly(w); check("...and on its way home anyway: left to it", r.landed && std::hypot(r.e, r.n) < 0.5 && r.said.find("TOO MUCH WIND") == std::string::npos, str(r)); }
     { World w; w.driftE = 10; const End r = fly(w); check("...and a mission that gets on is left alone", r.landed && r.said.find("NO HEADWAY") == std::string::npos, str(r)); }

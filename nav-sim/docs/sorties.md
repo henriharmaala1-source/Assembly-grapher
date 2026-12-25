@@ -195,10 +195,21 @@ lean), and at 1.7 (3.4) where the wind falls off more slowly than it reckons.
 **In 9 m/s and more of honest wind a trip did not come back** (k23, lean limit
 25 deg). At 9 one stood still 112 m out against it, one went 170 m downwind and
 hung there; at 12 one was carried 280 m and on; with the camera dead at 9 it
-drifted into a conifer. The lean that standing still takes says so seconds into
-the climb. Over 0.6 of what it may lean, the trip is broken off near the box
-("TOO MUCH WIND", `HomeSearch::Params::windUse`): drag goes as the square, so at 0.6
-it still makes 0.3 of the wind's speed against it. `kestrel dock` docked 4/4 at
+drifted into a conifer. The lean that standing still takes says so on the
+climb. Over 0.6 of what it may lean is TOO MUCH WIND (`HomeSearch::Params::windUse`):
+drag goes as the square, so at 0.6 it still makes 0.3 of the wind's speed against it.
+
+*When* it says so is the whole of it (region 4, 12 m/s, lean limit 30 deg):
+
+| decided | then |
+|---|---|
+| 50 m downwind, 24 s after the box | carried on out, 400 m flown and not back |
+| 14 m up, by the wind it was climbing into | rose to 18, blown 16 m off; at 8 m could not get back, into leaves |
+| 10 m up, and down to 4 m, where there is 0.6 of the wind | back over the marker in 18 s, down in the box |
+
+How sure it is there, 300 climbs each with gusts (lean limit 30 deg): turned back 1 %
+at 6 m/s, 16 % at 7, 51 % at 8, 85 % at 9, all at 12. At 25 deg: 4, 43, 79, 96 %.
+`kestrel dock` docked 4/4 at
 8 m/s and 0/4 at 12: it never got back over the box.
 
 What is left:

@@ -135,3 +135,12 @@ flight,version,route,region,wind_setting,wind_at_that_height_mps,extra,result,co
 158,k33,town 20 m,7,12,12.0,,DOCKED,0,0.09,0.0,5
 159,k33,forest 25 m,6,8,8.0,,DOCKED,0,0.07,0.0,4
 160,k33,long 30 m,4,6,6.0,,DOCKED,0,0.08,37.2,919
+171,k34,cross 20 m,7,6,6.0,--lean-speed on,DOCKED,0,0.04,18.4,603
+172,k34,forest 25 m,1,6,6.0,--lean-speed on,DOCKED,0,0.08,32.5,456
+173,k34,town 20 m,5,6,6.0,--lean-speed on,DOCKED,0,0.07,9.7,530
+174,k34,long 30 m,3,6,6.0,--lean-speed on,DOCKED,0,0.06,31.7,950
+175,k34,town 20 m,4,6,6.0,--lean-speed on,DOCKED,0,0.06,21.6,522
+176,k34,town 20 m,2,7,7.0,--lean-speed on,DOCKED,0,0.07,17.7,549
+177,k34,cross 20 m,3,6,6.0,--lean-speed on,DOCKED,0,0.07,15.9,733
+178,k34,forest 25 m,7,6,6.0,--lean-speed on,DOCKED,0,0.05,20.1,506
+179,k34,long 30 m,4,6,6.0,--lean-speed on,DOCKED,0,0.09,50.4,927

@@ -19,8 +19,9 @@
 //   9 trips in wind that gusts (18 %)   18.1 m,               13.7 (better by 4.4 +- 2.1,
 //                                       on 7 of 9; 5 % off the camera's metres: +0.3 +- 1.1)
 // On lean_speed_check's aircraft, whose gusts are 1 m/s in 6 whatever the drag, it is
-// hardly better than that constant. Off unless asked for (kestrel sitl --lean-speed on)
-// until it has been flown. The drag is SITL's quad; `ln drag` starts there and learns.
+// hardly better than that constant. FLOWN, on the same nine trips, 16.0 m -> 14.6, better
+// by 1.4 +- 2.8, on 5 of 9: not shown to help. So it is off unless asked for (kestrel sitl
+// --lean-speed on). The drag is SITL's quad; `ln drag` starts there and learns.
 //
 // East / north, metres, seconds. No link, no clock, no camera of its own.
 // ---------------------------------------------------------------------------

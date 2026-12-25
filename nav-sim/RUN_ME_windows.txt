@@ -310,8 +310,9 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         flies the line regardless, as it used to.
         HOW FAST IT REALLY GOES: over trees the downward camera reads up to 1.5
         times the metres. --lean-speed on (the window: "lean aid") checks it
-        against the lean and the wind it has learned: a quarter off the drift
-        on recorded trips, not yet proven in the air, so off unless asked for.
+        against the lean and the wind it has learned: better on
+        recorded trips, but nine flown with it showed no gain, so off unless
+        asked for.
         THE BATTERY: it breaks off for home while the charge lasts for the way,
         and at 10 % with no box found it comes down under control rather than
         fall. --battery 1200 (the window: "battery ...") flies a small pack that

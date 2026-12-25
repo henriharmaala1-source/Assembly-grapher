@@ -143,18 +143,18 @@ same trip flown again. Every flight, the failed ones too, one of each:
 `station_campaign_wind.csv`. **The versions differ down the table** (`version`):
 a docked trip says that version docked it once, not that the last one would.
 
-**136 flights, 64.6 km, in three winds.** (Five were stopped by hand, beyond saving;
+**145 flights, 70.4 km, in three winds.** (Five were stopped by hand, beyond saving;
 they are in the table as what had happened to them.)
 
 | versions | the wind | flights | docked | the rest |
 |---|---|---|---|---|
 | to k22 | half of what it said, steady | 88 | 72 | 8 with the camera, the Pi or the battery taken from them; 8 failed, each since docked by a later version |
 | k23-k28 | as said, steady | 27 | 19 | 6 in 9-12 m/s or among treetops, each led to a rule below; 2 with the camera dead |
-| k29-k33 | as said, and gusting | 21 | 20 | 1 blown into a conifer at 12 m/s, before it felt the wind first |
+| k29-k34 | as said, and gusting | 30 | 29 | 1 blown into a conifer at 12 m/s, before it felt the wind first |
 
 Docked is within 0.17 m of the centre (0.08 before the gusts) with nothing touched on the
-way. In the gusts it went out on 9 of the 20 and docked from all 9, up to 43 m off on the
-way, four of them sent home early by the charge that was left (it goes by the second, 0.25 %
+way. In the gusts it went out on 18 of the 29 (nine of them the same trips again with
+`--lean-speed on`) and docked from all 18, up to 50 m off on the way, seven of them sent home early by the charge that was left (it goes by the second, 0.25 %
 of it, and against the wind the metres are slow). The other 11 were turned back over the box: 5 at 8-12 m/s, 6 at
 6-7, of which 5 by rules loosened since.
 
@@ -263,13 +263,18 @@ averages out within a second. From k29 the wind itself goes up and down by 18 % 
 over some 8 s and swings 10 deg over 15 (`SitlPlant::setWind`). Every flight before that
 flew in a steady stream.
 
-**Under trial: the speed by the lean** (`navcore/lean_speed.hpp`, `--lean-speed on`). Over trees
+**Tried: the speed by the lean** (`navcore/lean_speed.hpp`, `--lean-speed on`). Over trees
 the camera counts 1.4-1.6 m for a metre, for 5-15 s at a time (it sees crowns, the
 rangefinder the ground between), and that is most of the drift. The lean knows the speed
 through the air. Off-line on the logs: 17.6 m off (rms) -> 13.4 on 81 trips in the steady
 wind; 18.1 -> 13.7 on the nine that went out in gusts (better by 4.4 +- 2.1, on 7 of 9;
 taking a constant 5 % off the camera: 0.3 +- 1.1). On `lean_speed_check`'s aircraft in
-harder gusts it is hardly better than that constant. Off by default until it has flown.
+harder gusts it is hardly better than that constant.
+
+FLOWN, the same nine trips with it on (k34, flights 171-179, all docked): 16.0 m off
+(rms) -> 14.6, better by 1.4 +- 2.8, on 5 of 9; two went from 12 to 21 m and from 22 to
+33. No difference that nine pairs can show, and what the logs promised is not there:
+steering by it changes the flight it is learning from. It stays off.
 
 What is left:
 

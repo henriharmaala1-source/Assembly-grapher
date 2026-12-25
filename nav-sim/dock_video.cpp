@@ -1629,15 +1629,20 @@ bool DownVio::step(const DownCam& dc, const sim::CamPose& a, double ekfHeightM, 
     // the gate refused stayed refused: over flat grass 5.1 m under it a tour went on by
     // the 3.6 m of a rise it had left, 28 % short on every metre, 1 -> 31 m off in 120 m
     // (region 5, 2026-12-25). Over bushes and crowns the reading jumps: not taken.
+    // FARTHER is what lies past the end of a thing; NEARER is a thing, a roof most of
+    // all (taken after 2 s too, from 20 m up it lost a third of the way over a village):
+    // that has to last 6 s and 20 m before it is a terrace.
     if (rfOk_) evenHist_.push_back({t, rf_ - ekfHeightM, std::hypot(ve_, vn_)});
-    while (!evenHist_.empty() && evenHist_.front().x < t - 2.0) evenHist_.pop_front();
-    if (gated_ && rfOk_ && evenHist_.size() >= 12 && t - evenHist_.front().x > 1.7) {
+    while (!evenHist_.empty() && evenHist_.front().x < t - 6.0) evenHist_.pop_front();
+    const double need = rf_ > pred ? 2.0 : 6.0;
+    if (gated_ && rfOk_ && !evenHist_.empty() && t - evenHist_.front().x > need - 0.3) {
         std::vector<double> d;
         double sp = 0;
-        for (const cv::Point3d& q : evenHist_) { d.push_back(q.y); sp += q.z; }
+        for (const cv::Point3d& q : evenHist_) if (q.x >= t - need) { d.push_back(q.y); sp += q.z; }
         std::sort(d.begin(), d.end());
         const size_t k = d.size();
-        if (d[k * 9 / 10] - d[k / 10] < std::max(0.35, 0.02 * rf_) && 2.0 * sp / double(k) > 1.0) {
+        if (k >= size_t(6 * need) && d[k * 9 / 10] - d[k / 10] < std::max(0.35, 0.02 * rf_) &&
+            need * sp / double(k) > (need > 3.0 ? 20.0 : 1.0)) {
             offset_ = d[k / 2];
             gated_ = std::fabs(rf_ - ekfHeightM - offset_) > 0.3;
         }

@@ -65,10 +65,13 @@ public:
         double awayM = 20;          // it has been this far out: a trip, and coming home means something
         double headwayM = 10;       // a mission that gets no farther than this...
         double headwayS = 75;       // ...in this long is held by the wind: home
-        double windUse = 0.6;       // standing still takes more than this much of all it may lean: too much wind.
+        double windUse = 0.65;      // standing still takes more than this much of all it may lean, on average over
+        double windMeanS = 8;       // ...this long: too much wind. A gust is not the wind: judged by 0.8 s, two trips of
+                                    // four were turned back in 6 m/s of it.
+        double windHard = 0.9;      // ...or more than this for windUseS: at once, there may be no way back in a moment.
         double upFromM = 8;         // still over the box, on the way up
         double windDownM = 4;       // ...then the marker is read from here: 0.6 of the wind it was turned back by
-        double windUseS = 0.8;       // (Drag goes as the square: at 0.6 it still makes 0.3 of the wind's speed against it.)
+        double windUseS = 0.8;       // (At 0.65 it still makes a good 2 m/s against it.)
         double flownM = 40;         // ...or has flown this much, near as it stayed
         double deniedM = 4;         // gone down on a match and no marker: matches within this of it are not believed again
         double nowhereM = 30;       // on the mission among treetops, no farther than this...
@@ -224,12 +227,18 @@ public:
         // (Stepping round a tree does not start the count again: that took one trip 64 m out before it turned.)
         const bool onMission = ph_ == Phase::IDLE && s.fc == FcMode::MISSION;
         if (onMission || (ph_ == Phase::AROUND && after_ == Phase::IDLE))
-            windy_ = !s.homeward && blind_ < p_.blindS && s.up > 5 && s.windUse > p_.windUse ? windy_ + dt : 0;
+            windy_ = !s.homeward && blind_ < p_.blindS && s.up > 5 && s.windUse > p_.windHard ? windy_ + dt : 0;
         else if (ph_ != Phase::IDLE && ph_ != Phase::RESUME) windy_ = 0;
-        if (onMission && windy_ >= p_.windUseS) {
+        if (s.windUse >= 0 && s.up > 5 && blind_ < p_.blindS) {
+            windSeenS_ += dt;
+            windMean_ += (s.windUse - windMean_) * std::min(1.0, dt / std::clamp(windSeenS_, 1e-3, p_.windMeanS));
+        }
+        const bool steady = !s.homeward && windSeenS_ >= 0.8 * p_.windMeanS && windMean_ > p_.windUse;
+        if (onMission && (windy_ >= p_.windUseS || steady)) {
+            const double use = steady ? windMean_ : s.windUse;
             windy_ = 0;
             begin_(s);
-            const std::string what = "TOO MUCH WIND to come back against: standing still takes " + std::to_string(int(std::lround(100 * s.windUse))) + " % of its lean: ";
+            const std::string what = "TOO MUCH WIND to come back against: standing still takes " + std::to_string(int(std::lround(100 * use))) + " % of its lean: ";
             if (raw < p_.upFromM && !away_) {
                 // Still over its box: back down the air it came up through. There is less wind there, and
                 // at the top there may be more than it can stand against at all.
@@ -684,6 +693,7 @@ private:
     Phase ph_ = Phase::IDLE;
     Mode asked_ = Mode::NONE;
     bool blown_ = false;
+    double windMean_ = 0, windSeenS_ = 0;
     double nowE_ = 0, nowN_ = 0, nowT_ = -1;
     bool had_ = false, away_ = false, corrected_ = false, believed_ = false;
     double lastT_ = -1, t0_ = 0, began_ = 0, blind_ = 0, sees_ = 0, tripUp_ = 0, searchUp_ = 0, holdE_ = 0, holdN_ = 0;

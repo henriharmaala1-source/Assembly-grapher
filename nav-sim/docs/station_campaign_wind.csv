@@ -114,3 +114,9 @@ flight,version,route,region,wind_setting,wind_at_that_height_mps,extra,result,co
 116,k27,long 30 m,2,8,8.0,,DOCKED,0,0.09,0.1,4
 117,k27,cross 20 m,3,6,6.0,,DOCKED,0,0.08,30.7,463
 118,k27,cross 20 m,7,6,6.0,,HIT THE WORLD on the way,5,161.36,37.1,570
+141,k29,cross 20 m,7,6,6.0,,DOCKED,0,0.07,35.2,602
+142,k29,forest 25 m,1,6,6.0,,DOCKED,0,0.08,18.1,465
+143,k29,town 20 m,5,6,6.0,,DOCKED,0,0.05,0.0,4
+145,k29,forest 25 m,4,7,7.0,,DOCKED,0,0.08,0.0,4
+146,k29,town 20 m,4,6,6.0,,DOCKED,0,0.11,0.0,4
+149,k29,town 20 m,1,8,8.0,,DOCKED,0,0.04,0.0,3

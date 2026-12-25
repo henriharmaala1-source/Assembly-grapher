@@ -182,8 +182,6 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
     nav::HomeSearch homing;
     nav::WindHold windHold;            // the lean that stands still, for when the camera is blind
     double windUse = -1;               // ...of the lean the FC may take
-    double climbT = -1, climbH = 0;
-    bool climbing = false;
     const bool search = a.noGps && a.homeSearch;
     geo::Memory mem;
     geo::LocaliseParams lpFind;
@@ -665,10 +663,9 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                         // (Climbing out it still stands over the box: the FC's own speed does until the camera's is there.)
                         windHold.step(simT, (hi.valid || simT - liftT < 12) && tel.localValid && liftedOff, pE, pN, double(tel.localVe), double(tel.localVn),
                                       hi.agl > 0 ? hi.agl : hi.up);
-                        if (simT - climbT > 0.8) { climbing = climbT > 0 && ekfH - climbH > 0.4 * (simT - climbT); climbT = simT; climbH = ekfH; }
                         float lim = 0.f;                    // (4.7's ATC_ANGLE_MAX answers to it)
                         if (plant.fc().param("ANGLE_MAX", lim)) lim /= 100.f;
-                        if (lim > 1.f) { windHold.maxLean(double(lim)); hi.windUse = windHold.use(double(lim), climbing); }
+                        if (lim > 1.f) { windHold.maxLean(double(lim)); hi.windUse = windHold.use(double(lim)); }
                         windUse = hi.windUse;
                         hsOut = homing.step(hi);
                         if (!hsOut.say.empty()) {

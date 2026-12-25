@@ -196,8 +196,7 @@ lean), and at 1.7 (3.4) where the wind falls off more slowly than it reckons.
 25 deg). At 9 one stood still 112 m out against it, one went 170 m downwind and
 hung there; at 12 one was carried 280 m and on; with the camera dead at 9 it
 drifted into a conifer. The lean that standing still takes says so on the
-climb. Over 0.6 of what it may lean is TOO MUCH WIND (`HomeSearch::Params::windUse`):
-drag goes as the square, so at 0.6 it still makes 0.3 of the wind's speed against it.
+climb (`HomeSearch::Params::windUse`, `windHard`).
 
 *When* it says so is the whole of it (region 4, 12 m/s, lean limit 30 deg):
 
@@ -207,8 +206,11 @@ drag goes as the square, so at 0.6 it still makes 0.3 of the wind's speed agains
 | 14 m up, by the wind it was climbing into | rose to 18, blown 16 m off; at 8 m could not get back, into leaves |
 | 10 m up, and down to 4 m, where there is 0.6 of the wind | back over the marker in 18 s, down in the box |
 
-How sure it is there, 300 climbs each with gusts (lean limit 30 deg): turned back 1 %
-at 6 m/s, 16 % at 7, 51 % at 8, 85 % at 9, all at 12. At 25 deg: 4, 43, 79, 96 %.
+**A gust is not the wind.** Judged by 0.8 s of it, two trips of four were turned back in
+6 m/s once the wind gusted for real. Now it is the mean over 8 s that must stay under
+0.65; more than 0.9 for 0.8 s turns it at once. On 200 climbs each (SITL's drag, 18 %
+gusts, 30 deg): turned back 0 % at 5 m/s, 6 % at 6 (was 53), 44 % at 7, 79 % at 8, 98 %
+at 9, all at 12 and as early as before, 3 s after the box.
 `kestrel dock` docked 4/4 at
 8 m/s and 0/4 at 12: it never got back over the box.
 
@@ -226,7 +228,8 @@ with a battery: the end came first in 5 trips of 800 before, 1 of 1600 after.
 aircraft 1-2 m too low: leaning 20-30 deg, ArduPilot's filter believed its own
 integration over the barometer, which had it right. On region 7 it was 4.6 m, among
 the crowns at 14 m instead of 20, and into one at 5.3 m/s. `EK3_ALT_M_NSE` 0.5 for its
-2.0 (`kestrel_vio.parm`): 1.0 m off (95 %) -> 0.4, eight seeds of `ekf_gate.py`.
+2.0 (`kestrel_vio.parm`): 1.0 m off (95 %) -> 0.4, eight seeds of `ekf_gate.py`; in the
+air, in gusts, 0.1-0.3 m on four trips (95 %).
 
 **`ATC_ANGLE_MAX` 30**, ArduPilot's own, for 25: at 25 a trip was turned back in 6 m/s,
 and in five pairs of the same trip the position was no worse at 30.

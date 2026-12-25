@@ -199,7 +199,7 @@ drifted into a conifer. The lean that standing still takes says so seconds into
 the climb. Over 0.6 of what it may lean, the trip is broken off near the box
 ("TOO MUCH WIND", `HomeSearch::Params::windUse`): drag goes as the square, so at 0.6
 it still makes 0.3 of the wind's speed against it. `kestrel dock` docked 4/4 at
-8 m/s, and at 12 never came down (it stayed up).
+8 m/s and 0/4 at 12: it never got back over the box.
 
 What is left:
 

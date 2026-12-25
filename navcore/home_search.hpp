@@ -215,8 +215,12 @@ public:
             }
         }
         // (By what is asked of it now, near the box too; on its way home it is on its way home.)
-        windy_ = ph_ == Phase::IDLE && s.fc == FcMode::MISSION && !s.homeward && s.valid && s.up > 5 && s.windUse > p_.windUse ? windy_ + dt : 0;
-        if (windy_ >= p_.windUseS) {
+        // (Stepping round a tree does not start the count again: that took one trip 64 m out before it turned.)
+        const bool onMission = ph_ == Phase::IDLE && s.fc == FcMode::MISSION;
+        if (onMission || (ph_ == Phase::AROUND && after_ == Phase::IDLE))
+            windy_ = !s.homeward && s.valid && s.up > 5 && s.windUse > p_.windUse ? windy_ + dt : 0;
+        else if (ph_ != Phase::IDLE && ph_ != Phase::RESUME) windy_ = 0;
+        if (onMission && windy_ >= p_.windUseS) {
             windy_ = 0;
             begin_(s);
             enter_(Phase::RINGS, s.t);

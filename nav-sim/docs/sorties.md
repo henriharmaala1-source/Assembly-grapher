@@ -158,10 +158,11 @@ What failed, in the order it was found:
 | obstacle route: 1 -> 31 m off in 120 m over flat grass | the height under it took steps under 0.3 m or over 1.5 m, and the ground had dropped 1.4 m | below 8 m, farther ground that stays even for 2 s is the ground |
 
 The height step, old and new on the same pictures (`kestrel vio export`, 4 m up,
-278 m, real sensors, 6 m/s): regions 4, 5, 6 about the same (ATE 1.5 / 2.4 / 1.6 m
-before, 1.4 / 2.2 / 1.9 after); region 7 24 m off at the far end before, 4 m
+278 m, real sensors, 6 m/s): on regions 4, 5 and 6 the rule never had cause to act,
+the same to the centimetre; region 7 was 24 m off at the far end before, 4 m
 after. Its END is worse, 13 -> 20 m: both go wrong at one spot on the way
-back, and the old one's two errors partly cancel.
+back, and the old one's two errors partly cancel. In the air: region 5's obstacle
+route, down 36 m from its box before, docked 4.5 m off after.
 
 **Not above 8 m.** At 20 m (530 m, the same four regions) the same rule changed
 nothing on regions 4-6 and took region 7 from 22 to 32 m off. The ground height

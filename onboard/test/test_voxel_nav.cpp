@@ -462,6 +462,15 @@ int main() {
             CHECK(r[0] < 0.f);
             const int n = sim::closeUnseen(r, sim::groundSeenFromFrame(d, cam.camera(), at, 1.5f), cam.camera());
             std::printf("  a low fence 3 m off: %d sectors closed\n", n);
+            // One 0.5 m under it is in its way though: the body keeps 0.55 m over as well as beside.
+            at.u = 1.5f;       // (its top is 1.0 in 0.2 m cells)
+            cam.setPose(at);
+            cam.next(d, h);
+            const std::vector<float> band = sim::obstacleDistanceFromFrame(d, cam.camera(), at);
+            const std::vector<float> body = sim::obstacleDistanceFromFrame(d, cam.camera(), at, 72, 8.f, 12, 2, 20.f, 0.55f);
+            std::printf("  its top 0.5 m under: the band says %.2f m, the body's height %.2f m\n", band[0], body[0]);
+            CHECK((band[0] < 0.f || band[0] > 5.f) && std::fabs(body[0] - 3.f) < 0.3f);
+            at.u = 1.5f;
             CHECK(n == 0);
         }
         for (const bool wall : {false, true}) {

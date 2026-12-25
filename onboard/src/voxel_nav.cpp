@@ -169,7 +169,7 @@ void VoxelNavModule::run(const cv::Mat& /*colour -- see header*/, WorldModel& wm
         }
         std::vector<float> prox =
             sim::obstacleDistanceFromFrame(depth, src_->camera(), att,
-                                           WorldState::kProxBins);
+                                           WorldState::kProxBins, 8.f, 12, 2, 20.f, s.vehAltM > 1.3f ? 0.55f : 0.f);
         sim::closeUnseen(prox, sim::groundSeenFromFrame(depth, src_->camera(), att, s.vehAltM), src_->camera());
         sim::closeWindows(prox);
         wm.with([&](WorldState& w) {

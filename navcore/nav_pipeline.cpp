@@ -23,7 +23,7 @@ std::vector<float> obstacleDistanceFromFrame(const cv::Mat& depthM,
                                              const CamPose& attitude,
                                              int bins, float elBandDeg,
                                              int minPixels, int stride,
-                                             float maxM) {
+                                             float maxM, float bodyHalfM) {
     bins = std::max(1, bins);
     std::vector<float> out(size_t(bins), -1.f);
     if (depthM.empty() || depthM.type() != CV_32F) return out;
@@ -47,7 +47,7 @@ std::vector<float> obstacleDistanceFromFrame(const cv::Mat& depthM,
             if (!(r > 0.f)) continue;
             float dx, dy, dz;
             cam.rayFor(bodyRot, u, v, dx, dy, dz);     // unit ray, body frame
-            if (std::fabs(dz) > sinBand) continue;       // not at our height
+            if (std::fabs(dz) > sinBand && std::fabs(dz) * r > bodyHalfM) continue;       // not at our height
             const float horiz = r * std::sqrt(std::max(0.f, 1.f - dz * dz));
             if (horiz > maxM) continue;
             float az = std::atan2(dx, dy) * 180.f / 3.14159265f;   // cw from nose

@@ -123,7 +123,12 @@ std::vector<float> obstacleDistanceFromFrame(const cv::Mat& depthM,
                                              const CamPose& attitude,
                                              int bins = 72, float elBandDeg = 8.f,
                                              int minPixels = 12, int stride = 2,
-                                             float maxM = 20.f);
+                                             float maxM = 20.f,
+                                             // ...and whatever is within this much of its own height,
+                                             // however steep: 8 deg is 0.4 m at 3 m, and a brake that
+                                             // looked no lower took it over a fence 0.38 m under it.
+                                             // 0: the band alone (low down, where that is the ground).
+                                             float bodyHalfM = 0.f);
 
 // WHAT IS THERE AND CANNOT BE SEEN. Glass and smooth plaster give a depth camera no
 // return, and the ring above leaves such a sector unknown -- as it leaves open country,

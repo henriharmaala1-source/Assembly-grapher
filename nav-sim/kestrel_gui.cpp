@@ -773,6 +773,8 @@ struct Cfg {
     // A tour with no GPS: it takes the sorties' wind and sensors.
     bool  tourVio() const { return !sSortie && sDock >= 2 && sEst == 4; }
     bool  sIdeal = false;                // --sensors ideal (the sorties: no camera/sensor realism)
+    int   sTFault = 0, sBatt = 0;        // --fault (SITL_TFAULT), --battery (SITL_BATT): a station trip's
+    bool  trip() const { return (sSortie == 1 || sSortie == 3) && sEst == 4; }   // the station's mission, no GPS
     int   sWind = 0;                     // --wind: SITL_WIND (the sorties)
     // geoloc: GNSS-denied flight home on the ground's appearance. Indices into
     // the GEO_* presets; index 0 is kestrel's own default and emits nothing.
@@ -859,6 +861,10 @@ const char* SITL_SPEED[] = {"1", "2", "4"};
 const char* SITL_FAULT[] = {"", "camera-stop", "depth-freeze", "gps-lost", "vio-lost", "companion-crash",
                             "link-stall", "gust", "gps-log-lost"};
 constexpr int NSITL_FAULT = 9;
+// A station trip's own: for 20 s, or for good; and a pack that runs out.
+const char* SITL_TFAULT[] = {"", "belly-stop@60:20", "belly-stop@60", "companion-crash@60"};
+const char* SITL_TFAULT_NAME[] = {"nothing breaks", "camera dead 20 s", "camera dead for good", "the Pi dies"};
+const char* SITL_BATT[] = {"", "1200", "800"};
 const char* SITL_FLIMIT[] = {"5", "10", "15"};
 const char* SITL_FWHEN[] = {"", "moving", "still"};
 const char* SITL_GPS[] = {"", "0", "1", "2.5"};
@@ -1134,7 +1140,9 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.sSortie && c.sIdeal) { a.push_back("--sensors"); a.push_back("ideal"); }
             if (c.tourVio() && c.sTourReal) { a.push_back("--sensors"); a.push_back("real"); }
             if ((c.sSortie || c.tourVio()) && c.sWind) { a.push_back("--wind"); a.push_back(SITL_WIND[c.sWind]); }
-            if (c.sGps) { a.push_back("--gps-error"); a.push_back(SITL_GPS[c.sGps]); }
+            if (c.trip() && c.sTFault) { a.push_back("--fault"); a.push_back(SITL_TFAULT[c.sTFault]); }
+            if (c.trip() && c.sBatt) { a.push_back("--battery"); a.push_back(SITL_BATT[c.sBatt]); }
+            if (c.sGps && !c.trip()) { a.push_back("--gps-error"); a.push_back(SITL_GPS[c.sGps]); }
             if (c.sVideo) { a.push_back("--video"); a.push_back("sitl.mp4"); }
             if (c.sVideo >= 2) { a.push_back("--look"); a.push_back(c.sVideo == 2 && !c.sSortie ? "both" : "blocks"); }
             if (c.sGcsMap) { a.push_back("--gcs-map"); a.push_back("sitl_map"); }
@@ -1504,7 +1512,7 @@ enum {
     ID_M_ALT = 950, ID_M_DIST, ID_M_WIND, ID_M_DROP, ID_M_LAT,
     ID_S_CONN = 1000, ID_S_WORLD, ID_S_SEED_M, ID_S_SEED_P, ID_S_SECS, ID_S_ALT,
     ID_S_SPEED, ID_S_SCRIPT, ID_S_LOWRES, ID_S_KEEP, ID_S_CSV, ID_S_SHOT, ID_S_VIO, ID_S_RT, ID_S_OA, ID_S_PRX, ID_S_FAULT, ID_S_FLIMIT, ID_S_FWHEN, ID_S_DOCK, ID_S_VIDEO, ID_S_GPS, ID_S_GCSMAP,
-    ID_S_AP, ID_S_HOME, ID_S_GETAP, ID_S_SORTIE, ID_S_TRIP, ID_S_HSEARCH, ID_S_VIODEPTH, ID_S_SENSORS, ID_S_WIND,
+    ID_S_AP, ID_S_HOME, ID_S_GETAP, ID_S_SORTIE, ID_S_TRIP, ID_S_HSEARCH, ID_S_VIODEPTH, ID_S_SENSORS, ID_S_WIND, ID_S_TFAULT, ID_S_BATT,
     ID_L_SEED_M = 1300, ID_L_SEED_P, ID_L_SEEDS, ID_L_MEMORY, ID_L_TEACH, ID_L_SEASON, ID_L_SATSEASON,
     ID_L_YEARS, ID_L_SUN, ID_L_ALT, ID_L_CSV, ID_L_SHOT,
     ID_L_TSEASON, ID_L_SIZE, ID_L_OUT, ID_L_EVERY, ID_L_QUIET, ID_L_MAP, ID_L_MAPLAYER, ID_L_CAMLAYER,
@@ -2124,6 +2132,8 @@ const FlagBtn FLAG_BTNS[] = {
     {SITL,  ID_S_VIODEPTH,  "--vio-depth"},
     {SITL,  ID_S_SENSORS,   "--sensors"},
     {SITL,  ID_S_WIND,      "--wind"},
+    {SITL,  ID_S_TFAULT,    "--fault"},
+    {SITL,  ID_S_BATT,      "--battery"},
     {SITL,  ID_S_AP,        "--ardupilot"},
     {SITL,  ID_S_HOME,      "--home-map"},
     {SITL,  ID_S_PLACE,     "--place"},
@@ -2434,7 +2444,10 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
                   c.sPrxHold ? "ring held on the ground" : "ring live on the ground",
                   ID_S_PRX, c.sPrxHold});
     // BREAK SOMETHING mid-flight and judge it (--fault; nav-sim/sitl/ci_faults.sh).
-    bs.push_back({cv::Rect(x + 270, 400, 300, 36),
+    if (c.trip() && !c.sFault)
+        bs.push_back({cv::Rect(x + 270, 400, 300, 36), c.sTFault ? std::string(SITL_TFAULT_NAME[c.sTFault]) + ", 60 s out"
+                                                                 : std::string(SITL_TFAULT_NAME[0]), ID_S_TFAULT, c.sTFault != 0});
+    else bs.push_back({cv::Rect(x + 270, 400, 300, 36),
                   c.sFault ? std::string("fault: ") + SITL_FAULT[c.sFault] + " at 20 s" : std::string("no fault"),
                   ID_S_FAULT, c.sFault != 0});
     if (!c.sFault && c.sSortie)
@@ -2494,6 +2507,9 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
     if (c.sSortie == 2)            // the revisit has no GNSS at all: its VIO's depth model goes here instead
         bs.push_back({cv::Rect(x + 210, 492, 180, 36), c.sVioFused ? "VIO depth: fused" : "VIO depth: plane",
                       ID_S_VIODEPTH, c.sVioFused});
+    else if (c.trip())             // nor has the station's trip on the VIO: its battery
+        bs.push_back({cv::Rect(x + 210, 492, 180, 36), c.sBatt ? std::string("battery ") + SITL_BATT[c.sBatt] + " mAh"
+                                                               : std::string("battery: never empty"), ID_S_BATT, c.sBatt != 0});
     else
         bs.push_back({cv::Rect(x + 210, 492, 180, 36),
                       c.sGps ? std::string("GNSS drift ") + SITL_GPS[c.sGps] + " m" : std::string("GNSS drift: default"),
@@ -3153,6 +3169,8 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_S_VIOHDG) { c.sVioOwnHdg = !c.sVioOwnHdg; return; }
     if (id == ID_S_VIOSCALE) { c.sVioNoScale = !c.sVioNoScale; return; }
     if (id == ID_S_SENSORS) { bool& b = c.tourVio() ? c.sTourReal : c.sIdeal; b = !b; return; }
+    if (id == ID_S_TFAULT)  { c.sTFault = (c.sTFault + 1) % 4; return; }
+    if (id == ID_S_BATT)    { c.sBatt = (c.sBatt + 1) % 3; return; }
     if (id == ID_S_WIND)    { c.sWind = (c.sWind + 1) % 3; return; }
     if (id == ID_S_AP)     { c.sAp = !c.sAp; return; }
     if (id == ID_S_PLACE)  { c.sHome = c.sHome + 1 >= int(g_mapDirs.size()) ? -1 : c.sHome + 1; return; }
@@ -3751,6 +3769,8 @@ int check() {
             if (variant == 2) {
                 c.sSortie = 2; c.sTrip = 1; c.sVioFused = true; c.sVioOwnHdg = true; c.sVioNoScale = true; c.sWind = 1; c.sIdeal = true;
             }
+            // The station's trip without GPS, broken on the way and on a small pack.
+            if (variant == 1) { c.sSortie = 3; c.sEst = 4; c.sDock = 0; c.sFault = 0; c.sTFault = 2; c.sBatt = 1; }
             c.gOsmOnly = variant == 2 ? 1 : -1;
             // gcs: the live link in variant 0 (every button clicked there),
             // a replay in 1, the map fetch in 2 (around a .tlog's home, with
@@ -3920,9 +3940,10 @@ int check() {
                 const std::vector<std::string> argv = buildArgs(c, inputs, recs);
                 for (int f = 0; f < NFLAG_BTNS; ++f) {
                     if (FLAG_BTNS[f].mode != m) continue;
-                    const bool emitted =
-                        std::find(argv.begin(), argv.end(),
-                                  std::string(FLAG_BTNS[f].flag)) != argv.end();
+                    const auto has = [&](const char* q) { return std::find(argv.begin(), argv.end(), std::string(q)) != argv.end(); };
+                    // (The position button has no one name: any of its four.)
+                    const bool emitted = FLAG_BTNS[f].id == ID_S_VIO ? has("--vio") || has("--slam") || has("--slam-inertial") || has("--belly-vio")
+                                                                     : has(FLAG_BTNS[f].flag);
                     for (const Btn& b : bs) {
                         if (b.id != FLAG_BTNS[f].id) continue;
                         if (b.on != emitted) {

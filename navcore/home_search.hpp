@@ -15,7 +15,11 @@
 //   RINGS   no answer: widening circles round where home should have been
 //   GOTO    over the box by the camera's position; DOWN to where the marker reads
 //   LAND    over the marker: the FC's precision landing
-//   HOVER   not found: it stays up and says so. IT NEVER LANDS UNFOUND.
+//   HOVER   not found: it stays up and says so. IT NEVER LANDS UNFOUND, but for
+//           one case: THE BATTERY AT ITS END. Then the choice is not hovering or
+//           landing but falling or landing (EMPTY). Long before that, a trip that
+//           has only the charge left to get home breaks off and does (nothing
+//           else watched it: ArduPilot's battery failsafe is off until it is set).
 // The camera going blind in the air (branches before the lens): stop flying on a
 // position that is only guessed, level at that height, and go on with the
 // mission when it sees again (a third time: come home). At 25 m, well over
@@ -66,9 +70,15 @@ public:
         double lostMarkerUpM = 2;   // ...from higher than this: not landing
         double blindS = 2;          // no position from the camera for this long
         double seeS = 1;            // ...and again for this long
+        double homeCharge = 0.25;   // on the mission with this left at most: home...
+        double homeReserve = 0.15;  // ...or with this more than the way home takes,
+        double wayBack = 1.6;       // ...a metre of it (upwind, and the search) taken as this many flown so far
+        double emptyCharge = 0.10;  // off the mission: down, gently, here
+        double chargeS = 5;         // for this long, not one sagging reading
+        double nearGroundM = 2.5;   // blind and down to this over the ground: LAND does the rest
         int    maxResumes = 2;      // back to the mission after a blind spell, this often
     };
-    enum class Phase { IDLE, BLIND, LOOK, RINGS, GOTO, DOWN, LAND, HOVER, YIELDED, RESUME, BACK };
+    enum class Phase { IDLE, BLIND, LOOK, RINGS, GOTO, DOWN, LAND, HOVER, YIELDED, RESUME, BACK, EMPTY };
     enum class Mode { NONE, GUIDED, ALT_HOLD, LAND, MISSION };   // what the FC should be in; NONE: leave it
     enum class FcMode { MISSION, GUIDED, ALT_HOLD, LAND, OTHER };   // MISSION: AUTO or RTL
 
@@ -83,11 +93,14 @@ public:
         double markerE = 0, markerN = 0;          // where the aircraft is
         bool   fix = false;                       // a NEW answer from the place memory:
         double fixE = 0, fixN = 0;
+        double charge = -1;                       // left in the battery, 0..1; -1: not known
+        double agl = -1;                          // over whatever is under it (the rangefinder); -1: not known
     };
     struct Out {
         Mode   mode = Mode::NONE;
         bool   target = false;                    // go to e, n, up (true metres from the box)
         double e = 0, n = 0, up = 0;
+        bool   sink = false;                      // ALT_HOLD, blind: come down slowly while holding against the wind
         std::string say;                          // once, when something changes
     };
 
@@ -99,7 +112,8 @@ public:
         static const char* k[] = {"watching", "BLIND: holding level", "LOOKING for the box", "CIRCLING for the box",
                                   "going to the box", "down to the marker", "landing on the marker",
                                   "BOX NOT FOUND: hovering", "yielded",
-                                  "back to the mission", "back the way it came"};
+                                  "back to the mission", "back the way it came",
+                                  "BATTERY AT ITS END: coming down here"};
         return k[int(p)];
     }
     bool steering() const { return ph_ != Phase::IDLE && ph_ != Phase::YIELDED && ph_ != Phase::RESUME; }
@@ -128,6 +142,10 @@ public:
             if (ph_ != Phase::BACK) track_.push_back({s.e, s.n, s.up});
             while (track_.size() > 1200) track_.pop_front();
         }
+        if (s.charge >= 0 && charge0_ < 0) charge0_ = s.charge;
+        const double perM = flown_ > 60 && s.charge >= 0 ? std::max(0.0, charge0_ - s.charge) / flown_ : 0;
+        lowS_ = s.charge >= 0 && s.charge < std::max(p_.homeCharge, p_.homeReserve + p_.wayBack * perM * raw) ? lowS_ + dt : 0;
+        emptyS_ = s.charge >= 0 && s.charge < p_.emptyCharge ? emptyS_ + dt : 0;
         blind_ = s.valid || s.marker ? 0 : blind_ + dt;
         sees_ = s.valid || s.marker ? sees_ + dt : 0;
 
@@ -138,6 +156,11 @@ public:
                 enter_(Phase::BLIND, s.t);
                 fromMission_ = true;
                 o.say = "the camera is blind: off the mission, holding level";
+            } else if (raw > 2 * p_.homeM && lowS_ >= p_.chargeS) {
+                begin_(s);
+                enter_(Phase::RINGS, s.t);
+                rings_(s);
+                o.say = "THE CHARGE LEFT IS FOR THE WAY HOME: off the mission, home from here";
             } else if (raw > 2 * p_.homeM && heldByWind_(s)) {
                 // THE WIND HOLDS IT. ArduPilot leans as far as it may and gets nowhere (9 m/s
                 // against 15 degrees: 0.2 m/s for two minutes and more), and would until the
@@ -160,8 +183,18 @@ public:
             o.mode = Mode::MISSION;
             return o;
         }
+        // THE BATTERY AT ITS END, and not over the box: down while it can still be
+        // flown down. (Over the marker it is landing anyway.)
+        if (emptyS_ >= p_.chargeS && ph_ != Phase::EMPTY && ph_ != Phase::LAND && !(ph_ == Phase::DOWN && s.marker)) {
+            enter_(Phase::EMPTY, s.t);
+            landNow_ = blind_ < p_.blindS;
+            o.say = landNow_ ? "THE BATTERY IS AT ITS END and the box not found: landing here, it would fall"
+                             : "THE BATTERY IS AT ITS END and the camera blind: down slowly here, it would fall";
+        }
+        if (ph_ == Phase::EMPTY && !landNow_ && (blind_ <= 0 || (s.agl >= 0 && s.agl < p_.nearGroundM))) landNow_ = true;
         // Taken back by someone: only once the mode asked for had arrived.
-        const Mode want = ph_ == Phase::BLIND ? Mode::ALT_HOLD : ph_ == Phase::LAND ? Mode::LAND : Mode::GUIDED;
+        const Mode want = ph_ == Phase::BLIND || (ph_ == Phase::EMPTY && !landNow_) ? Mode::ALT_HOLD
+                        : ph_ == Phase::LAND || ph_ == Phase::EMPTY ? Mode::LAND : Mode::GUIDED;
         const bool isIt = (want == Mode::ALT_HOLD && s.fc == FcMode::ALT_HOLD) || (want == Mode::LAND && s.fc == FcMode::LAND) ||
                           (want == Mode::GUIDED && s.fc == FcMode::GUIDED);
         if (want != asked_) { asked_ = want; had_ = false; }
@@ -172,6 +205,7 @@ public:
             return o;
         }
         o.mode = isIt ? Mode::NONE : want;
+        if (ph_ == Phase::EMPTY) { o.sink = !landNow_; return o; }
 
         take_(s);
         const double pe = e(s), pn = n(s);
@@ -382,6 +416,8 @@ private:
     size_t wp_ = 0;
     int downs_ = 0, resumes_ = 0;
     bool fromMission_ = false;
+    double charge0_ = -1, lowS_ = 0, emptyS_ = 0;
+    bool landNow_ = false;
 };
 
 }  // namespace nav

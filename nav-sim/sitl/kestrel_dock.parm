@@ -40,3 +40,8 @@ ATC_ANGLE_MAX 25
 WP_ACC 1.0
 ANGLE_MAX 2500
 WPNAV_ACCEL 100
+# THE BATTERY'S LAST WORD IS THE FC'S. kestrel breaks off for home while the
+# charge lasts and comes down at 10 % (navcore/home_search.hpp); with the Pi dead
+# nobody would. 5 % of a 3300 mAh pack: SET IT FOR YOURS, with BATT_CAPACITY.
+BATT_CRT_MAH 165
+BATT_FS_CRT_ACT 1

@@ -140,6 +140,8 @@ struct Options {
     bool realSensors = true;
     bool sensorsSaid = false;     // --sensors was given: a tour's are ideal unless it is
     float windMps = 0.f;
+    float batteryMah = 0.f;       // --battery MAH (--gcs-mission): fly until it is empty
+    bool faultAtSaid = false, faultForSaid = false;
     // The whole sortie as a video: every sensor at once (dock_video.hpp).
     std::string video;
     // ARDUPILOT ITSELF: "auto" starts the ArduCopter SITL kestrel carries
@@ -154,7 +156,7 @@ struct Options {
 };
 
 const char* const FAULTS[] = {"camera-stop", "depth-freeze", "vio-lost", "gps-lost",
-                              "companion-crash", "link-stall", "gust", "gps-log-lost"};
+                              "companion-crash", "link-stall", "gust", "gps-log-lost", "belly-stop"};
 
 int usage() {
     std::fputs(usageText(), stderr);
@@ -196,7 +198,8 @@ bool parse(const std::vector<std::string>& a, Options& o) {
                 const std::string t = f.substr(at + 1);
                 const size_t c = t.find(':');
                 o.faultAt = float(std::atof(t.substr(0, c).c_str()));
-                if (c != std::string::npos) o.faultFor = float(std::atof(t.substr(c + 1).c_str()));
+                o.faultAtSaid = true;
+                if (c != std::string::npos) o.faultForSaid = true, o.faultFor = float(std::atof(t.substr(c + 1).c_str()));
             }
         }
         else if (a[i] == "--fault-limit" && more) o.faultLimit = float(std::atof(a[++i].c_str()));
@@ -239,6 +242,7 @@ bool parse(const std::vector<std::string>& a, Options& o) {
             o.realSensors = v == "real";
             o.sensorsSaid = true;
         }
+        else if (a[i] == "--battery" && more) o.batteryMah = float(std::atof(a[++i].c_str()));
         else if (a[i] == "--wind" && more) o.windMps = float(std::atof(a[++i].c_str()));
         else if (a[i] == "--vio-heading" && more) {
             const std::string v = a[++i];
@@ -300,10 +304,21 @@ bool parse(const std::vector<std::string>& a, Options& o) {
         std::fprintf(stderr, "[sitl] --oa flies AUTONOMY's legs; a script commands its own moves\n");
         return false;
     }
+    // A STATION TRIP has two of its own: the downward camera gone, the Pi gone.
+    const bool tripFault = o.fault == "belly-stop" || o.fault == "companion-crash";
+    if (o.fault == "belly-stop" && (o.gcsMission.empty() || !o.bellyVio)) {
+        std::fprintf(stderr, "[sitl] --fault belly-stop needs --gcs-mission and --belly-vio (the camera it flies on)\n");
+        return false;
+    }
+    if (o.batteryMah != 0.f && (o.gcsMission.empty() || o.batteryMah < 200.f)) {
+        std::fprintf(stderr, "[sitl] --battery is mAh, at least 200, on a --gcs-mission\n");
+        return false;
+    }
     if (!o.gcsMission.empty() && (o.tour || !o.script.empty() || o.fp.vio || o.fp.slam || o.sitl.oa ||
-                                  !o.fault.empty())) {
+                                  (!o.fault.empty() && !tripFault))) {
         std::fprintf(stderr, "[sitl] --gcs-mission: the ground station gives the mission and ArduPilot flies it; "
-                             "it takes no --tour, --script, --vio, --slam, --oa or --fault\n");
+                             "it takes no --tour, --script, --vio, --slam or --oa, and of the faults "
+                             "belly-stop and companion-crash\n");
         return false;
     }
     if (o.revisit && (!o.gcsMission.empty() || o.tour || !o.script.empty() || o.fp.vio || o.fp.slam || o.sitl.oa ||
@@ -325,7 +340,7 @@ bool parse(const std::vector<std::string>& a, Options& o) {
         std::fprintf(stderr, "[sitl] --intruder needs --tour (it is placed on the tour's longest straight)\n");
         return false;
     }
-    if (o.bellyVio && (o.fp.vio || o.fp.slam || o.revisit || !o.fault.empty())) {
+    if (o.bellyVio && (o.fp.vio || o.fp.slam || o.revisit || (!o.fault.empty() && o.gcsMission.empty()))) {
         std::fprintf(stderr, "[sitl] --belly-vio is what a --dock flight's FC navigates on: not with --vio, --slam, "
                              "--fault, --gcs-mission or --revisit (which already flies on it)\n");
         return false;
@@ -344,7 +359,7 @@ bool parse(const std::vector<std::string>& a, Options& o) {
         for (const char* k : FAULTS) known = known || o.fault == k;
         if (!known) {
             std::fprintf(stderr, "[sitl] --fault is camera-stop, depth-freeze, vio-lost, gps-lost, companion-crash, "
-                                 "link-stall, gust or gps-log-lost (got '%s')\n", o.fault.c_str());
+                                 "link-stall, gust, gps-log-lost or belly-stop (got '%s')\n", o.fault.c_str());
             return false;
         }
         if (o.fault == "vio-lost" && !o.fp.vio && !o.fp.slam) {
@@ -642,6 +657,11 @@ const char* usageText() {
         "              rangefinder's cone and dropouts, IMU and compass biases,\n"
         "              latency and frame jitter; ideal: none of them. A --tour's are\n"
         "              ideal unless `--sensors real` is said\n"
+        "  --battery MAH  (--gcs-mission) a pack that runs out (SITL's own never does):\n"
+        "              does it break off for home in time, and come down before it falls?\n"
+        "              On a --gcs-mission --fault is belly-stop (with --belly-vio: the\n"
+        "              downward camera goes black, T s after lift-off (default 60) for D s,\n"
+        "              without :D for good) or companion-crash (nothing more from the Pi)\n"
         "  --wind M/S  (--gcs-mission, --revisit, --tour) SITL's own wind, from 240 deg, gusting\n"
         "  --vio-depth plane|fused  the downward VIO's depth (--revisit): plane (default)\n"
         "              is one flat plane at the rangefinder's height; fused, the\n"
@@ -867,6 +887,10 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
         }
         sa.realSensors = o.realSensors;
         sa.windMps = o.windMps;
+        sa.fault = o.fault;
+        if (o.faultAtSaid) sa.faultAt = o.faultAt;
+        if (o.faultForSaid) sa.faultFor = o.faultFor;
+        sa.batteryMah = o.batteryMah;
         sa.seconds = o.seconds;
         sa.speedup = o.speedup;
         sa.realtime = o.realtime;

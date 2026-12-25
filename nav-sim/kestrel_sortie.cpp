@@ -1,5 +1,6 @@
 #include <fstream>
 #include "home_search.hpp"
+#include "wind_hold.hpp"
 // kestrel_sortie.cpp -- sorties ArduPilot flies, kestrel aboard as the
 // companion. See kestrel_sortie.hpp.
 #include "kestrel_sortie.hpp"
@@ -180,6 +181,7 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
     // COMING HOME TO THE BOX (navcore/home_search.hpp): what the camera learned
     // of the ground on the way up, and who steers over the last of the trip.
     nav::HomeSearch homing;
+    nav::WindHold windHold;            // the lean that stands still, for when the camera is blind
     const bool search = a.noGps && a.homeSearch;
     geo::Memory mem;
     geo::LocaliseParams lpFind;
@@ -191,6 +193,14 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
     bool haveFixNew = false, landingAsked = false, sendingTarget = false;
     double fixE = 0, fixN = 0;
     nav::HomeSearch::Out hsOut;
+    bool broken = false;     // --fault, now
+    double lowVh = 0, lowVd = 0;                // the last speeds before the ground: how it came down
+    if (a.batteryMah > 0.f) {
+        plant.fc().setParam("SIM_BATT_CAP_AH", a.batteryMah / 1000.f);
+        plant.fc().setParam("BATT_CAPACITY", a.batteryMah);
+        plant.fc().setParam("BATT_CRT_MAH", 0.05f * a.batteryMah);      // the FC's own last word (kestrel_dock.parm)
+        std::printf("[sitl] BATTERY: %.0f mAh\n", double(a.batteryMah));
+    }
     long odomSent = 0, imuCount = -1;
     double imuT = -1, imuVE = 0, imuVN = 0, ekfD0 = 0, vioErr = 0, vioErrMax = 0;
     bool ekfD0Set = false, markerOdo = false, markerSeen = false;
@@ -403,6 +413,20 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                 liftedOff = true; liftT = simT;
                 std::printf("[sitl] t=%.1f s  LIFTED OFF out of the dock\n", simT - simStart);
             }
+            const bool wasBroken = broken;
+            broken = !a.fault.empty() && liftedOff && !touchedDown && simT - liftT >= a.faultAt &&
+                     (a.faultFor <= 0.f || simT - liftT < a.faultAt + a.faultFor);
+            if (broken != wasBroken && !touchedDown) {
+                std::printf("[sitl] t=%.1f s  FAULT %s: %s, %.0f m from the box, %.1f m up, battery %.0f %%\n", simT - simStart,
+                            a.fault.c_str(), broken ? "NOW" : "over", std::hypot(tp.e - f.spawnE(), tp.n - f.spawnN()),
+                            double(h), 100.0 * double(tel.battPct));
+                std::fflush(stdout);
+            }
+            const bool piDead = broken && a.fault == "companion-crash", eyeDead = broken && a.fault == "belly-stop";
+            if (liftedOff && !touchedDown && h > 0.4f) {
+                const MavlinkBackend::SimTruth& tr = plant.fc().simTruth();
+                lowVh = std::hypot(double(tr.vN), double(tr.vE)); lowVd = double(tr.vD);
+            }
             if (liftedOff && haveLastTrue) flownM += std::hypot(tp.e - lastTrue.x, tp.n - lastTrue.y);
             lastTrue = {tp.e, tp.n};
             haveLastTrue = true;
@@ -475,11 +499,12 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
             else phase = armedSeen ? "LIFTING out of the dock" : "ON THE PAD: waiting for the ground station";
 
             // THE DOWNWARD CAMERA, 10 Hz: the pad's marker -> LANDING_TARGET.
-            if (simT >= nextDownT) {
+            if (simT >= nextDownT && !piDead) {
                 const double td = wallS();
                 nextDownT = simT + 0.1;
                 feedMotion(plant, down, simT);
                 down.render(f.world(), tp, f.floorZ(), f.spawnE(), f.spawnN(), unsigned(simT * 10.0));
+                if (eyeDead) down.blackout();
                 if (a.noGps) down.track();
                 down.findPad();
                 if (a.noGps) {
@@ -591,6 +616,11 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                         hi.marker = marker; hi.markerE = mkE; hi.markerN = mkN;
                         hi.fix = haveFixNew; hi.fixE = fixE; hi.fixN = fixN;
                         haveFixNew = false;
+                        hi.charge = tel.battV > 0.f ? double(tel.battPct) : -1.0;
+                        hi.agl = dvio.rangefinderOk() ? dvio.rangefinder() : -1.0;
+                        double pE, pN;
+                        nav::WindHold::push(double(tel.rollDeg), double(tel.pitchDeg), double(tel.yawDeg), pE, pN);
+                        windHold.step(simT, dvio.valid() && tel.localValid && liftedOff, pE, pN, double(tel.localVe), double(tel.localVn));
                         hsOut = homing.step(hi);
                         if (!hsOut.say.empty()) {
                             std::printf("[sitl] t=%.1f s  HOME SEARCH: %s (truly %.1f E %.1f N of the box, %.1f m up)\n",
@@ -604,9 +634,16 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                                              : hsOut.mode == nav::HomeSearch::Mode::MISSION ? FcMode::MISSION : FcMode::ALT_HOLD);
                         }
                         landingAsked = homing.phase() == nav::HomeSearch::Phase::LAND;
-                        if (homing.phase() == nav::HomeSearch::Phase::BLIND) {
-                            ControlCmd c;                       // level, at this height: it cannot see up
+                        if (homing.phase() == nav::HomeSearch::Phase::BLIND || hsOut.sink) {
+                            ControlCmd c;                       // at this height: it cannot see up
                             c.valid = true;
+                            // STANDING STILL, NOT LEVEL: against the wind as the trip has shown it.
+                            double roll, down_;
+                            windHold.lean(double(tel.yawDeg), roll, down_);
+                            float lim = 0.f;
+                            if (plant.fc().param("ANGLE_MAX", lim)) lim /= 100.f;      // (4.7's ATC_ANGLE_MAX answers to it)
+                            if (lim > 1.f) { c.roll = float(roll) / lim; c.pitch = float(down_) / lim; }
+                            if (hsOut.sink) c.throttle = -0.5f;
                             plant.fc().sendControl(c);
                         }
                         // TWO FRAMES, as runRevisit: the FC's drifts, the target is the box's.
@@ -634,7 +671,7 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                 msDown += 1e3 * (wallS() - td); ++nDown;
             }
             // THE GIMBAL CAMERA AND THE ATR, 5 Hz, once well up.
-            if (a.photoDir != "off" && simT >= nextGimbalT && liftedOff && h > 8.f && !landing && tel.localValid) {
+            if (a.photoDir != "off" && !piDead && simT >= nextGimbalT && liftedOff && h > 8.f && !landing && tel.localValid) {
                 nextGimbalT = simT + 0.2;
                 sim::CamPose cam = tp;                         // where the camera truly is
                 cam.pitchDeg = a.gimbalPitchDeg;
@@ -785,8 +822,9 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                 if (armedSeen && !tel.armed) {
                     touchedDown = true; tdT = simT;
                     tdE = dx; tdN = dy; tdYaw = tp.yawDeg;
-                    std::printf("[sitl] t=%.1f s  TOUCHDOWN: %.2f m from the pad's centre, disarmed\n", simT - simStart,
-                                std::hypot(dx, dy));
+                    std::printf("[sitl] t=%.1f s  TOUCHDOWN: %.2f m from the pad's centre, disarmed; it came down at %.1f m/s, "
+                                "%.1f m/s sideways, battery %.0f %%\n", simT - simStart, std::hypot(dx, dy), lowVd, lowVh,
+                                100.0 * double(tel.battPct));
                 }
             }
             if (simT - lastPrint >= 10.0) {
@@ -794,8 +832,10 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                 std::printf("[sitl] t=%5.1f s  %-34s up %5.1f m  flown %5.0f m  photos %zu  GCS: %s\n", simT - simStart,
                             phase.c_str(), double(h), flownM, photos.size(), station.operatorStep().c_str());
                 if (a.noGps)
-                    std::printf("[sitl]          VIO off %.1f m (at most %.1f), %ld ODOMETRY; %zu spot(s) touched\n", vioErr,
-                                vioErrMax, odomSent, spots.size());
+                    std::printf("[sitl]          VIO off %.1f m (at most %.1f), %ld ODOMETRY; %zu spot(s) touched; %.0f m from "
+                                "the box, %.1f m/s, battery %.0f %% (%.1f V)\n", vioErr, vioErrMax, odomSent, spots.size(), dHome,
+                                std::hypot(double(plant.fc().simTruth().vN), double(plant.fc().simTruth().vE)),
+                                100.0 * double(tel.battPct), double(tel.battV));
                 std::printf("[sitl]          ms: tick %.0f  down %.0f  gimbal %.0f  ATR %.0f  station %.0f  film %.0f  "
                             "(SIM_SPEEDUP %.2f)\n", msTick / std::max(1L, nTick), msDown / std::max(1L, nDown),
                             msGimbal / std::max(1L, nGimbal), msAtr / std::max(1L, nGimbal),
@@ -834,7 +874,7 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                 break;
             }
             if (homing.phase() != nav::HomeSearch::Phase::HOVER) hoverT = simT;
-            if (search && simT - hoverT > 15.0) {
+            if (search && simT - hoverT > 15.0 && a.batteryMah <= 0.f) {      // with a battery: until it ends
                 std::printf("[sitl] t=%.1f s  hovering, box not found: %.0f m from it\n", simT - simStart,
                             std::hypot(tp.e - f.spawnE(), tp.n - f.spawnN()));
                 notFoundM = std::hypot(tp.e - f.spawnE(), tp.n - f.spawnN());

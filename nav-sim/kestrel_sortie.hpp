@@ -79,6 +79,12 @@ struct SortieArgs {
     int gcsPort = 5762;               // the FC's second port: --connect's + 2 (SITL -I10 is 5860 / 5862)
     std::string spotsCsv;             // --spots FILE: every place it touched something, one line each
     float windMps = 0.f;              // --wind: SITL's own wind (SIM_WIND_*), with gusts
+    // --fault on a station trip: "belly-stop" (the downward camera goes black)
+    // or "companion-crash" (nothing more from the Pi), faultAt s after lift-off,
+    // for faultFor s (0: for good).
+    std::string fault;
+    float faultAt = 60.f, faultFor = 0.f;
+    float batteryMah = 0.f;           // --battery: the pack's real charge (0: SITL's own, never empty)
 };
 
 // After the plant is connected and the FlightShow built (its world). 0: the

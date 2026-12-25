@@ -91,6 +91,7 @@ public:
     void track();                       // the VIO front end, on the last render
     void findPad();                     // the pad's marker, on the last render
     const cv::Mat& grey() const { return grey_; }
+    void blackout() { grey_.setTo(0); }        // a dead camera's frame, after render()
     const geo::Pinhole& cam() const { return cam_; }
     int tracked() const;
     // The marker, and the angles to the pad's centre (LANDING_TARGET).

@@ -622,6 +622,10 @@ if(BUILD_TESTS)
   add_executable(home_search_mass test/home_search_mass.cpp)
   target_link_libraries(home_search_mass PRIVATE navcore)
   add_test(NAME home_search_mass COMMAND home_search_mass)
+  # nav::WindHold: standing still with the camera gone.
+  add_executable(wind_hold_check test/wind_hold_check.cpp)
+  target_link_libraries(wind_hold_check PRIVATE navcore)
+  add_test(NAME wind_hold_check COMMAND wind_hold_check)
   # kestrel sitl --revisit's camera half: learn the dock from 25 m, find it
   # again from up to 15 m off (dock_video's DownCam, navcore's place memory).
   add_executable(revisit_check test/revisit_check.cpp dock_video.cpp geo_world.cpp atr.cpp flight_show.cpp

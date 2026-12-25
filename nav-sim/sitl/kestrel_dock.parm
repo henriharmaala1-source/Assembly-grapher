@@ -49,3 +49,9 @@ BATT_FS_CRT_ACT 1
 # stops it before a treetop (navcore/ahead_guard.hpp). Home, it turns back to the
 # heading it took off on, which is the box's.
 WP_YAW_BEHAVIOR 1
+# 5 m/s WHOEVER STEERS. A mission's own speed holds in AUTO only; off it (home,
+# past a tree) ArduPilot flew at its default 10, 9 m/s over the ground: the
+# downward camera went blind and the position 5 -> 22 m off, and the forward one
+# sees 12-15 m, which is what it takes to stop from 5.
+WP_SPD 5
+WPNAV_SPEED 500

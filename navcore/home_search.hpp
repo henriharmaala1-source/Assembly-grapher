@@ -77,9 +77,12 @@ public:
         double blindS = 2;          // no position from the camera for this long
         double seeS = 1;            // ...and again for this long
         double homeCharge = 0.25;   // on the mission with this left at most: home...
-        double homeReserve = 0.15;  // ...or with this more than the way home takes,
+        double homeReserve = 0.06;  // ...or with this more than the way home, homeS of looking and coming down take,
+        double homeS = 25;
         double wayBack = 1.6;       // ...a metre of it (upwind, and the search) taken as this many flown so far
-        double emptyCharge = 0.10;  // off the mission: down, gently, here
+        double emptyCharge = 0.10;  // off the mission: down, gently, here; sooner if the way down needs more than
+        double lastCharge = 0.06;   // what is above this (region 1: at 10 % from 20 m up the pack died 5 m short)
+        double downMps = 0.6, downS = 10;   // LAND's pace, its last metres slower
         double chargeS = 5;         // for this long, not one sagging reading
         double aroundM = 7;         // one step past something in the way
         double onwardM = 14;        // the way is open again: this far
@@ -159,8 +162,11 @@ public:
         }
         if (s.charge >= 0 && charge0_ < 0) charge0_ = s.charge;
         const double perM = flown_ > 60 && s.charge >= 0 ? std::max(0.0, charge0_ - s.charge) / flown_ : 0;
-        lowS_ = s.charge >= 0 && s.charge < std::max(p_.homeCharge, p_.homeReserve + p_.wayBack * perM * raw) ? lowS_ + dt : 0;
-        emptyS_ = s.charge >= 0 && s.charge < p_.emptyCharge ? emptyS_ + dt : 0;
+        if (airT_ < 0) airT_ = s.t;
+        const double perS = s.t - airT_ > 20 && s.charge >= 0 ? std::max(0.0, charge0_ - s.charge) / (s.t - airT_) : 0;
+        const double down = perS * (p_.downS + std::max(0.0, std::max(s.agl, s.up)) / p_.downMps);
+        lowS_ = s.charge >= 0 && s.charge < std::max(p_.homeCharge, p_.homeReserve + down + p_.homeS * perS + p_.wayBack * perM * raw) ? lowS_ + dt : 0;
+        emptyS_ = s.charge >= 0 && s.charge < std::max(p_.emptyCharge, p_.lastCharge + down) ? emptyS_ + dt : 0;
         blind_ = s.valid || s.marker ? 0 : blind_ + dt;
         sees_ = s.valid || s.marker ? sees_ + dt : 0;
 
@@ -173,7 +179,8 @@ public:
             const double sp = std::hypot(s.vE, s.vN);
             const bool going = ph_ == Phase::IDLE ? s.fc == FcMode::MISSION
                                                   : ph_ == Phase::RINGS || ph_ == Phase::GOTO || (ph_ == Phase::HOVER && !stuck_) || (ph_ == Phase::AROUND && step_ == Step::GO);
-            const double course = std::atan2(s.vE, s.vN) / kDeg;
+            // (Setting off on a step it still slides the way it was pushed: the step counts.)
+            const double course = ph_ == Phase::AROUND && sp < 1.5 ? goYaw_ : std::atan2(s.vE, s.vN) / kDeg;
             threat_ = going && s.up > 3 && sp > 0.7 && guard.threat(s.e, s.n, course, sp, ph_ == Phase::AROUND) ? threat_ + 1 : 0;
             if (threat_ >= 2) {
                 threat_ = 0;
@@ -224,7 +231,7 @@ public:
         }
         // THE BATTERY AT ITS END, and not over the box: down while it can still be
         // flown down. (Over the marker it is landing anyway.)
-        if (emptyS_ >= p_.chargeS && ph_ != Phase::EMPTY && ph_ != Phase::LAND && !(ph_ == Phase::DOWN && s.marker)) {
+        if (emptyS_ >= p_.chargeS && ph_ != Phase::EMPTY && ph_ != Phase::LAND && ph_ != Phase::DOWN) {      // (DOWN is on its way down, over the box)
             enter_(Phase::EMPTY, s.t);
             landNow_ = blind_ < p_.blindS;
             o.say = landNow_ ? "THE BATTERY IS AT ITS END and the box not found: landing here, it would fall"
@@ -547,7 +554,7 @@ private:
     size_t wp_ = 0;
     int downs_ = 0, resumes_ = 0;
     bool fromMission_ = false;
-    double charge0_ = -1, lowS_ = 0, emptyS_ = 0;
+    double airT_ = -1, charge0_ = -1, lowS_ = 0, emptyS_ = 0;
     bool landNow_ = false;
     Phase after_ = Phase::IDLE;           // what something in the way interrupted
     Step step_ = Step::STOP;

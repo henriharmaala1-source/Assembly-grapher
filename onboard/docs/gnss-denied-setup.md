@@ -274,6 +274,10 @@ flags the ones that matter with `!!`; bench-check before flight):
 | `EK3_GLITCH_RAD` | **0** | trims an implausible step instead of rejecting it. At the default 25, SITL's EKF threw the VIO out for 13-44 % of every no-GPS station trip (its scale is off for seconds at a forest's edge), flew on inertia, then jumped 10-44 m with a wrong velocity. `nav-sim/sitl/ekf_gate.py`, 4 seeds: home 1/4 -> 3/4, worst FC-to-VIO disagreement 109/27/71/42 m -> 7/25/13/4 m |
 | `EK3_SRC1_YAW` | 1 (Compass) | the Pi holds the VIO heading to it |
 | `FS_EKF_ACTION` | 1 (Land), or 2 (AltHold) with a pilot | with VIO gone there is no position: RTL is impossible |
+| `ATC_ANGLE_MAX` (`ANGLE_MAX` before 4.7) | 25 deg | the lean is what holds it against the wind; at 15 a trip hung at 0.2 m/s in 9 m/s of it |
+| `WP_SPD` (`WPNAV_SPEED`) | 5 m/s | a mission's own speed holds in AUTO only: steered by the Pi it flew at the default 10, the downward camera went blind, and the position went 5 -> 22 m off |
+| `WP_YAW_BEHAVIOR` | 1 | the nose where it flies, home too: the forward camera is what stops it before a treetop |
+| `BATT_CAPACITY`, `BATT_CRT_MAH`, `BATT_FS_CRT_ACT` | the pack's, ~5 % of it, 1 (Land) | the Pi turns for home while the charge lasts and comes down before it ends; this is for when the Pi is dead. Without it SITL's aircraft fell from 20 m at 13 m/s |
 | `MAVx_OPTIONS` | 2 (4.7+) | do not forward 30 Hz odometry to the GCS link (was `SERIALx_OPTIONS` 1024) |
 
 **VELXY 6 FAILS, MEASURED TWICE.** `kestrel sitl --vio` flies this stack

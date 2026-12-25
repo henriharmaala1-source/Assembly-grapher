@@ -25,6 +25,7 @@
 
 #include <opencv2/core.hpp>
 
+#include "lean_speed.hpp"
 #include "depth_camera.hpp"
 #include "fiducial.hpp"
 #include "atr.hpp"
@@ -315,6 +316,10 @@ public:
     double offsetA() const { return off_[0]; }
     double offsetB() const { return off_[1]; }
     void setCoast(const CoastParams& c) { coast_ = c; }
+    // THE LEAN'S WORD ON THE SPEED (navcore/lean_speed.hpp; plane mode, with the compass or a
+    // coast mode on): what the camera over-reads above trees is taken out by what the lean says.
+    void setLean(bool on) { leanOn_ = on; }
+    const nav::LeanSpeed& lean() const { return lean_; }
     int badFrames() const { return badFrames_; }
     bool onSurface() const { return onSurface_; }
 
@@ -492,6 +497,9 @@ private:
     bool hdgOn_ = false, hdgInit_ = false;
     float hdgTau_ = 10.f;
     double hdgF_ = 0, hdgT_ = -1;            // the filtered heading correction (deg), its time
+    bool   leanOn_ = false;
+    nav::LeanSpeed lean_;
+    double leanT_ = -1, leanE_ = 0, leanN_ = 0;
     double plE_ = 0, plN_ = 0;               // plane mode with the compass: the VIO's last position
     CoastParams coast_;
     int badFrames_ = 0, badRun_ = 0;

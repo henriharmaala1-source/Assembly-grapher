@@ -34,11 +34,12 @@ PRX1_TYPE 0
 # gentle, 1 m/s^2: in still air that is 6 deg on top of the cruise's own lean.
 # The lean itself is what holds it against the wind, and 15 deg (as it was) is
 # all spent on 9 m/s of it: a trip hung in the air at 0.2 m/s until its battery
-# would have ended it. 25 deg stands against some 12 m/s.
+# would have ended it. 30 deg (ArduPilot's own) stands against 10-11 m/s of honest
+# wind; at 25 a trip gave up in 6 (2026-12-25, five pairs: the position no worse at 30).
 # 4.7 names, then the older ones (whichever this firmware has is taken).
-ATC_ANGLE_MAX 25
+ATC_ANGLE_MAX 30
 WP_ACC 1.0
-ANGLE_MAX 2500
+ANGLE_MAX 3000
 WPNAV_ACCEL 100
 # THE BATTERY'S LAST WORD IS THE FC'S. kestrel breaks off for home while the
 # charge lasts and comes down at 10 % (navcore/home_search.hpp); with the Pi dead

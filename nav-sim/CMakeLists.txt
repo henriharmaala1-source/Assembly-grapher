@@ -630,6 +630,10 @@ if(BUILD_TESTS)
   add_executable(wind_hold_check test/wind_hold_check.cpp)
   target_link_libraries(wind_hold_check PRIVATE navcore)
   add_test(NAME wind_hold_check COMMAND wind_hold_check)
+  # nav::LeanSpeed: the camera's scale, by the lean (--lean-speed on).
+  add_executable(lean_speed_check test/lean_speed_check.cpp)
+  target_link_libraries(lean_speed_check PRIVATE navcore)
+  add_test(NAME lean_speed_check COMMAND lean_speed_check)
   # kestrel sitl --revisit's camera half: learn the dock from 25 m, find it
   # again from up to 15 m off (dock_video's DownCam, navcore's place memory).
   add_executable(revisit_check test/revisit_check.cpp dock_video.cpp geo_world.cpp atr.cpp flight_show.cpp

@@ -71,6 +71,7 @@ const char* SitlPlant::stageName() const {
 }
 
 void SitlPlant::service() {
+    gusts();
     fc_.tick();
     if (fc_.fcTextCount() != textSeen_) {
         textSeen_ = fc_.fcTextCount();
@@ -280,7 +281,21 @@ bool SitlPlant::telemetry(double now, WorldState& s) {
     return true;
 }
 
-void SitlPlant::setWind(float mps, float fromDeg, float turb) {
+void SitlPlant::gusts() {
+    const double t = timeS();
+    if (windMps_ <= 0.f || t < 0 || (gustT_ >= 0 && t - gustT_ < 0.5)) return;
+    const double dt = gustT_ < 0 ? 0.5 : std::min(2.0, t - gustT_);
+    gustT_ = t;
+    std::normal_distribution<double> G(0, 1);
+    gustS_ += -gustS_ * dt / 8.0 + 0.18 * std::sqrt(2 * dt / 8.0) * G(gustRng_);
+    gustD_ += -gustD_ * dt / 15.0 + 10.0 * std::sqrt(2 * dt / 15.0) * G(gustRng_);
+    fc_.setParam("SIM_WIND_SPD", float(windMps_ * std::max(0.2, 1.0 + gustS_)));
+    fc_.setParam("SIM_WIND_DIR", float(std::fmod(windFrom_ + gustD_ + 360.0, 360.0)));
+}
+
+void SitlPlant::setWind(float mps, float fromDeg, float turb, unsigned seed) {
+    windMps_ = mps; windFrom_ = fromDeg; gustRng_.seed(seed);
+    fc_.setParam("SIM_WIND_TC", 0.5f);
     fc_.setParam("SIM_WIND_T", 0.f);
     fc_.setParam("SIM_WIND_T_ALT", 10.f);
     fc_.setParam("SIM_WIND_DIR", fromDeg);
@@ -291,6 +306,7 @@ void SitlPlant::setWind(float mps, float fromDeg, float turb) {
 void SitlPlant::fault(const std::string& kind, bool on) {
     if (kind == "gps-lost" || kind == "gps-log-lost") fc_.setParam("SIM_GPS1_ENABLE", on ? 0.f : 1.f);
     else if (kind == "gust") {
+        windMps_ = 0;                           // (nobody else steers it now)
         fc_.setParam("SIM_WIND_T", 1.f);        // 8 m/s where it flies, however low
         fc_.setParam("SIM_WIND_DIR", 90.f);
         fc_.setParam("SIM_WIND_TURB", on ? 2.f : 0.f);

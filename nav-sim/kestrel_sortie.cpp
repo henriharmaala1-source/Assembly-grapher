@@ -107,7 +107,7 @@ struct Photo {
 // camera's realism (its motion fed from SITL's truth each frame).
 void setupWorldRealism(const SortieArgs& a, SitlPlant& plant, kvid::DownCam& down) {
     if (a.windMps > 0.f) {
-        plant.setWind(a.windMps, 240.f, std::max(1.f, 0.15f * a.windMps));
+        plant.setWind(a.windMps, 240.f, 1.f, a.windSeed);
         std::printf("[sitl] WIND %.0f m/s at 10 m from 240 deg, gusting (SITL's SIM_WIND_*)\n", double(a.windMps));
     }
     kvid::DownCam::Realism r;
@@ -167,6 +167,7 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
         sn.on = a.realSensors;
         dvio.setSensors(sn);
         dvio.setSurfaceAware(true);
+        dvio.setLean(a.leanSpeed);
         dvio.setCompassHeading(a.vioCompass);
         kvid::DownVio::CoastParams cp;
         cp.mode = 3;
@@ -575,7 +576,7 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                     // As far as it may lean (ATC_ANGLE_MAX 25). It was 12, and 12 m/s of wind takes
                     // more than that to stand in: 12 looks in two minutes of circling, past the
                     // box at 10 m with its eyes shut (region 1). The projection knows the lean.
-                    const bool level = std::hypot(dvio.imuRoll(), dvio.imuPitch()) < 28.0;
+                    const bool level = std::hypot(dvio.imuRoll(), dvio.imuPitch()) < 33.0;
                     // LEARNED ON THE WAY UP AND OVER THE BOX, where the marker has
                     // just said where it is; not on the trip, whose drift it would learn.
                     if (search && dvio.started() && dvio.valid() && level && h > 3.f && flownM < 8.0 && simT - lastLearnT >= 0.7) {
@@ -971,8 +972,10 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                     "the FC %.1f m off; %s\n", i + 1, q.what.c_str(), q.e, q.n, q.up, q.agl, q.t, q.off,
                     q.believed < kTouchR ? "PLANNED LINE" : "DRIFT");
     }
-    std::printf("[sitl] TOUCHED %zu thing(s) in %.0f m flown; closest %.2f m away from the dock%s\n", spots.size(), flownM,
-                minClear, a.noGps ? (", VIO at most " + std::to_string(int(std::lround(vioErrMax))) + " m off").c_str() : "");
+    char nearest[24] = "never near anything,";
+    if (minClear < 1e6) std::snprintf(nearest, sizeof nearest, "%.2f m", double(minClear));
+    std::printf("[sitl] TOUCHED %zu thing(s) in %.0f m flown; closest %s away from the dock%s\n", spots.size(), flownM,
+                nearest, a.noGps ? (", VIO at most " + std::to_string(int(std::lround(vioErrMax))) + " m off").c_str() : "");
     if (!a.spotsCsv.empty()) {
         std::ofstream os(a.spotsCsv);
         os << "t_s,east_m,north_m,up_m,agl_m,what,fc_off_m,cause\n";

@@ -1,3 +1,4 @@
+#include "wind_hold.hpp"
 #include "dock_video.hpp"
 
 #include <algorithm>
@@ -1162,7 +1163,7 @@ void DownVio::reset(const sim::CamPose& a, double ekfHeightM, const sim::VoxelWo
     static_cast<sim::DepthVio*>(vio_)->reset(downPose(a, a.rollDeg, a.pitchDeg));
     started_ = true; valid_ = false;
     e_ = a.e; n_ = a.n; ve_ = vn_ = 0;
-    outE_ = a.e; outN_ = a.n; vfE_ = vfN_ = 0;
+    outE_ = leanE_ = a.e; outN_ = leanN_ = a.n; vfE_ = vfN_ = 0; leanT_ = -1;
     plE_ = a.e; plN_ = a.n;
     hdgInit_ = false; hdgF_ = 0; hdgT_ = -1;
     cvE_ = cvN_ = 0; cT_ = -1; cvInit_ = false; badRun_ = 0;
@@ -1780,8 +1781,20 @@ bool DownVio::step(const DownCam& dc, const sim::CamPose& a, double ekfHeightM, 
             cT_ = t;
         }
         outE_ += dE; outN_ += dN;
+        if (leanOn_) {
+            const double dt = leanT_ >= 0 ? t - leanT_ : 0.1;
+            leanT_ = t;
+            double aE, aN;
+            nav::WindHold::push(rI, pI, imuYaw_, aE, aN);
+            lean_.step(dt, aE, aN, r.valid && std::hypot(dE, dN) < 2.0, dE, dN);
+            if (dt > 0 && dt < 1.0) {
+                double oE, oN;
+                lean_.motion(dt, r.valid, dE, dN, oE, oN);
+                leanE_ += oE; leanN_ += oN;
+            }
+        }
         plE_ = r.pose.e; plN_ = r.pose.n;
-        e_ = outE_; n_ = outN_;
+        e_ = leanOn_ ? leanE_ : outE_; n_ = leanOn_ ? leanN_ : outN_;
     } else {
         e_ = r.pose.e; n_ = r.pose.n;
     }

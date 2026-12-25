@@ -222,6 +222,26 @@ something. Now it does; where it has had to stop for trees it reckons the way ho
 1.2 m/s, not 2.5; and 100 s without getting 30 m on is home. `trip_ahead_mass`, now
 with a battery: the end came first in 5 trips of 800 before, 1 of 1600 after.
 
+**The height was 1-2 m too high in the FC's mind on every windy trip**, and so the
+aircraft 1-2 m too low: leaning 20-30 deg, ArduPilot's filter believed its own
+integration over the barometer, which had it right. On region 7 it was 4.6 m, among
+the crowns at 14 m instead of 20, and into one at 5.3 m/s. `EK3_ALT_M_NSE` 0.5 for its
+2.0 (`kestrel_vio.parm`): 1.0 m off (95 %) -> 0.4, eight seeds of `ekf_gate.py`.
+
+**`ATC_ANGLE_MAX` 30**, ArduPilot's own, for 25: at 25 a trip was turned back in 6 m/s,
+and in five pairs of the same trip the position was no worse at 30.
+
+**The wind had no gusts.** SITL's turbulence turns to a new direction at every step and
+averages out within a second. From k29 the wind itself goes up and down by 18 % (sd)
+over some 8 s and swings 10 deg over 15 (`SitlPlant::setWind`). Every flight before that
+flew in a steady stream.
+
+**Tried: the speed by the lean** (`navcore/lean_speed.hpp`, `--lean-speed on`). Over trees
+the camera counts 1.4-1.6 m for a metre, for 5-15 s at a time (it sees crowns, the
+rangefinder the ground between), and that is most of the drift. The lean knows the speed
+through the air. On 81 trips' logs: 17.6 m off (rms) -> 13.4. In a gusting wind, on
+`lean_speed_check`'s aircraft: hardly better than taking 5 % off the camera. Off by default.
+
 What is left:
 
 - **The Pi dead**: ArduPilot's EKF failsafe lands it where it is, blind, going

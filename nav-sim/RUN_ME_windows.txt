@@ -160,7 +160,8 @@ text menu rather than dying. A build without OpenCV highgui does the same.
                [--fault-limit S] [--fault-when moving|still]
                [--dock [--tour [--intruder]] [--belly-vio]] [--gps-error M] [--video FILE [--look film|blocks|both]]
                [--gcs-mission STEPS|default [--photos DIR|off] [--spots FILE]
-                [--belly-vio [--home-search on|off] [--look-ahead on|off]]
+                [--belly-vio [--home-search on|off] [--look-ahead on|off]
+                             [--lean-speed on|off]]
                 [--fault belly-stop|companion-crash[@T[:D]]] [--battery MAH]]
                [--revisit [--trip N,E;N,E...] [--vio-depth plane|fused]
                 [--vio-heading compass|vio] [--vio-scale imu|off]]
@@ -305,8 +306,12 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         window: "no box search") leaves it all to ArduPilot.
         LOOKING AHEAD ON THE WAY: the forward depth camera watches the line
         ArduPilot flies. A treetop in it: brake, step past, on with the mission;
-        no way past: home. --look-ahead off (the window: "flies blind ahead")
+        no way past: home. --look-ahead off (the window: "no tree stop")
         flies the line regardless, as it used to.
+        HOW FAST IT REALLY GOES: over trees the downward camera reads up to 1.5
+        times the metres. --lean-speed on (the window: "lean aid") checks it
+        against the lean and the wind it has learned: a clear gain in a steady
+        wind, little in a gusting one, so it is off unless asked for.
         THE BATTERY: it breaks off for home while the charge lasts for the way,
         and at 10 % with no box found it comes down under control rather than
         fall. --battery 1200 (the window: "battery ...") flies a small pack that
@@ -371,8 +376,8 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         a cone with no return off water or glass, the IMU's and the compass's
         biases, latency and frame jitter; ideal turns them all off. --wind M/S
         (the window: the wind button, in the "flies legs" button's place):
-        SITL's own wind from 240 deg, gusting, at 10 m and above and less
-        below -- ArduPilot fights it, and the trees sway with it.
+        SITL's own wind from 240 deg, at 10 m and above and less below,
+        gusting by a fifth of itself over some seconds -- ArduPilot fights it, and the trees sway with it.
         Every run reports how well the aircraft HOLDS STILL while the mission
         commands zero velocity (THINK/SCAN): the true speed's RMS. --csv
         appends one row per run; --shot writes PREFIX_mission.png, _chase.png,

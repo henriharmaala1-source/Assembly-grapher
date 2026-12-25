@@ -31,6 +31,7 @@
 // ---------------------------------------------------------------------------
 
 #include "prox_ground_hold.hpp"
+#include <random>
 #include <memory>
 #include <string>
 
@@ -104,7 +105,11 @@ public:
     // THE WIND, AS A FORECAST GIVES IT: at 10 m, and by the square root of the
     // height below that. SITL's own default takes SIM_WIND_SPD as the wind at
     // 60 m, so "12 m/s" was 6.9 at 20 m and 2.2 at the dock (until 2026-12-25).
-    void setWind(float mps, float fromDeg, float turb);
+    // AND IT GUSTS. SITL's turbulence turns to a new direction every step of its
+    // clock and averages out within a second: at SIM_WIND_TURB 1 the lean stood as
+    // still as in a tunnel. Here the wind itself goes up and down by 18 % (sd) over
+    // some 8 s and swings 10 deg over 15, by SIM_WIND_SPD and _DIR twice a second.
+    void setWind(float mps, float fromDeg, float turb, unsigned seed = 1);
     bool fcEkf(float& velVar, float& posVar, uint16_t& flags) const;
     bool telemetry(double nowS, WorldState& s) override;
     long proximitySent() const { return proxSent_; }
@@ -138,6 +143,10 @@ public:
 
 private:
     void service();                         // tick the link, echo FC text
+    void gusts();
+    float windMps_ = 0, windFrom_ = 0;
+    double gustT_ = -1, gustS_ = 0, gustD_ = 0;
+    std::mt19937 gustRng_{1};
     void truthToPose(sim::CamPose& out) const;
 
     SitlParams p_;

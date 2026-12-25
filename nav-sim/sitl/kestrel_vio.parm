@@ -26,3 +26,8 @@ FS_EKF_ACTION    1     # Land: with VIO gone there is no position for RTL
 # sitl/ekf_gate.py, 4 seeds: home 1 of 4 -> 3 of 4, worst disagreement
 # 109/27/71/42 m -> 7/25/13/4 m (docs/sorties.md).
 EK3_GLITCH_RAD   0
+# THE HEIGHT IS THE BAROMETER'S. On the default 2 m of doubt the filter believes its own
+# integration of the lean instead: leaning 20-30 deg into wind it read 1-2 m high on every
+# windy trip, 4.6 m on one, and flew that much lower among the crowns (2026-12-25).
+# ekf_gate.py, 6 m/s, 8 seeds: 1.0 m off (95 %) -> 0.4.
+EK3_ALT_M_NSE    0.5

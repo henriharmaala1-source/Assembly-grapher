@@ -122,6 +122,7 @@ struct Options {
     // baseline, and it had 0 points to track (SITL: EKF failsafe, LAND).
     bool bellyVio = false;
     bool homeSearch = true;       // --home-search on|off (--gcs-mission --belly-vio)
+    bool leanSpeed = false;       // --lean-speed on|off (the same)
     bool lookAhead = true;        // --look-ahead on|off (the same)
     std::string spots;            // --spots FILE (--gcs-mission): where it touched something
     // --gcs-map DIR: write the map folder of THIS flight for the ground station
@@ -230,6 +231,11 @@ bool parse(const std::vector<std::string>& a, Options& o) {
         }
         else if (a[i] == "--photos" && more) o.photos = a[++i];
         else if (a[i] == "--spots" && more) o.spots = a[++i];
+        else if (a[i] == "--lean-speed" && more) {
+            const std::string v = a[++i];
+            if (v != "on" && v != "off") { std::fprintf(stderr, "[sitl] --lean-speed takes on or off\n"); return false; }
+            o.leanSpeed = v == "on";
+        }
         else if (a[i] == "--look-ahead" && more) {
             const std::string v = a[++i];
             if (v != "on" && v != "off") { std::fprintf(stderr, "[sitl] --look-ahead takes on or off\n"); return false; }
@@ -639,6 +645,9 @@ const char* usageText() {
         "              `default`: a loop over --world region's town (west of its dock)\n"
         "              With --belly-vio (and kestrel_vio.parm) the mission is flown\n"
         "              WITHOUT GPS, on the downward camera's VIO\n"
+        "  --lean-speed on|off  (--gcs-mission --belly-vio, default off) the speed the downward\n"
+        "              camera reads is checked against the lean: over trees it reads 1.5 times\n"
+        "              the metres; a clear gain in steady wind, little in gusts\n"
         "  --look-ahead on|off  (--gcs-mission --belly-vio, default on) the forward depth\n"
         "              camera watches the line ArduPilot flies: brake before a treetop,\n"
         "              step past it, on with the mission; no way past: home\n"
@@ -889,6 +898,7 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
         sa.noGps = o.bellyVio;
         sa.homeSearch = o.homeSearch;
         sa.lookAhead = o.lookAhead;
+        sa.leanSpeed = o.leanSpeed;
         // The station's port on the same SITL: instance N has 5760 + 10 N and the next but one.
         if (o.sitl.connect.rfind("tcp:", 0) == 0) {
             const size_t c = o.sitl.connect.rfind(':');
@@ -897,6 +907,7 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
         }
         sa.realSensors = o.realSensors;
         sa.windMps = o.windMps;
+        sa.windSeed = o.fp.seed;
         sa.fault = o.fault;
         if (o.faultAtSaid) sa.faultAt = o.faultAt;
         if (o.faultForSaid) sa.faultFor = o.faultFor;
@@ -920,6 +931,7 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
         sa.vioScale = o.vioScale;
         sa.realSensors = o.realSensors;
         sa.windMps = o.windMps;
+        sa.windSeed = o.fp.seed;
         return runRevisit(sa, *plant, f, o.fp);
     }
     if (!o.script.empty() && !f.script()) return 1;
@@ -989,7 +1001,7 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
     // crowns, the rangefinder's cone, the IMU's and the compass's biases.
     const bool tourReal = o.sensorsSaid && o.realSensors;
     if (o.windMps > 0.f) {
-        plant->setWind(o.windMps, 240.f, std::max(1.f, 0.15f * o.windMps));
+        plant->setWind(o.windMps, 240.f, 1.f, o.fp.seed);
         std::printf("[sitl] WIND %.0f m/s at 10 m from 240 deg, gusting\n", double(o.windMps));
     }
     if (tourReal) {

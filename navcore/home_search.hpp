@@ -65,13 +65,15 @@ public:
         double awayM = 20;          // it has been this far out: a trip, and coming home means something
         double headwayM = 10;       // a mission that gets no farther than this...
         double headwayS = 75;       // ...in this long is held by the wind: home
-        double windUse = 0.65;      // standing still takes more than this much of all it may lean, on average over
+        double windUse = 0.75;      // standing still takes more than this much of all it may lean, on average over
         double windMeanS = 8;       // ...this long: too much wind. A gust is not the wind: judged by 0.8 s, two trips of
                                     // four were turned back in 6 m/s of it.
+        double feelUpM = 3;         // on the way up it stops here, over the box, where there is half the wind's push...
+        double feelS = 6;           // ...and feels it for this long before it goes up into it. 0: never.
         double windHard = 0.9;      // ...or more than this for windUseS: at once, there may be no way back in a moment.
         double upFromM = 8;         // still over the box, on the way up
         double windDownM = 4;       // ...then the marker is read from here: 0.6 of the wind it was turned back by
-        double windUseS = 0.8;       // (At 0.65 it still makes a good 2 m/s against it.)
+        double windUseS = 0.8;       // (At 0.75, 8 m/s for SITL's quad at 30 deg, it still makes 1.7 m/s against it.)
         double flownM = 40;         // ...or has flown this much, near as it stayed
         double deniedM = 4;         // gone down on a match and no marker: matches within this of it are not believed again
         double nowhereM = 30;       // on the mission among treetops, no farther than this...
@@ -117,7 +119,7 @@ public:
         double nearGroundM = 2.5;   // blind and down to this over the ground: LAND does the rest
         int    maxResumes = 2;      // back to the mission after a blind spell, this often
     };
-    enum class Phase { IDLE, BLIND, LOOK, RINGS, GOTO, DOWN, LAND, HOVER, YIELDED, RESUME, BACK, EMPTY, AROUND };
+    enum class Phase { IDLE, BLIND, LOOK, RINGS, GOTO, DOWN, LAND, HOVER, YIELDED, RESUME, BACK, EMPTY, AROUND, FEEL };
     enum class Mode { NONE, GUIDED, ALT_HOLD, LAND, MISSION, BRAKE };   // what the FC should be in; NONE: leave it
     enum class FcMode { MISSION, GUIDED, ALT_HOLD, LAND, OTHER, BRAKE };   // MISSION: AUTO or RTL
 
@@ -136,6 +138,7 @@ public:
         double charge = -1;                       // left in the battery, 0..1; -1: not known
         double vE = 0, vN = 0;                    // how it moves
         double windUse = -1;                      // of the push it may lean for, what standing still here takes; -1: not known
+        double windUseUp = -1;                    // ...and will take at the height trips fly at
         double heading = 0;                       // degrees clockwise from north
         const std::vector<float>* ring = nullptr; // the forward camera's sectors, a NEW frame; null: none now
         double agl = -1;                          // over whatever is under it (the rangefinder); -1: not known
@@ -159,7 +162,7 @@ public:
                                   "going to the box", "down to the marker", "landing on the marker",
                                   "BOX NOT FOUND: hovering", "yielded",
                                   "back to the mission", "back the way it came",
-                                  "BATTERY AT ITS END: coming down here", "round something in the way"};
+                                  "BATTERY AT ITS END: coming down here", "round something in the way", "over the box, feeling the wind"};
         return k[int(p)];
     }
     bool steering() const { return ph_ != Phase::IDLE && ph_ != Phase::YIELDED && ph_ != Phase::RESUME; }
@@ -232,6 +235,35 @@ public:
         if (s.windUse >= 0 && s.up > 5 && blind_ < p_.blindS) {
             windSeenS_ += dt;
             windMean_ += (s.windUse - windMean_) * std::min(1.0, dt / std::clamp(windSeenS_, 1e-3, p_.windMeanS));
+        }
+        // FEEL IT BEFORE GOING UP. In 12 m/s with gusts it knew 15 m up, in a gust it could not
+        // have stood against anywhere: 5 m/s downwind, 40 m, and into a conifer (region 2).
+        if (onMission && !felt_ && p_.feelS > 0 && !away_ && s.up >= p_.feelUpM) {
+            felt_ = true;
+            if (raw < 3 && s.up < p_.feelUpM + 5) {
+                begin_(s);
+                feelE_ = e(s); feelN_ = n(s); feelUp_ = s.up + 1.0;      // (it is climbing: not down again for this)
+                feelSum_ = feelN2_ = 0;
+                enter_(Phase::FEEL, s.t);
+            }
+        }
+        if (ph_ == Phase::FEEL) {
+            if (s.windUseUp >= 0 && s.t - t0_ > 1.0) { feelSum_ += s.windUseUp * dt; feelN2_ += dt; }
+            const double use = feelN2_ > 0 ? feelSum_ / feelN2_ : -1;
+            feelHard_ = s.windUse > p_.windHard ? feelHard_ + dt : 0;       // (here already all it can: not a moment longer)
+            const bool hard = feelHard_ >= p_.windUseS;
+            if (hard || s.t - t0_ >= p_.feelS + 1.0) {
+                if (hard || use > p_.windUse) {
+                    blown_ = true;
+                    enter_(Phase::DOWN, s.t);
+                    o.say = "TOO MUCH WIND up there to come back against: standing still would take " + std::to_string(int(std::lround(100 * std::max(use, s.windUse)))) + " % of its lean: back down into the box";
+                } else {
+                    enter_(Phase::RESUME, s.t);
+                    o.say = use < 0 ? "the wind not known: on up" : "the wind is fit to fly in (" + std::to_string(int(std::lround(100 * use))) + " % of its lean): on up";
+                    asked_ = Mode::MISSION; had_ = false;
+                }
+                return o;
+            }
         }
         const bool steady = !s.homeward && windSeenS_ >= 0.8 * p_.windMeanS && windMean_ > p_.windUse;
         if (onMission && (windy_ >= p_.windUseS || steady)) {
@@ -365,6 +397,7 @@ public:
             o.say = "the box's marker is in view";
         }
         switch (ph_) {
+        case Phase::FEEL: to_(o, feelE_, feelN_, feelUp_); break;
         case Phase::BLIND:
             if (sees_ < p_.seeS) return o;
             o.mode = Mode::GUIDED;
@@ -692,7 +725,8 @@ private:
     Params p_;
     Phase ph_ = Phase::IDLE;
     Mode asked_ = Mode::NONE;
-    bool blown_ = false;
+    bool blown_ = false, felt_ = false;
+    double feelE_ = 0, feelN_ = 0, feelUp_ = 0, feelSum_ = 0, feelN2_ = 0, feelHard_ = 0;
     double windMean_ = 0, windSeenS_ = 0;
     double nowE_ = 0, nowN_ = 0, nowT_ = -1;
     bool had_ = false, away_ = false, corrected_ = false, believed_ = false;

@@ -206,11 +206,25 @@ climb (`HomeSearch::Params::windUse`, `windHard`).
 | 14 m up, by the wind it was climbing into | rose to 18, blown 16 m off; at 8 m could not get back, into leaves |
 | 10 m up, and down to 4 m, where there is 0.6 of the wind | back over the marker in 18 s, down in the box |
 
-**A gust is not the wind.** Judged by 0.8 s of it, two trips of four were turned back in
-6 m/s once the wind gusted for real. Now it is the mean over 8 s that must stay under
-0.65; more than 0.9 for 0.8 s turns it at once. On 200 climbs each (SITL's drag, 18 %
-gusts, 30 deg): turned back 0 % at 5 m/s, 6 % at 6 (was 53), 44 % at 7, 79 % at 8, 98 %
-at 9, all at 12 and as early as before, 3 s after the box.
+**And with real gusts 10 m up is too late too**: region 2, 12 m/s, decided 15 m up in a
+gust no lean could stand against, 40 m downwind in 14 s and into a conifer. Now it stops
+some 3 m over its box, where there is half the push, and FEELS THE WIND for 6 s
+(`Phase::FEEL`): what standing still takes there, carried up to 20 m by the law over
+open ground, must stay under 0.75 of the lean; else straight back down. Higher up the mean
+over 8 s must too (a gust is not the wind: judged by 0.8 s, two trips of four were turned
+back in 6 m/s), and more than 0.9 for 0.8 s turns it at once.
+
+200 take-offs each through the rules, 18 % gusts, SITL's drag, 30 deg:
+
+| wind at 10 m | after feeling it | higher up | blown over 8 m off |
+|---|---|---|---|
+| 6 m/s | 2 % turned back | 2 % | 0 |
+| 7 | 17 % | 13 % | 0 |
+| 8 | 40 % | 37 % | 4 % |
+| 9 | 70 % | 27 % | 6 % |
+| 12 | 96 % | 4 % | 4.5 % (at 5 m over the box: 21 %) |
+| 14 | 100 % | 0 | 20 % |
+
 `kestrel dock` docked 4/4 at
 8 m/s and 0/4 at 12: it never got back over the box.
 

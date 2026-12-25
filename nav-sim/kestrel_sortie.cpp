@@ -538,7 +538,7 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                     }
                     if (dvio.started() && !anchored && !touchedDown) dvio.step(down, tp, ekfH, f.world(), simT);
                     double mkE = 0, mkN = 0;
-                    const bool marker = liftedOff && (flownM > 20.0 || homing.steering()) && down.haveFix() && dvio.started() &&
+                    const bool marker = liftedOff && (flownM > 20.0 || (homing.steering() && homing.phase() != nav::HomeSearch::Phase::FEEL)) && down.haveFix() && dvio.started() &&
                                         down.aircraftFromPad(tp, float(std::max(0.3, dvio.rangefinder())), mkE, mkN);
                     if (marker && !markerSeen) {
                         markerSeen = true;
@@ -661,11 +661,11 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                         double pE, pN;
                         nav::WindHold::push(double(tel.rollDeg), double(tel.pitchDeg), double(tel.yawDeg), pE, pN);
                         // (Climbing out it still stands over the box: the FC's own speed does until the camera's is there.)
-                        windHold.step(simT, (hi.valid || simT - liftT < 12) && tel.localValid && liftedOff, pE, pN, double(tel.localVe), double(tel.localVn),
+                        windHold.step(simT, (hi.valid || simT - liftT < 8) && tel.localValid && liftedOff, pE, pN, double(tel.localVe), double(tel.localVn),
                                       hi.agl > 0 ? hi.agl : hi.up);
                         float lim = 0.f;                    // (4.7's ATC_ANGLE_MAX answers to it)
                         if (plant.fc().param("ANGLE_MAX", lim)) lim /= 100.f;
-                        if (lim > 1.f) { windHold.maxLean(double(lim)); hi.windUse = windHold.use(double(lim)); }
+                        if (lim > 1.f) { windHold.maxLean(double(lim)); hi.windUse = windHold.use(double(lim)); hi.windUseUp = windHold.use(double(lim), true); }
                         windUse = hi.windUse;
                         hsOut = homing.step(hi);
                         if (!hsOut.say.empty()) {

@@ -38,7 +38,7 @@ public:
         double maxA = 4.4;          // m/s^2, 24 deg: the FC's own limit is 25
         double minS = 8;            // of flight before it is believed
         double useS = 2;            // ...before use() is
-        double refM = 20, roughM = 0.5;   // the wind is the wind at refM; hedges, houses, wood edges
+        double refM = 20, roughM = 0.5, openM = 0.1;   // the wind is the wind at refM; hedges, houses, wood edges
     };
     WindHold() = default;
     explicit WindHold(const Params& p) : p_(p) {}
@@ -52,7 +52,7 @@ public:
 
     // Every tick in the air. `seen`: vE, vN are measured now.
     void step(double t, bool seen, double aE, double aN, double vE, double vN, double heightM) {
-        s_ = shear_(heightM);
+        s_ = shear_(heightM); h_ = heightM;
         const double dt = lastT_ < 0 ? 0 : t - lastT_;
         lastT_ = t;
         if (dt <= 0 || dt > 1.0) { n_ = 0; if (seen) { vE_ = vE; vN_ = vN; } return; }
@@ -85,9 +85,12 @@ public:
     void maxLean(double deg) { p_.maxA = kG * std::tan((deg - 1) * 0.017453292519943295); }
     // Of the push it may lean for, how much of it standing still takes here; -1: not known yet.
     // Sooner than the rest is believed: standing still is what a climb out of the box measures.
-    double use(double maxLeanDeg) const {
+    // atRef: at refM, if that is higher than here, by the law over open ground (a box stands in the open;
+    // over rough ground's a trip in 7 m/s was turned back for 10).
+    double use(double maxLeanDeg, bool atRef = false) const {
         if (seenS_ < p_.useS) return -1;
-        const double w = s_ * std::hypot(wE_, wN_);
+        const double up = std::log1p(p_.refM / p_.openM) / std::log1p(std::max(0.5, h_) / p_.openM);
+        const double w = s_ * (atRef ? std::max(1.0, up) : 1.0) * std::hypot(wE_, wN_);
         return (a_ + b_ * w) * w / (kG * std::tan(maxLeanDeg * 0.017453292519943295));
     }
     double vE() const { return vE_; }          // measured, or carried on since it was
@@ -108,7 +111,7 @@ public:
 private:
     static constexpr double kG = 9.80665;
     Params p_;
-    double lastT_ = -1, vE_ = 0, vN_ = 0, t0_ = 0, v0E_ = 0, v0N_ = 0, sA_[2] = {0, 0}, sV_[2] = {0, 0}, sS_ = 0, s_ = 1;
+    double lastT_ = -1, vE_ = 0, vN_ = 0, t0_ = 0, v0E_ = 0, v0N_ = 0, sA_[2] = {0, 0}, sV_[2] = {0, 0}, sS_ = 0, s_ = 1, h_ = 20;
     int    n_ = 0;
     struct Q { double t, vE, vN, yE, yN, s; };
     std::deque<Q> q_;

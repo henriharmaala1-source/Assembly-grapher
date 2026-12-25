@@ -86,7 +86,7 @@ public:
         double openGoM = 40;        // no farther off than this
         int    maxTreetops = 10;    // so many stops on one mission: it is flown among the treetops, home
         double lastCharge = 0.06;   // what is above this (region 1: at 10 % from 20 m up the pack died 5 m short)
-        double downMps = 0.6, downS = 10;   // LAND's pace, its last metres slower
+        double downMps = 0.55, downS = 12;  // LAND's pace, its last metres slower
         double chargeS = 5;         // for this long, not one sagging reading
         double aroundM = 7;         // one step past something in the way
         double onwardM = 14;        // the way is open again: this far

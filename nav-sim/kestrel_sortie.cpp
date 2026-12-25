@@ -656,7 +656,7 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                             float lim = 0.f;
                             if (plant.fc().param("ANGLE_MAX", lim)) lim /= 100.f;      // (4.7's ATC_ANGLE_MAX answers to it)
                             if (lim > 1.f) { c.roll = float(roll) / lim; c.pitch = float(down_) / lim; }
-                            if (hsOut.sink) c.throttle = -0.5f;
+                            if (hsOut.sink) c.throttle = -0.9f;      // some 0.75 m/s (-0.5 was 0.41 in SITL: the pack ended first)
                             plant.fc().sendControl(c);
                         }
                         // TWO FRAMES, as runRevisit: the FC's drifts, the target is the box's.

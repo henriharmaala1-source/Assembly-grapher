@@ -136,6 +136,7 @@ int sim(const std::vector<std::string>& a) {
     if (!f.script()) return 1;
     std::string last;
     int hits = 0;
+    float miss = 1e9f;
     const int maxTicks = int(seconds / kshow::FlightShow::kDt);
     for (int t = 0; t < maxTicks && !f.scriptEnded(); ++t) {
         f.tick();
@@ -144,6 +145,14 @@ int sim(const std::vector<std::string>& a) {
                                            w.scriptState.empty() ? "" : "  state ",
                                            w.scriptState.c_str(), f.script()->status().c_str());
         // Print a line when the instruction or state changes, not every tick.
+        // NEARER THAN IT PROMISES (0.6 m): where, to what, and what it was doing.
+        if (f.stats().minClearM < 0.55f && f.stats().minClearM < miss - 0.05f) {
+            miss = f.stats().minClearM;
+            const int m = f.stats().minClearMaterial;
+            std::printf("  t=%6.1f s  near miss: %.2f m to %s at %.1f, %.1f up %.1f hdg %03.0f, %.2f m/s  %s  %s\n", f.stats().timeS, miss,
+                        m >= 0 ? sim::materialName(uint8_t(m)) : "something", w.estPe, w.estPn, w.vehAltM,
+                        std::fmod(w.vehYawDeg + 360.f, 360.f), w.estSpeed, w.missionPhase.c_str(), f.script()->status().c_str());
+        }
         // IT TOUCHED SOMETHING: when, where, what, and what it was doing.
         if (f.stats().collisions != hits) {
             hits = f.stats().collisions;

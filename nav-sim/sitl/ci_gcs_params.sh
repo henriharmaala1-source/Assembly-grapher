@@ -71,8 +71,15 @@ grep -qF "[check] $LINE" "$OUT/gcs_params_check.log" || fail "the check did not 
 grep -q "skip  INS_ACCOFFS_X" "$OUT/gcs_params_check.log" || fail "a calibration value was not refused"
 grep -q "loaded: 4 of 4 verified" "$OUT/gcs_params_check.log" || fail "not every set was echoed" \
     "$OUT/gcs_params_check.log"
-"$K" gcs --connect tcp:127.0.0.1:5760 --headless 0 --params-save "$OUT/gcs_params3.parm" > /dev/null 2>&1
-"$PY" -I "$REF" --connect tcp:127.0.0.1:5762 --compare "$OUT/gcs_params3.parm" --ignore STAT_ \
-    --expect EK3_SRC1_VELXY=6 --expect VISO_TYPE=3 --expect "INS_ACCOFFS_X=$ACC" \
-    || fail "the autopilot does not hold what the station said it set"
+# Two fetches a second or more apart, and some 10 s after it boots the autopilot changes its own list: it finds
+# where it is, sets COMPASS_DEC, and shows six ARMING_ more (2026-12-26: 1374 against 1380). Both again, then.
+HELD=no
+for TRY in 1 2 3; do
+    "$K" gcs --connect tcp:127.0.0.1:5760 --headless 0 --params-save "$OUT/gcs_params3.parm" > /dev/null 2>&1
+    "$PY" -I "$REF" --connect tcp:127.0.0.1:5762 --compare "$OUT/gcs_params3.parm" --ignore STAT_ \
+        --expect EK3_SRC1_VELXY=6 --expect VISO_TYPE=3 --expect "INS_ACCOFFS_X=$ACC" && { HELD=yes; break; }
+    echo "try $TRY: not the same; both again in 5 s"
+    sleep 5
+done
+[ $HELD = yes ] || fail "the autopilot does not hold what the station said it set"
 echo "gcs params: fetch = pymavlink, round trip, load verified, check caught EK3_SRC1_VELXY 6"

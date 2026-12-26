@@ -70,6 +70,10 @@ public:
                                     // four were turned back in 6 m/s of it.
         double feelUpM = 3;         // on the way up it stops here, over the box, where there is half the wind's push...
         double feelS = 6;           // ...and feels it for this long before it goes up into it. 0: never.
+        // ONE GUST IS NOT THE WIND. In the same 6 m/s 32 trips felt 28 to 79 %, and one in 9 m/s felt
+        // 60: up it went, 92 % at 24 m, and 26 m downwind into a tree on the way back down. Between these
+        // it feels on, feelMaxS at most, and goes with this much or less.
+        double feelUnsure = 0.55, feelSure = 1.0, feelMaxS = 20, feelGo = 0.70;
         double windHard = 0.9;      // ...or more than this for windUseS: at once, there may be no way back in a moment.
         double upFromM = 8;         // still over the box, on the way up
         double windDownM = 4;       // ...then the marker is read from here: 0.6 of the wind it was turned back by
@@ -255,8 +259,10 @@ public:
             const double use = feelN2_ > 0 ? feelSum_ / feelN2_ : -1;
             feelHard_ = s.windUse > p_.windHard ? feelHard_ + dt : 0;       // (here already all it can: not a moment longer)
             const bool hard = feelHard_ >= p_.windUseS;
-            if (hard || s.t - t0_ >= p_.feelS + 1.0) {
-                if (hard || use > p_.windUse) {
+            const double felt = s.t - t0_ - 1.0;
+            const bool unsure = use > p_.feelUnsure && use < p_.feelSure && felt < p_.feelMaxS;
+            if (hard || (felt >= p_.feelS && !unsure)) {
+                if (hard || use > (felt > p_.feelS + 1 ? p_.feelGo : p_.windUse)) {
                     blown_ = true;
                     enter_(Phase::DOWN, s.t);
                     o.say = "TOO MUCH WIND up there to come back against: standing still would take " + std::to_string(int(std::lround(100 * std::max(use, s.windUse)))) + " % of its lean: back down into the box";
@@ -342,7 +348,7 @@ public:
         // 30 m up, eight seconds after it knew where it was: region 5, 2026-12-26.)
         const bool toBox = ph_ == Phase::GOTO && corrected_ && std::hypot(e(s), n(s)) < p_.emptyGoM;
         // Coming down already when the ground is known after all: the same, once.
-        if (ph_ == Phase::EMPTY && landNow_ && !going_) take_(s);
+        if (ph_ == Phase::EMPTY && landNow_) take_(s);      // (on its way to open ground too)
         if (ph_ == Phase::EMPTY && landNow_ && !late_ && !s.marker && believed_ && !fixes_.empty() && s.t - fixes_.back().t < 2.0 &&
             std::hypot(e(s), n(s)) < p_.emptyGoM && s.up > downUp_() + 4) {
             late_ = true;
@@ -351,7 +357,7 @@ public:
             enter_(Phase::GOTO, s.t);
             o.say = "the camera knows this ground after all: down over the box, " + std::to_string(int(std::hypot(e(s), n(s)))) + " m";
         }
-        if (emptyS_ >= p_.chargeS + (toBox ? p_.emptyGoS : 0) && ph_ != Phase::EMPTY && ph_ != Phase::LAND && ph_ != Phase::DOWN) {      // (DOWN is on its way down, over the box)
+        if (emptyS_ >= p_.chargeS + (toBox ? p_.emptyGoS : 0) && ph_ != Phase::EMPTY && ph_ != Phase::LAND && (ph_ != Phase::DOWN || (crown_ > 2 && !s.marker))) {      // (DOWN is on its way down, over the box -- unless it is held up over a treetop: that would hover till it fell)
             enter_(Phase::EMPTY, s.t);
             landNow_ = blind_ < p_.blindS;
             going_ = landNow_ && openNear_(s);
@@ -362,14 +368,24 @@ public:
         // trees the rangefinder jumps). Straight down it came through a spruce (region 3).
         if (ph_ == Phase::EMPTY && going_) {
             const bool there = std::hypot(s.e - openE_, s.n - openN_) < 1.0;
+            // The open ground is known, the straight way to it is not: 28 m of it went into a
+            // conifer at 2.7 m/s (region 8). Something ahead: to another, or down here.
+            const double sp = std::hypot(s.vE, s.vN);
+            shutAhead_ = s.ring && s.up > 3 && sp > 0.7 && guard.threat(s.e, s.n, std::atan2(s.vE, s.vN) / kDeg, sp, true) ? shutAhead_ + 1 : 0;
+            if (shutAhead_ >= 2) {
+                shutAhead_ = 0;
+                shut_.push_back({openE_, openN_});
+                if (opens_ < 3 && openNear_(s)) { ++opens_; t0_ = s.t; o.say = "a tree on the way to it: to other open ground"; }
+                else { going_ = false; o.say = "a tree on the way to it: down here"; }
+            }
             // What is under it now is what was there? (The position drifts on the way: 7 m, and into a tree.)
-            if (there && s.agl >= 0 && s.up - s.agl > openG_ + 2.0 && opens_ < 3) {
+            if (going_ && there && s.agl >= 0 && s.up - s.agl > openG_ + 2.0 && opens_ < 3) {
                 shut_.push_back({s.e, s.n});
                 if (openNear_(s)) { ++opens_; t0_ = s.t; o.say = "not open here after all: to the next"; }
                 else going_ = false;
             }
             else if (blind_ >= p_.blindS || there || s.t - t0_ > 14 || s.marker) going_ = false;
-            else {
+            else if (going_) {
                 if (asked_ != Mode::GUIDED) { asked_ = Mode::GUIDED; had_ = false; }
                 if (s.fc == FcMode::GUIDED) had_ = true;
                 else if (had_) { ph_ = Phase::YIELDED; o.say = "the mode was changed: yielding"; return o; }
@@ -765,6 +781,7 @@ private:
     double feelE_ = 0, feelN_ = 0, feelUp_ = 0, feelSum_ = 0, feelN2_ = 0, feelHard_ = 0;
     double windMean_ = 0, windSeenS_ = 0;
     double nowE_ = 0, nowN_ = 0, nowT_ = -1;
+    int shutAhead_ = 0;
     double crown_ = 0, crownT_ = -1e9;           // what stood highest under it, going down
     bool late_ = false;                          // EMPTY has gone to the box once already
     bool had_ = false, away_ = false, corrected_ = false, believed_ = false;

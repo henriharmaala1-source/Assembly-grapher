@@ -293,6 +293,15 @@ What is left:
   picture was laid out by the rangefinder, over trees a crown one second and the ground
   the next; now by the height over the box. On six regions 92 looks of 144 answered
   against 71 (the four with trees on the line: 44 of 96 against 29). Not cured: crowns lean by where they are seen from.
+- **One gust taken for the wind** (region 2, 9 m/s, 2026-12-26): 6 s over the box felt
+  60 % of its lean, 92 at 24 m, 26 m downwind and into a tree on the way back down. The
+  same 6 m/s has felt 28 to 79 on 32 trips. From 55 % on it feels for up to 20 s and goes
+  with 70 or less: in 9 m/s wrongly up 22 times in 100 for 34, in 6 m/s 98 as before
+  (a sketch of the gusts, not flights).
+- **Two minutes among treetops of its own height** (region 8, town, 20 m up): none of 355
+  looks answered 20-45 m from the box; then to open ground for want of charge, with
+  the tree stop off, into a conifer, the camera knowing the ground at last and not
+  asked. It stops there too now, and is asked.
 - **A place known that was another** (region 2, 6 m/s, 2026-12-26): an answer 102 m wrong,
   no marker there, and the rest of the battery flown round that place, the odometry
   itself only 5-46 m off. Of 86 answers logged on 13 trips, against the truth: 84 on 20

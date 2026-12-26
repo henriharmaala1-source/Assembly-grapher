@@ -34,6 +34,7 @@ struct World {
     double wrongUntil = 1e9;           // (until then)
     double wrongE = 0;                 // every answer is off by this
     bool   wood = false;               // trees 11 m high under it but for 8 m round the box
+    bool   strip = false;              // ...and round (40, y)
     bool   trees = false;              // jagged under it, but for a clearing round (40, y)
     bool   lookAlike = false;          // the memory answers everywhere, each time somewhere else
 };
@@ -59,7 +60,7 @@ static End fly(const World& w, const HomeSearch::Params& prm = {}) {
         s.t = t; s.fc = mode; s.airborne = true;
         if (w.tour && e > 60) jump = w.jumpE;
         s.e = e - w.driftE - jump; s.n = n - w.driftN; s.up = up; s.speed = std::hypot(ve, vn); s.valid = !blind;
-        s.charge = w.charge < 0 ? -1 : std::max(0.0, w.charge - w.perS * t); s.agl = w.trees && std::fabs(e - 40) > 8 ? std::max(0.5, up - 8 * u()) : w.wood && std::hypot(e, n) > 8 ? std::max(0.2, up - 8 - 3 * u()) : up;
+        s.charge = w.charge < 0 ? -1 : std::max(0.0, w.charge - w.perS * t); s.agl = w.trees && std::fabs(e - 40) > 8 ? std::max(0.5, up - 8 * u()) : w.wood && std::hypot(e, n) > 8 && !(w.strip && std::fabs(e - 40) < 8) ? std::max(0.2, up - 8 - 3 * u()) : up;
         if (s.charge == 0) { r.said += "FELL"; break; }
         s.homeward = w.lastLeg || home; s.windUse = s.windUseUp = t > 3 ? w.windUse : -1;
         s.fcHomeM = std::hypot(e - w.driftE - jump - w.fcOffE, n - w.driftN);
@@ -127,6 +128,23 @@ int main() {
         check("out by known ground and home with the odometry off: what it knew then is not now", (few < 3 || (r.landed && std::hypot(r.e, r.n) < 0.5)) && r.said.find("position 0 m off") == std::string::npos, str(r) + (few < 3 ? " (" + std::to_string(few) + " answers: not enough to know by)" : "")); }
     { World w; w.driftE = 10; w.wrongE = 28; w.sees = 60; w.wood = true; const End r = fly(w);
       check("answers that all name one wrong place, in the wood: not down among the crowns", r.crown > 2, str(r) + ", " + std::to_string(r.crown).substr(0, 4) + " m over them at least"); }
+    // Held up over treetops for want of a marker, with the charge going: it lands, it does not fall.
+    { int fell = 0; for (int k = 0; k < 60; ++k) { World w; w.driftE = -14; w.driftN = 18; w.trees = true; w.sees = 17; w.vmax = 2.5; w.charge = 0.30 + 0.0075 * k; w.perS = 0.0045; fell += fly(w).said.find("FELL") != std::string::npos; }
+      check("held up over a treetop as the charge ends: down, not falling", fell == 0, std::to_string(fell) + " of 60 fell"); }
+    // Region 8: on its way to open ground for want of charge it knew where the box was, and was not asked.
+    {
+        int knew = 0, in = 0, fell = 0, late = 0;
+        for (int k = 0; k < 80; ++k) {
+            World w; w.driftE = -14; w.driftN = 18; w.wood = w.strip = true; w.sees = 17; w.vmax = 2.0; w.charge = 0.34 + 0.003 * k; w.perS = 0.0045;
+            const End r = fly(w);
+            fell += r.said.find("FELL") != std::string::npos;
+            late += r.said.find("after all") != std::string::npos;
+            if (r.said.find("knows this ground") == std::string::npos) continue;
+            ++knew; in += r.landed && std::hypot(r.e, r.n) < 0.5;
+        }
+        check("known only as it comes down, or looks for a place to: into the box", in == knew && fell == 0 && late > 0,
+              std::to_string(in) + " of the " + std::to_string(knew) + " that knew it, " + std::to_string(late) + " late, " + std::to_string(fell) + " fell");
+    }
     // Region 2: sure of a wrong place, no marker there; then it is home's own surroundings that are searched.
     for (const double off : {70.0, -70.0, 100.0}) { World w; w.driftE = 14; w.wrongE = off; w.wrongUntil = 30; w.sees = 12; w.charge = 0.9; w.perS = 0.0035; const End r = fly(w);
         check("sure of a place far off, and no box there: back to its own reckoning, and found", r.landed && std::hypot(r.e, r.n) < 0.5, str(r)); }

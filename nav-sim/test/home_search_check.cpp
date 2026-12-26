@@ -131,6 +131,9 @@ int main() {
     // Held up over treetops for want of a marker, with the charge going: it lands, it does not fall.
     { int fell = 0; for (int k = 0; k < 60; ++k) { World w; w.driftE = -14; w.driftN = 18; w.trees = true; w.sees = 17; w.vmax = 2.5; w.charge = 0.30 + 0.0075 * k; w.perS = 0.0045; fell += fly(w).said.find("FELL") != std::string::npos; }
       check("held up over a treetop as the charge ends: down, not falling", fell == 0, std::to_string(fell) + " of 60 fell"); }
+    // Region 1: 20 s blind on the way, 90 m off by it; the right answers were taken for impossible.
+    { World w; w.driftE = 95; w.blindFrom = 3; w.blindTo = 23; w.sees = 110; w.charge = 0.9; w.perS = 0.004; const End r = fly(w);
+      check("95 m off after 20 s blind: the camera's word is taken, and it is home", r.landed && std::hypot(r.e, r.n) < 0.5, str(r)); }
     // Region 7: known 27 m from the box, 28 m up, as the charge ended; 25 was as far as it would go.
     {
         int knew = 0, in = 0, fell = 0;

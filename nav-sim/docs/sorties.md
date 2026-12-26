@@ -293,6 +293,10 @@ What is left:
   picture was laid out by the rangefinder, over trees a crown one second and the ground
   the next; now by the height over the box. On six regions 92 looks of 144 answered
   against 71 (the four with trees on the line: 44 of 96 against 29). Not cured: crowns lean by where they are seen from.
+- **Right, and not believed** (region 1, town, the camera dark for 20 s): 90 m off after
+  it, told so by one good look after another (38-70 points, 1-2 m from the truth), and
+  every one refused by the rule of the same afternoon that no drift is over 80 m. The
+  limit grows by 6 m for every second flown blind now.
 - **Known, 27 m from the box, and 25 was as far as it would go** (region 7, 9 m/s, the
   Pi's own program): down where it was, into a conifer, with 23 % left. How far is worth it
   goes by the height now: 40 m from 28 m up, 29 from 20, 15 from 10.

@@ -79,7 +79,10 @@ public:
         double windDownM = 4;       // ...then the marker is read from here: 0.6 of the wind it was turned back by
         double windUseS = 0.8;       // (At 0.75, 8 m/s for SITL's quad at 30 deg, it still makes 1.7 m/s against it.)
         double flownM = 40;         // ...or has flown this much, near as it stayed
-        double maxOffM = 80;        // no position is this far off (1 km of trip: 58 m at the most); the answer is
+        // No position is this far off (1 km of trip: 58 m at the most); the answer is. But for every
+        // second it flew blind, anything it may have flown in it: 20 s blind made one 90 m off, and
+        // every answer it then got, all of them right, was thrown away (region 1, 2026-12-26).
+        double maxOffM = 80, blindMps = 6;
         double deniedM = 4;         // gone down on a match and no marker: matches within this of it are not believed again
         double nowhereM = 30;       // on the mission among treetops, no farther than this...
         double nowhereS = 100;      // ...in this long: home
@@ -209,6 +212,7 @@ public:
         lowS_ = s.charge >= 0 && s.charge < std::max(p_.homeCharge, p_.homeReserve + down + perS * (p_.homeS + raw / (treetops_ >= 3 ? p_.homeTreesMps : p_.homeMps))) ? lowS_ + dt : 0;
         emptyS_ = s.charge >= 0 && s.charge < std::max(p_.emptyCharge, p_.lastCharge + down) ? emptyS_ + dt : 0;
         blind_ = s.valid || s.marker ? 0 : blind_ + dt;
+        if (!s.valid && !s.marker) unseenS_ += dt;
         sees_ = s.valid || s.marker ? sees_ + dt : 0;
 
         // SOMETHING IN THE WAY: two frames that say so, at a height where it is not
@@ -304,7 +308,7 @@ public:
             const double wasE = offE_, wasN = offN_;
             const bool wasC = corrected_;
             if (s.fix || s.marker) take_(s);
-            if (std::hypot(offE_, offN_) > 10 + 0.25 * flown_) { offE_ = wasE; offN_ = wasN; corrected_ = wasC; believed_ = false; fixes_.clear(); }
+            if (std::hypot(offE_, offN_) > 10 + 0.25 * flown_ + p_.blindMps * unseenS_) { offE_ = wasE; offN_ = wasN; corrected_ = wasC; believed_ = false; fixes_.clear(); }
             else if (believed_ && !fixes_.empty() && s.t - fixes_.back().t < 2.0 && s.homeward && std::hypot(e(s), n(s)) < p_.passM && s.up > 5) {
                 begin_(s);
                 enter_(Phase::GOTO, s.t);
@@ -747,7 +751,7 @@ private:
             if (!fixes_.empty() && s.t - fixes_.back().t > p_.fixAgeS && ph_ != Phase::DOWN) { fixes_.clear(); believed_ = false; }
             return;
         }
-        if (std::hypot(s.fixE - s.e, s.fixN - s.n) > p_.maxOffM) return;
+        if (std::hypot(s.fixE - s.e, s.fixN - s.n) > p_.maxOffM + p_.blindMps * unseenS_) return;
         for (const F& f : denied_)
             if (std::hypot(s.fixE - s.e - f.e, s.fixN - s.n - f.n) < p_.deniedM) return;
         // OLD ANSWERS ARE ABOUT AN OLD DRIFT. On the mission nobody asks here between two answers, and
@@ -791,6 +795,7 @@ private:
     double windMean_ = 0, windSeenS_ = 0;
     double nowE_ = 0, nowN_ = 0, nowT_ = -1;
     int shutAhead_ = 0;
+    double unseenS_ = 0;                         // flown without the camera, all told
     double crown_ = 0, crownT_ = -1e9;           // what stood highest under it, going down
     bool late_ = false;                          // EMPTY has gone to the box once already
     bool had_ = false, away_ = false, corrected_ = false, believed_ = false;

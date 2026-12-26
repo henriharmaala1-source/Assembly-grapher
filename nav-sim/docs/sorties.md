@@ -300,6 +300,35 @@ is few: 6 of 7 is anything from 42 to 99.6 % (exact, 95 %).
   (not believed: over 80). Down through leaves with 13 % left. A
   wood not known again, once more; that is what is left to cure.
 
+**What the camera had never seen it could not know** (2026-12-26, after those flights). Of the
+looks that failed on their way home three in four were more than 20 m to the side of what it had
+learned, and it learns a strip: 0-10 m from it 97 answers were logged for 67 failures, at 20-30 m 8 for 81, beyond 50 m 4
+for 222 (a line is logged every 4 s, not every look). So it goes **once round its box** now before
+it sets off, 1.25 times its height wide (20-40 m), nose first, and learns from there too
+(`HomeSearch::Phase::LAP`): some 45-60 s and 160-280 m of the pack. On pictures from eight maps, attitude
+and drift as wrong as they fly, right answers of 192 looks:
+
+| from the box | the strip | and the lap |
+|---|---|---|
+| 10 m | 169 | 183 |
+| 20 m | 109 | 143 |
+| 30 m | 56 | 102 |
+| 40 m | 31 | 90 |
+| 50 m | 18 | 54 |
+
+One was wrong with the strip, none with the lap. Maps 4, 7 and 8 (20 m up, trees 5 m below) gain least.
+A look takes 2-3 times as long, there being more to compare with (up to 0.35 s on this machine; not
+measured on a Pi). Tried and left out: three or six pictures laid together (44 -> 48 of 48 and 29 -> 36
+at 20 and 30 m on one map, 35 -> 42 and 9 -> 8 on another, twice the time or more), and looking coarse first
+(5-20 times quicker, half the answers).
+
+Its first version flew the lap with the nose on the box's heading, not where it was going, and gave up the
+aircraft after four trees: `trip_ahead_mass` touched a treetop on 134 trips of 300. 0 now, as before.
+
+**More of the route, less in hand** (same day, chosen by the one who flies it): the charge kept for looking
+is half of what it was (`homeSperM` 0.1, `homeSmax` 30, `homeCharge` 15 %), and the simulated pack is
+6000 mAh unless `--battery` says otherwise; its weight is not simulated.
+
 What is left:
 
 - **The Pi dead**: ArduPilot's EKF failsafe lands it where it is, blind, going
@@ -308,8 +337,9 @@ What is left:
   place at 0.1-0.5 m/s; in gusts it cannot, for it stands against the wind it learned:
   2-3 m/s on region 2, 170 s of it, into a conifer 380 m out. On 150 blind spells each
   (18 % gusts, 6 m/s, median): 62 m off after a minute, 178 after 170 s. The IMU's word
-  on the gusts, high-passed over 8, 15 and 30 s, made it no better. What is left to
-  choose is how long it waits before it comes down: now, until the battery ends.
+  on the gusts, high-passed over 8, 15 and 30 s, made it no better. So it waits a minute now
+  and comes down, slowly, against the wind it knows (`Phase::DARK`); seeing again before it is
+  3 m lower it goes home, lower down it lands where it is.
 - **The position itself** still goes 10-50 m off on a trip. The search makes up
   for it; it is not cured.
 - **The ground not known again in a wood** (region 1, 2026-12-26): 53 m off, 100 s of

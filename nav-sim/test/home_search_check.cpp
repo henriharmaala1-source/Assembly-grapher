@@ -85,7 +85,7 @@ static End fly(const World& w, const HomeSearch::Params& prm = {}) {
         double te = e, tn = n, tu = up;
         if (mode == HomeSearch::FcMode::MISSION) { te = w.driftE + w.fcOffE; tn = w.driftN; if (std::hypot(te - e, tn - n) < 3) tu = 0; }    // home as the FC has it, and down
         else if (mode == HomeSearch::FcMode::GUIDED && o.target) { te = e + (o.e - hs.e(s)); tn = n + (o.n - hs.n(s)); tu = o.up; }
-        else if (mode == HomeSearch::FcMode::LAND) { tu = 0; if (hs.phase() != P::EMPTY) { te = 0; tn = 0; } }
+        else if (mode == HomeSearch::FcMode::LAND) { tu = 0; if (hs.phase() != P::EMPTY && hs.phase() != P::DARK) { te = 0; tn = 0; } }
         else if (mode == HomeSearch::FcMode::ALT_HOLD) tu = o.sink ? up - 0.7 : up;
         if (mode == HomeSearch::FcMode::MISSION && w.dipAt > 0 && t > w.dipAt && t < w.blindFrom) tu = 8;
         if (w.tour && mode == HomeSearch::FcMode::MISSION) { home = home || e > w.outM; te = up < 19 ? 0 : home ? jump : w.outM + 10; tn = 0; tu = 20; }
@@ -143,7 +143,13 @@ int main() {
     { int in = 0, n = 0, fell = 0; for (const double j : {15.0, 25.0}) for (const double dn : {-15.0, 0.0, 15.0}) for (int k = 0; k < 40; k += 4) {
           World w; w.tour = true; w.outM = 600; w.jumpE = j; w.driftN = dn; w.sees = 14; w.vmax = 3; w.charge = 0.60 + 0.01 * k; w.perS = 0.0027; const End r = fly(w);
           ++n; fell += r.said.find("FELL") != std::string::npos; in += r.landed && std::hypot(r.e, r.n) < 0.5; }
-      check("far out on a small pack, home some way off: with time left to look", in == n && fell == 0, std::to_string(in) + " of " + std::to_string(n) + " home, " + std::to_string(fell) + " fell"); }
+      // (All 60 with twice the reserve; 40 with none. What is left for looking is a choice: HomeSearch::Params::homeSperM.)
+      check("far out on a small pack, home some way off: time to look, mostly", in >= 40 && fell == 0, std::to_string(in) + " of " + std::to_string(n) + " home, " + std::to_string(fell) + " fell"); }
+    // ONCE ROUND THE BOX, and then the trip.
+    { World w; w.tour = true; w.outM = 120; w.charge = 0.95; w.perS = 0.0015; const End r = fly(w); const auto at = r.said.find("round the box: on with");
+      check("a lap round the box first, then the trip, then home", r.landed && std::hypot(r.e, r.n) < 0.5 && at != std::string::npos && r.farthest > 115, str(r) + ", " + std::to_string(int(r.farthest)) + " m out"); }
+    { World w; w.tour = true; w.outM = 120; w.charge = 0.5; w.perS = 0.0010; const End r = fly(w); check("...not with half a pack", r.landed && r.said.find("once round") == std::string::npos, str(r)); }
+    { World w; w.tour = true; w.outM = 120; w.blindFrom = 45; w.blindTo = 53; const End r = fly(w); check("...the camera dark for 8 s on the lap: level, then on with the mission, home", r.landed && std::hypot(r.e, r.n) < 0.5 && r.farthest > 115 && r.said.find("blind") != std::string::npos, str(r)); }
     // Region 2, 9 m/s: a lull over the box, and all its lean at the top. Found out on the way, not up there.
     { World w; w.climb = true; w.windUse = 0.52; w.windAloft = 0.88; const End r = fly(w);
       check("a lull below, too much above: known 14 m up, not at the top, and back into the box", r.landed && std::hypot(r.e, r.n) < 0.5 && r.top < 15, str(r) + ", " + std::to_string(int(r.top)) + " m up at the most"); }
@@ -192,11 +198,16 @@ int main() {
               std::to_string(in) + " of the " + std::to_string(knew) + " that knew it, " + std::to_string(fell) + " fell");
     }
     { World w; w.driftE = 10; w.blindFrom = 5; w.blindTo = 14; const End r = fly(w); check("blind on the way home: level, up, on with the mission, into the box", r.landed && r.modeAlt > 0 && r.resumed == 1 && std::hypot(r.e, r.n) < 0.5, str(r)); }
-    { World w; w.driftE = 10; w.blindFrom = 5; w.blindTo = 400; const End r = fly(w); check("blind for minutes: level all that time, then home", r.landed && std::hypot(r.e, r.n) < 0.5, str(r)); }
+    { World w; w.driftE = 10; w.blindFrom = 5; w.blindTo = 55; const End r = fly(w); check("blind for 50 s: level all that time, then home", r.landed && std::hypot(r.e, r.n) < 0.5, str(r)); }
+    // DARK FOR A MINUTE: down where it is, not till the battery's end.
+    { World w; w.driftE = 10; w.blindFrom = 5; w.blindTo = 9999; const End r = fly(w); check("blind for good: a minute level, then down slowly", r.landed && r.ph == P::DARK && r.t > 5 + 60 && r.t < 5 + 60 + 50, str(r)); }
+    { World w; w.driftE = 10; w.blindFrom = 5; w.blindTo = 67; const End r = fly(w); check("...seeing again before it is lower than its trip: home", r.landed && std::hypot(r.e, r.n) < 0.5 && r.said.find("NOT COMING BACK") != std::string::npos, str(r)); }
+    { World w; w.driftE = 60; w.blindFrom = 5; w.blindTo = 78; const End r = fly(w); check("...seeing again low: down there, seeing, and not up again", r.landed && r.ph == P::DARK && r.said.find("low: landing here") != std::string::npos && std::hypot(r.e, r.n) > 20, str(r)); }
+    { World w; w.driftE = 10; w.up = 28; w.blindFrom = 16; w.blindTo = 86; const End r = fly(w); check("...low, and it knows the ground: over to its box, no higher for it", r.landed && std::hypot(r.e, r.n) < 0.5 && r.said.find("after all") != std::string::npos, str(r)); }
     { World w; w.driftE = 10; w.fcOffE = 15; const End r = fly(w); check("the FC thinks it is home 15 m before the odometry does: not down there", r.landed && std::hypot(r.e, r.n) < 0.5 && r.minUpUnfound > 7, str(r)); }
     { World w; w.driftN = 200; w.charge = 0.9; w.perS = 0.002; const End r = fly(w); check("the box never found: down before the battery is empty, not falling", r.landed && r.ph == P::EMPTY && r.said.find("FELL") == std::string::npos && r.t > 380, str(r)); }
     { World w; w.driftN = 200; w.trees = true; w.charge = 0.9; w.perS = 0.012; const End r = fly(w); check("...over trees: to the clearing it passed, not through a crown", r.landed && r.ph == P::EMPTY && r.said.find("open ground") != std::string::npos && std::fabs(r.e - 40) < 8, str(r)); }
-    { World w; w.driftE = 10; w.blindFrom = 5; w.blindTo = 9999; w.charge = 0.9; w.perS = 0.002; const End r = fly(w); check("blind for good: holds till the battery's end, then down slowly", r.landed && r.ph == P::EMPTY && r.said.find("blind: down slowly") != std::string::npos && r.said.find("FELL") == std::string::npos, str(r)); }
+    { World w; w.driftE = 10; w.blindFrom = 5; w.blindTo = 9999; w.charge = 0.2; w.perS = 0.002; const End r = fly(w); check("blind for good, the battery's end first: down slowly then", r.landed && r.ph == P::EMPTY && r.said.find("blind: down slowly") != std::string::npos && r.said.find("FELL") == std::string::npos, str(r)); }
     { World w; w.driftE = 10; w.windHolds = true; w.charge = 0.5; w.perS = 0.004; const End r = fly(w); check("the charge for the way home left: breaks off the mission for it", r.landed && std::hypot(r.e, r.n) < 0.5 && r.said.find("CHARGE LEFT") != std::string::npos, str(r)); }
     { World w; w.driftE = 10; w.charge = 0.9; w.perS = 0.001; const End r = fly(w); check("...and with charge to spare is left alone", r.landed && std::hypot(r.e, r.n) < 0.5 && r.said.find("CHARGE") == std::string::npos, str(r)); }
     for (const bool last : {true, false}) {

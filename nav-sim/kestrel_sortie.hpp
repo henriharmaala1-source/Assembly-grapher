@@ -55,6 +55,10 @@ namespace ksitl {
 // landing into the box. The truth is used for nothing but the score and the
 // pictures: how far off the spot the aircraft was when it got back on the
 // VIO alone, and how far after the camera found it.
+// A station trip's pack unless --battery says another: some 730 s in the air. (SITL's own 3300 lasts 400, less than the
+// 1.6 km route takes in wind.) A real one this big weighs 350 g more than a 3000 one, which SITL's aircraft does not feel.
+constexpr float kTripMah = 6000.f;
+
 struct SortieArgs {
     std::string operatorSteps;     // --gcs-mission: the operator's script
     std::string video;             // --video
@@ -91,7 +95,7 @@ struct SortieArgs {
     // for faultFor s (0: for good).
     std::string fault;
     float faultAt = 60.f, faultFor = 0.f;
-    float batteryMah = 0.f;           // --battery: the pack's real charge (0: SITL's own, some 400 s of flight)
+    float batteryMah = 0.f;           // --battery: the pack's real charge (0: kTripMah)
 };
 
 // After the plant is connected and the FlightShow built (its world). 0: the

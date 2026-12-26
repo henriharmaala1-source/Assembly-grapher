@@ -78,6 +78,12 @@ public:
         // 60: up it went, 92 % at 24 m, and 26 m downwind into a tree on the way back down. Between these
         // it feels on, feelMaxS at most, and goes with this much or less.
         double feelUnsure = 0.55, feelSure = 1.0, feelMaxS = 20, feelGo = 0.70;
+        // ONCE ROUND THE BOX BEFORE IT GOES. The camera knows ground it has seen, from about where it saw
+        // it, and it had seen a strip: of the looks that failed on 49 trips three in four were more than 20 m
+        // to the side of that (2026-12-26). A circle this many times its height wide, within these; then the mission.
+        double lapPerM = 1.25, lapMinM = 20, lapMaxM = 40;      // lapMaxM 0: never
+        double lapCharge = 0.6;     // ...with this much in the pack at least
+        double lapMaxS = 150;       // ...and no longer than this
         double windHard = 0.9;      // ...or more than this for windUseS: at once, there may be no way back in a moment.
         double upFromM = 8;         // still over the box, on the way up
         double windDownM = 4;       // ...then the marker is read from here: 0.6 of the wind it was turned back by
@@ -108,14 +114,21 @@ public:
         double lostMarkerUpM = 2;   // ...from higher than this: not landing
         double blindS = 2;          // no position from the camera for this long
         double seeS = 1;            // ...and again for this long
-        double homeCharge = 0.25;   // on the mission with this left at most: home...
+        // DARK FOR THIS LONG IT IS NOT COMING BACK: down, slowly, against the wind (Phase::DARK).
+        // It used to hold until the battery's end, and in gusts it slides the whole while: in 150 blind
+        // spells 62 m off after a minute, 178 after three. It ends away from its box either way.
+        double blindDownS = 60;
+        double homeCharge = 0.15;   // on the mission with this left at most: home...
         double homeReserve = 0.06;  // ...or with this more than the way home, homeS of looking and coming down take,
         // ...and homeSperM longer for every metre flown, homeSmax at most: the longer the trip the farther
         // off, the longer the looking. (Region 3, a small pack: home by the rule, 33 m off, 35 s to look,
         // into a tree. In home_search_check's world, against a wind, the box 15-25 m beyond where it
         // thinks home is: found 60 times of 60, 40 without this; 30 m: 35 and 12; 40 m: 6 and 0.)
-        double homeS = 25, homeSperM = 0.2, homeSmax = 60;
-        double homeMps = 2.5;       // ...the way home at this: 5 m/s, and it may be upwind. (By what a metre had
+        // THE RISK IS CHOSEN: 0.2 s a metre and 60 at most brought six trips of seven home before their
+        // route was flown, with 30-54 % left. Half of that now, by choice of the one who flies it (2026-12-26):
+        // more of the route, less time to look.
+        double homeS = 25, homeSperM = 0.1, homeSmax = 30;
+        double homeMps = 3.0;       // ...the way home at this: 5 m/s, and it may be upwind. (By what a metre had
                                     // taken on the way out a trip turned with 60 % left and docked with 40.)
         double homeTreesMps = 1.2;  // ...and at this where it has had to stop for trees: the way back is the same wood
         double emptyCharge = 0.10;  // off the mission: down, gently, here; sooner if the way down needs more than
@@ -143,7 +156,7 @@ public:
         double resumeBlindS = 15;   // ...and blind for less than this, all told: 20 s of it are 20-40 m off, count
                                     // as one may, and what is left in the battery is for finding the box
     };
-    enum class Phase { IDLE, BLIND, LOOK, RINGS, GOTO, DOWN, LAND, HOVER, YIELDED, RESUME, BACK, EMPTY, AROUND, FEEL };
+    enum class Phase { IDLE, BLIND, LOOK, RINGS, GOTO, DOWN, LAND, HOVER, YIELDED, RESUME, BACK, EMPTY, AROUND, FEEL, DARK, LAP };
     enum class Mode { NONE, GUIDED, ALT_HOLD, LAND, MISSION, BRAKE };   // what the FC should be in; NONE: leave it
     enum class FcMode { MISSION, GUIDED, ALT_HOLD, LAND, OTHER, BRAKE };   // MISSION: AUTO or RTL
 
@@ -186,7 +199,8 @@ public:
                                   "going to the box", "down to the marker", "landing on the marker",
                                   "BOX NOT FOUND: hovering", "yielded",
                                   "back to the mission", "back the way it came",
-                                  "BATTERY AT ITS END: coming down here", "round something in the way", "over the box, feeling the wind"};
+                                  "BATTERY AT ITS END: coming down here", "round something in the way", "over the box, feeling the wind",
+                                  "CAMERA DEAD: coming down here", "once round the box, learning the ground"};
         return k[int(p)];
     }
     bool steering() const { return ph_ != Phase::IDLE && ph_ != Phase::YIELDED && ph_ != Phase::RESUME; }
@@ -196,6 +210,10 @@ public:
     double offE() const { return offE_; }
     double offN() const { return offN_; }
     bool corrected() const { return corrected_; }
+
+    // This program came up with the aircraft already flying. In GUIDED or BRAKE that is where the one
+    // before it left it, steering (a lap, a search): nobody else will end it. Home.
+    void startedInAir() { inAir_ = true; }
 
     Out step(const In& s) {
         Out o;
@@ -233,7 +251,7 @@ public:
             guard.see(s.t, s.e, s.n, s.heading, *s.ring);
             const double sp = std::hypot(s.vE, s.vN);
             const bool going = ph_ == Phase::IDLE ? s.fc == FcMode::MISSION
-                                                  : ph_ == Phase::RINGS || ph_ == Phase::GOTO || (ph_ == Phase::HOVER && !stuck_) || (ph_ == Phase::AROUND && step_ == Step::GO);
+                                                  : ph_ == Phase::RINGS || ph_ == Phase::GOTO || ph_ == Phase::LAP || (ph_ == Phase::HOVER && !stuck_) || (ph_ == Phase::AROUND && step_ == Step::GO);
             // (Setting off on a step it still slides the way it was pushed: the step counts.)
             const double course = ph_ == Phase::AROUND && sp < 1.5 ? goYaw_ : std::atan2(s.vE, s.vN) / kDeg;
             threat_ = going && s.up > 3 && sp > 0.7 && guard.threat(s.e, s.n, course, sp, ph_ == Phase::AROUND) ? threat_ + 1 : 0;
@@ -293,6 +311,20 @@ public:
                 return o;
             }
         }
+        if (std::fabs(s.up - lapUp_) > 0.7) { lapUp_ = s.up; lapUpT_ = s.t; }
+        // (At its height for a moment, and off: the climb is over, and 8 m from the box any line is clear of it.)
+        if (onMission && !lapped_ && !away_ && p_.lapMaxM > 0 && raw > 8 && s.valid && !s.homeward && s.up > p_.upFromM && s.t - lapUpT_ > 1.0) {
+            lapped_ = true;
+            const double r = std::clamp(p_.lapPerM * s.up, p_.lapMinM, p_.lapMaxM);
+            if (raw < r && (s.charge < 0 || s.charge >= p_.lapCharge)) {
+                begin_(s);
+                lap_.clear(); lw_ = 0; lapUp_ = s.up;
+                const double a0 = std::atan2(e(s), n(s));
+                for (int i = 0; i <= 16; ++i) lap_.push_back({r * std::sin(a0 + kTurn * i / 16), r * std::cos(a0 + kTurn * i / 16)});
+                enter_(Phase::LAP, s.t);
+                o.say = "once round the box at " + std::to_string(int(std::lround(r))) + " m, learning the ground";
+            }
+        }
         const bool steady = !s.homeward && windSeenS_ >= 0.8 * p_.windMeanS && windMean_ > p_.windUse;
         if (onMission && (windy_ >= p_.windUseS || steady)) {
             const double use = steady ? windMean_ : s.windUse;
@@ -310,6 +342,17 @@ public:
                 rings_(s);
                 o.say = what + "off the mission, home";
             }
+            return o;
+        }
+        inAirS_ = inAir_ && ph_ == Phase::IDLE && s.valid && (s.fc == FcMode::GUIDED || s.fc == FcMode::BRAKE) ? inAirS_ + dt : 0;
+        if (s.fc == FcMode::MISSION) inAir_ = false;
+        if (inAirS_ > 2) {
+            inAir_ = false;
+            begin_(s);
+            enter_(Phase::RINGS, s.t);
+            rings_(s);
+            asked_ = Mode::GUIDED; had_ = false; o.mode = Mode::GUIDED;
+            o.say = "in the air and left steering by the one before: home from here";
             return o;
         }
         if (ph_ == Phase::IDLE) {
@@ -356,7 +399,7 @@ public:
         }
         if (ph_ == Phase::RESUME) {
             if (s.fc == FcMode::MISSION) { ph_ = Phase::IDLE; asked_ = Mode::NONE; had_ = false; began_ = 0; windT_ = -1; return o; }
-            if (s.fc != FcMode::ALT_HOLD && s.fc != FcMode::GUIDED) { ph_ = Phase::YIELDED; o.say = "the mode was changed: yielding"; return o; }
+            if (s.fc != FcMode::ALT_HOLD && s.fc != FcMode::GUIDED && s.fc != FcMode::BRAKE) { ph_ = Phase::YIELDED; o.say = "the mode was changed: yielding"; return o; }
             o.mode = Mode::MISSION;
             return o;
         }
@@ -368,21 +411,33 @@ public:
         const bool toBox = ph_ == Phase::GOTO && corrected_ && std::hypot(e(s), n(s)) < emptyGo_(s);
         // (Asked again on the way it is as high as before, and nearer: what was near enough stays so.)
         // Coming down already when the ground is known after all: the same, once.
-        if (ph_ == Phase::EMPTY && landNow_) take_(s);      // (on its way to open ground too)
-        if (ph_ == Phase::EMPTY && landNow_ && !late_ && !s.marker && believed_ && !fixes_.empty() && s.t - fixes_.back().t < 2.0 &&
+        if (downHere_() && landNow_) take_(s);      // (on its way to open ground too)
+        if (downHere_() && landNow_ && !late_ && !s.marker && believed_ && !fixes_.empty() && s.t - fixes_.back().t < 2.0 &&
             std::hypot(e(s), n(s)) < emptyGo_(s) && s.up > downUp_() + 4) {
             late_ = true;
+            searchUp_ = std::min(searchUp_, s.up);          // (it is on its way down: not up again under what it has not seen)
             going_ = false;
             emptyS_ = 0;
             enter_(Phase::GOTO, s.t);
             o.say = "the camera knows this ground after all: down over the box, " + std::to_string(int(std::hypot(e(s), n(s)))) + " m";
         }
-        if (emptyS_ >= p_.chargeS + (toBox ? emptyGo_(s) / p_.emptyMps : 0) && ph_ != Phase::EMPTY && ph_ != Phase::LAND && (ph_ != Phase::DOWN || (crown_ > 2 && !s.marker))) {      // (DOWN is on its way down, over the box -- unless it is held up over a treetop: that would hover till it fell)
+        if (emptyS_ >= p_.chargeS + (toBox ? emptyGo_(s) / p_.emptyMps : 0) && !downHere_() && ph_ != Phase::LAND && (ph_ != Phase::DOWN || (crown_ > 2 && !s.marker))) {      // (DOWN is on its way down, over the box -- unless it is held up over a treetop: that would hover till it fell)
             enter_(Phase::EMPTY, s.t);
             landNow_ = blind_ < p_.blindS;
             going_ = landNow_ && openNear_(s);
             o.say = going_ ? "THE BATTERY IS AT ITS END and the box not found: to open ground it has seen, " + std::to_string(int(std::hypot(openE_ - s.e, openN_ - s.n))) + " m, and down" : landNow_ ? "THE BATTERY IS AT ITS END and the box not found: landing here, it would fall"
                              : "THE BATTERY IS AT ITS END and the camera blind: down slowly here, it would fall";
+        }
+        if (ph_ == Phase::BLIND && s.t - t0_ >= p_.blindDownS - p_.blindS && sees_ <= 0) {
+            enter_(Phase::DARK, s.t);
+            landNow_ = false;
+            o.say = "THE CAMERA IS NOT COMING BACK, " + std::to_string(int(std::lround(p_.blindDownS))) + " s dark: down slowly here";
+        }
+        // It does see again: from up here home, as after any blind spell. Lower it is among whatever
+        // stands there, and slid on the way down: not up again, it cannot look up. Down here, seeing.
+        if (ph_ == Phase::DARK && !landNow_ && sees_ >= p_.seeS) {
+            if (s.up >= tripUp_ - 3.0) enter_(Phase::BLIND, s.t);
+            else { landNow_ = true; o.say = "the camera sees again, low: landing here"; }
         }
         // SEEING, not just anywhere: over the nearest ground the trip found even (over
         // trees the rangefinder jumps). Straight down it came through a spruce (region 3).
@@ -414,10 +469,10 @@ public:
                 return o;
             }
         }
-        if (ph_ == Phase::EMPTY && !landNow_ && (blind_ <= 0 || (s.agl >= 0 && s.agl < p_.nearGroundM))) landNow_ = true;
+        if (downHere_() && !landNow_ && (sees_ >= p_.seeS || (s.agl >= 0 && s.agl < p_.nearGroundM))) landNow_ = true;
         // Taken back by someone: only once the mode asked for had arrived.
-        const Mode want = ph_ == Phase::BLIND || (ph_ == Phase::EMPTY && !landNow_) ? Mode::ALT_HOLD
-                        : ph_ == Phase::LAND || ph_ == Phase::EMPTY ? Mode::LAND
+        const Mode want = ph_ == Phase::BLIND || (downHere_() && !landNow_) ? Mode::ALT_HOLD
+                        : ph_ == Phase::LAND || downHere_() ? Mode::LAND
                         : ph_ == Phase::AROUND && step_ == Step::STOP ? Mode::BRAKE : Mode::GUIDED;
         const bool isIt = (want == Mode::ALT_HOLD && s.fc == FcMode::ALT_HOLD) || (want == Mode::LAND && s.fc == FcMode::LAND) ||
                           (want == Mode::GUIDED && s.fc == FcMode::GUIDED) || (want == Mode::BRAKE && s.fc == FcMode::BRAKE);
@@ -429,12 +484,12 @@ public:
             return o;
         }
         o.mode = isIt ? Mode::NONE : want;
-        if (ph_ == Phase::EMPTY) { o.sink = !landNow_; return o; }
+        if (downHere_()) { o.sink = !landNow_; return o; }
 
         take_(s);
         const double pe = e(s), pn = n(s);
         if (ph_ != Phase::BLIND && ph_ != Phase::LAND && blind_ >= p_.blindS) {
-            fromMission_ = ph_ == Phase::AROUND && after_ == Phase::IDLE;
+            fromMission_ = ph_ == Phase::LAP || (ph_ == Phase::AROUND && (after_ == Phase::IDLE || after_ == Phase::LAP));
             enter_(Phase::BLIND, s.t);
             o.say = "the camera is blind: holding level";
             o.mode = Mode::ALT_HOLD;
@@ -449,6 +504,19 @@ public:
         }
         switch (ph_) {
         case Phase::FEEL: to_(o, feelE_, feelN_, feelUp_); break;
+        case Phase::LAP: {
+            while (lw_ < lap_.size() && std::hypot(pe - lap_[lw_].first, pn - lap_[lw_].second) < 5.0) ++lw_;
+            const bool low = lowS_ >= p_.chargeS || steady;
+            if (lw_ >= lap_.size() || s.t - t0_ > p_.lapMaxS || low) {
+                o.say = lw_ >= lap_.size() ? "round the box: on with the mission" : "enough of the lap: on with the mission";
+                enter_(Phase::RESUME, s.t);
+                o.mode = Mode::MISSION;
+                asked_ = Mode::MISSION; had_ = false;
+                return o;
+            }
+            to_(o, lap_[lw_].first, lap_[lw_].second, lapUp_);
+            break;
+        }
         case Phase::BLIND:
             if (sees_ < p_.seeS) return o;
             o.mode = Mode::GUIDED;
@@ -609,6 +677,16 @@ private:
                     return;
                 }
             }
+            // Trees on the lap: past the first ones, on to the next corner; more of them, and that was the lap.
+            if (after_ == Phase::LAP) {
+                ++lw_;
+                if (++lapStops_ > 4 || lw_ >= lap_.size()) {
+                    enter_(Phase::RESUME, s.t);
+                    asked_ = Mode::MISSION; had_ = false; o.mode = Mode::MISSION;
+                    o.say = "trees on the lap: on with the mission";
+                    return;
+                }
+            }
             if (after_ == Phase::IDLE && treetops_ > p_.maxTreetops) {
                 begin_(s);
                 enter_(Phase::RINGS, s.t);
@@ -643,6 +721,12 @@ private:
                     stuck_ = true; holdE_ = e(s); holdN_ = n(s);
                     enter_(Phase::HOVER, s.t);
                     o.say = "NO WAY PAST IT, sixty times over: hovering here, not landing";
+                    return;
+                }
+                if (after_ == Phase::LAP) {
+                    enter_(Phase::RESUME, s.t);
+                    asked_ = Mode::MISSION; had_ = false; o.mode = Mode::MISSION;
+                    o.say = "no way past it: that was the lap, on with the mission";
                     return;
                 }
                 if (after_ == Phase::RINGS && wp_ < ring_.size()) ++wp_;          // that corner of the search is in a tree
@@ -685,12 +769,13 @@ private:
     }
     // Its nose where it is going, before it goes there.
     void look_(Out& o, const In& s) {
-        if (!o.target || (ph_ != Phase::RINGS && ph_ != Phase::GOTO && ph_ != Phase::BACK && ph_ != Phase::HOVER) || !seesAhead_) { aimT_ = -1; return; }
+        if (!o.target || (ph_ != Phase::RINGS && ph_ != Phase::GOTO && ph_ != Phase::BACK && ph_ != Phase::HOVER && ph_ != Phase::LAP) || !seesAhead_) { aimT_ = -1; return; }
         const double dE = o.e - e(s), dN = o.n - n(s);
         if (std::hypot(dE, dN) < 3) return;
         o.turn = true;
         o.yaw = std::atan2(dE, dN) / kDeg;
-        if (std::fabs(AheadGuard::wrap(o.yaw - s.heading)) < 25) { aimT_ = -1; return; }
+        if (std::fabs(AheadGuard::wrap(o.yaw - s.heading)) < (ph_ == Phase::LAP ? 38 : 25)) {      // (round the lap it turns as it goes: the camera sees 43 to each side)
+            aimT_ = -1; return; }
         if (aimT_ < 0) { aimT_ = s.t; aimE_ = s.e; aimN_ = s.n; }
         if (s.t - aimT_ < 6) to_(o, aimE_ + offE_, aimN_ + offN_, o.up);
     }
@@ -737,6 +822,7 @@ private:
         for (const T& q : track_) if (std::hypot(q.e - s.e, q.n - s.n) <= p_.colM) u = std::max(u, q.up);
         return u;
     }
+    bool downHere_() const { return ph_ == Phase::EMPTY || ph_ == Phase::DARK; }
     double emptyGo_(const In& s) const {
         const double saved = std::max(0.0, s.up - p_.downUpM) * (1 / p_.downMps - 1 / p_.flyDownMps);
         return std::min(p_.emptyGoMaxM, p_.emptyMps * (p_.emptyGoS + saved));
@@ -806,6 +892,12 @@ private:
     double feelE_ = 0, feelN_ = 0, feelUp_ = 0, feelSum_ = 0, feelN2_ = 0, feelHard_ = 0;
     double windMean_ = 0, windSeenS_ = 0;
     double nowE_ = 0, nowN_ = 0, nowT_ = -1;
+    std::vector<std::pair<double, double>> lap_;
+    size_t lw_ = 0;
+    bool lapped_ = false, inAir_ = false;
+    double inAirS_ = 0;
+    int lapStops_ = 0;
+    double lapUp_ = 0, lapUpT_ = 0;
     int shutAhead_ = 0;
     double unseenS_ = 0;                         // flown without the camera, all told
     double crown_ = 0, crownT_ = -1e9;           // what stood highest under it, going down

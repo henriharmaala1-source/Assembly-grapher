@@ -234,11 +234,12 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
     std::vector<float> aheadRing;
     bool broken = false;     // --fault, now
     double lowVh = 0, lowVd = 0;                // the last speeds before the ground: how it came down
-    if (a.batteryMah > 0.f) {
-        plant.fc().setParam("SIM_BATT_CAP_AH", a.batteryMah / 1000.f);
-        plant.fc().setParam("BATT_CAPACITY", a.batteryMah);
-        plant.fc().setParam("BATT_CRT_MAH", 0.05f * a.batteryMah);      // the FC's own last word (kestrel_dock.parm)
-        std::printf("[sitl] BATTERY: %.0f mAh\n", double(a.batteryMah));
+    {
+        const float mah = a.batteryMah > 0.f ? a.batteryMah : kTripMah;
+        plant.fc().setParam("SIM_BATT_CAP_AH", mah / 1000.f);
+        plant.fc().setParam("BATT_CAPACITY", mah);
+        plant.fc().setParam("BATT_CRT_MAH", 0.05f * mah);      // the FC's own last word (kestrel_dock.parm)
+        std::printf("[sitl] BATTERY: %.0f mAh\n", double(mah));
     }
     StationImu piImu;
     std::vector<MavlinkBackend::ImuSample> imuNew;

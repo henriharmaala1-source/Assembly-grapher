@@ -315,8 +315,9 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         asked for.
         THE BATTERY: it breaks off for home while the charge lasts for the way,
         and at 10 % with no box found it comes down under control rather than
-        fall. --battery 1200 (the window: "battery ...") flies a small pack that
-        really empties. BREAKING SOMETHING ON SUCH A TRIP (the window: "nothing
+        fall. The pack is 6000 mAh; --battery 1200 (the window: "battery ...")
+        flies a small one that really empties. It circles its box once before
+        it sets off, to know the ground there again. BREAKING SOMETHING ON SUCH A TRIP (the window: "nothing
         breaks", clicked on): --fault belly-stop@60 turns the downward camera
         black 60 s after lift-off, for good, belly-stop@60:20 for 20 s;
         companion-crash@60 stops everything the Pi sends.

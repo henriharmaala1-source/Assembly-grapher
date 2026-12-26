@@ -100,6 +100,7 @@ void StationTrip::restart_() {
     d0_ = padYaw_ = up_ = flown_ = lastE_ = lastN_ = 0;
     liftT_ = -1;
     mkOffE_ = mkOffN_ = lastOdoE_ = lastOdoN_ = atE_ = atN_ = 0;
+    lapFlown_ = seenT_ = 0;
     lastLearnT_ = lastLookT_ = lastSendT_ = lookLogT_ = -1e9;
     shiftE_ = shiftN_ = lastOffE_ = lastOffN_ = 0;
     shiftT_ = -1;
@@ -124,6 +125,7 @@ void StationTrip::lateStart_(double t) {
     flown_ = 100;
     lastE_ = tel.localE; lastN_ = tel.localN;
     padYaw_ = 0;
+    home_->startedInAir();
     tell_(fmt("STARTED IN THE AIR, %.0f E %.0f N of the box by ArduPilot, %.0f m up: on from there", double(tel.localE), double(tel.localN), up_));
 }
 
@@ -259,17 +261,23 @@ void StationTrip::post_(Job j) {
 
 // LEARNED ON THE WAY UP AND OVER THE BOX, where the marker has just said where it is; and on
 // the first of the trip, the drift still small: only what lies outside the box's own ground.
+// And round the box once (HomeSearch's lap): from the side the same crowns lean another way, and
+// they are learned from there too, all but those right by the box.
 // A trip came back 34 m off beside trees and never had known ground in view (region 4). The
 // camera blind once, the position is a guess: no more.
 void StationTrip::learn_(double t) {
-    if (flown_ >= 8.0 && !odo_->valid()) learnTrip_ = false;
     Job j;
     j.grey = grey_; j.t = t;
     if (up_ > 3.0 && flown_ < 8.0 && t - lastLearnT_ >= 0.7) {
         lastLearnT_ = t;
         j.pose = pose_();
         post_(std::move(j));
-    } else if (learnTrip_ && home_->phase() == Phase::IDLE && up_ > 8.0 && flown_ >= 8.0 && flown_ < 70.0 && t - lastLearnT_ >= 1.0) {
+    } else if (learnTrip_ && home_->phase() == Phase::LAP && t - lastLearnT_ >= 0.8) {
+        lastLearnT_ = t; lapFlown_ = flown_;
+        j.pose = pose_();
+        j.holeM = 0.5 * up_;
+        post_(std::move(j));
+    } else if (learnTrip_ && home_->phase() == Phase::IDLE && up_ > 8.0 && flown_ >= 8.0 && flown_ < std::max(70.0, lapFlown_ + 45.0) && t - lastLearnT_ >= 1.0) {
         lastLearnT_ = t;
         j.pose = pose_();
         j.holeM = 1.1 * up_;
@@ -281,7 +289,7 @@ void StationTrip::look_(double t) {
     // On the way too, where the odometry may be wrong enough to be near home: once a second.
     const bool passing = home_->phase() == Phase::IDLE && flown_ > 60.0 &&
                          std::hypot(odo_->e(), odo_->n()) < 40.0 + 0.25 * flown_;
-    if (!(home_->steering() || passing) || home_->phase() == Phase::LAND || t - lastLookT_ < (passing ? 1.0 : 0.5)) return;
+    if (!(home_->steering() || passing) || home_->phase() == Phase::LAND || home_->phase() == Phase::LAP || t - lastLookT_ < (passing ? 1.0 : 0.5)) return;
     lastLookT_ = t;
     Job j;
     j.look = true; j.grey = grey_; j.pose = pose_(); j.t = t; j.odoE = odo_->e(); j.odoN = odo_->n();
@@ -394,7 +402,7 @@ void StationTrip::frame(double t, const Frame& f, Link& link) {
         }
         double mkE = 0, mkN = 0;
         const bool marker = lifted_ && odo_->started() &&
-                            (flown_ > 20.0 || (home_->steering() && home_->phase() != Phase::FEEL)) &&
+                            (flown_ > 20.0 || (home_->steering() && home_->phase() != Phase::FEEL)) && home_->phase() != Phase::LAP &&
                             fromPad_(f.sense, std::max(0.3, odo_->rangefinder()), mkE, mkN);
         if (marker && !markerSeen_) {
             markerSeen_ = true;
@@ -428,8 +436,10 @@ void StationTrip::frame(double t, const Frame& f, Link& link) {
             // As far as it may lean (ATC_ANGLE_MAX). It was 12 deg, and 12 m/s of wind takes
             // more than that to stand in. The projection knows the lean.
             const bool level = std::hypot(odo_->imuRoll(), odo_->imuPitch()) < 33.0;
+            // (For a second it coasts, good to some decimetres: over trees that happens, and it cost the rest of the lap.)
+            if (odo_->valid()) seenT_ = t;
+            else if (flown_ >= 8.0 && t - seenT_ > 1.0) learnTrip_ = false;
             if (odo_->valid() && level) { learn_(t); look_(t); }
-            else if (flown_ >= 8.0 && !odo_->valid()) learnTrip_ = false;
             home_step_(t, f, link, anchored, marker, mkE, mkN);
         }
     }

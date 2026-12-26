@@ -867,7 +867,7 @@ constexpr int NSITL_FAULT = 9;
 // A station trip's own: for 20 s, or for good; and a pack that runs out.
 const char* SITL_TFAULT[] = {"", "belly-stop@60:20", "belly-stop@60", "companion-crash@60"};
 const char* SITL_TFAULT_NAME[] = {"nothing breaks", "camera dead 20 s", "camera dead for good", "the Pi dies"};
-const char* SITL_BATT[] = {"", "1200", "800"};
+const char* SITL_BATT[] = {"", "3300", "1200", "800"};
 const char* SITL_FLIMIT[] = {"5", "10", "15"};
 const char* SITL_FWHEN[] = {"", "moving", "still"};
 const char* SITL_GPS[] = {"", "0", "1", "2.5"};
@@ -2522,7 +2522,7 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
                       ID_S_VIODEPTH, c.sVioFused});
     else if (c.trip())             // nor has the station's trip on the VIO: its battery
         bs.push_back({cv::Rect(x + 210, 492, 180, 36), c.sBatt ? std::string("battery ") + SITL_BATT[c.sBatt] + " mAh"
-                                                               : std::string("battery: SITL's own"), ID_S_BATT, c.sBatt != 0});
+                                                               : std::string("battery: 6000 mAh"), ID_S_BATT, c.sBatt != 0});
     else
         bs.push_back({cv::Rect(x + 210, 492, 180, 36),
                       c.sGps ? std::string("GNSS drift ") + SITL_GPS[c.sGps] + " m" : std::string("GNSS drift: default"),
@@ -3186,7 +3186,7 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_S_PIPROG)  { c.sPiProg = !c.sPiProg; return; }
     if (id == ID_S_LEAN)    { c.sLean = !c.sLean; return; }
     if (id == ID_S_AHEAD)   { c.sNoAhead = !c.sNoAhead; return; }
-    if (id == ID_S_BATT)    { c.sBatt = (c.sBatt + 1) % 3; return; }
+    if (id == ID_S_BATT)    { c.sBatt = (c.sBatt + 1) % 4; return; }
     if (id == ID_S_WIND)    { c.sWind = (c.sWind + 1) % 3; return; }
     if (id == ID_S_AP)     { c.sAp = !c.sAp; return; }
     if (id == ID_S_PLACE)  { c.sHome = c.sHome + 1 >= int(g_mapDirs.size()) ? -1 : c.sHome + 1; return; }
@@ -3786,7 +3786,7 @@ int check() {
                 c.sSortie = 2; c.sTrip = 1; c.sVioFused = true; c.sVioOwnHdg = true; c.sVioNoScale = true; c.sWind = 1; c.sIdeal = true;
             }
             // The station's trip without GPS, broken on the way and on a small pack.
-            if (variant == 1) { c.sSortie = 3; c.sEst = 4; c.sDock = 0; c.sFault = 0; c.sTFault = 2; c.sBatt = 1; }
+            if (variant == 1) { c.sSortie = 3; c.sEst = 4; c.sDock = 0; c.sFault = 0; c.sTFault = 2; c.sBatt = 2; }
             c.gOsmOnly = variant == 2 ? 1 : -1;
             // gcs: the live link in variant 0 (every button clicked there),
             // a replay in 1, the map fetch in 2 (around a .tlog's home, with

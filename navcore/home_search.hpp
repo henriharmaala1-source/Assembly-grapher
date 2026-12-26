@@ -213,7 +213,7 @@ public:
 
     // This program came up with the aircraft already flying. In GUIDED or BRAKE that is where the one
     // before it left it, steering (a lap, a search): nobody else will end it. Home.
-    void startedInAir() { inAir_ = true; }
+    void startedInAir() { inAir_ = lapped_ = true; }
 
     Out step(const In& s) {
         Out o;
@@ -313,10 +313,11 @@ public:
         }
         if (std::fabs(s.up - lapUp_) > 0.7) { lapUp_ = s.up; lapUpT_ = s.t; }
         // (At its height for a moment, and off: the climb is over, and 8 m from the box any line is clear of it.)
-        if (onMission && !lapped_ && !away_ && p_.lapMaxM > 0 && raw > 8 && s.valid && !s.homeward && s.up > p_.upFromM && s.t - lapUpT_ > 1.0) {
+        if (onMission && !lapped_ && p_.lapMaxM > 0 && raw > 8 && s.valid && !s.homeward && s.up > p_.upFromM && s.t - lapUpT_ > 1.0) {
             lapped_ = true;
             const double r = std::clamp(p_.lapPerM * s.up, p_.lapMinM, p_.lapMaxM);
-            if (raw < r && (s.charge < 0 || s.charge >= p_.lapCharge)) {
+            // (Not by what it has flown: a tree 6 m from the box and 40 m of stepping round it, and two trips of four went without.)
+            if (raw < r + 15 && (s.charge < 0 || s.charge >= p_.lapCharge)) {
                 begin_(s);
                 lap_.clear(); lw_ = 0; lapUp_ = s.up;
                 const double a0 = std::atan2(e(s), n(s));

@@ -240,6 +240,7 @@ public:
         lowS_ = s.charge >= 0 && s.charge < std::max(p_.homeCharge, p_.homeReserve + down + perS * (p_.homeS + std::min(p_.homeSmax, p_.homeSperM * flown_) + raw / (treetops_ >= 3 ? p_.homeTreesMps : p_.homeMps))) ? lowS_ + dt : 0;
         emptyS_ = s.charge >= 0 && s.charge < std::max(p_.emptyCharge, p_.lastCharge + down) ? emptyS_ + dt : 0;
         blind_ = s.valid || s.marker ? 0 : blind_ + dt;
+        if (s.agl >= 0) floor_ = std::min(floor_ + 0.1 * dt, s.up - s.agl);      // (it forgets: 3 m in half a minute)
         if (!s.valid && !s.marker) unseenS_ += dt;
         sees_ = s.valid || s.marker ? sees_ + dt : 0;
 
@@ -470,7 +471,11 @@ public:
                 return o;
             }
         }
-        if (downHere_() && !landNow_ && (sees_ >= p_.seeS || (s.agl >= 0 && s.agl < p_.nearGroundM))) landNow_ = true;
+        // A CROWN 2.5 m UNDER IT IS NOT THE GROUND. Told LAND there, 17 m up, the FC levelled it, and level it
+        // went with the wind through the treetops (region 5, 2026-12-26). The ground is what was lowest
+        // under it lately; or this near for 5 s: whatever it is, it is sitting on it.
+        nearS_ = s.agl >= 0 && s.agl < p_.nearGroundM ? nearS_ + dt : 0;
+        if (downHere_() && !landNow_ && (sees_ >= p_.seeS || nearS_ > 5 || (nearS_ > 0 && s.up - floor_ < p_.nearGroundM + 1))) landNow_ = true;
         // Taken back by someone: only once the mode asked for had arrived.
         const Mode want = ph_ == Phase::BLIND || (downHere_() && !landNow_) ? Mode::ALT_HOLD
                         : ph_ == Phase::LAND || downHere_() ? Mode::LAND
@@ -897,6 +902,7 @@ private:
     size_t lw_ = 0;
     bool lapped_ = false, inAir_ = false;
     double inAirS_ = 0;
+    double floor_ = 1e9, nearS_ = 0;             // the lowest ground under it lately, over the box's
     int lapStops_ = 0;
     double lapUp_ = 0, lapUpT_ = 0;
     int shutAhead_ = 0;

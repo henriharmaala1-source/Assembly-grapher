@@ -340,6 +340,10 @@ What is left:
   on the gusts, high-passed over 8, 15 and 30 s, made it no better. So it waits a minute now
   and comes down, slowly, against the wind it knows (`Phase::DARK`); seeing again before it is
   3 m lower it goes home, lower down it lands where it is.
+  Flown (313, region 5, 6 m/s): blind over the lap, 25-30 m a minute from the lull, 4 m/s in a
+  gust, 57 m further off by the time it came down; then a crown 2.5 m under it was taken for the
+  ground, 17 m up, and it was told LAND, which is level: through two treetops and down 245 m
+  away. It asks for LAND only near the lowest ground it has lately seen now.
 - **The position itself** still goes 10-50 m off on a trip. The search makes up
   for it; it is not cured.
 - **The ground not known again in a wood** (region 1, 2026-12-26): 53 m off, 100 s of

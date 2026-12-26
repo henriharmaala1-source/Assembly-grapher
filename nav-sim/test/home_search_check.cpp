@@ -40,7 +40,7 @@ struct World {
     bool   trees = false;              // jagged under it, but for a clearing round (40, y)
     bool   lookAlike = false;          // the memory answers everywhere, each time somewhere else
 };
-struct End { P ph; double e, n, up, t, minUpUnfound; int modeAlt; bool landed; int resumed; double blindClimb; std::string said; double farthest; double crown = 99; double top = 0; };
+struct End { P ph; double e, n, up, t, minUpUnfound; int modeAlt; bool landed; int resumed; double blindClimb; std::string said; double farthest; double crown = 99; double top = 0; double landUp = -1; };
 static End fly(const World& w, const HomeSearch::Params& prm = {}) {
     HomeSearch hs(prm);
     HomeSearch::In s;
@@ -80,7 +80,7 @@ static End fly(const World& w, const HomeSearch::Params& prm = {}) {
         if (!o.say.empty()) { r.said += o.say + "; "; if (std::getenv("V")) std::printf("%.0f s (%.0f,%.0f,%.0f) %s\n", t, e, n, up, o.say.c_str()); }
         if (o.mode == HomeSearch::Mode::GUIDED) mode = HomeSearch::FcMode::GUIDED;
         if (o.mode == HomeSearch::Mode::ALT_HOLD) { mode = HomeSearch::FcMode::ALT_HOLD; ++r.modeAlt; }
-        if (o.mode == HomeSearch::Mode::LAND) mode = HomeSearch::FcMode::LAND;
+        if (o.mode == HomeSearch::Mode::LAND) { mode = HomeSearch::FcMode::LAND; if (r.landUp < 0) r.landUp = up; }
         if (o.mode == HomeSearch::Mode::MISSION) { mode = HomeSearch::FcMode::MISSION; ++r.resumed; }
         double te = e, tn = n, tu = up;
         if (mode == HomeSearch::FcMode::MISSION) { te = w.driftE + w.fcOffE; tn = w.driftN; if (std::hypot(te - e, tn - n) < 3) tu = 0; }    // home as the FC has it, and down
@@ -201,6 +201,7 @@ int main() {
     { World w; w.driftE = 10; w.blindFrom = 5; w.blindTo = 55; const End r = fly(w); check("blind for 50 s: level all that time, then home", r.landed && std::hypot(r.e, r.n) < 0.5, str(r)); }
     // DARK FOR A MINUTE: down where it is, not till the battery's end.
     { World w; w.driftE = 10; w.blindFrom = 5; w.blindTo = 9999; const End r = fly(w); check("blind for good: a minute level, then down slowly", r.landed && r.ph == P::DARK && r.t > 5 + 60 && r.t < 5 + 60 + 50, str(r)); }
+    { World w; w.driftE = 10; w.trees = true; w.blindFrom = 5; w.blindTo = 9999; const End r = fly(w); check("...over a wood: a crown under it is not the ground, no LAND up there", r.landed && r.landUp < 4, str(r) + ", LAND from " + std::to_string(r.landUp).substr(0, 4) + " m"); }
     { World w; w.driftE = 10; w.blindFrom = 5; w.blindTo = 67; const End r = fly(w); check("...seeing again before it is lower than its trip: home", r.landed && std::hypot(r.e, r.n) < 0.5 && r.said.find("NOT COMING BACK") != std::string::npos, str(r)); }
     { World w; w.driftE = 60; w.blindFrom = 5; w.blindTo = 78; const End r = fly(w); check("...seeing again low: down there, seeing, and not up again", r.landed && r.ph == P::DARK && r.said.find("low: landing here") != std::string::npos && std::hypot(r.e, r.n) > 20, str(r)); }
     { World w; w.driftE = 10; w.up = 28; w.blindFrom = 16; w.blindTo = 86; const End r = fly(w); check("...low, and it knows the ground: over to its box, no higher for it", r.landed && std::hypot(r.e, r.n) < 0.5 && r.said.find("after all") != std::string::npos, str(r)); }

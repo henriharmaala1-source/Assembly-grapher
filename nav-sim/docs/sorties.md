@@ -293,6 +293,11 @@ What is left:
   picture was laid out by the rangefinder, over trees a crown one second and the ground
   the next; now by the height over the box. On six regions 92 looks of 144 answered
   against 71 (the four with trees on the line: 44 of 96 against 29). Not cured: crowns lean by where they are seen from.
+- **Sure of its position, and 28 m off** (region 1, 7 m/s, same day): seven right
+  answers from the way out, "0 m off", were still counted two minutes later and outvoted
+  the first ones on the way home; "over the box by the camera", and down into a tree. An
+  answer is forgotten after 8 s without another, and in any case after 16. And going down without the
+  marker in view it stays 5 m over whatever is under it: the box stands in the open.
 - **Known, 13 m from the box, and landed beside it** (region 5, same day): the battery's
   end came eight seconds after the camera knew the ground. It goes over the box first
   now, which is also the shorter way down: `home_search_check`, 42 of 42 against 36.

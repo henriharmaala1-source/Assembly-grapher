@@ -90,6 +90,7 @@ public:
         double fixAgeS = 8;
         double downUpM = 8;         // the marker reads from here
         double markerS = 15;        // at that height without it: up again
+        double crownM = 5;          // without the marker no nearer than this to a treetop
         int    maxDowns = 3;
         double lostMarkerS = 3;     // landing without seeing it for this long...
         double lostMarkerUpM = 2;   // ...from higher than this: not landing
@@ -495,6 +496,8 @@ public:
             break;
         }
         case Phase::DOWN:
+            if (s.marker) { crown_ = 0; crownT_ = s.t; }
+            else if (s.agl >= 0 && (s.up - s.agl > crown_ || s.t - crownT_ > 3)) { crown_ = s.up - s.agl; crownT_ = s.t; }
             to_(o, 0, 0, downUp_());
             if (s.marker) { t0_ = s.t; }
             if (s.marker && std::hypot(pe, pn) < 0.8 && s.speed < 0.5 && std::fabs(s.up - downUp_()) < 1.5) {
@@ -693,7 +696,12 @@ private:
         return u;
     }
     // Down to where the marker reads -- never up to it.
-    double downUp_() const { return std::min(blown_ ? p_.windDownM : p_.downUpM, searchUp_); }
+    // And not into a tree: its box stands in the open, and without its marker in view what is under
+    // it may be anywhere. crownM over what the rangefinder has hit in the last seconds.
+    double downUp_() const {
+        const double u = blown_ ? p_.windDownM : p_.downUpM;
+        return std::min(!blown_ && crown_ > 2 ? std::max(u, crown_ + p_.crownM) : u, searchUp_);
+    }
     static void to_(Out& o, double e, double n, double up) { o.target = true; o.e = e; o.n = n; o.up = up; }
     void found_(Out& o, double t) { enter_(Phase::GOTO, t); o.say = "the camera knows this ground: going to the box"; }
     // The correction: the marker's, else the median of the looks that agree.
@@ -710,6 +718,11 @@ private:
         }
         for (const F& f : denied_)
             if (std::hypot(s.fixE - s.e - f.e, s.fixN - s.n - f.n) < p_.deniedM) return;
+        // OLD ANSWERS ARE ABOUT AN OLD DRIFT. On the mission nobody asks here between two answers, and
+        // seven from the way out ("0 m off", and right) outvoted the first ones on the way back: 28 m
+        // off, "over the box by the camera", and down into a tree (region 1, 2026-12-26).
+        if (!fixes_.empty() && s.t - fixes_.back().t > p_.fixAgeS) { fixes_.clear(); believed_ = false; }
+        while (!fixes_.empty() && s.t - fixes_.front().t > 2 * p_.fixAgeS) fixes_.pop_front();
         fixes_.push_back({s.t, s.fixE - s.e, s.fixN - s.n});
         while (int(fixes_.size()) > p_.fixes) fixes_.pop_front();
         std::vector<double> a, b;
@@ -742,6 +755,7 @@ private:
     double feelE_ = 0, feelN_ = 0, feelUp_ = 0, feelSum_ = 0, feelN2_ = 0, feelHard_ = 0;
     double windMean_ = 0, windSeenS_ = 0;
     double nowE_ = 0, nowN_ = 0, nowT_ = -1;
+    double crown_ = 0, crownT_ = -1e9;           // what stood highest under it, going down
     bool late_ = false;                          // EMPTY has gone to the box once already
     bool had_ = false, away_ = false, corrected_ = false, believed_ = false;
     double lastT_ = -1, t0_ = 0, began_ = 0, blind_ = 0, sees_ = 0, tripUp_ = 0, searchUp_ = 0, holdE_ = 0, holdN_ = 0;

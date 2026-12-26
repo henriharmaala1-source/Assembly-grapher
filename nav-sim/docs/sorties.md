@@ -313,6 +313,9 @@ What is left:
   same 6 m/s has felt 28 to 79 on 32 trips. From 55 % on it feels for up to 20 s and goes
   with 70 or less: in 9 m/s wrongly up 22 times in 100 for 34, in 6 m/s 98 as before
   (a sketch of the gusts, not flights).
+  Flown again the same: 52 % over the box, 95 at 24 m, 24 m downwind into a conifer. It
+  stops once more at 12 m now, 4 s, where the wind is nearly all there and the way back
+  is short.
 - **Two minutes among treetops of its own height** (region 8, town, 20 m up): none of 355
   looks answered 20-45 m from the box; then to open ground for want of charge, with
   the tree stop off, into a conifer, the camera knowing the ground at last and not

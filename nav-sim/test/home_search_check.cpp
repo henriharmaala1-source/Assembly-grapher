@@ -23,6 +23,7 @@ struct World {
     double fcOffE = 0;                 // the FC believes it is this far from where the odometry says
     bool   lastLeg = false;            // the FC says the mission is on its last leg
     bool   windHolds = false;          // on the mission it gets nowhere: 0.05 m/s
+    double windAloft = -1;             // ...above 8 m
     double windUse = -1;               // what standing still takes of its lean, from 3 s on
     bool   climb = false;              // it has only just left the box, straight up; then the mission takes it off
     double lostNear = 0;               // no answers within this of the box (after the first few)
@@ -39,7 +40,7 @@ struct World {
     bool   trees = false;              // jagged under it, but for a clearing round (40, y)
     bool   lookAlike = false;          // the memory answers everywhere, each time somewhere else
 };
-struct End { P ph; double e, n, up, t, minUpUnfound; int modeAlt; bool landed; int resumed; double blindClimb; std::string said; double farthest; double crown = 99; };
+struct End { P ph; double e, n, up, t, minUpUnfound; int modeAlt; bool landed; int resumed; double blindClimb; std::string said; double farthest; double crown = 99; double top = 0; };
 static End fly(const World& w, const HomeSearch::Params& prm = {}) {
     HomeSearch hs(prm);
     HomeSearch::In s;
@@ -63,7 +64,7 @@ static End fly(const World& w, const HomeSearch::Params& prm = {}) {
         s.e = e - w.driftE - jump; s.n = n - w.driftN; s.up = up; s.speed = std::hypot(ve, vn); s.valid = !blind;
         s.charge = w.charge < 0 ? -1 : std::max(0.0, w.charge - w.perS * t); s.agl = w.trees && std::fabs(e - 40) > 8 ? std::max(0.5, up - 8 * u()) : w.wood && std::hypot(e, n) > 8 && !(w.strip && std::fabs(e - 40) < 8) ? std::max(0.2, up - 8 - 3 * u()) : up;
         if (s.charge == 0) { r.said += "FELL"; break; }
-        s.homeward = w.lastLeg || home; s.windUse = s.windUseUp = t > 3 ? w.windUse : -1;
+        s.homeward = w.lastLeg || home; s.windUse = s.windUseUp = t > 3 ? (up > 8 && w.windAloft > 0 ? w.windAloft : w.windUse) : -1;
         s.fcHomeM = std::hypot(e - w.driftE - jump - w.fcOffE, n - w.driftN);
         s.marker = !blind && up < 9.5 && std::hypot(e, n) < std::min(6.0, 0.9 * up); s.markerE = e; s.markerN = n;
         if (!blind && i % 10 == 0 && up > 7) {
@@ -91,10 +92,11 @@ static End fly(const World& w, const HomeSearch::Params& prm = {}) {
         if (w.climb && mode == HomeSearch::FcMode::MISSION) { te = up > 19.5 ? 200 : 0; tn = 0; tu = 20; }
         const double d = std::hypot(te - e, tn - n), v = std::min(w.windHolds && mode == HomeSearch::FcMode::MISSION ? 0.05 : w.vmax, d);
         ve = d > 1e-6 ? (te - e) / d * v : 0; vn = d > 1e-6 ? (tn - n) / d * v : 0;
-        e += ve * 0.05; n += vn * 0.05; up += std::max(w.dipAt > 0 && mode == HomeSearch::FcMode::MISSION ? -4.0 : -1.0, std::min(1.5, tu - up)) * 0.05;
+        e += ve * 0.05; n += vn * 0.05; up += std::max(w.dipAt > 0 && mode == HomeSearch::FcMode::MISSION ? -4.0 : -1.0, std::min(w.windAloft > 0 ? 2.5 : 1.5, tu - up)) * 0.05;
         if (std::hypot(e, n) > 6) r.minUpUnfound = std::min(r.minUpUnfound, up);
         if (mode == HomeSearch::FcMode::LAND && up < 0.1) { r.landed = true; break; }
         r.farthest = std::max(r.farthest, std::hypot(e, n));
+        r.top = std::max(r.top, up);
         if (w.wood && std::hypot(e, n) > 9) r.crown = std::min(r.crown, up - 11);
         if (hs.phase() == P::YIELDED) break;
         last = o;
@@ -102,7 +104,7 @@ static End fly(const World& w, const HomeSearch::Params& prm = {}) {
         double known = -1;
         for (const auto& q : been) if (std::hypot(q[0] - e, q[1] - n) < 2.0) known = std::max(known, q[2]);
         if (known >= 0 && up > known + 0.3) r.blindClimb = std::max(r.blindClimb, up - known);
-        if (i % 4 == 0) been.push_back({e, n, up});
+        if (i % 2 == 0) been.push_back({e, n, up});
     }
     worstClimb = std::max(worstClimb, r.blindClimb);
     r.ph = hs.phase(); r.e = e; r.n = n; r.up = up; r.t = t;
@@ -142,6 +144,9 @@ int main() {
           World w; w.tour = true; w.outM = 600; w.jumpE = j; w.driftN = dn; w.sees = 14; w.vmax = 3; w.charge = 0.60 + 0.01 * k; w.perS = 0.0027; const End r = fly(w);
           ++n; fell += r.said.find("FELL") != std::string::npos; in += r.landed && std::hypot(r.e, r.n) < 0.5; }
       check("far out on a small pack, home some way off: with time left to look", in == n && fell == 0, std::to_string(in) + " of " + std::to_string(n) + " home, " + std::to_string(fell) + " fell"); }
+    // Region 2, 9 m/s: a lull over the box, and all its lean at the top. Found out on the way, not up there.
+    { World w; w.climb = true; w.windUse = 0.52; w.windAloft = 0.88; const End r = fly(w);
+      check("a lull below, too much above: known 14 m up, not at the top, and back into the box", r.landed && std::hypot(r.e, r.n) < 0.5 && r.top < 15, str(r) + ", " + std::to_string(int(r.top)) + " m up at the most"); }
     // Region 7: known 27 m from the box, 28 m up, as the charge ended; 25 was as far as it would go.
     {
         int knew = 0, in = 0, fell = 0;

@@ -21,7 +21,7 @@ Dry, nothing is sent, **not even the position**; ArduPilot then refuses to arm
 |---|---|---|
 | Where it is | the downward camera's motion over the ground, the rangefinder for its scale, the compass for its heading, sent as ODOMETRY ten times a second; over the box the marker instead | always |
 | Which way is up | its own filter on the FC's raw gyro, accelerometer and compass (`navcore/own_attitude.hpp`), 100 samples a second; not ArduPilot's attitude, which without a GPS bends to agree with this program's own position | always |
-| The wind | stops some 3 m over the box and feels it for 6 s, up to 20 when that is not clear; too much to come back against: straight down again | on the way up |
+| The wind | stops some 3 m over the box and feels it for 6 s, up to 20 when that is not clear, and once more at 12 m; too much to come back against: straight down again | on the way up |
 | Trees | the forward depth camera stops AUTO before one, steps past, goes on; no way past: home | on the way |
 | The charge | breaks off for home while it lasts for the way, and comes down under control before it ends | on the way |
 | Home | learns the ground round the box on the way out, knows it again, circles out to 88 m for it | on the last leg, or when it breaks off |

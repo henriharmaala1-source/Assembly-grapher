@@ -69,6 +69,10 @@ public:
         double windMeanS = 8;       // ...this long: too much wind. A gust is not the wind: judged by 0.8 s, two trips of
                                     // four were turned back in 6 m/s of it.
         double feelUpM = 3;         // on the way up it stops here, over the box, where there is half the wind's push...
+        // ...and once more here, where the wind is nearly all there and the way back is 4 s, not 13. (Region 2,
+        // 9 m/s, twice: a lull over the box, 52 and 60 %, then 92 and 95 at 24 m, and blown 24-26 m into a
+        // tree on the way down from there.) 0: only the once.
+        double feelAgainUpM = 12, feelAgainS = 4;      // (no longer: if it is too much it is being blown away meanwhile)
         double feelS = 6;           // ...and feels it for this long before it goes up into it. 0: never.
         // ONE GUST IS NOT THE WIND. In the same 6 m/s 32 trips felt 28 to 79 %, and one in 9 m/s felt
         // 60: up it went, 92 % at 24 m, and 26 m downwind into a tree on the way back down. Between these
@@ -259,9 +263,10 @@ public:
         }
         // FEEL IT BEFORE GOING UP. In 12 m/s with gusts it knew 15 m up, in a gust it could not
         // have stood against anywhere: 5 m/s downwind, 40 m, and into a conifer (region 2).
-        if (onMission && !felt_ && p_.feelS > 0 && !away_ && s.up >= p_.feelUpM) {
-            felt_ = true;
-            if (raw < 3 && s.up < p_.feelUpM + 5) {
+        const double feelAt = felt_ == 0 ? p_.feelUpM : p_.feelAgainUpM;
+        if (onMission && felt_ < (p_.feelAgainUpM > 0 ? 2 : 1) && p_.feelS > 0 && !away_ && s.up >= feelAt) {
+            ++felt_;
+            if (raw < (felt_ == 1 ? 3 : 5) && s.up < feelAt + 5) {
                 begin_(s);
                 feelE_ = e(s); feelN_ = n(s); feelUp_ = s.up + 1.0;      // (it is climbing: not down again for this)
                 feelSum_ = feelN2_ = 0;
@@ -274,8 +279,8 @@ public:
             feelHard_ = s.windUse > p_.windHard ? feelHard_ + dt : 0;       // (here already all it can: not a moment longer)
             const bool hard = feelHard_ >= p_.windUseS;
             const double felt = s.t - t0_ - 1.0;
-            const bool unsure = use > p_.feelUnsure && use < p_.feelSure && felt < p_.feelMaxS;
-            if (hard || (felt >= p_.feelS && !unsure)) {
+            const bool unsure = felt_ < 2 && use > p_.feelUnsure && use < p_.feelSure && felt < p_.feelMaxS;
+            if (hard || (felt >= (felt_ < 2 ? p_.feelS : p_.feelAgainS) && !unsure)) {
                 if (hard || use > (felt > p_.feelS + 1 ? p_.feelGo : p_.windUse)) {
                     blown_ = true;
                     enter_(Phase::DOWN, s.t);
@@ -796,7 +801,8 @@ private:
     Params p_;
     Phase ph_ = Phase::IDLE;
     Mode asked_ = Mode::NONE;
-    bool blown_ = false, felt_ = false;
+    bool blown_ = false;
+    int felt_ = 0;                               // stops made on the way up
     double feelE_ = 0, feelN_ = 0, feelUp_ = 0, feelSum_ = 0, feelN2_ = 0, feelHard_ = 0;
     double windMean_ = 0, windSeenS_ = 0;
     double nowE_ = 0, nowN_ = 0, nowT_ = -1;

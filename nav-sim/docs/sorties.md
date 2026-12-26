@@ -297,7 +297,8 @@ What is left:
   no marker there, and the rest of the battery flown round that place, the odometry
   itself only 5-46 m off. Of 86 answers logged on 13 trips, against the truth: 84 on 20
   matching points and more, all right (1-2 m); two on 12 and 15, 87 and 102 m wrong.
-  It takes 20 now; a place without its marker takes its correction with it; and no
+  It takes 20 now (on the look bench's four wooded regions 40 looks of 96 answered for
+  44, and 1 wrong for 3: rarer, not gone); a place without its marker takes its correction with it; and no
   drift over 80 m is believed (the worst of any trip: 58).
 - **Sure of its position, and 28 m off** (region 1, 7 m/s, same day): seven right
   answers from the way out, "0 m off", were still counted two minutes later and outvoted

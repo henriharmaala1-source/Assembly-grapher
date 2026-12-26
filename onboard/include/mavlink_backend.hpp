@@ -285,7 +285,7 @@ public:
     // the FC's clock (SITL: simulated time). Body FRD, m/s^2 (specific force:
     // -9.8 on z at rest) and rad/s. Off unless asked for; kept in a fixed ring
     // of the newest kImuRing, drained by takeImu().
-    struct ImuSample { double tS = 0; float acc[3] = {}, gyro[3] = {}; };
+    struct ImuSample { double tS = 0; float acc[3] = {}, gyro[3] = {}, mag[3] = {}; bool magOk = false; };      // the compass, gauss
     // The rangefinder looking down (FcTelemetry::range*). Off unless asked for.
     void requestRange(int hz) { rangeHz_ = hz; if (link_.isOpen()) requestStreams(); }
     void requestImu(int hz) { imuHz_ = hz; if (link_.isOpen()) requestStreams(); }

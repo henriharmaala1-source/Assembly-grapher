@@ -317,7 +317,7 @@ void StationTrip::home_step_(double t, const Frame& f, Link& link, bool anchored
     hi.charge = tel.battV > 0.f ? double(tel.battPct) : -1.0;
     hi.agl = odo_->rangefinderOk() ? odo_->rangefinder() : -1.0;
     double pE, pN;
-    nav::WindHold::push(double(tel.rollDeg), double(tel.pitchDeg), double(tel.yawDeg), pE, pN);
+    nav::WindHold::push(double(f.sense.rollDeg), double(f.sense.pitchDeg), double(f.sense.yawDeg), pE, pN);
     // (Climbing out it still stands over the box: the FC's own speed does until the camera's is there.)
     wind_->step(t, (hi.valid || t - liftT_ < 8) && tel.localValid && lifted_, pE, pN, double(tel.localVe),
                 double(tel.localVn), hi.agl > 0 ? hi.agl : hi.up);

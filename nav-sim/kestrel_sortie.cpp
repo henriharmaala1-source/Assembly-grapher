@@ -2,6 +2,7 @@
 #include "home_search.hpp"
 #include "child_proc.hpp"
 #include "station_feed.hpp"      // onboard: what its --station can be shown
+#include "station_imu.hpp"       // onboard: the attitude of each picture, from the FC's IMU
 #include "station_trip.hpp"      // onboard: the companion itself
 #include "wind_hold.hpp"
 // kestrel_sortie.cpp -- sorties ArduPilot flies, kestrel aboard as the
@@ -113,6 +114,13 @@ void setupWorldRealism(const SortieArgs& a, SitlPlant& plant, kvid::DownCam& dow
         plant.setWind(a.windMps, 240.f, 1.f, a.windSeed);
         std::printf("[sitl] WIND %.0f m/s at 10 m from 240 deg, gusting (SITL's SIM_WIND_*)\n", double(a.windMps));
     }
+    // An accelerometer that is off by a hundredth of g, as a calibrated one is.
+    if (a.realSensors && a.noGps)
+        for (const char* acc : {"SIM_ACC1_BIAS", "SIM_ACC2_BIAS"}) {
+            plant.fc().setParam((std::string(acc) + "_X").c_str(), 0.08f);
+            plant.fc().setParam((std::string(acc) + "_Y").c_str(), -0.06f);
+            plant.fc().setParam((std::string(acc) + "_Z").c_str(), 0.10f);
+        }
     kvid::DownCam::Realism r;
     r.on = a.realSensors;
     r.windMps = std::max(1.f, a.windMps);
@@ -232,8 +240,11 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
         plant.fc().setParam("BATT_CRT_MAH", 0.05f * a.batteryMah);      // the FC's own last word (kestrel_dock.parm)
         std::printf("[sitl] BATTERY: %.0f mAh\n", double(a.batteryMah));
     }
-    long imuCount = -1;
-    double imuT = -1, imuVE = 0, imuVN = 0, vioErr = 0, vioErrMax = 0;
+    StationImu piImu;
+    std::vector<MavlinkBackend::ImuSample> imuNew;
+    uint32_t lastFcMs = 0;
+    if (a.noGps && a.companion.empty()) plant.fc().requestImu(100);
+    double vioErr = 0, vioErrMax = 0;
     // WHERE IT TOUCHED SOMETHING. SITL has no walls: the aircraft flies on
     // through, so one mission finds every spot on its way. `believed`: the
     // room there would have been where the FC thought it was -- under the body's
@@ -479,18 +490,10 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                 if (plant.fc().param("ANGLE_MAX", lim)) fcNow.maxLeanDeg = lim / 100.f;
                 if (!piDead && a.companion.empty()) trip.fc(simT, fcNow);
             }
-            if (a.noGps) {
-                const MavlinkBackend::SimTruth& st = plant.fc().simTruth();
-                if (st.valid && long(st.count) != imuCount) {          // the companion's IMU (runRevisit's)
-                    imuCount = long(st.count);
-                    if (imuT >= 0 && simT - imuT > 1e-3) {
-                        // --sensors real: an offset fixed to the airframe (0.08 m/s^2), as runRevisit's.
-                        const double hy = double(st.yawRad), b = a.realSensors ? 0.08 : 0.0;
-                        trip.imuAccel((double(st.vE) - imuVE) / (simT - imuT) + b * std::sin(hy),
-                                      (double(st.vN) - imuVN) / (simT - imuT) + b * std::cos(hy), simT);
-                    }
-                    if (imuT < 0 || simT - imuT > 1e-3) { imuT = simT; imuVE = st.vE; imuVN = st.vN; }
-                }
+            if (a.noGps && a.companion.empty()) {          // the attitude and the acceleration as the Pi has them
+                if (plant.fc().fcTimeMs() != lastFcMs) { lastFcMs = plant.fc().fcTimeMs(); piImu.fc(double(lastFcMs) * 1e-3, tel); }
+                plant.fc().takeImu(imuNew);
+                piImu.samples(imuNew, trip);
             }
             if (liftedOff && !touchedDown) {
                 const float at[3] = {tp.e, tp.n, tp.u};
@@ -558,7 +561,8 @@ int runGcsMission(const SortieArgs& a, SitlPlant& plant, kshow::FlightShow& f, c
                 if (vid.isOpen()) { down.track(); down.findPad(); }      // drawn on the film
                 StationTrip::Frame fr;
                 fr.grey = down.grey();
-                fr.sense = eyes.sense(tp, f.world(), simT);
+                fr.sense = eyes.sense(tp, f.world(), simT);              // the rangefinder is this one; the attitude is the IMU's
+                if (a.noGps) piImu.at(simT, fr.sense);
                 if (a.noGps && a.lookAhead && h > 2.f && !trip.landing() && f.aheadRing(aheadRing)) fr.ring = &aheadRing;
                 if (a.companion.empty()) {
                     const long was = trip.targetsSent();

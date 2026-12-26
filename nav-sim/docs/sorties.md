@@ -288,8 +288,16 @@ What is left:
   choose is how long it waits before it comes down: now, until the battery ends.
 - **The position itself** still goes 10-50 m off on a trip. The search makes up
   for it; it is not cured.
-- **All of this is the simulator's companion.** The home search, the look ahead
-  and the wind hold are in `navcore/`, but `onboard/`'s program does not call them.
+- **The companion is the aircraft's own now** (2026-12-26): `onboard/src/station_trip.cpp`,
+  and with `--companion auto` its whole program, a process of its own. The flights in the
+  table above were flown before that, and in one thing they were too kind: every picture's
+  attitude was the true one with a small error put on it. The Pi has only what the FC's
+  sensors say, and ArduPilot's own answer was 2.5 deg off in tilt (rms) and 8.5 in heading
+  on the first trip flown that way (region 5, 6 m/s), with the position 42 m off at worst
+  against 18 on the same trip with the kind one. It docked all the same. Since then the
+  companion has a filter of its own (`navcore/own_attitude.hpp`): on two recordings of
+  ArduPilot's raw IMU, offsets and noise added, 1.0 and 1.4 deg in tilt against
+  ArduPilot's 2.6 and 3.2; in heading 2.2 and 2.7 against 2.7 and 1.7, so no better there.
 
 ## 2. `--revisit`: find the same spot again by camera, with no GPS at all
 

@@ -20,6 +20,7 @@ Dry, nothing is sent, **not even the position**; ArduPilot then refuses to arm
 | | how | when |
 |---|---|---|
 | Where it is | the downward camera's motion over the ground, the rangefinder for its scale, the compass for its heading, sent as ODOMETRY ten times a second; over the box the marker instead | always |
+| Which way is up | its own filter on the FC's raw gyro, accelerometer and compass (`navcore/own_attitude.hpp`), 100 samples a second; not ArduPilot's attitude, which without a GPS bends to agree with this program's own position | always |
 | The wind | stops some 3 m over the box and feels it for 6 s; too much to come back against: straight down again | on the way up |
 | Trees | the forward depth camera stops AUTO before one, steps past, goes on; no way past: home | on the way |
 | The charge | breaks off for home while it lasts for the way, and comes down under control before it ends | on the way |
@@ -60,6 +61,8 @@ loop and its modes are not started.
 1. `--station` dry, on the bench: `[station] ... pictures/s, ... ms each, ... % without a
    height`. Ten a second, well under 100 ms each, a height most of the time. On a Pi 5
    this has not been measured.
+   Leave it standing still, disarmed, for some seconds after the program starts: that is
+   when it learns the gyro's offset and what the compass shows over the box.
 2. Carry it, props off, 20 m out and back at arm's length over the ground you will use:
    the line's east and north should come back to within a metre or two.
 3. Over the marker, by hand, at 1, 3 and 8 m: "THE BOX'S MARKER IN VIEW" and the

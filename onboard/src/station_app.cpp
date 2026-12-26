@@ -11,14 +11,14 @@
 
 #include <opencv2/videoio.hpp>
 
-#include "attitude_history.hpp"   // navcore
-#include "frame_source.hpp"
+#include "frame_source.hpp"       // navcore
 #include "nav_pipeline.hpp"
 
 #include "config.hpp"
 #include "fpv_camera.hpp"
 #include "mavlink_backend.hpp"
 #include "station_feed.hpp"
+#include "station_imu.hpp"
 #include "world_model.hpp"        // monoNowS
 
 namespace station {
@@ -250,7 +250,7 @@ int run(const Settings& s0, MavlinkBackend& fc, bool send, const volatile std::s
     if (log) std::fprintf(log, "t_s,mode,armed,phase,east_m,north_m,up_m,valid,inliers,range_m,range_ok,fc_east,fc_north,wind_use,charge,flown_m,frame_ms\n");
 
     FcClock clock;
-    sim::AttitudeHistory att(2000.0);
+    StationImu att;
     std::vector<MavlinkBackend::ImuSample> imu;
     std::vector<float> ring;
     cv::Mat raw, grey, pending;
@@ -272,7 +272,7 @@ int run(const Settings& s0, MavlinkBackend& fc, bool send, const volatile std::s
             }
             lastFcMs = fc.fcTimeMs();
             clock.heard(double(lastFcMs) * 1e-3, here);
-            att.push(double(lastFcMs), tel.rollDeg, tel.pitchDeg, tel.yawDeg);
+            att.fc(double(lastFcMs) * 1e-3, tel);
         }
         if (!clock.known()) { std::this_thread::sleep_for(std::chrono::milliseconds(5)); continue; }
         // THE FC'S CLOCK is the trip's. (A simulated FC runs slower than the wall's.)
@@ -286,17 +286,7 @@ int run(const Settings& s0, MavlinkBackend& fc, bool send, const volatile std::s
             if (trip.fc(now, f)) std::printf("[station] a flight begins\n");
         }
         fc.takeImu(imu);
-        for (const auto& q : imu) {
-            // Specific force, body FRD, by the attitude then -> acceleration over the ground, gravity gone.
-            float r, p, y;
-            if (att.at(q.tS * 1e3, r, p, y) == sim::AttitudeHistory::EMPTY) continue;
-            const double cr = std::cos(r * kDeg), sr = std::sin(r * kDeg), cp = std::cos(p * kDeg), sp = std::sin(p * kDeg),
-                         cy = std::cos(y * kDeg), sy = std::sin(y * kDeg);
-            const double x = q.acc[0], v = q.acc[1], z = q.acc[2];
-            const double aN = cp * cy * x + (sr * sp * cy - cr * sy) * v + (cr * sp * cy + sr * sy) * z;
-            const double aE = cp * sy * x + (sr * sp * sy + cr * cy) * v + (cr * sp * sy - sr * cy) * z;
-            trip.imuAccel(aE, aN, q.tS);
-        }
+        att.samples(imu, trip);
 
         StationTrip::Frame f;
         double tPic = now;
@@ -333,7 +323,7 @@ int run(const Settings& s0, MavlinkBackend& fc, bool send, const volatile std::s
             }
         }
         if (!due) continue;
-        att.at(tPic * 1e3, f.sense.rollDeg, f.sense.pitchDeg, f.sense.yawDeg);
+        att.at(tPic, f.sense);
         if (!feed) f.sense.heightM = (double(tel.rangeM) + s.rangeMinM) * std::cos(f.sense.rollDeg * kDeg) * std::cos(f.sense.pitchDeg * kDeg);
         const double t0 = monoNowS();
         trip.frame(tPic, f, link);

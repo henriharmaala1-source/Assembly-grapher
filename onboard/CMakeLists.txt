@@ -221,6 +221,9 @@ if(BUILD_TESTS)
   kestrel_test(test_mavlink_backend src/mavlink_backend.cpp src/mavlink_v2.cpp
                src/serial_port.cpp src/byte_link.cpp)
   target_link_libraries(test_mavlink_backend PRIVATE util)   # openpty
+  # The attitude the downward odometry is given: the IMU's alone, not the FC's.
+  kestrel_test(test_own_attitude)
+  target_link_libraries(test_own_attitude PRIVATE navcore)
   # A trip from the box and back into it, no GPS (--station): StationTrip on drawn
   # pictures, scene by scene, so they run side by side.
   add_executable(test_station test/test_station.cpp src/station_trip.cpp)

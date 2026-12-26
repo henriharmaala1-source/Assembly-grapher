@@ -500,7 +500,8 @@ void MavlinkBackend::onMessage(const mav::Msg& m) {
         if (imuCount_ == kImuRing) { imuHead_ = (imuHead_ + 1) % kImuRing; ++imuDropped_; }
         else ++imuCount_;
         q.tS = double(uint64_t(m.u32(0)) | (uint64_t(m.u32(4)) << 32)) * 1e-6;
-        for (int i = 0; i < 3; ++i) { q.acc[i] = m.f32(8 + 4 * i); q.gyro[i] = m.f32(20 + 4 * i); }
+        for (int i = 0; i < 3; ++i) { q.acc[i] = m.f32(8 + 4 * i); q.gyro[i] = m.f32(20 + 4 * i); q.mag[i] = m.f32(32 + 4 * i); }
+        q.magOk = (m.u16(60) & 0x1C0) == 0x1C0;
         break;
     }
     case mav::MSG_SIM_STATE: {

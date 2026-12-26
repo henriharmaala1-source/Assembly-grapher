@@ -211,6 +211,8 @@ void MavlinkBackend::requestStreams() {
         commandLong(mav::CMD_SET_MESSAGE_INTERVAL, float(w.id), 1e6f / float(w.hz));
     if (simTruthHz_ > 0)
         commandLong(mav::CMD_SET_MESSAGE_INTERVAL, float(mav::MSG_SIM_STATE), 1e6f / float(simTruthHz_));
+    if (rangeHz_ > 0)
+        commandLong(mav::CMD_SET_MESSAGE_INTERVAL, float(mav::MSG_DISTANCE_SENSOR), 1e6f / float(rangeHz_));
     if (imuHz_ > 0)
         commandLong(mav::CMD_SET_MESSAGE_INTERVAL, float(mav::MSG_HIGHRES_IMU), 1e6f / float(imuHz_));
     lastStreamReqS_ = nowS();
@@ -478,6 +480,17 @@ void MavlinkBackend::onMessage(const mav::Msg& m) {
         mav::decode(m, t);
         fcText_ = t.text;
         ++fcTextCount_;
+        break;
+    }
+    case mav::MSG_DISTANCE_SENSOR: {
+        if (m.sysid != tgtSys_ || m.u8(12) != 25) break;       // MAV_SENSOR_ROTATION_PITCH_270: down
+        // time_boot_ms u32, min max current (cm) u16, type id orientation covariance u8.
+        const int lo = m.u16(4), hi = m.u16(6), cm = m.u16(8);
+        tel_.rangeM = float(cm) * 0.01f;
+        tel_.rangeMaxM = float(hi) * 0.01f;
+        // Beyond its reach a sensor reports its limit, or nothing: neither is a height.
+        tel_.rangeOk = cm > lo && cm < hi;
+        tel_.rangeStampS = nowS();
         break;
     }
     case mav::MSG_HIGHRES_IMU: {

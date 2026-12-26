@@ -48,6 +48,7 @@ if(NOT TARGET navcore)
     nav_pipeline.cpp
     footage.cpp
     vio.cpp
+    down_odometry.cpp
     # Where am I, from what the ground looks like: satellite imagery and places
     # learned in flight (docs: nav-sim/docs/geoloc.md).
     geo_memory.cpp

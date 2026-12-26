@@ -121,6 +121,11 @@ struct FcTelemetry {
     int    missionSeq = -1, missionTotal = 0;     // MISSION_CURRENT: the item AUTO is on, of how many (0: not told)
     float  localVn = 0.f, localVe = 0.f;
     double localStampS  = -1e9;    // monoNowS-compatible steady seconds
+    // THE RANGEFINDER LOOKING DOWN (DISTANCE_SENSOR, orientation 25), along its beam.
+    // rangeOk: this reading was a return, inside what the sensor can do.
+    bool   rangeOk = false;
+    float  rangeM  = 0.f, rangeMaxM = 0.f;
+    double rangeStampS = -1e9;
     bool   linkUp       = false;   // FC serial link alive
 };
 

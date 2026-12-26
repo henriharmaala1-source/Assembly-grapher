@@ -441,6 +441,8 @@ add_test(NAME cuda_depth_check COMMAND cuda_depth_check)
 # it too.
 set(KESTREL_AUTONOMY_SRC
   ${CMAKE_CURRENT_SOURCE_DIR}/../onboard/src/voxel_nav.cpp
+  # the companion on a trip from the box, and back into it
+  ${CMAKE_CURRENT_SOURCE_DIR}/../onboard/src/station_trip.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../onboard/src/mission.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../onboard/src/nav_map.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../onboard/src/world_model.cpp

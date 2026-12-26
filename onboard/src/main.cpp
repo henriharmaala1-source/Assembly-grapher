@@ -64,6 +64,7 @@
 #include "sensor_thread.hpp"
 #include "vehicle_state.hpp"
 #include "state_estimator.hpp"
+#include "station_app.hpp"
 #include "voxel_nav.hpp"
 #include "world_model.hpp"
 
@@ -264,6 +265,7 @@ int main(int argc, char** argv) {
         "{fc-uplink      |       | MAVLink: auto|rc|attitude|velocity -- auto picks by the FC's mode (fc.uplink) }"
         "{auto           | false | autonomous move-stop-sense cycle (hover→think→plan→move) }"
         "{script         |       | a COMPILED mission (.kmb from `kestrel mission compile`) for SCRIPT mode; starts in SCRIPT, waiting for GO (script.file) }"
+        "{station        | false | THE BOX: no GPS, ArduPilot flies the ground station's mission on this program's downward camera, and it brings it home into the box (station.*; station_app.hpp). Replaces the fly loop and its modes }"
         "{allow-control  | false | actually SEND control to the FC (else dry-run) }"
         "{assist         | false | flight-assist: trim from the operator's current sticks (else total autonomy from neutral) }"
         "{bench-test     | false | connect FC, print live telemetry table, then exit (no camera) }"
@@ -288,6 +290,7 @@ int main(int argc, char** argv) {
     if (!parser.get<std::string>("config").empty())
         cfg.load(parser.get<std::string>("config"));
     Tunables tune = load_tunables(cfg);
+    const station::Settings stationSet = station::settings(cfg);
     cfg.warnUnused();
     if (parser.get<bool>("dump-config")) { cfg.dump(); return cfg.ok() ? 0 : 1; }
     // A VALUE THAT DOES NOT PARSE IS NOT A DEFAULT. `rtl_batt_pct = 0,20` read
@@ -477,6 +480,18 @@ int main(int argc, char** argv) {
         runBenchTest(*fc);
         fc->disconnect();
         return 0;
+    }
+
+    // THE BOX: ArduPilot flies, this program is its eyes. Its own loop, and nothing beside it.
+    if (parser.get<bool>("station")) {
+        auto* mb = dynamic_cast<MavlinkBackend*>(fc.get());
+        if (!mb) {
+            std::fprintf(stderr, "[station] needs ArduPilot: --fc=mavlink, and its port\n");
+            return 1;
+        }
+        std::signal(SIGINT, quit_sig);
+        std::signal(SIGTERM, quit_sig);
+        return station::run(stationSet, *mb, allowControl, g_quit);
     }
 
     // Hand the FC to its own I/O thread so a slow/hung camera can't stall RC

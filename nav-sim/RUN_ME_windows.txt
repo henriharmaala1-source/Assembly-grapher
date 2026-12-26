@@ -306,7 +306,7 @@ text menu rather than dying. A build without OpenCV highgui does the same.
         window: "no box search") leaves it all to ArduPilot.
         LOOKING AHEAD ON THE WAY: the forward depth camera watches the line
         ArduPilot flies. A treetop in it: brake, step past, on with the mission;
-        no way past: home. --look-ahead off (the window: "no tree stop")
+        no way past: home. --look-ahead off (the window: "no stop")
         flies the line regardless, as it used to.
         HOW FAST IT REALLY GOES: over trees the downward camera reads up to 1.5
         times the metres. --lean-speed on (the window: "lean aid") checks it

@@ -122,6 +122,7 @@ struct Options {
     // baseline, and it had 0 points to track (SITL: EKF failsafe, LAND).
     bool bellyVio = false;
     bool homeSearch = true;       // --home-search on|off (--gcs-mission --belly-vio)
+    std::string companion;        // --companion auto|PATH: the Pi's own program flies the trip
     bool leanSpeed = false;       // --lean-speed on|off (the same)
     bool lookAhead = true;        // --look-ahead on|off (the same)
     std::string spots;            // --spots FILE (--gcs-mission): where it touched something
@@ -231,6 +232,7 @@ bool parse(const std::vector<std::string>& a, Options& o) {
         }
         else if (a[i] == "--photos" && more) o.photos = a[++i];
         else if (a[i] == "--spots" && more) o.spots = a[++i];
+        else if (a[i] == "--companion" && more) { o.companion = a[++i]; if (o.companion == "none") o.companion.clear(); }
         else if (a[i] == "--lean-speed" && more) {
             const std::string v = a[++i];
             if (v != "on" && v != "off") { std::fprintf(stderr, "[sitl] --lean-speed takes on or off\n"); return false; }
@@ -645,6 +647,10 @@ const char* usageText() {
         "              `default`: a loop over --world region's town (west of its dock)\n"
         "              With --belly-vio (and kestrel_vio.parm) the mission is flown\n"
         "              WITHOUT GPS, on the downward camera's VIO\n"
+        "  --companion auto|PATH|none  (--gcs-mission --belly-vio) THE PI'S OWN PROGRAM flies\n"
+        "              the trip: onboard's `kestrel --station`, a process of its own on SITL's\n"
+        "              third port, shown what its sensors would see. auto: the one in\n"
+        "              onboard/build beside this tree. none (default): the same class, built in\n"
         "  --lean-speed on|off  (--gcs-mission --belly-vio, default off) the speed the downward\n"
         "              camera reads is checked against the lean: over trees it reads 1.5 times\n"
         "              the metres; better on the logs, not shown to help when flown\n"
@@ -899,6 +905,16 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
         sa.homeSearch = o.homeSearch;
         sa.lookAhead = o.lookAhead;
         sa.leanSpeed = o.leanSpeed;
+        sa.companion = o.companion;
+        if (sa.companion == "auto") {
+            const std::string up = exeDir + "/../../onboard/build/";
+            sa.companion = findIn({up, exeDir + "/../onboard/build", "onboard/build", "../onboard/build"}, "kestrel");
+            if (sa.companion.empty()) {
+                std::fprintf(stderr, "[sitl] --companion auto: no onboard/build/kestrel (cmake -S onboard -B onboard/build; it is a Linux program)\n");
+                return 2;
+            }
+        }
+        if (!sa.companion.empty() && !o.bellyVio) { std::fprintf(stderr, "[sitl] --companion flies on the downward camera: --belly-vio\n"); return 2; }
         // The station's port on the same SITL: instance N has 5760 + 10 N and the next but one.
         if (o.sitl.connect.rfind("tcp:", 0) == 0) {
             const size_t c = o.sitl.connect.rfind(':');

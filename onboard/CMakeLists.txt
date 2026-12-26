@@ -25,6 +25,9 @@ add_executable(kestrel
   src/main.cpp
   # D435i stereo -> voxel map -> swept-volume plan (navcore's NavPipeline).
   src/voxel_nav.cpp
+  # A drone in a box, no GPS: --station. StationTrip is also what nav-sim flies.
+  src/station_trip.cpp
+  src/station_app.cpp
   src/world_model.cpp
   src/perception.cpp
   src/scheduler.cpp
@@ -218,6 +221,15 @@ if(BUILD_TESTS)
   kestrel_test(test_mavlink_backend src/mavlink_backend.cpp src/mavlink_v2.cpp
                src/serial_port.cpp src/byte_link.cpp)
   target_link_libraries(test_mavlink_backend PRIVATE util)   # openpty
+  # A trip from the box and back into it, no GPS (--station): StationTrip on drawn
+  # pictures, scene by scene, so they run side by side.
+  add_executable(test_station test/test_station.cpp src/station_trip.cpp)
+  target_include_directories(test_station PRIVATE include ${OpenCV_INCLUDE_DIRS})
+  target_link_libraries(test_station PRIVATE navcore ${OpenCV_LIBS} Threads::Threads)
+  foreach(scene lens feed calm drift async storm blind dead charge tree hands restart)
+    add_test(NAME station_${scene} COMMAND test_station ${scene})
+    set_tests_properties(station_${scene} PROPERTIES TIMEOUT 400)
+  endforeach()
   kestrel_test(test_config src/config.cpp src/controller.cpp
                src/mission.cpp src/nav_map.cpp src/control_mode.cpp src/world_model.cpp
                src/rc_command.cpp)

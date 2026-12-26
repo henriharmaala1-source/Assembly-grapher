@@ -559,6 +559,30 @@ int main() {
         CHECK(imu[1].acc[2] == -9.8f && imu[2].gyro[2] == 0.06f);
         fc.takeImu(imu);
         CHECK(imu.empty());
+        // THE RANGEFINDER, looking down: asked for, and only a real return is a height.
+        fc.requestRange(20);
+        int rangeAsk = 0;
+        for (const mav::Msg& m : decodeAll(drainMaster(mfd)))
+            if (m.id == mav::MSG_COMMAND_LONG && m.u16(28) == mav::CMD_SET_MESSAGE_INTERVAL
+                && m.f32(0) == float(mav::MSG_DISTANCE_SENSOR) && m.f32(4) == 50000.f) ++rangeAsk;
+        CHECK(rangeAsk == 1);
+        auto range = [&](int cm, int orient) {
+            mav::Payload p;
+            p.u32(1000); p.u16(20); p.u16(10000); p.u16(uint16_t(cm));
+            p.u8(0); p.u8(0); p.u8(uint8_t(orient)); p.u8(0);
+            fcSend(mfd, mav::MSG_DISTANCE_SENSOR, p);
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            fc.tick();
+            FcTelemetry r;
+            fc.poll(r);
+            return r;
+        };
+        FcTelemetry r = range(1234, 25);
+        CHECK(r.rangeOk && std::fabs(r.rangeM - 12.34f) < 1e-4 && r.rangeMaxM == 100.f);
+        r = range(300, 0);                         // one that looks ahead is not the height
+        CHECK(r.rangeOk && std::fabs(r.rangeM - 12.34f) < 1e-4);
+        CHECK(!range(10000, 25).rangeOk);          // its limit: nothing came back
+        CHECK(!range(5, 25).rangeOk);
         drainMaster(mfd);
     }
 

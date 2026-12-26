@@ -773,6 +773,7 @@ struct Cfg {
     // A tour with no GPS: it takes the sorties' wind and sensors.
     bool  tourVio() const { return !sSortie && sDock >= 2 && sEst == 4; }
     bool  sIdeal = false;                // --sensors ideal (the sorties: no camera/sensor realism)
+    bool  sPiProg = false;               // --companion auto (a station trip with --belly-vio)
     bool  sLean = false;                 // --lean-speed on (the same)
     bool  sNoAhead = false;              // --look-ahead off (the same)
     int   sTFault = 0, sBatt = 0;        // --fault (SITL_TFAULT), --battery (SITL_BATT): a station trip's
@@ -1142,6 +1143,7 @@ std::vector<std::string> buildArgs(const Cfg& c,
             if (c.sSortie && c.sIdeal) { a.push_back("--sensors"); a.push_back("ideal"); }
             if (c.tourVio() && c.sTourReal) { a.push_back("--sensors"); a.push_back("real"); }
             if ((c.sSortie || c.tourVio()) && c.sWind) { a.push_back("--wind"); a.push_back(SITL_WIND[c.sWind]); }
+            if (c.trip() && c.sPiProg) { a.push_back("--companion"); a.push_back("auto"); }
             if (c.trip() && c.sLean) { a.push_back("--lean-speed"); a.push_back("on"); }
             if (c.trip() && c.sNoAhead) { a.push_back("--look-ahead"); a.push_back("off"); }
             if (c.trip() && c.sTFault) { a.push_back("--fault"); a.push_back(SITL_TFAULT[c.sTFault]); }
@@ -1516,7 +1518,7 @@ enum {
     ID_M_ALT = 950, ID_M_DIST, ID_M_WIND, ID_M_DROP, ID_M_LAT,
     ID_S_CONN = 1000, ID_S_WORLD, ID_S_SEED_M, ID_S_SEED_P, ID_S_SECS, ID_S_ALT,
     ID_S_SPEED, ID_S_SCRIPT, ID_S_LOWRES, ID_S_KEEP, ID_S_CSV, ID_S_SHOT, ID_S_VIO, ID_S_RT, ID_S_OA, ID_S_PRX, ID_S_FAULT, ID_S_FLIMIT, ID_S_FWHEN, ID_S_DOCK, ID_S_VIDEO, ID_S_GPS, ID_S_GCSMAP,
-    ID_S_AP, ID_S_HOME, ID_S_GETAP, ID_S_SORTIE, ID_S_TRIP, ID_S_HSEARCH, ID_S_VIODEPTH, ID_S_SENSORS, ID_S_WIND, ID_S_TFAULT, ID_S_BATT, ID_S_AHEAD, ID_S_LEAN,
+    ID_S_AP, ID_S_HOME, ID_S_GETAP, ID_S_SORTIE, ID_S_TRIP, ID_S_HSEARCH, ID_S_VIODEPTH, ID_S_SENSORS, ID_S_WIND, ID_S_TFAULT, ID_S_BATT, ID_S_AHEAD, ID_S_LEAN, ID_S_PIPROG,
     ID_L_SEED_M = 1300, ID_L_SEED_P, ID_L_SEEDS, ID_L_MEMORY, ID_L_TEACH, ID_L_SEASON, ID_L_SATSEASON,
     ID_L_YEARS, ID_L_SUN, ID_L_ALT, ID_L_CSV, ID_L_SHOT,
     ID_L_TSEASON, ID_L_SIZE, ID_L_OUT, ID_L_EVERY, ID_L_QUIET, ID_L_MAP, ID_L_MAPLAYER, ID_L_CAMLAYER,
@@ -2140,6 +2142,7 @@ const FlagBtn FLAG_BTNS[] = {
     {SITL,  ID_S_BATT,      "--battery"},
     {SITL,  ID_S_AHEAD,     "--look-ahead"},
     {SITL,  ID_S_LEAN,      "--lean-speed"},
+    {SITL,  ID_S_PIPROG,    "--companion"},
     {SITL,  ID_S_AP,        "--ardupilot"},
     {SITL,  ID_S_HOME,      "--home-map"},
     {SITL,  ID_S_PLACE,     "--place"},
@@ -2447,8 +2450,9 @@ void panelSitl(cv::Mat& im, std::vector<Btn>& bs, const Cfg& c) {
     bs.push_back({cv::Rect(x + 610, 350, 150, 36), c.sRealtime ? "real time" : "soft lockstep",
                   ID_S_RT, c.sRealtime});
     if (c.trip()) {
-        bs.push_back({cv::Rect(x, 400, 126, 36), c.sNoAhead ? "no tree stop" : "tree stop", ID_S_AHEAD, c.sNoAhead});
-        bs.push_back({cv::Rect(x + 134, 400, 126, 36), c.sLean ? "lean aid" : "no lean aid", ID_S_LEAN, c.sLean});
+        bs.push_back({cv::Rect(x, 400, 82, 36), c.sNoAhead ? "no stop" : "stops", ID_S_AHEAD, c.sNoAhead});
+        bs.push_back({cv::Rect(x + 89, 400, 82, 36), c.sLean ? "lean aid" : "no lean", ID_S_LEAN, c.sLean});
+        bs.push_back({cv::Rect(x + 178, 400, 82, 36), c.sPiProg ? "Pi's own" : "built in", ID_S_PIPROG, c.sPiProg});
     } else bs.push_back({cv::Rect(x, 400, 260, 36),
                   c.sPrxHold ? "ring held on the ground" : "ring live on the ground",
                   ID_S_PRX, c.sPrxHold});
@@ -3179,6 +3183,7 @@ void apply(int id, Cfg& c, const std::vector<TrackInput>& inputs,
     if (id == ID_S_VIOSCALE) { c.sVioNoScale = !c.sVioNoScale; return; }
     if (id == ID_S_SENSORS) { bool& b = c.tourVio() ? c.sTourReal : c.sIdeal; b = !b; return; }
     if (id == ID_S_TFAULT)  { c.sTFault = (c.sTFault + 1) % 4; return; }
+    if (id == ID_S_PIPROG)  { c.sPiProg = !c.sPiProg; return; }
     if (id == ID_S_LEAN)    { c.sLean = !c.sLean; return; }
     if (id == ID_S_AHEAD)   { c.sNoAhead = !c.sNoAhead; return; }
     if (id == ID_S_BATT)    { c.sBatt = (c.sBatt + 1) % 3; return; }

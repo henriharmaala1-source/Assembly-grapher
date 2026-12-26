@@ -182,6 +182,14 @@ USB D435i together for 30 minutes before trusting either.
 cheaper, but one ArduPilot user had to shield it against GPS and compass
 interference -- and the mast compass is already the weak heading link here.
 
+**...BUT NOT FOR A DRONE IN A BOX (2026-12-26).** `kestrel --station` flies its trips at
+20-30 m and was tuned and flown on a downward rangefinder that reaches 100 m. The
+TFmini Plus stops at 12 m: above that the height over the ground is the barometer's
+over flat ground, and nothing knows a wood, a roof or a slope is under it -- which is
+most of what the position is off by even WITH the sensor. Take a long one (TF03-100 or
+-180, LightWare SF20/SF11; check the price and the reach on dark ground and in sun), or
+have the 12 m case flown in the simulator first: it has not been.
+
 **Optical flow on the FC is now an integrity witness, not just position
 hold.** The Matek 3901-L0X above (or ARK Flow over DroneCAN, if the FC has a
 CAN port) gives a velocity measured by different hardware than the Pi's VIO;

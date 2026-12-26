@@ -50,6 +50,37 @@
 # rc.steer_rate_dps            = 45
 # rc.steer_deadband_us         = 40
 # rc.mode_map                  = FLY,ASSIST,WAYPOINT,AUTONOMY,SHADOW,HOLD
+#
+# --station: a drone in a box, no GPS (docs/station.md). These are read by it alone.
+# station.camera               = none         (downward: a V4L2 index, /dev/v4l/by-id/..., or gst:PIPELINE)
+# station.cam_width            = 1280         (what the calibration was made on)
+# station.cam_height           = 800
+# station.cam_fps              = 60
+# station.cam_latency_s        = 0.02         (middle of the exposure -> the picture here)
+# station.cam_hfov_deg         = 100          (used only while cam_fx is 0)
+# station.cam_fx               = 0            (the calibration, OpenCV's: fx fy cx cy, k1 k2 p1 p2 k3)
+# station.cam_fy               = 0
+# station.cam_cx               = -1
+# station.cam_cy               = -1
+# station.cam_fisheye          = false        (true: OpenCV's fisheye model, k1 k2 k3 k4)
+# station.cam_k1               = 0
+# station.cam_k2               = 0
+# station.cam_p1               = 0
+# station.cam_p2               = 0
+# station.cam_k3               = 0
+# station.cam_turn_deg         = 0            (the picture's top, clockwise from the nose seen from above: 0 90 180 270)
+# station.lens_up_m            = 0.07         (the lens over the pad, standing on it)
+# station.range_offset_m       = 0            (the lens over the rangefinder's zero)
+# station.look_ahead           = true         (the D435i: stop before a treetop)
+# station.depth_width          = 848
+# station.depth_height         = 480
+# station.depth_fps            = 15
+# station.home_search          = true
+# station.home_charge          = 0.25         (home with this left at the latest)
+# station.wind_use             = 0.75         (of all it may lean, what standing still may take)
+# station.feel_wind_s          = 6            (over the box, before going up; 0: never)
+# station.log                  =              (CSV, ten lines a second)
+#
 # rt.enable                    = true
 # rt.fly_prio                  = 10
 # rt.fclink_prio               = 20

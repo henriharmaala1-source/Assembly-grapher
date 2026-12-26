@@ -286,6 +286,8 @@ public:
     // -9.8 on z at rest) and rad/s. Off unless asked for; kept in a fixed ring
     // of the newest kImuRing, drained by takeImu().
     struct ImuSample { double tS = 0; float acc[3] = {}, gyro[3] = {}; };
+    // The rangefinder looking down (FcTelemetry::range*). Off unless asked for.
+    void requestRange(int hz) { rangeHz_ = hz; if (link_.isOpen()) requestStreams(); }
     void requestImu(int hz) { imuHz_ = hz; if (link_.isOpen()) requestStreams(); }
     // Every sample since the last call, oldest first (`out` cleared first).
     void takeImu(std::vector<ImuSample>& out);
@@ -413,7 +415,7 @@ private:
     int      simTruthHz_ = 0;
     uint32_t fcTimeMs_ = 0;
     uint32_t ekfFedMs_ = 0;                // when the EKF's test ratios last changed (ekfStarvedS)
-    int      imuHz_ = 0;
+    int      imuHz_ = 0, rangeHz_ = 0;
     static constexpr int kImuRing = 512;
     ImuSample imuRing_[kImuRing];
     int      imuHead_ = 0, imuCount_ = 0;

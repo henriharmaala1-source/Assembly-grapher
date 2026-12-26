@@ -252,6 +252,9 @@ public:
     // yaw rate in rad/s. Requires the aircraft to be in GUIDED. sendControl's
     // VELOCITY path is this, with ControlCmd scaled by the StickScale.
     bool sendVelocityBody(float vFwd, float vRight, float vDown, float yawRateRadS);
+    // The last of it, m/s: what the aircraft has been told to do, to judge what it does against.
+    float askedFwd() const { return askedFwd_; }
+    float askedRight() const { return askedRight_; }
     // A POSITION setpoint in the EKF's local NED frame (metres from the EKF
     // origin), yaw left to ArduPilot (it faces along the path). GUIDED. What
     // lets ArduPilot's own path planner (OA_TYPE, BendyRuler) fly the leg:
@@ -420,6 +423,7 @@ private:
     ImuSample imuRing_[kImuRing];
     int      imuHead_ = 0, imuCount_ = 0;
     long     imuDropped_ = 0;              // overwritten before being taken
+    float askedFwd_ = 0.f, askedRight_ = 0.f;
     SimTruth simTruth_;
 
     bool   originValid_ = false;

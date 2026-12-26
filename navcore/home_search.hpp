@@ -108,6 +108,7 @@ public:
         double openLowSpanM = 15;
         double openGoM = 40;        // no farther off than this
         int    maxTreetops = 10;    // so many stops on one mission: it is flown among the treetops, home
+        double emptyGoM = 25, emptyGoS = 30;   // ...the box known this near: over it first, for this long at most
         double lastCharge = 0.06;   // what is above this (region 1: at 10 % from 20 m up the pack died 5 m short)
         double downMps = 0.55, downS = 12;  // LAND's pace, its last metres slower
         double chargeS = 5;         // for this long, not one sagging reading
@@ -334,9 +335,21 @@ public:
         }
         // THE BATTERY AT ITS END, and not over the box: down while it can still be
         // flown down. (Over the marker it is landing anyway.)
-        // (The box known and near is as quickly reached as open ground is.)
-        const bool toBox = ph_ == Phase::GOTO && believed_ && std::hypot(e(s), n(s)) < 25;
-        if (emptyS_ >= p_.chargeS + (toBox ? 10 : 0) && ph_ != Phase::EMPTY && ph_ != Phase::LAND && ph_ != Phase::DOWN) {      // (DOWN is on its way down, over the box)
+        // (THE BOX KNOWN AND NEAR IS THE SHORTER WAY DOWN: flown down to its marker at 1.5 m/s and
+        // more, where LAND takes 0.55. With 10 s of patience one came down 9.6 m from its box from
+        // 30 m up, eight seconds after it knew where it was: region 5, 2026-12-26.)
+        const bool toBox = ph_ == Phase::GOTO && corrected_ && std::hypot(e(s), n(s)) < p_.emptyGoM;
+        // Coming down already when the ground is known after all: the same, once.
+        if (ph_ == Phase::EMPTY && landNow_ && !going_) take_(s);
+        if (ph_ == Phase::EMPTY && landNow_ && !late_ && !s.marker && believed_ && !fixes_.empty() && s.t - fixes_.back().t < 2.0 &&
+            std::hypot(e(s), n(s)) < p_.emptyGoM && s.up > downUp_() + 4) {
+            late_ = true;
+            going_ = false;
+            emptyS_ = 0;
+            enter_(Phase::GOTO, s.t);
+            o.say = "the camera knows this ground after all: down over the box, " + std::to_string(int(std::hypot(e(s), n(s)))) + " m";
+        }
+        if (emptyS_ >= p_.chargeS + (toBox ? p_.emptyGoS : 0) && ph_ != Phase::EMPTY && ph_ != Phase::LAND && ph_ != Phase::DOWN) {      // (DOWN is on its way down, over the box)
             enter_(Phase::EMPTY, s.t);
             landNow_ = blind_ < p_.blindS;
             going_ = landNow_ && openNear_(s);
@@ -729,6 +742,7 @@ private:
     double feelE_ = 0, feelN_ = 0, feelUp_ = 0, feelSum_ = 0, feelN2_ = 0, feelHard_ = 0;
     double windMean_ = 0, windSeenS_ = 0;
     double nowE_ = 0, nowN_ = 0, nowT_ = -1;
+    bool late_ = false;                          // EMPTY has gone to the box once already
     bool had_ = false, away_ = false, corrected_ = false, believed_ = false;
     double lastT_ = -1, t0_ = 0, began_ = 0, blind_ = 0, sees_ = 0, tripUp_ = 0, searchUp_ = 0, holdE_ = 0, holdN_ = 0;
     double offE_ = 0, offN_ = 0;

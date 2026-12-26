@@ -288,6 +288,14 @@ What is left:
   choose is how long it waits before it comes down: now, until the battery ends.
 - **The position itself** still goes 10-50 m off on a trip. The search makes up
   for it; it is not cured.
+- **The ground not known again in a wood** (region 1, 2026-12-26): 53 m off, 100 s of
+  circling, one look answered of 297, down into a tree as the battery ended. Every
+  picture was laid out by the rangefinder, over trees a crown one second and the ground
+  the next; now by the height over the box. On four regions 44 looks of 96 answered
+  against 29. Not cured: crowns lean by where they are seen from.
+- **Known, 13 m from the box, and landed beside it** (region 5, same day): the battery's
+  end came eight seconds after the camera knew the ground. It goes over the box first
+  now, which is also the shorter way down: `home_search_check`, 42 of 42 against 36.
 - **The companion is the aircraft's own now** (2026-12-26): `onboard/src/station_trip.cpp`,
   and with `--companion auto` its whole program, a process of its own. The flights in the
   table above were flown before that, and in one thing they were too kind: every picture's

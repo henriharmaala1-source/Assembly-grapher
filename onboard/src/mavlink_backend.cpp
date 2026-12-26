@@ -964,6 +964,7 @@ bool MavlinkBackend::sendVelocity(const ControlCmd& cmd) {
 bool MavlinkBackend::sendVelocityBody(float vFwd, float vRight, float vDown,
                                       float yawRateRadS) {
     if (!link_.isOpen()) return false;
+    askedFwd_ = vFwd; askedRight_ = vRight;
     // type_mask 0x05C7: ignore position (bits 0-2), acceleration (6-8) and
     // absolute yaw (10); USE velocity (3-5) and yaw rate (11 CLEAR). It was
     // 0x0DC7, whose bit 11 is YAW_RATE_IGNORE: every turn silently dropped.

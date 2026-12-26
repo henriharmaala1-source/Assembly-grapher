@@ -196,9 +196,15 @@ bool StationTrip::fromPad_(const nav::DownOdometry::Sense& s, double heightM, do
     return true;
 }
 
+// The picture laid out on the plane THE BOX STANDS ON, not on what the rangefinder hits. Over
+// trees that is a crown one second and the ground the next: the same place learned at one size
+// and looked for at another, half as big again, and region 1 was not known in 296 looks of 297,
+// flying over its own way out. Too big or too small does not matter; the same twice does. (Four
+// regions, out along a line and back 0, 3 and 8 m beside it: 44 looks of 96 answered, 29 by the
+// rangefinder; better on three of them, worse on one. Crowns still lean by where they are seen from.)
 geo::CamPose StationTrip::pose_() const {
     return geo::CamPose::fromAttitude(odo_->e() + home_->offE(), odo_->n() + home_->offN(),
-                                      float(std::max(1.0, odo_->rangefinder())), odo_->imuRoll(), odo_->imuPitch(),
+                                      float(std::max(1.0, up_ + p_.lensUpM)), odo_->imuRoll(), odo_->imuPitch(),
                                       odo_->imuYaw());
 }
 

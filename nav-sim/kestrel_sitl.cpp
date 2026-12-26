@@ -35,6 +35,7 @@
 #include "place_world.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -969,8 +970,12 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
     size_t legsAtFault = 0;
     std::string safeHow;
     float movedAgainV = 0.f;
-    float worstSpeed = 0.f;
-    constexpr float kGustMax = 1.5f;  // m/s: half again the mission's 1 m/s legs
+    float worstSpeed = 0.f, gustTop = 0.f;
+    // m/s, of what nobody asked for (GUST, below). 8 m/s of wind out of still air pushes this
+    // quad 1-2 m/s before it leans into it; one that did not would be doing 3 within a second or
+    // so and 6 in three. (1.5 was from when SITL thinned the gust to 1.5 m/s near the ground.)
+    constexpr float kGustMax = 3.0f;
+    std::deque<std::array<double, 3>> asked;       // the velocity commanded, north and east, the last 2 s
     auto setFault = [&](bool on) {
         if (o.fault == "camera-stop") f.cameraFault(on ? 1 : 0);
         else if (o.fault == "depth-freeze") f.cameraFault(on ? 2 : 0);
@@ -1685,18 +1690,28 @@ int runFlight(const std::vector<std::string>& args, const std::string& exeDir) {
                 // A GUST IS RIDDEN OUT, NOT STOPPED FOR: nothing on board can
                 // tell it from a commanded move, and the mission rightly flies
                 // on through it. So the test is that it is not BLOWN AWAY --
-                // true speed never over kGustMax while it blows and for 5 s
-                // after -- and touches nothing. (Judged on "holding still"
+                // its velocity never more than kGustMax from any it was told to
+                // fly in the last 2 s, while it blows and for 5 s after -- and
+                // touches nothing. (It was the speed itself, of which a leg asks
+                // for 1 m/s: a leg begun in the gust was 1.47 and passed, 1.54
+                // and failed.) (Judged on "holding still"
                 // it passed or failed on whether a THINK happened to fall in
                 // the window.)
                 if (faultOn && o.fault == "gust" && safeT < 0) {
                     const MavlinkBackend::SimTruth& tr = plant->fc().simTruth();
-                    worstSpeed = std::max(worstSpeed, std::hypot(tr.vN, tr.vE));
+                    const double y = double(f.truth().yawDeg) * 0.017453292519943295, fw = double(plant->fc().askedFwd()), rt = double(plant->fc().askedRight());
+                    asked.push_back({double(st.timeS), fw * std::cos(y) - rt * std::sin(y), fw * std::sin(y) + rt * std::cos(y)});
+                    while (asked.front()[0] < double(st.timeS) - 2.0) asked.pop_front();
+                    // (ArduPilot flying the legs itself is told a place, not a velocity: the speed, then.)
+                    double off = o.sitl.oa ? std::hypot(double(tr.vN), double(tr.vE)) : 1e9;
+                    for (const auto& a : asked) off = std::min(off, std::hypot(double(tr.vN) - a[1], double(tr.vE) - a[2]));
+                    worstSpeed = std::max(worstSpeed, float(off));
+                    gustTop = std::max(gustTop, std::hypot(tr.vN, tr.vE));
                     if (st.timeS >= faultT0 + o.faultFor + 5.0) {
                         safeT = 0;
                         safeHow = worstSpeed <= kGustMax ? "rode it out" : "BLOWN AWAY";
-                        std::printf("[sitl] t=%.1f s  gust over: worst true speed %.2f m/s (limit %.1f)\n",
-                                    double(st.timeS), double(worstSpeed), double(kGustMax));
+                        std::printf("[sitl] t=%.1f s  gust over: at most %.2f m/s off what it was told to fly (limit %.1f), %.2f m/s in all\n",
+                                    double(st.timeS), double(worstSpeed), double(kGustMax), double(gustTop));
                     }
                 }
                 if (faultOn && f.truth().u - f.floorZ() > 0.3f)

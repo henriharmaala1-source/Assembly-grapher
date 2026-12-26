@@ -106,7 +106,7 @@ struct Scene {
     bool   treeAhead = false;    // one stands on the way out
     double diesAt = -1;          // the program is gone at this second, and back 5 s later
 };
-struct End { double e = 0, n = 0, up = 0, t = 0, far = 0, vDown = 0, nearTree = 99; bool landed = false; std::string said; uint32_t mode = 0; long odo = 0, targets = 0; };
+struct End { double e = 0, n = 0, up = 0, t = 0, far = 0, vDown = 0, nearTree = 99, upOff = 0; bool landed = false; std::string said; uint32_t mode = 0; long odo = 0, targets = 0; };
 
 // ArduCopter of a page: it knows its position only by the ODOMETRY it is sent, its height by a barometer.
 End fly(const Scene& s, const cv::Mat& big, const cv::Mat& fine, bool talk) {
@@ -152,6 +152,7 @@ End fly(const Scene& s, const cv::Mat& big, const cv::Mat& fine, bool talk) {
     bool armed = true;
     const double dt = 0.05;
     std::vector<float> ring;
+    float heldE = 0, heldN = 0, heldD = 0;
     const double treeE = 1.0, treeN = 33;
     for (int i = 0; i < 20 * 420; ++i) {
         t += dt;
@@ -213,7 +214,10 @@ End fly(const Scene& s, const cv::Mat& big, const cv::Mat& fine, bool talk) {
         StationTrip::Fc st;
         FcTelemetry& tel = st.tel;
         tel.armed = armed; tel.localValid = true; tel.linkUp = true;
-        tel.localE = float(fc.be); tel.localN = float(fc.bn); tel.localD = float(-(a.up - 0.15) + 0.05 * G(g));
+        // With no position it stops sending one, height and all; the barometer's message goes on.
+        if (t - fc.heard < 5) { heldE = float(fc.be); heldN = float(fc.bn); heldD = float(-(a.up - 0.15) + 0.05 * G(g)); }
+        tel.localE = heldE; tel.localN = heldN; tel.localD = heldD;
+        tel.baroAltM = float(a.up + 0.4 + 0.05 * G(g));
         tel.localVe = float(a.vE); tel.localVn = float(a.vN);
         tel.rollDeg = float(roll); tel.pitchDeg = float(pitch); tel.yawDeg = float(yaw / kDeg);
         tel.battV = 12; tel.battPct = float(std::max(0.0, s.charge - s.perS * t));
@@ -245,6 +249,7 @@ End fly(const Scene& s, const cv::Mat& big, const cv::Mat& fine, bool talk) {
             trip.frame(t, fr, link);
             if (s.async) std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
+        r.upOff = std::max(r.upOff, std::fabs(trip.up() - (a.up - 0.15)));
         if (trip.landed()) { r.landed = true; break; }
         if (tel.battPct <= 0) { r.said += "FELL; "; break; }
         if (s.people > 0 && t > s.people + 20) break;
@@ -320,7 +325,7 @@ int main(int c, char** v) {
     if (run("async")) { Scene s; s.rangeScale = 1.2; s.async = true; const End r = fly(s, big, fine, talk); check("...the looks on their own thread, as on the Pi", in(r), str(r)); }
     if (run("storm")) { Scene s; s.wind = 20; const End r = fly(s, big, fine, talk); check("a wind it could not come back against: felt over the box, down again", r.landed && has(r, "TOO MUCH WIND") && r.far < 8, str(r)); }
     if (run("blind")) { Scene s; s.blindAt = 30; s.blindFor = 12; s.wind = 3; const End r = fly(s, big, fine, talk); check("blind for 12 s on the way: holds, goes on, into the box", in(r) && has(r, "blind"), str(r)); }
-    if (run("dead")) { Scene s; s.blindAt = 25; s.charge = 0.42; s.perS = 0.003; s.wind = 3; const End r = fly(s, big, fine, talk); check("blind for good: holds, and is down before the battery is", r.landed && has(r, "BATTERY IS AT ITS END") && !has(r, "FELL") && r.vDown < 1.2, str(r)); }
+    if (run("dead")) { Scene s; s.blindAt = 25; s.charge = 0.42; s.perS = 0.003; s.wind = 3; const End r = fly(s, big, fine, talk); check("blind for good: holds, and is down before the battery is", r.landed && has(r, "BATTERY IS AT ITS END") && !has(r, "FELL") && r.vDown < 1.2 && r.upOff < 1.5, str(r) + ", its height off by at most " + std::to_string(r.upOff).substr(0, 4)); }
     if (run("charge")) { Scene s; s.charge = 0.42; s.perS = 0.004; const End r = fly(s, big, fine, talk); check("the charge for the way home left: home from there", in(r) && has(r, "CHARGE LEFT"), str(r)); }
     if (run("tree")) { Scene s; s.treeAhead = true; const End r = fly(s, big, fine, talk); char d[60]; std::snprintf(d, sizeof d, "; %.1f m from the tree", r.nearTree); check("a tree on the line: stops, round it, home", in(r) && has(r, "IN THE WAY") && r.nearTree > 0.5, str(r) + d); }
     if (run("restart")) { Scene s; s.diesAt = 45; const End r = fly(s, big, fine, talk); check("the program dies on the way and comes back 5 s later: on from there, home", in(r) && has(r, "STARTED IN THE AIR"), str(r)); }

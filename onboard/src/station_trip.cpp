@@ -101,6 +101,7 @@ void StationTrip::restart_() {
     shiftE_ = shiftN_ = lastOffE_ = lastOffN_ = 0;
     shiftT_ = -1;
     windUse_ = -1;
+    dT_ = -1e9; baroOff_ = 0; lastD_ = lastBaro_ = 0;
     fix_ = fid::PadFix();
     finds_ = findOk_ = 0;
 }
@@ -144,7 +145,15 @@ bool StationTrip::fc(double t, const Fc& f) {
     }
     // Armed on the pad and disarmed again: the next arming takes the height and the heading anew.
     if (!tel.armed && armedSeen_ && !lifted_) d0Set_ = armedSeen_ = false;
-    up_ = tel.localValid && d0Set_ ? -(double(tel.localD) - d0_) : up_;
+    // THE HEIGHT. ArduPilot stops sending its local position when it has none -- a camera
+    // dead for 10 s -- and the last one stood: 19.9 m, all the way down into a conifer. The
+    // barometer goes on, on its own message.
+    if (tel.localValid && (tel.localD != lastD_ || dT_ < -1e8)) { lastD_ = tel.localD; dT_ = t; }
+    if (d0Set_ && tel.localValid && t - dT_ < 1.0) {
+        up_ = -(double(tel.localD) - d0_);
+        if (tel.baroAltM != lastBaro_) baroOff_ = double(tel.baroAltM) - up_;
+    } else if (d0Set_ && tel.baroAltM != lastBaro_) up_ = double(tel.baroAltM) - baroOff_;
+    lastBaro_ = tel.baroAltM;
     if (armedSeen_ && !lifted_ && up_ > 2.0) {
         lifted_ = true;
         liftT_ = t;
@@ -160,7 +169,7 @@ bool StationTrip::fc(double t, const Fc& f) {
         landing_ = lifted_ && tel.armed && up_ < 12.0 &&
                    (fc_.mode == mav::COPTER_LAND || fc_.mode == mav::COPTER_RTL || fc_.mode == mav::COPTER_AUTO) &&
                    tel.localValid && std::hypot(double(tel.localE), double(tel.localN)) < 4.0 && t - liftT_ > 20.0;
-    if (landing_ && !was) tell_(fmt("coming down, %.1f m up: the marker guides it", up_));
+    if (landing_ && !was && (home_->phase() == Phase::LAND || !home_->steering())) tell_(fmt("coming down, %.1f m up: the marker guides it", up_));
     return fresh;
 }
 
@@ -352,6 +361,8 @@ void StationTrip::home_step_(double t, const Frame& f, Link& link, bool anchored
 
 void StationTrip::frame(double t, const Frame& f, Link& link) {
     const FcTelemetry& tel = fc_.tel;
+    // NOT A WORD before it is known whether this is the box or the air (fc): zero is a position too.
+    if (!heard_) return;
     // NO PICTURE IS A BLACK ONE: the odometry then finds nothing in it, and says so.
     grey_ = f.grey.empty() || f.grey.size() != dark_.size() || f.grey.type() != CV_8U ? dark_ : f.grey;
     fix_ = grey_.data == dark_.data ? fid::PadFix() : fid::padFix(fid::detect(grey_, padLayout_), padLayout_, cam_.fx);

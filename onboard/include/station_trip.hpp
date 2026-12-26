@@ -134,6 +134,8 @@ private:
     bool heard_ = false, late_ = false;            // telemetry has come; it was in the air when this began
     bool armedSeen_ = false, lifted_ = false, landed_ = false, landing_ = false;
     bool d0Set_ = false, markerOdo_ = false, markerSeen_ = false, learnTrip_ = true;
+    float lastD_ = 0, lastBaro_ = 0;
+    double dT_ = -1e9, baroOff_ = 0;               // when the FC's local height last moved; the barometer's against it
     double d0_ = 0, padYaw_ = 0, up_ = 0, liftT_ = -1, flown_ = 0, lastE_ = 0, lastN_ = 0;
     double mkOffE_ = 0, mkOffN_ = 0, lastOdoE_ = 0, lastOdoN_ = 0, atE_ = 0, atN_ = 0;
     double lastLearnT_ = -1e9, lastLookT_ = -1e9, lastSendT_ = -1e9, lookLogT_ = -1e9;

@@ -134,6 +134,8 @@ int main() {
     // Region 1: 20 s blind on the way, 90 m off by it; the right answers were taken for impossible.
     { World w; w.driftE = 95; w.blindFrom = 3; w.blindTo = 23; w.sees = 110; w.charge = 0.9; w.perS = 0.004; const End r = fly(w);
       check("95 m off after 20 s blind: the camera's word is taken, and it is home", r.landed && std::hypot(r.e, r.n) < 0.5, str(r)); }
+    for (const double dark : {8.0, 20.0}) { World w; w.driftE = 10; w.blindFrom = 3; w.blindTo = 3 + dark; const End r = fly(w);
+      check("dark for 8 s: on with the mission; for 20: home from there", r.landed && std::hypot(r.e, r.n) < 0.5 && r.resumed == (dark < 15 ? 1 : 0), str(r) + ", back to the mission " + std::to_string(r.resumed) + " times"); }
     // Region 7: known 27 m from the box, 28 m up, as the charge ended; 25 was as far as it would go.
     {
         int knew = 0, in = 0, fell = 0;

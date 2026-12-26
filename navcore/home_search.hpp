@@ -131,7 +131,9 @@ public:
         double stepsM = 25;
         double passM = 45;          // on the last leg, this near by what the camera knows: to the box
         double nearGroundM = 2.5;   // blind and down to this over the ground: LAND does the rest
-        int    maxResumes = 2;      // back to the mission after a blind spell, this often
+        int    maxResumes = 2;      // back to the mission after a blind spell, this often...
+        double resumeBlindS = 15;   // ...and blind for less than this, all told: 20 s of it are 20-40 m off, count
+                                    // as one may, and what is left in the battery is for finding the box
     };
     enum class Phase { IDLE, BLIND, LOOK, RINGS, GOTO, DOWN, LAND, HOVER, YIELDED, RESUME, BACK, EMPTY, AROUND, FEEL };
     enum class Mode { NONE, GUIDED, ALT_HOLD, LAND, MISSION, BRAKE };   // what the FC should be in; NONE: leave it
@@ -446,7 +448,7 @@ public:
                 // where it still had its height. Not straight up.
                 enter_(Phase::BACK, s.t);
                 o.say = "the camera sees again, low: back the way it came";
-            } else if (fromMission_ && resumes_ < p_.maxResumes) {
+            } else if (fromMission_ && resumes_ < p_.maxResumes && unseenS_ < p_.resumeBlindS) {
                 ++resumes_;
                 fromMission_ = false;
                 enter_(Phase::RESUME, s.t);

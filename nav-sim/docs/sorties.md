@@ -297,6 +297,11 @@ What is left:
   it, told so by one good look after another (38-70 points, 1-2 m from the truth), and
   every one refused by the rule of the same afternoon that no drift is over 80 m. The
   limit grows by 6 m for every second flown blind now.
+- **Dark for 20 s, and on with the trip** (region 4, wood): 107 m off at the worst, 100 s
+  more of mission, 90 s left to look for the box, none of 269 looks answered, down into a
+  tree 42 m from it. After 15 s dark, all told, it goes home from there now. (Counting on
+  while dark, replayed on nine logged spells: 20-40 m off mostly, by the last speed and
+  the IMU as by a speed that dies away. Nothing in it to choose by.)
 - **Known, 27 m from the box, and 25 was as far as it would go** (region 7, 9 m/s, the
   Pi's own program): down where it was, into a conifer, with 23 % left. How far is worth it
   goes by the height now: 40 m from 28 m up, 29 from 20, 15 from 10.

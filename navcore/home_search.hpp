@@ -114,7 +114,11 @@ public:
         double openLowSpanM = 15;
         double openGoM = 40;        // no farther off than this
         int    maxTreetops = 10;    // so many stops on one mission: it is flown among the treetops, home
-        double emptyGoM = 25, emptyGoS = 30;   // ...the box known this near: over it first, for this long at most
+        // ...the box known, and near enough: over it first. Near enough is what the way down leaves
+        // over: LAND comes down at downMps, flown it is flyDownMps, and emptyGoS more is in hand
+        // (lastCharge). 40 m from 28 m up, 29 from 20, 15 from 10 (at emptyMps, against a wind).
+        // It was 25 m from any height: from 28 m up one came down 27 m from its box, knowing it.
+        double flyDownMps = 1.5, emptyMps = 1.2, emptyGoS = 10, emptyGoMaxM = 45;
         double lastCharge = 0.06;   // what is above this (region 1: at 10 % from 20 m up the pack died 5 m short)
         double downMps = 0.55, downS = 12;  // LAND's pace, its last metres slower
         double chargeS = 5;         // for this long, not one sagging reading
@@ -346,18 +350,19 @@ public:
         // (THE BOX KNOWN AND NEAR IS THE SHORTER WAY DOWN: flown down to its marker at 1.5 m/s and
         // more, where LAND takes 0.55. With 10 s of patience one came down 9.6 m from its box from
         // 30 m up, eight seconds after it knew where it was: region 5, 2026-12-26.)
-        const bool toBox = ph_ == Phase::GOTO && corrected_ && std::hypot(e(s), n(s)) < p_.emptyGoM;
+        const bool toBox = ph_ == Phase::GOTO && corrected_ && std::hypot(e(s), n(s)) < emptyGo_(s);
+        // (Asked again on the way it is as high as before, and nearer: what was near enough stays so.)
         // Coming down already when the ground is known after all: the same, once.
         if (ph_ == Phase::EMPTY && landNow_) take_(s);      // (on its way to open ground too)
         if (ph_ == Phase::EMPTY && landNow_ && !late_ && !s.marker && believed_ && !fixes_.empty() && s.t - fixes_.back().t < 2.0 &&
-            std::hypot(e(s), n(s)) < p_.emptyGoM && s.up > downUp_() + 4) {
+            std::hypot(e(s), n(s)) < emptyGo_(s) && s.up > downUp_() + 4) {
             late_ = true;
             going_ = false;
             emptyS_ = 0;
             enter_(Phase::GOTO, s.t);
             o.say = "the camera knows this ground after all: down over the box, " + std::to_string(int(std::hypot(e(s), n(s)))) + " m";
         }
-        if (emptyS_ >= p_.chargeS + (toBox ? p_.emptyGoS : 0) && ph_ != Phase::EMPTY && ph_ != Phase::LAND && (ph_ != Phase::DOWN || (crown_ > 2 && !s.marker))) {      // (DOWN is on its way down, over the box -- unless it is held up over a treetop: that would hover till it fell)
+        if (emptyS_ >= p_.chargeS + (toBox ? emptyGo_(s) / p_.emptyMps : 0) && ph_ != Phase::EMPTY && ph_ != Phase::LAND && (ph_ != Phase::DOWN || (crown_ > 2 && !s.marker))) {      // (DOWN is on its way down, over the box -- unless it is held up over a treetop: that would hover till it fell)
             enter_(Phase::EMPTY, s.t);
             landNow_ = blind_ < p_.blindS;
             going_ = landNow_ && openNear_(s);
@@ -716,6 +721,10 @@ private:
         double u = s.up;
         for (const T& q : track_) if (std::hypot(q.e - s.e, q.n - s.n) <= p_.colM) u = std::max(u, q.up);
         return u;
+    }
+    double emptyGo_(const In& s) const {
+        const double saved = std::max(0.0, s.up - p_.downUpM) * (1 / p_.downMps - 1 / p_.flyDownMps);
+        return std::min(p_.emptyGoMaxM, p_.emptyMps * (p_.emptyGoS + saved));
     }
     // Down to where the marker reads -- never up to it.
     // And not into a tree: its box stands in the open, and without its marker in view what is under

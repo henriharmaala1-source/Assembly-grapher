@@ -131,6 +131,19 @@ int main() {
     // Held up over treetops for want of a marker, with the charge going: it lands, it does not fall.
     { int fell = 0; for (int k = 0; k < 60; ++k) { World w; w.driftE = -14; w.driftN = 18; w.trees = true; w.sees = 17; w.vmax = 2.5; w.charge = 0.30 + 0.0075 * k; w.perS = 0.0045; fell += fly(w).said.find("FELL") != std::string::npos; }
       check("held up over a treetop as the charge ends: down, not falling", fell == 0, std::to_string(fell) + " of 60 fell"); }
+    // Region 7: known 27 m from the box, 28 m up, as the charge ended; 25 was as far as it would go.
+    {
+        int knew = 0, in = 0, fell = 0;
+        for (int k = 0; k < 60; ++k) {
+            World w; w.driftE = 24; w.driftN = 24; w.up = 28; w.sees = 36; w.vmax = 1.3; w.charge = 0.40 + 0.003 * k; w.perS = 0.0025;
+            const End r = fly(w);
+            fell += r.said.find("FELL") != std::string::npos;
+            if (r.said.find("knows this ground") == std::string::npos) continue;
+            ++knew; in += r.landed && std::hypot(r.e, r.n) < 0.5;
+        }
+        check("known 34 m from the box as the battery ends, from 28 m up: into it", knew > 20 && in == knew && fell == 0,
+              std::to_string(in) + " of the " + std::to_string(knew) + " that knew it, " + std::to_string(fell) + " fell");
+    }
     // Region 8: on its way to open ground for want of charge it knew where the box was, and was not asked.
     {
         int knew = 0, in = 0, fell = 0, late = 0;

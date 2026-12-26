@@ -293,6 +293,9 @@ What is left:
   picture was laid out by the rangefinder, over trees a crown one second and the ground
   the next; now by the height over the box. On six regions 92 looks of 144 answered
   against 71 (the four with trees on the line: 44 of 96 against 29). Not cured: crowns lean by where they are seen from.
+- **Known, 27 m from the box, and 25 was as far as it would go** (region 7, 9 m/s, the
+  Pi's own program): down where it was, into a conifer, with 23 % left. How far is worth it
+  goes by the height now: 40 m from 28 m up, 29 from 20, 15 from 10.
 - **One gust taken for the wind** (region 2, 9 m/s, 2026-12-26): 6 s over the box felt
   60 % of its lean, 92 at 24 m, 26 m downwind and into a tree on the way back down. The
   same 6 m/s has felt 28 to 79 on 32 trips. From 55 % on it feels for up to 20 s and goes

@@ -312,7 +312,9 @@ public:
                 return o;
             }
         }
-        if (std::fabs(s.up - lapUp_) > 0.7) { lapUp_ = s.up; lapUpT_ = s.t; }
+        // (On the mission only: asked on the lap too, the height it was to fly at followed the height it flew
+        // at, and it came round 5-6 m lower than it had set off, on three laps of three.)
+        if (onMission && std::fabs(s.up - lapUp_) > 0.7) { lapUp_ = s.up; lapUpT_ = s.t; }
         // (At its height for a moment, and off: the climb is over, and 8 m from the box any line is clear of it.)
         if (onMission && !lapped_ && p_.lapMaxM > 0 && raw > 8 && s.valid && !s.homeward && s.up > p_.upFromM && s.t - lapUpT_ > 1.0) {
             lapped_ = true;

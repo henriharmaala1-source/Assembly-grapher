@@ -31,6 +31,7 @@ struct World {
     double vmax = 4;                   // m/s, going anywhere: less against a wind
     bool   tour = false;               // from the box out to 90 m and home, by the odometry...
     double outM = 90;                  // (or this far)
+    double sag = 0;                    // GUIDED, it flies this much under the height asked for
     double jumpE = 0;                  // ...which is this much off from 60 m out on
     int    few = 1 << 30;              // on the way home so many answers and no more
     double wrongUntil = 1e9;           // (until then)
@@ -40,7 +41,7 @@ struct World {
     bool   trees = false;              // jagged under it, but for a clearing round (40, y)
     bool   lookAlike = false;          // the memory answers everywhere, each time somewhere else
 };
-struct End { P ph; double e, n, up, t, minUpUnfound; int modeAlt; bool landed; int resumed; double blindClimb; std::string said; double farthest; double crown = 99; double top = 0; double landUp = -1; };
+struct End { P ph; double e, n, up, t, minUpUnfound; int modeAlt; bool landed; int resumed; double blindClimb; std::string said; double farthest; double crown = 99; double top = 0; double landUp = -1; double lapLow = 99; };
 static End fly(const World& w, const HomeSearch::Params& prm = {}) {
     HomeSearch hs(prm);
     HomeSearch::In s;
@@ -84,7 +85,7 @@ static End fly(const World& w, const HomeSearch::Params& prm = {}) {
         if (o.mode == HomeSearch::Mode::MISSION) { mode = HomeSearch::FcMode::MISSION; ++r.resumed; }
         double te = e, tn = n, tu = up;
         if (mode == HomeSearch::FcMode::MISSION) { te = w.driftE + w.fcOffE; tn = w.driftN; if (std::hypot(te - e, tn - n) < 3) tu = 0; }    // home as the FC has it, and down
-        else if (mode == HomeSearch::FcMode::GUIDED && o.target) { te = e + (o.e - hs.e(s)); tn = n + (o.n - hs.n(s)); tu = o.up; }
+        else if (mode == HomeSearch::FcMode::GUIDED && o.target) { te = e + (o.e - hs.e(s)); tn = n + (o.n - hs.n(s)); tu = o.up - w.sag; }
         else if (mode == HomeSearch::FcMode::LAND) { tu = 0; if (hs.phase() != P::EMPTY && hs.phase() != P::DARK) { te = 0; tn = 0; } }
         else if (mode == HomeSearch::FcMode::ALT_HOLD) tu = o.sink ? up - 0.7 : up;
         if (mode == HomeSearch::FcMode::MISSION && w.dipAt > 0 && t > w.dipAt && t < w.blindFrom) tu = 8;
@@ -97,6 +98,7 @@ static End fly(const World& w, const HomeSearch::Params& prm = {}) {
         if (mode == HomeSearch::FcMode::LAND && up < 0.1) { r.landed = true; break; }
         r.farthest = std::max(r.farthest, std::hypot(e, n));
         r.top = std::max(r.top, up);
+        if (hs.phase() == P::LAP) r.lapLow = std::min(r.lapLow, up);
         if (w.wood && std::hypot(e, n) > 9) r.crown = std::min(r.crown, up - 11);
         if (hs.phase() == P::YIELDED) break;
         last = o;
@@ -148,6 +150,7 @@ int main() {
     // ONCE ROUND THE BOX, and then the trip.
     { World w; w.tour = true; w.outM = 120; w.charge = 0.95; w.perS = 0.0015; const End r = fly(w); const auto at = r.said.find("round the box: on with");
       check("a lap round the box first, then the trip, then home", r.landed && std::hypot(r.e, r.n) < 0.5 && at != std::string::npos && r.farthest > 115, str(r) + ", " + std::to_string(int(r.farthest)) + " m out"); }
+    { World w; w.tour = true; w.outM = 120; w.sag = 1.0; const End r = fly(w); check("...at its height all the way round, flying a metre low in a wind", r.lapLow > 18 && r.lapLow < 30, str(r) + ", " + std::to_string(r.lapLow).substr(0, 4) + " m at the lowest"); }
     { World w; w.tour = true; w.outM = 120; w.charge = 0.5; w.perS = 0.0010; const End r = fly(w); check("...not with half a pack", r.landed && r.said.find("once round") == std::string::npos, str(r)); }
     { World w; w.tour = true; w.outM = 120; w.blindFrom = 45; w.blindTo = 53; const End r = fly(w); check("...the camera dark for 8 s on the lap: level, then on with the mission, home", r.landed && std::hypot(r.e, r.n) < 0.5 && r.farthest > 115 && r.said.find("blind") != std::string::npos, str(r)); }
     // Region 2, 9 m/s: a lull over the box, and all its lean at the top. Found out on the way, not up there.

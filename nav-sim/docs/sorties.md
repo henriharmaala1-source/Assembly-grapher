@@ -324,6 +324,9 @@ at 20 and 30 m on one map, 35 -> 42 and 9 -> 8 on another, twice the time or mor
 
 Its first version flew the lap with the nose on the box's heading, not where it was going, and gave up the
 aircraft after four trees: `trip_ahead_mass` touched a treetop on 134 trips of 300. 0 now, as before.
+And the height it was to keep followed the height it flew at: five or six metres lower at the end of
+the lap than at its start on all of the first three laps looked at, and in `home_search_check`, flying a metre under
+what it is asked, into the ground. It keeps the height it set off at now.
 
 **More of the route, less in hand** (same day, chosen by the one who flies it): the charge kept for looking
 is half of what it was (`homeSperM` 0.1, `homeSmax` 30, `homeCharge` 15 %), and the simulated pack is

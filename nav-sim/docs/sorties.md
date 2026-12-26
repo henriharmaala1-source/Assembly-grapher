@@ -280,8 +280,12 @@ What is left:
 
 - **The Pi dead**: ArduPilot's EKF failsafe lands it where it is, blind, going
   with the wind: 117 m from the box, through leaves. Nothing here can help it.
-- **The camera dead for good**: it cannot find the box, and touched down sliding
-  at 1.7 m/s.
+- **The camera dead for good**: it cannot find the box. In a steady wind it held its
+  place at 0.1-0.5 m/s; in gusts it cannot, for it stands against the wind it learned:
+  2-3 m/s on region 2, 170 s of it, into a conifer 380 m out. On 150 blind spells each
+  (18 % gusts, 6 m/s, median): 62 m off after a minute, 178 after 170 s. The IMU's word
+  on the gusts, high-passed over 8, 15 and 30 s, made it no better. What is left to
+  choose is how long it waits before it comes down: now, until the battery ends.
 - **The position itself** still goes 10-50 m off on a trip. The search makes up
   for it; it is not cured.
 - **All of this is the simulator's companion.** The home search, the look ahead

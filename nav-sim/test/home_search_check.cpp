@@ -29,6 +29,7 @@ struct World {
     double charge = -1, perS = 0;      // what is in the battery at the start, and what a second takes
     double vmax = 4;                   // m/s, going anywhere: less against a wind
     bool   tour = false;               // from the box out to 90 m and home, by the odometry...
+    double outM = 90;                  // (or this far)
     double jumpE = 0;                  // ...which is this much off from 60 m out on
     int    few = 1 << 30;              // on the way home so many answers and no more
     double wrongUntil = 1e9;           // (until then)
@@ -86,7 +87,7 @@ static End fly(const World& w, const HomeSearch::Params& prm = {}) {
         else if (mode == HomeSearch::FcMode::LAND) { tu = 0; if (hs.phase() != P::EMPTY) { te = 0; tn = 0; } }
         else if (mode == HomeSearch::FcMode::ALT_HOLD) tu = o.sink ? up - 0.7 : up;
         if (mode == HomeSearch::FcMode::MISSION && w.dipAt > 0 && t > w.dipAt && t < w.blindFrom) tu = 8;
-        if (w.tour && mode == HomeSearch::FcMode::MISSION) { home = home || e > 90; te = up < 19 ? 0 : home ? jump : 100; tn = 0; tu = 20; }
+        if (w.tour && mode == HomeSearch::FcMode::MISSION) { home = home || e > w.outM; te = up < 19 ? 0 : home ? jump : w.outM + 10; tn = 0; tu = 20; }
         if (w.climb && mode == HomeSearch::FcMode::MISSION) { te = up > 19.5 ? 200 : 0; tn = 0; tu = 20; }
         const double d = std::hypot(te - e, tn - n), v = std::min(w.windHolds && mode == HomeSearch::FcMode::MISSION ? 0.05 : w.vmax, d);
         ve = d > 1e-6 ? (te - e) / d * v : 0; vn = d > 1e-6 ? (tn - n) / d * v : 0;
@@ -136,6 +137,11 @@ int main() {
       check("95 m off after 20 s blind: the camera's word is taken, and it is home", r.landed && std::hypot(r.e, r.n) < 0.5, str(r)); }
     for (const double dark : {8.0, 20.0}) { World w; w.driftE = 10; w.blindFrom = 3; w.blindTo = 3 + dark; const End r = fly(w);
       check("dark for 8 s: on with the mission; for 20: home from there", r.landed && std::hypot(r.e, r.n) < 0.5 && r.resumed == (dark < 15 ? 1 : 0), str(r) + ", back to the mission " + std::to_string(r.resumed) + " times"); }
+    // Region 3: far out on a small pack and home by the rule, the box beyond where home seemed to be: time to look.
+    { int in = 0, n = 0, fell = 0; for (const double j : {15.0, 25.0}) for (const double dn : {-15.0, 0.0, 15.0}) for (int k = 0; k < 40; k += 4) {
+          World w; w.tour = true; w.outM = 600; w.jumpE = j; w.driftN = dn; w.sees = 14; w.vmax = 3; w.charge = 0.60 + 0.01 * k; w.perS = 0.0027; const End r = fly(w);
+          ++n; fell += r.said.find("FELL") != std::string::npos; in += r.landed && std::hypot(r.e, r.n) < 0.5; }
+      check("far out on a small pack, home some way off: with time left to look", in == n && fell == 0, std::to_string(in) + " of " + std::to_string(n) + " home, " + std::to_string(fell) + " fell"); }
     // Region 7: known 27 m from the box, 28 m up, as the charge ended; 25 was as far as it would go.
     {
         int knew = 0, in = 0, fell = 0;

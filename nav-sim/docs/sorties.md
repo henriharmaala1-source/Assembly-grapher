@@ -297,6 +297,9 @@ What is left:
   it, told so by one good look after another (38-70 points, 1-2 m from the truth), and
   every one refused by the rule of the same afternoon that no drift is over 80 m. The
   limit grows by 6 m for every second flown blind now.
+- **Home by the rule, and 35 s to look** (region 3, 1 km route, a small pack): 33 m off, two
+  of 218 looks answered, down into a tree. It turns home with 0.2 s more in hand for every
+  metre flown now, a minute at most.
 - **Dark for 20 s, and on with the trip** (region 4, wood): 107 m off at the worst, 100 s
   more of mission, 90 s left to look for the box, none of 269 looks answered, down into a
   tree 42 m from it. After 15 s dark, all told, it goes home from there now. (Counting on

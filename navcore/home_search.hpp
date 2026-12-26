@@ -106,7 +106,11 @@ public:
         double seeS = 1;            // ...and again for this long
         double homeCharge = 0.25;   // on the mission with this left at most: home...
         double homeReserve = 0.06;  // ...or with this more than the way home, homeS of looking and coming down take,
-        double homeS = 25;
+        // ...and homeSperM longer for every metre flown, homeSmax at most: the longer the trip the farther
+        // off, the longer the looking. (Region 3, a small pack: home by the rule, 33 m off, 35 s to look,
+        // into a tree. In home_search_check's world, against a wind, the box 15-25 m beyond where it
+        // thinks home is: found 60 times of 60, 40 without this; 30 m: 35 and 12; 40 m: 6 and 0.)
+        double homeS = 25, homeSperM = 0.2, homeSmax = 60;
         double homeMps = 2.5;       // ...the way home at this: 5 m/s, and it may be upwind. (By what a metre had
                                     // taken on the way out a trip turned with 60 % left and docked with 40.)
         double homeTreesMps = 1.2;  // ...and at this where it has had to stop for trees: the way back is the same wood
@@ -211,7 +215,7 @@ public:
         if (airT_ < 0) airT_ = s.t;
         const double perS = s.t - airT_ > 20 && s.charge >= 0 ? std::max(0.0, charge0_ - s.charge) / (s.t - airT_) : 0;
         const double down = perS * (p_.downS + (seesAhead_ || s.agl >= 0 ? 8 : 0) + std::max(0.0, std::max(s.agl, s.up)) / p_.downMps);
-        lowS_ = s.charge >= 0 && s.charge < std::max(p_.homeCharge, p_.homeReserve + down + perS * (p_.homeS + raw / (treetops_ >= 3 ? p_.homeTreesMps : p_.homeMps))) ? lowS_ + dt : 0;
+        lowS_ = s.charge >= 0 && s.charge < std::max(p_.homeCharge, p_.homeReserve + down + perS * (p_.homeS + std::min(p_.homeSmax, p_.homeSperM * flown_) + raw / (treetops_ >= 3 ? p_.homeTreesMps : p_.homeMps))) ? lowS_ + dt : 0;
         emptyS_ = s.charge >= 0 && s.charge < std::max(p_.emptyCharge, p_.lastCharge + down) ? emptyS_ + dt : 0;
         blind_ = s.valid || s.marker ? 0 : blind_ + dt;
         if (!s.valid && !s.marker) unseenS_ += dt;

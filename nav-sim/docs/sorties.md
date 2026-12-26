@@ -293,6 +293,12 @@ What is left:
   picture was laid out by the rangefinder, over trees a crown one second and the ground
   the next; now by the height over the box. On six regions 92 looks of 144 answered
   against 71 (the four with trees on the line: 44 of 96 against 29). Not cured: crowns lean by where they are seen from.
+- **A place known that was another** (region 2, 6 m/s, 2026-12-26): an answer 102 m wrong,
+  no marker there, and the rest of the battery flown round that place, the odometry
+  itself only 5-46 m off. Of 86 answers logged on 13 trips, against the truth: 84 on 20
+  matching points and more, all right (1-2 m); two on 12 and 15, 87 and 102 m wrong.
+  It takes 20 now; a place without its marker takes its correction with it; and no
+  drift over 80 m is believed (the worst of any trip: 58).
 - **Sure of its position, and 28 m off** (region 1, 7 m/s, same day): seven right
   answers from the way out, "0 m off", were still counted two minutes later and outvoted
   the first ones on the way home; "over the box by the camera", and down into a tree. An

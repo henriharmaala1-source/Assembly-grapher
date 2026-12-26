@@ -50,6 +50,9 @@ void StationTrip::init(const geo::Pinhole& cam, const Params& p) {
     cam_ = cam;
     lookP_ = geo::LocaliseParams();
     lookP_.flatLevelsUp = 2;
+    // HOW MANY POINTS MUST AGREE. Of 86 answers logged on 13 trips against the truth, the 84 with 20
+    // and more were right (1-2 m); the two with 12 and 15 were 87 and 102 m wrong, and lost a drone.
+    lookP_.minInliers = 20;
     dark_ = cv::Mat::zeros(cam.h, cam.w, CV_8U);
     restart_();
     if (p_.async && !worker_.joinable()) worker_ = std::thread([this] {

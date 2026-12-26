@@ -75,6 +75,7 @@ public:
         double windDownM = 4;       // ...then the marker is read from here: 0.6 of the wind it was turned back by
         double windUseS = 0.8;       // (At 0.75, 8 m/s for SITL's quad at 30 deg, it still makes 1.7 m/s against it.)
         double flownM = 40;         // ...or has flown this much, near as it stayed
+        double maxOffM = 80;        // no position is this far off (1 km of trip: 58 m at the most); the answer is
         double deniedM = 4;         // gone down on a match and no marker: matches within this of it are not believed again
         double nowhereM = 30;       // on the mission among treetops, no farther than this...
         double nowhereS = 100;      // ...in this long: home
@@ -510,7 +511,12 @@ public:
                 // GROUND THAT LOOKS LIKE HOME'S and has no box on it: not believed
                 // again. It used to go back to the same place until maxDowns, and
                 // from the hover too.
+                // ...AND NOT SEARCHED ROUND: back to the drift there was before it. (Region 2: an answer 100 m
+                // wrong, no marker there, and the rest of the battery flown in circles 110-150 m from the box,
+                // the odometry all the while 5-46 m off.)
                 denied_.push_back({s.t, offE_, offN_});
+                offE_ = wasE_; offN_ = wasN_; corrected_ = wasC_;
+                wp_ = 0;
                 if (++downs_ >= p_.maxDowns) { enter_(Phase::HOVER, s.t); o.say = "THE BOX WAS NOT FOUND: hovering, not landing"; }
                 else { fixes_.clear(); believed_ = false; begin_(s); enter_(Phase::RINGS, s.t); rings_(s); o.say = "no marker here: not the place; back up the way it came down, and on"; }
             } else if (s.up >= downUp_() + 1.5 && !s.marker) {
@@ -716,6 +722,7 @@ private:
             if (!fixes_.empty() && s.t - fixes_.back().t > p_.fixAgeS && ph_ != Phase::DOWN) { fixes_.clear(); believed_ = false; }
             return;
         }
+        if (std::hypot(s.fixE - s.e, s.fixN - s.n) > p_.maxOffM) return;
         for (const F& f : denied_)
             if (std::hypot(s.fixE - s.e - f.e, s.fixN - s.n - f.n) < p_.deniedM) return;
         // OLD ANSWERS ARE ABOUT AN OLD DRIFT. On the mission nobody asks here between two answers, and
@@ -732,7 +739,10 @@ private:
         int near = 0;
         for (const F& f : fixes_) near += std::hypot(f.e - me, f.n - mn) < p_.agreeM;
         // One lone answer in a forest that looks alike is not a position.
-        if (near >= p_.agree && 2 * near > int(fixes_.size())) { offE_ = me; offN_ = mn; corrected_ = believed_ = true; }
+        if (near >= p_.agree && 2 * near > int(fixes_.size())) {
+            if (!believed_) { wasE_ = offE_; wasN_ = offN_; wasC_ = corrected_; }
+            offE_ = me; offN_ = mn; corrected_ = believed_ = true;
+        }
     }
     // Widening circles round where home should be, from the side it is on.
     void rings_(const In& s) {
@@ -760,6 +770,8 @@ private:
     bool had_ = false, away_ = false, corrected_ = false, believed_ = false;
     double lastT_ = -1, t0_ = 0, began_ = 0, blind_ = 0, sees_ = 0, tripUp_ = 0, searchUp_ = 0, holdE_ = 0, holdN_ = 0;
     double offE_ = 0, offN_ = 0;
+    double wasE_ = 0, wasN_ = 0;                 // ...before the answers believed now
+    bool wasC_ = false;
     // Not once headwayM from where it was, for headwayS.
     bool nowhere_(const In& s) const { return treetops_ >= 2 && s.t - nowT_ > p_.nowhereS; }
     bool heldByWind_(const In& s) {

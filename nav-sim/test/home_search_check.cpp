@@ -31,6 +31,7 @@ struct World {
     bool   tour = false;               // from the box out to 90 m and home, by the odometry...
     double jumpE = 0;                  // ...which is this much off from 60 m out on
     int    few = 1 << 30;              // on the way home so many answers and no more
+    double wrongUntil = 1e9;           // (until then)
     double wrongE = 0;                 // every answer is off by this
     bool   wood = false;               // trees 11 m high under it but for 8 m round the box
     bool   trees = false;              // jagged under it, but for a clearing round (40, y)
@@ -66,8 +67,8 @@ static End fly(const World& w, const HomeSearch::Params& prm = {}) {
         if (!blind && i % 10 == 0 && up > 7) {
             const double d = std::hypot(e, n);
             if (w.lookAlike) { s.fix = true; s.fixE = e + 80 * (u() - 0.5); s.fixN = n + 80 * (u() - 0.5); }
-            else if (d < w.sees && d > w.lostNear && (!home || few-- > 0)) {
-                s.fix = true; s.fixE = e + w.wrongE + 0.6 * (u() - 0.5); s.fixN = n + 0.6 * (u() - 0.5);
+            else if ((d < w.sees || (w.wrongE != 0 && w.wrongUntil < 1e8 && t < w.wrongUntil)) && d > w.lostNear && (!home || few-- > 0)) {
+                s.fix = true; s.fixE = e + (t < w.wrongUntil ? w.wrongE : 0) + 0.6 * (u() - 0.5); s.fixN = n + 0.6 * (u() - 0.5);
                 if (u() < w.wrongRate) { s.fixE += 40; s.fixN -= 20; }
             }
         }
@@ -126,6 +127,9 @@ int main() {
         check("out by known ground and home with the odometry off: what it knew then is not now", (few < 3 || (r.landed && std::hypot(r.e, r.n) < 0.5)) && r.said.find("position 0 m off") == std::string::npos, str(r) + (few < 3 ? " (" + std::to_string(few) + " answers: not enough to know by)" : "")); }
     { World w; w.driftE = 10; w.wrongE = 28; w.sees = 60; w.wood = true; const End r = fly(w);
       check("answers that all name one wrong place, in the wood: not down among the crowns", r.crown > 2, str(r) + ", " + std::to_string(r.crown).substr(0, 4) + " m over them at least"); }
+    // Region 2: sure of a wrong place, no marker there; then it is home's own surroundings that are searched.
+    for (const double off : {70.0, -70.0, 100.0}) { World w; w.driftE = 14; w.wrongE = off; w.wrongUntil = 30; w.sees = 12; w.charge = 0.9; w.perS = 0.0035; const End r = fly(w);
+        check("sure of a place far off, and no box there: back to its own reckoning, and found", r.landed && std::hypot(r.e, r.n) < 0.5, str(r)); }
     // Region 5: known ground 20 m from the box as the charge ran out, and it came down 9.6 m beside it. The
     // charge ends at every moment of the last stretch, from before the ground is known to over the box.
     {

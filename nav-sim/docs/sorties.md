@@ -143,7 +143,7 @@ same trip flown again. Every flight, the failed ones too, one of each:
 `station_campaign_wind.csv`. **The versions differ down the table** (`version`):
 a docked trip says that version docked it once, not that the last one would.
 
-**145 flights, 70.4 km, in three winds.** (Five were stopped by hand, beyond saving;
+**The first 145 flights, 70.4 km, in three winds** (54 more after them, see below). (Five were stopped by hand, beyond saving;
 they are in the table as what had happened to them.)
 
 | versions | the wind | flights | docked | the rest |
@@ -276,6 +276,30 @@ FLOWN, the same nine trips with it on (k34, flights 171-179, all docked): 16.0 m
 33. No difference that nine pairs can show, and what the logs promised is not there:
 steering by it changes the flight it is learning from. It stays off.
 
+**30 more on the drone's own code, the misses again, and seven it had never flown**
+(2026-12-26, flights 211-267, 28.7 km; 6-7 m/s and gusting, three of the 30 trips at 9 or 12;
+no GPS, the companion's attitude its own):
+
+| | flights | docked | missed the box | the camera or the Pi dead for good |
+|---|---|---|---|---|
+| the 30 (k44-k51, fixed as they failed) | 30 | 18: 12 the whole trip, 4 turned home early, 2 stayed home for the wind | 10 | 2 |
+| the ten misses again (k52-k54) | 12 | 10: one of each, two at the third try | 2 | |
+| routes and maps never flown, k54, no rule touched meanwhile | 7 | **6** | 1 | |
+
+The last line is the one to go by; the others were flown by rules made from them. Seven
+is few: 6 of 7 is anything from 42 to 99.6 % (exact, 95 %).
+
+- **None of those seven flew its whole route.** Six turned home for the charge, one for
+  trees it could not pass. The six docked with 30-54 % left. The charge kept for looking grew
+  that day (`homeSperM`, k53), and four of the five north and cross routes since were cut short
+  by it; before it, 217, 229 and 214 finished theirs and docked with 25-30 %. It buys time to look with distance.
+- **The long route is 1.6 km round, not the 1 km it was called**, and more than this
+  battery flies at 5 m/s in wind with anything kept for looking.
+- **The one that missed** (263, region 5): 48-52 m off, 170 s of looking 30-90 m from the
+  box, 35 of 402 looks answered; the last, where it turned back, was 142 m wrong on 27 points
+  (not believed: over 80). Down through leaves with 13 % left. A
+  wood not known again, once more; that is what is left to cure.
+
 What is left:
 
 - **The Pi dead**: ArduPilot's EKF failsafe lands it where it is, blind, going
@@ -297,7 +321,7 @@ What is left:
   it, told so by one good look after another (38-70 points, 1-2 m from the truth), and
   every one refused by the rule of the same afternoon that no drift is over 80 m. The
   limit grows by 6 m for every second flown blind now.
-- **Home by the rule, and 35 s to look** (region 3, 1 km route, a small pack): 33 m off, two
+- **Home by the rule, and 35 s to look** (region 3, 1.6 km route, a small pack): 33 m off, two
   of 218 looks answered, down into a tree. It turns home with 0.2 s more in hand for every
   metre flown now, a minute at most.
 - **Dark for 20 s, and on with the trip** (region 4, wood): 107 m off at the worst, 100 s

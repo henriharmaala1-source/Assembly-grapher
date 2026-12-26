@@ -78,4 +78,7 @@ loop and its modes are not started.
 - With the Pi dead, ArduPilot lands it where it is, drifting. With the downward camera
   dead for good it cannot find the box.
 - The position is 10-50 m off on a trip; the search near the box makes up for it.
+- Over a wood it often does not know the ground again. That is why it misses the box when it
+  does: 1 trip in 7 on routes it had never flown, down in a tree 83 m away.
+- It turns home early, for time to look: none of those seven finished 0.5-1.6 km of route.
 - Nothing looks up. It never climbs where it has not itself been.

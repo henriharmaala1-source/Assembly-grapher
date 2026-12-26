@@ -144,3 +144,57 @@ flight,version,route,region,wind_setting,wind_at_that_height_mps,extra,result,co
 177,k34,cross 20 m,3,6,6.0,--lean-speed on,DOCKED,0,0.07,15.9,733
 178,k34,forest 25 m,7,6,6.0,--lean-speed on,DOCKED,0,0.05,20.1,506
 179,k34,long 30 m,4,6,6.0,--lean-speed on,DOCKED,0,0.09,50.4,927
+200,k40,town 20 m,5,6,6.0,,DOCKED,0,0.04,17.7,639
+201,k40,cross 20 m,7,6,6.0,,DOCKED,0,0.04,22.6,569
+202,k40,forest 25 m,2,12,12.0,,DOCKED,0,0.19,0.1,7
+203,k40,town 20 m,2,6,6.0,--fault belly-stop@60 --battery 2500,HIT THE WORLD on the way,2,296.67,332.1,578
+204,k41,town 20 m,5,6,6.0,--companion pi41,DOCKED,0,0.08,42.5,842
+211,k44,town 20 m,1,6,6.0,,DOCKED,0,0.10,26.6,571
+212,k44,forest 25 m,4,6,6.0,,DOCKED,0,0.08,26.0,474
+213,k44,long 30 m,5,6,6.0,,MISSED THE BOX,0,9.58,46.4,1087
+214,k44,cross 20 m,3,6,6.0,--companion pi44,DOCKED,0,0.08,51.7,820
+215,k44,town 20 m,2,6,6.0,--companion pi44,DOCKED,0,0.09,29.7,558
+216,k45,forest 25 m,1,7,7.0,,DOCKED,0,0.13,21.1,528
+217,k45,north 30 m,3,6,6.0,,DOCKED,0,0.04,43.1,680
+218,k44,long 30 m,1,6,6.0,,HIT THE WORLD on the way,2,56.14,58.2,1065
+219,k44,town 20 m,7,6,6.0,,DOCKED,0,0.05,22.8,535
+220,k44,forest 25 m,5,6,6.0,--companion pi44,DOCKED,0,0.04,22.5,672
+221,k44,cross 20 m,4,6,6.0,,DOCKED,0,0.06,33.8,354
+222,k45,north 30 m,1,7,7.0,,missed the box; stopped by hand in a tree,19,,119.2,812
+223,k45,town 20 m,4,7,7.0,,DOCKED,0,0.07,0.1,4
+224,k45,forest 25 m,8,6,6.0,,DOCKED,0,0.06,35.3,606
+225,k46,long 30 m,2,6,6.0,,missed the box; stopped by hand down on its battery away from it,1,146.49,46.5,896
+226,k47,town 20 m,8,6,6.0,,missed the box; stopped by hand in a tree,1,,36.3,830
+227,k47,forest 25 m,3,6,6.0,,DOCKED,0,0.08,28.0,571
+228,k47,cross 20 m,1,6,6.0,,DOCKED,0,0.07,16.9,304
+229,k47,north 30 m,6,6,6.0,--companion pi47,DOCKED,0,0.11,38.3,789
+230,k48,town 20 m,6,7,7.0,,DOCKED,0,0.08,32.6,497
+231,k48,forest 25 m,2,9,9.0,,missed the box; stopped by hand in a tree,2,,24.6,121
+232,k48,town 20 m,3,12,12.0,,DOCKED,0,0.18,0.1,7
+233,k48,long 30 m,7,9,9.0,--companion pi48,missed the box; stopped by hand in a tree,1,,39.8,812
+234,k49,town 20 m,1,6,6.0,--fault belly-stop@60:20,missed the box; stopped by hand in a tree,2,,95.7,678
+235,k49,forest 25 m,4,6,6.0,--fault belly-stop@90:20,HIT THE WORLD on the way,1,51.28,107.3,968
+236,k49,town 20 m,5,6,6.0,--fault belly-stop@60 --battery 2500,missed the box; stopped by hand down on its battery away from it,2,217.37,2011.6,389
+237,k49,forest 25 m,7,6,6.0,--fault companion-crash@80,HIT THE WORLD on the way,7,317.06,144.6,423
+238,k50,town 20 m,4,6,6.0,--battery 1800,DOCKED,0,0.05,7.2,155
+239,k50,long 30 m,3,6,6.0,--battery 3000,HIT THE WORLD on the way,2,47.88,37.6,790
+240,k51,cross 20 m,6,6,6.0,--companion pi51 --battery 2000,DOCKED,0,0.05,15.3,398
+241,k52,long 30 m,5,6,6.0,,DOCKED,0,0.06,32.2,1033
+242,k52,long 30 m,1,6,6.0,,missed the box; stopped by hand in a tree,1,,49.2,1077
+243,k52,north 30 m,1,7,7.0,,DOCKED,0,0.05,39.7,654
+244,k52,long 30 m,2,6,6.0,,DOCKED,0,0.02,44.1,970
+245,k53,town 20 m,8,6,6.0,,DOCKED,0,0.09,24.0,621
+246,k53,forest 25 m,2,9,9.0,,missed the box; stopped by hand in a tree,1,,12.8,56
+247,k53,long 30 m,7,9,9.0,--companion pi53,DOCKED,0,0.10,0.2,0
+248,k53,town 20 m,1,6,6.0,--fault belly-stop@60:20,DOCKED,0,0.06,42.9,160
+249,k53,forest 25 m,4,6,6.0,--fault belly-stop@90:20,DOCKED,0,0.07,43.2,727
+250,k54,long 30 m,3,6,6.0,--battery 3000,DOCKED,0,0.06,19.5,580
+251,k54,forest 25 m,2,9,9.0,,DOCKED,0,0.13,1.0,15
+252,k54,long 30 m,1,6,6.0,,DOCKED,0,0.04,39.4,703
+261,k54,long 30 m,6,6,6.0,,DOCKED,0,0.05,38.3,719
+262,k54,long 30 m,8,6,6.0,,DOCKED,0,0.02,40.3,809
+263,k54,north 30 m,5,6,6.0,,HIT THE WORLD on the way,2,82.83,52.1,985
+264,k54,north 30 m,7,6,6.0,,DOCKED,0,0.02,40.6,622
+265,k54,north 30 m,8,6,6.0,,DOCKED,0,0.07,21.9,700
+266,k54,cross 20 m,5,6,6.0,,DOCKED,0,0.04,24.0,254
+267,k54,cross 20 m,8,6,6.0,,DOCKED,0,0.04,21.1,581

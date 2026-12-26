@@ -762,7 +762,9 @@ Fix localise(const cv::Mat& frame, const Pinhole& cam, const CamPose& pose, doub
         if (!p.ok()) break;
         Fix f = localisePatch(p, radiusM, mem, lp);
         if (!f.ok) {
-            last = f;
+            // (Why not: of the level that got furthest. A coarse one has too few cells whatever is under it, and
+            // "too little texture" stood for every reason there was.)
+            if (last.level < 0 || f.cells >= lp.minInliers) last = f;
             if (f.cells < lp.minInliers && flatLeft-- <= 0) break;   // coarser has fewer cells (LocaliseParams)
             continue;
         }

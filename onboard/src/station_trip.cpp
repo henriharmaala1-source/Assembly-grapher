@@ -307,7 +307,8 @@ void StationTrip::home_step_(double t, const Frame& f, Link& link, bool anchored
             if (t - lookLogT_ >= 4.0) {
                 lookLogT_ = t;
                 tell_(r.fix.ok ? fmt("the camera says %.1f E %.1f N of the box (%d inliers)", hi.fixE, hi.fixN, r.fix.inliers)
-                               : fmt("%d of %d looks matched; %s", findOk_, finds_, r.fix.why.c_str()));
+                               : fmt("%d of %d looks matched; %s (level %d, %d cells, %d alike, %d inliers)", findOk_, finds_, r.fix.why.c_str(),
+                                     r.fix.level, r.fix.cells, r.fix.candidates, r.fix.inliers));
             }
         }
     }

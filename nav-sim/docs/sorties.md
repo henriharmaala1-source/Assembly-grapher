@@ -295,9 +295,9 @@ What is left:
   sensors say, and ArduPilot's own answer was 2.5 deg off in tilt (rms) and 8.5 in heading
   on the first trip flown that way (region 5, 6 m/s), with the position 42 m off at worst
   against 18 on the same trip with the kind one. It docked all the same. Since then the
-  companion has a filter of its own (`navcore/own_attitude.hpp`): on two recordings of
-  ArduPilot's raw IMU, offsets and noise added, 1.0 and 1.4 deg in tilt against
-  ArduPilot's 2.6 and 3.2; in heading 2.2 and 2.7 against 2.7 and 1.7, so no better there.
+  companion has a filter of its own (`navcore/own_attitude.hpp`). On the logged IMUs of
+  seven trips, rms: 1.65 deg in tilt, no better than ArduPilot's 1.71; 2.6 in heading
+  against 6.0.
 
 ## 2. `--revisit`: find the same spot again by camera, with no GPS at all
 

@@ -13,7 +13,12 @@
 //
 // A Mahony filter: the gyro carries, the accelerometer levels over tauS -- long, for it
 // is a level only when the speed does not change, and a leg's start is 5 s of 6 degrees --
-// and the compass turns the heading over headTauS. AT REST, in the box, it learns what
+// and the compass turns the heading over headTauS, longer still: the field dips 66 deg, so a
+// degree of tilt is two of heading.
+// THE NUMBERS, on seven station trips' logged IMUs (2026-12-26), rms: tilt 1.65 deg, as
+// ArduPilot's own (1.71); heading 2.6 against 6.0. It is the heading that is won. (20 and
+// 5 s, chosen on two synthetic flights, were worse in tilt than ArduPilot: 2.0.)
+// AT REST, in the box, it learns what
 // the gyro reads standing still and what the field shows when the FC's heading is right
 // (its declination, and the box's own iron).
 //
@@ -26,7 +31,7 @@ namespace nav {
 
 class OwnAttitude {
 public:
-    double tauS = 20, headTauS = 5, biasGain = 0.005, accGate = 3.0;     // m/s^2 from g: not a level at all
+    double tauS = 10, headTauS = 20, biasGain = 0.005, accGate = 3.0;     // m/s^2 from g: not a level at all
 
     bool ready() const { return ready_; }
     double rollDeg() const { return std::atan2(R_[2][1], R_[2][2]) / kDeg; }

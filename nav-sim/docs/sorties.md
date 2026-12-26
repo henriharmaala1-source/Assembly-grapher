@@ -291,8 +291,8 @@ What is left:
 - **The ground not known again in a wood** (region 1, 2026-12-26): 53 m off, 100 s of
   circling, one look answered of 297, down into a tree as the battery ended. Every
   picture was laid out by the rangefinder, over trees a crown one second and the ground
-  the next; now by the height over the box. On four regions 44 looks of 96 answered
-  against 29. Not cured: crowns lean by where they are seen from.
+  the next; now by the height over the box. On six regions 92 looks of 144 answered
+  against 71 (the four with trees on the line: 44 of 96 against 29). Not cured: crowns lean by where they are seen from.
 - **Known, 13 m from the box, and landed beside it** (region 5, same day): the battery's
   end came eight seconds after the camera knew the ground. It goes over the box first
   now, which is also the shorter way down: `home_search_check`, 42 of 42 against 36.

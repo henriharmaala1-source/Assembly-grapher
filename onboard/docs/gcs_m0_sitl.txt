@@ -1,0 +1,33 @@
+GCS_PLAN.md M0, measured 2026-12-01, arducopter
+
+== Q1: ground station heartbeat cut in flight; companion at sysid 255/191
+  armed after 42 s
+  airborne: True
+  cutting the ground station's heartbeat (its link stays open, companion keeps beating)
+  mode after 20.0 s: GUIDED; failsafe text: none
+  -> FS_GCS did NOT fire (masked)
+
+== Q1: ground station heartbeat cut in flight; companion at sysid 1/191
+  armed after 42 s
+  airborne: True
+  cutting the ground station's heartbeat (its link stays open, companion keeps beating)
+  mode after 5.2 s: RTL; failsafe text: ['GCS Failsafe']
+  -> FS_GCS FIRED
+
+== Q2-Q4: companion at 1/191, ground station at 255/190 beating throughout
+  Q4 ground port, no stream requests: 186 B/s
+  Q4 ground port, kestrel gcs stream set: 1219 B/s  (57.6 kbaud SiK carries ~5760 B/s)
+  armed after 23 s
+  airborne: True
+  Q2 mode change + arm + takeoff from 1/191: ACCEPTED
+  Q2 GUIDED velocity 2 m/s from 1/191: ground speed 1.98 m/s -> ACCEPTED
+  Q2 RC override ch6=1777 from 1/191: ch6 reads 1000 -> refused (as expected)
+  Q3 sent by the companion in 10 s, and seen on the ground port from 1/191:
+    STATUSTEXT         sent   10  forwarded   10
+    NAMED_VALUE_FLOAT  sent   10  forwarded   10
+    ODOMETRY           sent  297  forwarded  297
+    OBSTACLE_DISTANCE  sent   99  forwarded   99
+  Q4 ground port while the companion streams: 9807 B/s
+
+== Summary
+  Q1 FS_GCS on ground-link loss: companion at 255 -> MASKED; at 1/191 -> fired

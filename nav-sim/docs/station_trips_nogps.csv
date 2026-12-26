@@ -1,0 +1,17 @@
+arm,trip,world_seed,end,m_from_box,contacts,vio_worst_m,flown_m
+before,town20,1,docked,0.04,0,13,495
+before,town20,3,down,28.57,3,19,563
+before,town20,4,down,7.48,0,20,467
+before,town10,2,down,35.36,7,63,650
+before,wood25,1,down,242.62,1,15,323
+before,wood25,2,down,15.67,3,26,697
+before,wood25,3,down,139.54,8,142,718
+before,wood25,4,down,9.24,1,18,576
+after,town20,1,docked,0.01,0,16,510
+after,town20,3,docked,0.04,0,19,516
+after,town20,4,docked,0.01,0,31,504
+after,town10,2,hovering,37,1,28,1189
+after,wood25,1,docked,0.02,0,38,443
+after,wood25,2,docked,0.02,0,23,483
+after,wood25,3,docked,0.04,0,22,481
+after,wood25,4,docked,0.01,0,19,479

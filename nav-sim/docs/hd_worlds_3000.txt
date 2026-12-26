@@ -1,0 +1,55 @@
+baselines through VoxelEnv -- the same harness a learned policy uses
+4 episodes at a time (one per hardware thread)
+corefrac 0.00   truth depth   3000 steps
+policy   world    seed  outcome                  travel      net  cells   loops    minClr
+random   town     101   COLLIDED(unknown)          33.9     21.3     37    1.6x      0.60
+random   town     102   COLLIDED(unknown)          63.1     12.4     67    5.1x      0.59
+random   town     103   COLLIDED(unknown)          38.5     25.2     41    1.5x      0.59
+random   town     104   COLLIDED(unknown)          22.2     14.5     25    1.5x      0.57
+random   woodland 101   COLLIDED(unknown)          31.3     15.3     33    2.0x      0.58
+random   woodland 102   flew the whole budget     143.3     28.9     44    5.0x      0.68
+random   woodland 103   flew the whole budget      25.4     15.7     26    1.6x      0.72
+random   woodland 104   flew the whole budget     137.5     13.2     38   10.4x      0.72
+  -> random   runs 8  collisions 5 (5 into unknown)  mean travel 61.9 m  net 18.3 m  cells 39  loops 3.4x
+
+freeM    town     101   COLLIDED(unknown)         181.4     47.5    216    3.8x      0.60
+freeM    town     102   flew the whole budget     274.5     14.7    238   18.7x      0.69
+freeM    town     103   COLLIDED(unknown)         182.4     22.5    199    8.1x      0.60
+freeM    town     104   flew the whole budget     275.2     39.3    273    7.0x      0.72
+freeM    woodland 101   COLLIDED(unknown)          99.6     38.2    107    2.6x      0.56
+freeM    woodland 102   COLLIDED(unknown)          40.8     35.8     47    1.1x      0.59
+freeM    woodland 103   flew the whole budget     133.2     22.3     39    6.0x      0.61
+freeM    woodland 104   flew the whole budget     134.4     37.0     45    3.6x      0.69
+  -> freeM    runs 8  collisions 4 (4 into unknown)  mean travel 165.2 m  net 32.1 m  cells 146  loops 5.1x
+
+goal     town     101   flew the whole budget     101.4     56.6     71    1.8x      0.74
+goal     town     102   flew the whole budget     115.9    102.3    131    1.1x      0.71
+goal     town     103   flew the whole budget     120.0     57.0     73    2.1x      0.70
+goal     town     104   flew the whole budget      66.4     65.4     81    1.0x      0.75
+goal     woodland 101   COLLIDED(unknown)          10.0      9.9     12    1.0x      0.60
+goal     woodland 102   flew the whole budget      94.4     28.8     31    3.3x      0.66
+goal     woodland 103   flew the whole budget      87.2      8.2      9   10.6x      0.74
+goal     woodland 104   flew the whole budget      99.5     40.2     46    2.5x      0.63
+  -> goal     runs 8  collisions 1 (1 into unknown)  mean travel 86.8 m  net 46.1 m  cells 57  loops 1.9x
+
+egoM     town     101   flew the whole budget     246.4     27.4    295    9.0x      0.65
+egoM     town     102   flew the whole budget     237.5     10.6    270   22.4x      0.69
+egoM     town     103   flew the whole budget     243.3     42.7    291    5.7x      0.65
+egoM     town     104   flew the whole budget     236.5     88.9    257    2.7x      0.74
+egoM     woodland 101   COLLIDED(unknown)           2.3      2.3      4    1.0x      0.59
+egoM     woodland 102   flew the whole budget     162.3     63.4    171    2.6x      0.64
+egoM     woodland 103   COLLIDED(unknown)         119.9     53.7    130    2.2x      0.59
+egoM     woodland 104   flew the whole budget     131.6     14.6     23    9.0x      0.76
+  -> egoM     runs 8  collisions 2 (2 into unknown)  mean travel 172.5 m  net 37.9 m  cells 180  loops 4.5x
+
+world difficulty (true world at spawn altitude; AvoidBench-style):
+world    seed    free run m   gap p10 xR   gap med xR
+town     101           25.3         1.98         3.77
+town     102           27.7         2.04         3.77
+town     103           23.7         1.71         3.61
+town     104           27.7         2.20         3.77
+woodland 101           16.9         1.16         1.67
+woodland 102           16.1         1.24         2.21
+woodland 103           13.2         1.13         1.70
+woodland 104           14.1         1.22         2.22
+exit 0

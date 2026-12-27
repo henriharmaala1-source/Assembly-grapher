@@ -13,4 +13,4 @@ if __name__ == '__main__':
     shot('hero', [(m, col(k), 1) for k, m in M.items()], (-420, -560, 330), f, zoom=1.35)
     shot('inside', [(m, col(k), .16 if sh(k) else 1) for k, m in M.items()], (120, -900, 420), f, zoom=1.75)
     ex = dict(nose_cap=-90, camera=-55, avionics_sled=-30, board=-30, front_shell_a=0, battery_front=0, front_shell_b=70, battery_rear=70, core=150, esc=150, motor=95, spinner=65, blade=65, tail_cone=230, pod_cap=230)
-    shot('exploded', [(m.translate((next(v for a, v in ex.items() if k.startswith(a)), 0, 0)), col(k), .35 if k.startswith('front') else 1) for k, m in M.items()], (100, -1150, 520), (320, 0, 0), zoom=1.55)
+    shot('exploded', [(m.translate((next(v for a, v in ex.items() if k.startswith(a)), 0, 0)), col(k), .35 if k.startswith('front') else 1) for k, m in M.items()], (120, -1350, 600), (330, 0, 0), zoom=1.3, size=(1900, 900))

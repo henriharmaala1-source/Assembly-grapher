@@ -6,14 +6,14 @@ VAR = dict(base={}, bodyonly=dict(only=['body']), roundbody=dict(only=['body'], 
            ref={},                                               # same as base, with the 0.8 mm trailing edge that can be printed
            latetail=dict(p=dict(esc_in_tail=0.)),                # body starts to taper only after the arms
            pod2=dict(pod=POD2), both=dict(pod=POD2, p=dict(esc_in_tail=0.)),      # slimmer, shorter pods (kept); both = not run to the end, latetail gave nothing
-           thinarm=dict(pod=POD2, arm=dict(t=.006)), final=dict(pod=POD2), fine=dict(pod=POD2, lev=7))
+           thinarm=dict(pod=POD2, arm=dict(t=.006)), final=dict(pod=POD2), coarse=dict(pod=POD2, h=.1067), fine=dict(pod=POD2, h=.06))
 G_POD, G_ARM = POD, ARM
 def parts(v):
     c = VAR[v]; pod_ = dict(G_POD, **c.get('pod', {})); arm_ = dict(G_ARM, **c.get('arm', {})); x0 = x_pod(P)+c.get('shift', 0); pp = np.array([c.get('p', {}).get(n, q) for n, q in zip(NAMES, P)]); B = body(pp, c.get('Rm', REQ), c.get('square', True)); o = dict(body=B, arm=arm(x0, .012, arm_, pod_), pod=pod(x0, pod_)); return {k: o[k] for k in c.get('only', o)}
 ROOT = '/tmp/c3/'
 if __name__ == '__main__':
     a, v = sys.argv[1:3]; its = int(sys.argv[3]) if len(sys.argv) > 3 else 300; n = int(sys.argv[4]) if len(sys.argv) > 4 else 1; case = ROOT+v; t = time.time(); Q = parts(v)
-    if a == 'mesh': print(v, mesh(case, Q, .524, lev=VAR[v].get('lev', 6), fine=('arm',)), round(time.time()-t), 's')
+    if a == 'mesh': print(v, mesh(case, Q, .524, lev=VAR[v].get('lev', 6), h=VAR[v].get('h', .08), fine=('arm',)), round(time.time()-t), 's')
     if a == 'solve': solve(case, Q, 180., its, n=n, every=max(its//4, 1), start=sys.argv[5] if len(sys.argv) > 5 else None); print(v, 'solved', round(time.time()-t), 's')
     if a == 'comp':                                               # compressible air on the same mesh. speed in m/s as the 5th argument
         U = float(sys.argv[5]); c2 = f'{case}_M{U:.0f}'; shutil.rmtree(c2, ignore_errors=True); [shutil.copytree(f'{case}/{d}', f'{c2}/{d}') for d in ('constant', 'system')]; solve(c2, Q, U, its, n=n, comp=True, every=max(its//4, 1), hot=(case, '200') if U == 180 else None); d = drag(c2, Q, U, comp=True); h = history(c2, Q, U, comp=True)

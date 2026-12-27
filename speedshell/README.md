@@ -1,0 +1,91 @@
+# Speed shell
+
+A printed, bullet-shaped quadcopter for straight-line speed, the type that holds the speed records. It takes off standing on its tail and flies lying down. It carries a battery, electronics and an FPV camera, and has no payload bay.
+
+![hero](fig/hero.png)
+
+## Result
+
+| | |
+|---|---|
+| Size | 524 mm long, 49 mm wide body, 229 mm between diagonal motors, 6 in props |
+| Mass | about 2.1 kg estimated: 280 g printed, 1 kg battery |
+| Drag area, whole aircraft | 834 mm² in ordinary air, **864 mm² with air compression at 180 m/s (Mach 0.52)** |
+| Estimated top speed | **about 650-740 km/h**, limited by the props |
+
+The record to beat is 657.6 km/h (Peregreen V4, December 2025). The speed is an estimate from my own prop model, which I could not check against measured prop data. Nothing has been built or flown.
+
+## What the CFD showed
+
+| Step | Drag area, mm² |
+|---|---|
+| Body alone: plain tube with round ends | 376 |
+| Body alone: optimised, round, 63 mm | 291 |
+| Body alone: optimised, rounded square, 49 mm | 252 |
+| Whole aircraft, first version, printable edges | 874 |
+| Body taper moved behind the arms | 879 (rejected) |
+| **Slimmer, shorter motor pods** | **834** |
+
+The body-alone figures come from the fast 2D tool. In 3D the same comparison is 274 (rounded square) against 305 (round).
+
+- **Why a rounded square:** the battery is a 43 x 40 mm brick. A round tube has to be 63 mm wide to hold it, with 36 % more frontal area and 11 % more skin.
+- **Where the drag is:** pods 44 %, body 30 %, arms 26 %. About three quarters is skin friction, so a smooth surface matters more than further shaping. Sand and paint it.
+- **The flow stays attached** everywhere, and the fastest air is about Mach 0.7, so the shell itself makes no shock waves.
+- **The props are the limit.** At 190-205 m/s their tips are at about Mach 1. Going from 834 to 1000 mm² costs only 1-3 % of the speed.
+
+![flow](fig/flow.png)
+
+## How far to trust it
+
+- **Solver:** OpenFOAM, k-omega SST. On a plain ellipsoid it reads 13 % below the published fit to measurements (Hoerner), and 7 % below on a slender body. Expect the real drag to be higher than the table, also because of print layers, gaps, screws and the spinning motor cans. I would plan with 1000 mm².
+- **Mesh check:** with 218 000, 457 000 and 972 000 cells the drag area is 912, 834 and 821 mm². The last refinement changes it by 1.6 %, and it goes down, so the mesh is not hiding drag.
+- **Not included:** the props' own flow, control tilt, cooling holes. The motors and speed controllers have **no cooling path** in this version, so keep full-power runs to seconds.
+
+| Shaft power per motor | Prop pitch 12.2 in | 13.4 in | 14.6 in |
+|---|---|---|---|
+| 1500 W | 184 m/s | 191 m/s | 196 m/s |
+| 2000 W | 190 m/s | 199 m/s | 206 m/s |
+
+For 1000 mm² drag area, 6 in props, at most 36 000 rpm. Pitches this steep are hard to buy in this size and may need cutting down from 7 in props. They also give poor thrust at take-off, which I have not calculated.
+
+## Parts
+
+![exploded](fig/exploded.png)
+
+| Printed part | Qty | Material |
+|---|---|---|
+| `nose_cap` | 1 | clear, polished: the camera looks through it |
+| `front_shell_a`, `front_shell_b` | 1 each | PET-CF or PA-CF, 1.2 mm wall; glued together |
+| `core`: speed controller bay, arms and pods in one piece | 1 | PET-CF or PA-CF, 4 walls, 40 % infill |
+| `tail_cone` | 1 | as the shell |
+| `pod_cap` | 4 | as the shell |
+| `avionics_sled`: camera and board holder | 1 | any |
+
+All parts fit a 256 mm printer. The STL files stand upright, ready to slice.
+
+| Bought part, as modelled | Qty | Status |
+|---|---|---|
+| T-Motor V3115 900 KV (37.2 x 51.1 mm, 113 g) | 4 | size from shop listings |
+| 6S 3300 mAh pack, 130 x 43 x 40 mm, two in series (12S, 147 Wh) | 2 | assumed size: measure yours |
+| 12S speed controller, 62 x 26 x 7.5 mm | 4 | assumed size |
+| Flight controller, receiver, video sender: 28 mm boards on 20 x 20 mm holes | 3-4 | assumed |
+| FPV camera, 14 mm | 1 | assumed |
+| 6 in two-blade props, 37 mm spinners | 4 | assumed |
+
+At full power the battery lasts well under a minute.
+
+## Before building
+
+1. **Measure the battery first.** It sets the body width.
+2. **Arms:** I estimate their first sideways vibration at 55-80 Hz with a hand formula. That is low, and flutter at this speed has not been checked. Test the arms on the bench before flying fast.
+3. **Motor screws:** a 19 mm circle of four M3 is assumed. They are reached from behind with a ball-end key, before the pod caps go on.
+4. The tail cone, pod caps, nose cap and sled only push in. Secure them with glue or tape. Only the shell-to-core joint has screws (4 x M2).
+5. Prop tips clear each other by 10 mm and the body by about 6 mm.
+6. **Rules:** in the EU, EASA says home-built drones faster than 19 m/s may fly only in subcategory A3, far from people, where there is no speed limit. Keeping it in sight still applies, and that is hard at 200 m/s. Check with your aviation authority before flying.
+
+## Files
+
+- `cad/speedshell_assembly.step`: everything, 37 parts. `cad/*.step` and `cad/stl/`: printed parts
+- `axi.py`, `opt.py`, `scan.py`, `podscan.py`: fast 2D CFD, body search and pod shapes
+- `cfd3d.py`, `aircraft.py`: 3D CFD, for example `python3 aircraft.py mesh final && python3 aircraft.py solve final 200 4`
+- `cad.py export`, `render.py`, `flowfig.py`, `perf.py`, `tests/`

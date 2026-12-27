@@ -332,6 +332,11 @@ what it is asked, into the ground. It keeps the height it set off at now.
 is half of what it was (`homeSperM` 0.1, `homeSmax` 30, `homeCharge` 15 %), and the simulated pack is
 6000 mAh unless `--battery` says otherwise; its weight is not simulated.
 
+Flown with the lap, that pack and that reserve: 311 (region 5, 700 m, k57), the route 263 had missed on,
+43 m off at the end, known within 2 s of looking, docked with 58 % left; and 312 (region 1, 1.6 km, k56), missed
+twice before, the whole route, 51 m off, known after 80 s of circling, docked with **10 %** left. That
+is as far as this pack goes in 6 m/s.
+
 What is left:
 
 - **The Pi dead**: ArduPilot's EKF failsafe lands it where it is, blind, going
@@ -347,6 +352,12 @@ What is left:
   lull, 3-4 in gusts); then, starting down, a crown 2.5 m under it was taken for the
   ground, 17 m up, and it was told LAND, which is level: through two treetops and down 245 m
   away. It asks for LAND only near the lowest ground it has lately seen now.
+  Flown again with that (314): no better. 100 m slid in the minute and 90 more coming down, five
+  treetops, 231 m away. The gusts are part of it; the lean is another: it was the right one by
+  the companion's own attitude, asked of an FC whose heading, once it had no position, was 8-12
+  deg off and its tilt 3-5. By the logs of seven blind spells, asking by the companion's own
+  heading and tilt instead would leave the push 0.31 m/s2 off (rms) for 0.44, better on three and
+  worse on four: not shown, not done.
 - **The position itself** still goes 10-50 m off on a trip. The search makes up
   for it; it is not cured.
 - **The ground not known again in a wood** (region 1, 2026-12-26): 53 m off, 100 s of

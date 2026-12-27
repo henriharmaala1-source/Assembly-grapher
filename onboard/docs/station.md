@@ -82,7 +82,10 @@ loop and its modes are not started.
 - The position is 10-50 m off on a trip; the search near the box makes up for it.
 - Over a wood it often does not know the ground again. That is why it misses the box when it
   does: 1 trip in 7 on routes it had never flown, down in a tree 83 m away.
-  (It circles its box once before it sets off since, to know more of the ground there.)
+  It circles its box once before it sets off since, to know more of the ground there, and
+  docked 8 times of 8 on another new route, all on one version.
 - It turns home early, for time to look: none of those seven finished 0.5-1.6 km of route, on
-  a pack that lasts 400 s. Half as much is kept for looking now (`HomeSearch::Params`).
+  a pack that lasts 400 s. Half as much is kept for looking now (`HomeSearch::Params`),
+  and with a 6000 mAh pack seven of eight 0.6 km routes were flown to their last leg; 1.6 km
+  left 10 %.
 - Nothing looks up. It never climbs where it has not itself been.

@@ -198,3 +198,17 @@ flight,version,route,region,wind_setting,wind_at_that_height_mps,extra,result,co
 265,k54,north 30 m,8,6,6.0,,DOCKED,0,0.07,21.9,700
 266,k54,cross 20 m,5,6,6.0,,DOCKED,0,0.04,24.0,254
 267,k54,cross 20 m,8,6,6.0,,DOCKED,0,0.04,21.1,581
+311,k57,north 30 m,5,6,6.0,,DOCKED,0,0.08,43.1,683
+312,k56,long 30 m,1,6,6.0,,DOCKED,0,0.10,51.7,1886
+313,k56,town 20 m,5,6,6.0,--fault belly-stop@100,HIT THE WORLD on the way,2,244.93,701.1,388
+314,k59,town 20 m,5,6,6.0,--fault belly-stop@100,HIT THE WORLD on the way,5,231.21,1178.7,382
+321,k59,west 25 m,1,6,6.0,,DOCKED,0,0.08,33.6,1029
+322,k57,west 25 m,2,6,6.0,,DOCKED,0,0.09,35.2,793
+323,k57,west 25 m,3,6,6.0,,DOCKED,0,0.04,30.2,554
+324,k59,west 25 m,4,6,6.0,,DOCKED,0,0.01,24.9,892
+325,k59,west 25 m,5,6,6.0,,DOCKED,0,0.04,38.9,943
+326,k59,west 25 m,6,6,6.0,,DOCKED,0,0.06,25.5,945
+327,k59,west 25 m,7,6,6.0,,DOCKED,0,0.08,23.9,891
+328,k59,west 25 m,8,6,6.0,,DOCKED,0,0.06,24.4,888
+332,k59,west 25 m,2,6,6.0,,DOCKED,0,0.04,34.4,642
+333,k59,west 25 m,3,6,6.0,,DOCKED,0,0.01,29.6,881

@@ -378,7 +378,7 @@ public:
             if (blind_ >= p_.blindS) {
                 begin_(s);
                 enter_(Phase::BLIND, s.t);
-                fromMission_ = true;
+                fromMission_ = true; fromLap_ = false;
                 o.say = "the camera is blind: off the mission, holding level";
             } else if (raw > 2 * p_.homeM && lowS_ >= p_.chargeS) {
                 begin_(s);
@@ -497,6 +497,7 @@ public:
         take_(s);
         const double pe = e(s), pn = n(s);
         if (ph_ != Phase::BLIND && ph_ != Phase::LAND && blind_ >= p_.blindS) {
+            fromLap_ = ph_ == Phase::LAP || (ph_ == Phase::AROUND && after_ == Phase::LAP);
             fromMission_ = ph_ == Phase::LAP || (ph_ == Phase::AROUND && (after_ == Phase::IDLE || after_ == Phase::LAP));
             enter_(Phase::BLIND, s.t);
             o.say = "the camera is blind: holding level";
@@ -533,6 +534,11 @@ public:
                 // where it still had its height. Not straight up.
                 enter_(Phase::BACK, s.t);
                 o.say = "the camera sees again, low: back the way it came";
+            } else if (fromLap_ && unseenS_ < p_.resumeBlindS) {
+                // (2 s dark, 4 s after it had begun, and that was the lap: two trips of twelve.)
+                fromLap_ = fromMission_ = false;
+                enter_(Phase::LAP, s.t);
+                o.say = "the camera sees again: on round the box";
             } else if (fromMission_ && resumes_ < p_.maxResumes && unseenS_ < p_.resumeBlindS) {
                 ++resumes_;
                 fromMission_ = false;
@@ -936,7 +942,7 @@ private:
     std::vector<std::pair<double, double>> ring_;
     size_t wp_ = 0;
     int downs_ = 0, resumes_ = 0;
-    bool fromMission_ = false;
+    bool fromMission_ = false, fromLap_ = false;
     bool going_ = false;
     int treetops_ = 0, skips_ = 0;
     int opens_ = 0;

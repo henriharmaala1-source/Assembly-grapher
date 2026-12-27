@@ -337,6 +337,17 @@ Flown with the lap, that pack and that reserve: 311 (region 5, 700 m, k57), the 
 twice before, the whole route, 51 m off, known after 80 s of circling, docked with **10 %** left. That
 is as far as this pack goes in 6 m/s.
 
+**A route nothing had been made from, one version (k59), all eight maps** (321, 324-328, 332, 333: 0.6 km at 25 m,
+6 m/s): **8 of 8 docked**, 1-8 cm off the middle, nothing touched, 44-66 % left; seven were on the last leg when they turned
+for the box, map 4 went home after two dark seconds on the leg before. 24-39 m off at the worst on
+the way, 8-27 at the marker; six knew the ground within 3 s of turning to it, the slowest took 44. 8 of
+8 is anything from 63 % up (exact, 95 %), and 6 of 7 before it from 42: no proof that it is better,
+but nothing here speaks against it. (Two more, 322 and 323, on k57, docked as well.)
+
+What the lap learns is as wrong as its position is by then: on map 1 the first answers were 8-17 m off, and right
+as it came over the box, where it had learned first. Two of the twelve flights had lost their lap to two dark
+seconds; it goes on with it now.
+
 What is left:
 
 - **The Pi dead**: ArduPilot's EKF failsafe lands it where it is, blind, going

@@ -31,6 +31,8 @@ struct World {
     double vmax = 4;                   // m/s, going anywhere: less against a wind
     bool   tour = false;               // from the box out to 90 m and home, by the odometry...
     double outM = 90;                  // (or this far)
+    bool   blinks = false;             // the camera, on the mission: 0.6 s of every 3 without
+    double spells = 0;                 // ...and 2.5 s dark this often (s)
     double sag = 0;                    // GUIDED, it flies this much under the height asked for
     double jumpE = 0;                  // ...which is this much off from 60 m out on
     int    few = 1 << 30;              // on the way home so many answers and no more
@@ -58,7 +60,7 @@ static End fly(const World& w, const HomeSearch::Params& prm = {}) {
     HomeSearch::Out last;
     for (int i = 0; i < 20 * 900; ++i) {
         t += 0.05;
-        const bool blind = t > w.blindFrom && t < w.blindTo;
+        const bool blind = (t > w.blindFrom && t < w.blindTo) || (w.blinks && up > 15 && std::fmod(t, 3.0) < 0.6) || (w.spells > 0 && up > 15 && t > 30 && std::fmod(t, w.spells) < 2.5);
         s = {};
         s.t = t; s.fc = mode; s.airborne = true;
         if (w.tour && e > 60) jump = w.jumpE;
@@ -153,6 +155,9 @@ int main() {
     { World w; w.tour = true; w.outM = 120; w.sag = 1.0; const End r = fly(w); check("...at its height all the way round, flying a metre low in a wind", r.lapLow > 18 && r.lapLow < 30, str(r) + ", " + std::to_string(r.lapLow).substr(0, 4) + " m at the lowest"); }
     { World w; w.tour = true; w.outM = 120; w.charge = 0.5; w.perS = 0.0010; const End r = fly(w); check("...not with half a pack", r.landed && r.said.find("once round") == std::string::npos, str(r)); }
     { World w; w.tour = true; w.outM = 120; w.blindFrom = 45; w.blindTo = 53; const End r = fly(w); check("...the camera dark for 8 s on the lap: level, then the rest of it, the mission, home", r.said.find("round the box: on with") != std::string::npos && r.landed && std::hypot(r.e, r.n) < 0.5 && r.farthest > 115 && r.said.find("blind") != std::string::npos, str(r)); }
+    // Over trees the camera blinks. That is not the dark; 2 s now and then is not the end of a trip either.
+    { World w; w.tour = true; w.outM = 300; w.blinks = true; const End r = fly(w); check("a camera that blinks over the trees: the whole mission all the same", r.landed && std::hypot(r.e, r.n) < 0.5 && r.farthest > 295, str(r) + ", " + std::to_string(int(r.farthest)) + " m out"); }
+    { World w; w.tour = true; w.outM = 300; w.blinks = true; w.spells = 45; const End r = fly(w); check("...and dark for 2.5 s every 45: too", r.landed && std::hypot(r.e, r.n) < 0.5 && r.farthest > 295, str(r) + ", " + std::to_string(int(r.farthest)) + " m out, back to the mission " + std::to_string(r.resumed) + " times"); }
     // Region 2, 9 m/s: a lull over the box, and all its lean at the top. Found out on the way, not up there.
     { World w; w.climb = true; w.windUse = 0.52; w.windAloft = 0.88; const End r = fly(w);
       check("a lull below, too much above: known 14 m up, not at the top, and back into the box", r.landed && std::hypot(r.e, r.n) < 0.5 && r.top < 15, str(r) + ", " + std::to_string(int(r.top)) + " m up at the most"); }

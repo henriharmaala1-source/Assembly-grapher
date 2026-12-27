@@ -348,6 +348,10 @@ What the lap learns is as wrong as its position is by then: on map 1 the first a
 as it came over the box, where it had learned first. Two of the twelve flights had lost their lap to two dark
 seconds; it goes on with it now.
 
+**Home early for blinking.** Six trips of the fifteen flown since the lap went home on a dark spell of 1.5-2 s, most
+with half the battery left. The rule was 15 s in the dark, all told, and it counted every blink over a treetop. It counts
+from the second second of a spell now, and goes back to the mission up to six times.
+
 What is left:
 
 - **The Pi dead**: ArduPilot's EKF failsafe lands it where it is, blind, going

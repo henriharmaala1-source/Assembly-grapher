@@ -152,7 +152,9 @@ public:
         double stepsM = 25;
         double passM = 45;          // on the last leg, this near by what the camera knows: to the box
         double nearGroundM = 2.5;   // blind and down to this over the ground: LAND does the rest
-        int    maxResumes = 2;      // back to the mission after a blind spell, this often...
+        // (Two, with every blink over a treetop counted as dark, sent six trips of fifteen home early.)
+        int    maxResumes = 6;      // back to the mission after a blind spell, this often...
+        double blinkS = 1;          // (dark for less than this is a blink: carried over well enough, not counted)
         double resumeBlindS = 15;   // ...and blind for less than this, all told: 20 s of it are 20-40 m off, count
                                     // as one may, and what is left in the battery is for finding the box
     };
@@ -242,6 +244,7 @@ public:
         blind_ = s.valid || s.marker ? 0 : blind_ + dt;
         if (s.agl >= 0) floor_ = std::min(floor_ + 0.1 * dt, s.up - s.agl);      // (it forgets: 3 m in half a minute)
         if (!s.valid && !s.marker) unseenS_ += dt;
+        if (blind_ > p_.blinkS) darkS_ += dt;
         sees_ = s.valid || s.marker ? sees_ + dt : 0;
 
         // SOMETHING IN THE WAY: two frames that say so, at a height where it is not
@@ -534,12 +537,12 @@ public:
                 // where it still had its height. Not straight up.
                 enter_(Phase::BACK, s.t);
                 o.say = "the camera sees again, low: back the way it came";
-            } else if (fromLap_ && unseenS_ < p_.resumeBlindS) {
+            } else if (fromLap_ && darkS_ < p_.resumeBlindS) {
                 // (2 s dark, 4 s after it had begun, and that was the lap: two trips of twelve.)
                 fromLap_ = fromMission_ = false;
                 enter_(Phase::LAP, s.t);
                 o.say = "the camera sees again: on round the box";
-            } else if (fromMission_ && resumes_ < p_.maxResumes && unseenS_ < p_.resumeBlindS) {
+            } else if (fromMission_ && resumes_ < p_.maxResumes && darkS_ < p_.resumeBlindS) {
                 ++resumes_;
                 fromMission_ = false;
                 enter_(Phase::RESUME, s.t);
@@ -915,6 +918,7 @@ private:
     double lapUp_ = 0, lapUpT_ = 0;
     int shutAhead_ = 0;
     double unseenS_ = 0;                         // flown without the camera, all told
+    double darkS_ = 0;                           // ...and that but for the blinks
     double crown_ = 0, crownT_ = -1e9;           // what stood highest under it, going down
     bool late_ = false;                          // EMPTY has gone to the box once already
     bool had_ = false, away_ = false, corrected_ = false, believed_ = false;

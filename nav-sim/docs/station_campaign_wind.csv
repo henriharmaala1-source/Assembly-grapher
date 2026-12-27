@@ -212,3 +212,11 @@ flight,version,route,region,wind_setting,wind_at_that_height_mps,extra,result,co
 328,k59,west 25 m,8,6,6.0,,DOCKED,0,0.06,24.4,888
 332,k59,west 25 m,2,6,6.0,,DOCKED,0,0.04,34.4,642
 333,k59,west 25 m,3,6,6.0,,DOCKED,0,0.01,29.6,881
+341,k60,west 25 m,2,6,6.0,,DOCKED,0,0.07,28.0,793
+342,k60,north 30 m,5,6,6.0,,DOCKED,0,0.07,52.8,901
+343,k60,east 25 m,3,6,6.0,,DOCKED,0,0.04,37.9,681
+344,k60,east 25 m,7,6,6.0,,DOCKED,0,0.09,30.6,1013
+351,k61,east 25 m,3,6,6.0,,DOCKED,0,0.06,48.1,998
+352,k61,east 25 m,7,6,6.0,,DOCKED,0,0.08,40.0,990
+353,k61,east 25 m,1,6,6.0,,DOCKED,0,0.05,49.1,1219
+354,k61,east 25 m,6,6,6.0,,DOCKED,0,0.03,43.2,1084

@@ -143,7 +143,7 @@ same trip flown again. Every flight, the failed ones too, one of each:
 `station_campaign_wind.csv`. **The versions differ down the table** (`version`):
 a docked trip says that version docked it once, not that the last one would.
 
-**The first 145 flights, 70.4 km, in three winds** (54 more after them, see below). (Five were stopped by hand, beyond saving;
+**The first 145 flights, 70.4 km, in three winds** (76 more after them, see below). (Five were stopped by hand, beyond saving;
 they are in the table as what had happened to them.)
 
 | versions | the wind | flights | docked | the rest |
@@ -350,7 +350,13 @@ seconds; it goes on with it now.
 
 **Home early for blinking.** Six trips of the fifteen flown since the lap went home on a dark spell of 1.5-2 s, most
 with half the battery left. The rule was 15 s in the dark, all told, and it counted every blink over a treetop. It counts
-from the second second of a spell now, and goes back to the mission up to six times.
+from the second second of a spell now, and goes back to the mission up to six times. Flown (351-354, k61, a second
+new route, 0.75 km at 25 m, regions 1, 3, 6 and 7): all four the whole route, through one to six dark spells, 15-40 m
+off at the marker, docked with 35-48 % left. The same route on 3 and 7 with the version before was cut short on both.
+
+**Since the lap: 20 trips of 20 docked**, nothing touched, 18.7 km (311, 312, 321-328, 332, 333, 341-344, 351-354; not
+the two with the camera dead). k56 to k61, four routes, all in 6 m/s: not one version's score, and 20 of 20 is 83 % at the least
+(exact, 95 %).
 
 What is left:
 

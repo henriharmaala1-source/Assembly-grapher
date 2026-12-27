@@ -1,0 +1,28 @@
+# `kestrel sitl --oa`: ArduPilot's OWN path planner flies each leg, on the
+# obstacle ring kestrel's depth sends (OBSTACLE_DISTANCE, PRX1_TYPE 2 in
+# kestrel_sitl.parm). Load after kestrel_sitl.parm:
+#
+#   build/sitl/bin/arducopter --model + --speedup 1 -I0 -w \
+#     --defaults Tools/autotest/default_params/copter.parm,<repo>/nav-sim/sitl/kestrel_sitl.parm,<repo>/nav-sim/sitl/kestrel_oa.parm
+#
+# The margins are ArduPilot's outdoor defaults cut to the rooms kestrel flies
+# (gallery 10-12 m, hall 12-16 m, doorways ~1.2 m): OA_MARGIN_MAX 5 m would
+# make every doorway impassable to BendyRuler. Hand-set, not tuned.
+
+OA_TYPE          1     # BendyRuler: probes bearings round the line to the target
+OA_MARGIN_MAX    1.0   # m: obstacles further than this are ignored by the planner
+AVOID_MARGIN     0.8   # m: simple avoidance stops this short of the proximity boundary
+# WITHOUT THIS THERE IS NO PATH PLANNING AT ALL. A Guided position target goes
+# through the waypoint navigator -- where OA lives -- only with GUID_OPTIONS
+# bit 6 (WPNavUsedForPosControl, ArduCopter/mode_guided.cpp in 4.7.2);
+# otherwise straight to the position controller. Found when the first --oa
+# smoke run flew into a wall it had approached head-on 2 s earlier.
+GUID_OPTIONS     64
+# LOOK WHERE YOU FLY. ArduPilot's avoidance assumes a 360-degree sensor (a
+# spinning lidar); kestrel's is an 87-degree camera. With the default (2,
+# face the destination) BendyRuler slid sideways round an obstacle with the
+# nose on the target, into a wall the camera never saw (second smoke run).
+# 3 = face along the course: the configuration a forward camera needs.
+WP_YAW_BEHAVIOR  3
+# (OA_BR_LOOKAHEAD stays at its default 15 m: the BendyRuler parameters only
+# exist once OA_TYPE is set at boot, so a defaults file cannot set them.)

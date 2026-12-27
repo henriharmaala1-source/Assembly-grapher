@@ -1,0 +1,7 @@
+build/
+*.o
+*.png
+!docs/*.png
+
+# EXCEPT the glyph atlas the build compiles in (fonts/make_atlas.py)
+!fonts/b612_atlas.png

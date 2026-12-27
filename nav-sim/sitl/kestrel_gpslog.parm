@@ -1,0 +1,8 @@
+# ArduCopter SITL: the VIO flies, a GPS is FITTED AND LOGGED -- for comparing
+# against afterwards, never to navigate on. Load AFTER kestrel_vio.parm, whose
+# sources it keeps (EK3_SRC1_POSXY 6 = ExternalNav, the VIO; nothing from the
+# GPS): this only switches the receiver on, so its fix is in the logs and on
+# the link. `kestrel sitl --vio --fault gps-log-lost` loses that fix mid-flight
+# and passes only if NOTHING reacts: the aircraft never navigated on it.
+
+GPS1_TYPE        1     # a receiver, logged (GPS_RAW_INT, the .BIN's GPS)

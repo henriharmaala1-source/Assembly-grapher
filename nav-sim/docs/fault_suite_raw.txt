@@ -1,0 +1,25 @@
+# kestrel sitl --fault, --lowres --seed 101, AT=15, each against a fresh ArduCopter SITL (4.7.x), 2026-12-08
+# six from one ci_faults.sh run; gust rerun after its verdict was corrected
+[sitl] FAULT camera-stop: SAFE -- safe after 2.19 s (holding still), worst speed after it 1.01 m/s
+[sitl] t=16.5 s  FAULT camera-stop injected at 0.52 m/s
+[sitl] FAULT depth-freeze: SAFE -- safe after 2.79 s (holding still), worst speed after it 0.94 m/s
+[sitl] t=25.0 s  FAULT depth-freeze injected at 0.50 m/s
+[sitl] FAULT vio-lost: SAFE -- safe after 7.94 s (LAND), worst speed after it 1.05 m/s
+[sitl] t=15.9 s  FAULT vio-lost injected at 0.51 m/s
+[sitl] FAULT gps-lost: SAFE -- safe after 8.09 s (LAND), worst speed after it 1.14 m/s
+[sitl] t=16.3 s  FAULT gps-lost injected at 0.52 m/s
+[sitl] FAULT companion-crash: SAFE -- safe after 1.84 s (holding still), worst speed after it 1.01 m/s
+[sitl] t=15.3 s  FAULT companion-crash injected at 0.51 m/s
+[sitl] FAULT link-stall: SAFE -- safe after 1.84 s (holding still), worst speed after it 1.01 m/s
+[sitl] t=15.6 s  FAULT link-stall injected at 0.56 m/s
+[sitl] FAULT gust: SAFE -- safe after 0.00 s (rode it out), worst speed after it 1.00 m/s
+[sitl] t=17.4 s  FAULT gust injected at 0.19 m/s
+
+# FIRST PASS (before the fixes; fault at a fixed 15 s, not necessarily mid-leg)
+[sitl] FAULT camera-stop: SAFE -- safe after 4.59 s (holding still), worst speed after it 1.00 m/s
+[sitl] FAULT depth-freeze: NOT SAFE -- never reached a safe state, worst speed after it 1.01 m/s, and it TOUCHED something
+[sitl] FAULT vio-lost: NOT SAFE -- safe after 7.94 s (LAND), worst speed after it 1.14 m/s, and it TOUCHED something
+[sitl] FAULT gps-lost: NOT SAFE -- safe after 8.14 s (LAND), worst speed after it 1.03 m/s, and it TOUCHED something
+[sitl] FAULT companion-crash: SAFE -- safe after 3.84 s (holding still), worst speed after it 1.00 m/s
+[sitl] FAULT link-stall: SAFE -- safe after 3.79 s (holding still), worst speed after it 1.00 m/s
+[sitl] FAULT gust: SAFE -- safe after 7.99 s (holding still), worst speed after it 0.97 m/s

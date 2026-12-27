@@ -1,0 +1,152 @@
+seed,arm,alt_m,flown_m,end_err_m,max_err_m,mean_err_m,coasts,imu_rejects,surface_steps,lost
+# blackout 1 plane 1 30.0 72.233
+# legs 1 plane  85m x0.911 +5.4deg  47m x0.001 -72.3deg  86m x0.204 +15.6deg  62m x1.053 +7.0deg
+1,plane,40,302.0,78.378,78.759,43.140,0,0,0,322
+# blackout 1 plane-hdg 1 30.0 72.487
+# legs 1 plane-hdg  85m x0.911 +1.3deg  47m x0.001 -78.5deg  86m x0.204 +6.6deg  62m x1.054 -2.2deg
+1,plane-hdg,40,302.0,72.749,73.271,43.087,0,0,0,322
+# blackout 1 plane-hdg-hold 1 30.0 208.616
+# legs 1 plane-hdg-hold  85m x1.043 +0.2deg  47m x1.246 -78.9deg  86m x0.764 -177.7deg  62m x1.057 -2.4deg
+1,plane-hdg-hold,40,302.0,208.872,211.366,109.558,0,0,0,322
+# blackout 1 plane-hdg-imu 1 30.0 25.092
+# legs 1 plane-hdg-imu  85m x1.048 +0.0deg  47m x0.946 -15.0deg  86m x0.854 -7.7deg  62m x1.058 -2.4deg
+1,plane-hdg-imu,40,302.0,25.430,28.862,16.492,0,0,0,322
+# blackout 1 plane-hdg-imub 1 30.0 22.812
+# legs 1 plane-hdg-imub  85m x1.044 +0.2deg  47m x0.861 -7.2deg  86m x0.901 +6.3deg  62m x1.058 -2.3deg
+1,plane-hdg-imub,40,302.0,23.018,23.421,13.271,0,0,0,322
+# blackout 1 plane-hdg-imuw 1 30.0 16.744
+# legs 1 plane-hdg-imuw  85m x1.044 +0.2deg  47m x0.949 -3.7deg  86m x1.205 -8.4deg  62m x1.058 -2.4deg
+1,plane-hdg-imuw,40,302.0,16.487,18.850,9.386,0,0,0,322
+seed,arm,alt_m,flown_m,end_err_m,max_err_m,mean_err_m,coasts,imu_rejects,surface_steps,lost
+# blackout 2 plane 1 30.0 72.127
+# legs 2 plane  85m x0.906 +6.7deg  47m x0.001 -71.7deg  86m x0.204 +17.1deg  62m x1.089 +8.9deg
+2,plane,40,302.0,80.161,80.525,43.188,0,0,0,319
+# blackout 2 plane-hdg 1 30.0 72.421
+# legs 2 plane-hdg  85m x0.906 +1.8deg  47m x0.001 -79.1deg  86m x0.204 +6.8deg  62m x1.088 -0.8deg
+2,plane-hdg,40,302.0,74.639,75.025,43.289,0,0,0,319
+# blackout 2 plane-hdg-hold 1 30.0 203.627
+# legs 2 plane-hdg-hold  85m x1.034 +0.6deg  47m x1.205 -78.8deg  86m x0.733 -177.7deg  62m x1.089 -0.8deg
+2,plane-hdg-hold,40,302.0,205.363,206.513,106.970,0,0,0,319
+# blackout 2 plane-hdg-imu 1 30.0 19.774
+# legs 2 plane-hdg-imu  85m x1.034 +0.8deg  47m x0.935 +3.2deg  86m x1.114 +6.6deg  62m x1.089 -0.8deg
+2,plane-hdg-imu,40,302.0,20.270,20.883,9.139,0,0,0,319
+# blackout 2 plane-hdg-imub 1 30.0 16.619
+# legs 2 plane-hdg-imub  85m x1.034 +0.6deg  47m x0.878 -3.4deg  86m x0.948 +5.0deg  62m x1.089 -0.8deg
+2,plane-hdg-imub,40,302.0,18.683,19.110,9.636,0,0,0,319
+# blackout 2 plane-hdg-imuw 1 30.0 35.556
+# legs 2 plane-hdg-imuw  85m x1.034 +0.6deg  47m x0.829 -1.7deg  86m x1.013 +16.8deg  62m x1.089 -0.8deg
+2,plane-hdg-imuw,40,302.0,37.305,37.756,17.795,0,0,0,319
+seed,arm,alt_m,flown_m,end_err_m,max_err_m,mean_err_m,coasts,imu_rejects,surface_steps,lost
+# blackout 3 plane 1 30.0 72.226
+# legs 3 plane  85m x0.916 +6.5deg  47m x0.001 -72.3deg  86m x0.245 +16.4deg  62m x1.088 +5.9deg
+3,plane,40,302.0,76.172,76.478,42.029,0,0,0,322
+# blackout 3 plane-hdg 1 30.0 72.513
+# legs 3 plane-hdg  85m x0.916 +1.8deg  47m x0.001 -79.3deg  86m x0.245 +6.9deg  62m x1.087 -3.5deg
+3,plane-hdg,40,302.0,70.625,72.765,42.062,0,0,0,322
+# blackout 3 plane-hdg-hold 1 30.0 209.484
+# legs 3 plane-hdg-hold  85m x1.048 +0.5deg  47m x1.250 -79.4deg  86m x0.727 -178.7deg  62m x1.089 -3.6deg
+3,plane-hdg-hold,40,302.0,205.388,212.058,108.604,0,0,0,322
+# blackout 3 plane-hdg-imu 1 30.0 38.403
+# legs 3 plane-hdg-imu  85m x1.047 +0.3deg  47m x0.769 -12.2deg  86m x0.811 +10.0deg  62m x1.090 -3.5deg
+3,plane-hdg-imu,40,302.0,36.668,38.794,20.715,0,0,0,322
+# blackout 3 plane-hdg-imub 1 30.0 18.288
+# legs 3 plane-hdg-imub  85m x1.049 +0.5deg  47m x0.886 -5.8deg  86m x0.983 +5.3deg  62m x1.090 -3.5deg
+3,plane-hdg-imub,40,302.0,18.071,18.504,10.490,0,0,0,322
+# blackout 3 plane-hdg-imuw 1 30.0 34.240
+# legs 3 plane-hdg-imuw  85m x1.049 +0.5deg  47m x0.936 -10.6deg  86m x0.766 -12.6deg  62m x1.090 -3.5deg
+3,plane-hdg-imuw,40,302.0,29.498,38.289,17.932,0,0,0,322
+seed,arm,alt_m,flown_m,end_err_m,max_err_m,mean_err_m,coasts,imu_rejects,surface_steps,lost
+# blackout 4 plane 1 30.0 72.164
+# legs 4 plane  85m x0.888 +7.2deg  47m x0.001 -70.5deg  86m x0.208 +18.3deg  62m x1.033 +10.1deg
+4,plane,40,302.0,77.559,77.950,42.384,0,0,0,317
+# blackout 4 plane-hdg 1 30.0 72.491
+# legs 4 plane-hdg  85m x0.888 +2.4deg  47m x0.001 -78.2deg  86m x0.208 +6.8deg  62m x1.033 -1.2deg
+4,plane-hdg,40,302.0,70.435,70.923,41.911,0,0,0,317
+# blackout 4 plane-hdg-hold 1 30.0 211.238
+# legs 4 plane-hdg-hold  85m x1.023 +1.2deg  47m x1.274 -77.9deg  86m x0.782 -176.5deg  62m x1.033 -1.2deg
+4,plane-hdg-hold,40,302.0,210.003,211.385,109.100,0,0,0,317
+# blackout 4 plane-hdg-imu 1 30.0 34.083
+# legs 4 plane-hdg-imu  85m x1.019 +1.2deg  47m x0.796 -2.8deg  86m x0.908 +15.0deg  62m x1.033 -1.2deg
+4,plane-hdg-imu,40,302.0,31.736,32.160,16.294,0,0,0,317
+# blackout 4 plane-hdg-imub 1 30.0 18.420
+# legs 4 plane-hdg-imub  85m x1.024 +1.2deg  47m x0.929 -7.8deg  86m x0.898 +2.8deg  62m x1.033 -1.2deg
+4,plane-hdg-imub,40,302.0,16.599,17.500,9.641,0,0,0,317
+# blackout 4 plane-hdg-imuw 1 30.0 48.445
+# legs 4 plane-hdg-imuw  85m x1.024 +1.2deg  47m x0.893 -12.7deg  86m x0.593 +9.6deg  62m x1.033 -1.2deg
+4,plane-hdg-imuw,40,302.0,46.946,48.050,23.889,0,0,0,317
+seed,arm,alt_m,flown_m,end_err_m,max_err_m,mean_err_m,coasts,imu_rejects,surface_steps,lost
+# blackout 1 plane 3 8.0 22.432
+# legs 1 plane  85m x0.911 +5.4deg  47m x0.653 +23.2deg  86m x0.591 -0.1deg  62m x1.098 +5.0deg
+1,plane,40,302.0,24.342,29.841,16.856,0,0,0,267
+# blackout 1 plane-hdg 3 8.0 22.475
+# legs 1 plane-hdg  85m x0.911 +1.3deg  47m x0.654 +14.6deg  86m x0.591 -8.7deg  62m x1.098 -3.3deg
+1,plane-hdg,40,302.0,19.448,24.541,14.684,0,0,0,267
+# blackout 1 plane-hdg-hold 3 8.0 13.896
+# legs 1 plane-hdg-hold  85m x1.043 +0.2deg  47m x0.843 -28.2deg  86m x0.950 -3.4deg  62m x1.215 -7.1deg
+1,plane-hdg-hold,40,302.0,25.998,27.012,17.248,0,0,0,267
+# blackout 1 plane-hdg-imu 3 8.0 7.198
+# legs 1 plane-hdg-imu  85m x1.048 +0.0deg  47m x0.952 -5.6deg  86m x0.984 -4.4deg  62m x1.184 -6.5deg
+1,plane-hdg-imu,40,302.0,7.522,10.942,5.911,0,0,0,267
+# blackout 1 plane-hdg-imub 3 8.0 6.261
+# legs 1 plane-hdg-imub  85m x1.044 +0.2deg  47m x0.951 -2.3deg  86m x0.951 -3.4deg  62m x1.152 -7.1deg
+1,plane-hdg-imub,40,302.0,5.744,10.502,4.850,0,0,0,267
+# blackout 1 plane-hdg-imuw 3 8.0 6.554
+# legs 1 plane-hdg-imuw  85m x1.044 +0.2deg  47m x0.965 -2.1deg  86m x0.951 -3.4deg  62m x1.191 -5.5deg
+1,plane-hdg-imuw,40,302.0,8.730,10.686,4.965,0,0,0,267
+seed,arm,alt_m,flown_m,end_err_m,max_err_m,mean_err_m,coasts,imu_rejects,surface_steps,lost
+# blackout 2 plane 3 8.0 22.531
+# legs 2 plane  85m x0.906 +6.7deg  47m x0.638 +24.3deg  86m x0.566 +0.6deg  62m x1.131 +7.6deg
+2,plane,40,302.0,28.513,30.381,18.241,0,0,0,265
+# blackout 2 plane-hdg 3 8.0 22.584
+# legs 2 plane-hdg  85m x0.906 +1.8deg  47m x0.638 +14.5deg  86m x0.565 -9.1deg  62m x1.129 -1.3deg
+2,plane-hdg,40,302.0,23.815,24.983,16.003,0,0,0,265
+# blackout 2 plane-hdg-hold 3 8.0 13.283
+# legs 2 plane-hdg-hold  85m x1.034 +0.6deg  47m x0.821 -27.9deg  86m x0.990 -4.1deg  62m x1.253 -5.4deg
+2,plane-hdg-hold,40,302.0,26.067,26.138,16.064,0,0,0,265
+# blackout 2 plane-hdg-imu 3 8.0 4.137
+# legs 2 plane-hdg-imu  85m x1.034 +0.8deg  47m x0.969 +0.0deg  86m x0.981 -2.5deg  62m x1.158 -6.2deg
+2,plane-hdg-imu,40,302.0,7.270,7.582,3.340,0,0,0,265
+# blackout 2 plane-hdg-imub 3 8.0 5.985
+# legs 2 plane-hdg-imub  85m x1.034 +0.6deg  47m x0.940 -1.4deg  86m x0.990 -4.1deg  62m x1.181 -6.5deg
+2,plane-hdg-imub,40,302.0,8.304,8.607,3.707,0,0,0,265
+# blackout 2 plane-hdg-imuw 3 8.0 5.992
+# legs 2 plane-hdg-imuw  85m x1.034 +0.6deg  47m x0.932 -1.0deg  86m x0.987 -3.9deg  62m x1.179 -6.6deg
+2,plane-hdg-imuw,40,302.0,8.829,9.130,3.634,0,0,0,265
+seed,arm,alt_m,flown_m,end_err_m,max_err_m,mean_err_m,coasts,imu_rejects,surface_steps,lost
+# blackout 3 plane 3 8.0 22.435
+# legs 3 plane  85m x0.916 +6.5deg  47m x0.648 +23.8deg  86m x0.579 +0.7deg  62m x1.133 +4.6deg
+3,plane,40,302.0,25.796,29.625,17.235,0,0,0,268
+# blackout 3 plane-hdg 3 8.0 22.491
+# legs 3 plane-hdg  85m x0.916 +1.8deg  47m x0.648 +14.6deg  86m x0.579 -8.6deg  62m x1.132 -4.1deg
+3,plane-hdg,40,302.0,20.699,24.149,14.868,0,0,0,268
+# blackout 3 plane-hdg-hold 3 8.0 13.865
+# legs 3 plane-hdg-hold  85m x1.048 +0.5deg  47m x0.836 -28.7deg  86m x1.034 -3.8deg  62m x1.257 -7.7deg
+3,plane-hdg-hold,40,302.0,24.061,25.685,15.457,0,0,0,268
+# blackout 3 plane-hdg-imu 3 8.0 8.888
+# legs 3 plane-hdg-imu  85m x1.047 +0.3deg  47m x0.900 -3.2deg  86m x1.033 -5.5deg  62m x1.223 -9.4deg
+3,plane-hdg-imu,40,302.0,14.051,14.367,4.732,0,0,0,268
+# blackout 3 plane-hdg-imub 3 8.0 6.346
+# legs 3 plane-hdg-imub  85m x1.049 +0.5deg  47m x0.951 -2.4deg  86m x1.034 -3.8deg  62m x1.192 -8.7deg
+3,plane-hdg-imub,40,302.0,11.670,11.996,4.430,0,0,0,268
+# blackout 3 plane-hdg-imuw 3 8.0 6.921
+# legs 3 plane-hdg-imuw  85m x1.049 +0.5deg  47m x0.957 -3.3deg  86m x1.034 -3.8deg  62m x1.224 -8.0deg
+3,plane-hdg-imuw,40,302.0,12.314,12.610,4.598,0,0,0,268
+seed,arm,alt_m,flown_m,end_err_m,max_err_m,mean_err_m,coasts,imu_rejects,surface_steps,lost
+# blackout 4 plane 3 8.0 22.427
+# legs 4 plane  85m x0.888 +7.2deg  47m x0.659 +25.3deg  86m x0.580 +1.6deg  62m x1.079 +8.3deg
+4,plane,40,302.0,24.039,33.183,17.535,0,0,0,263
+# blackout 4 plane-hdg 3 8.0 22.477
+# legs 4 plane-hdg  85m x0.888 +2.4deg  47m x0.659 +14.3deg  86m x0.580 -9.3deg  62m x1.079 -1.7deg
+4,plane-hdg,40,302.0,18.353,25.451,14.387,0,0,0,263
+# blackout 4 plane-hdg-hold 3 8.0 13.487
+# legs 4 plane-hdg-hold  85m x1.023 +1.2deg  47m x0.864 -28.2deg  86m x1.028 -3.5deg  62m x1.203 -5.5deg
+4,plane-hdg-hold,40,302.0,20.795,22.988,13.721,0,0,0,263
+# blackout 4 plane-hdg-imu 3 8.0 6.706
+# legs 4 plane-hdg-imu  85m x1.019 +1.2deg  47m x0.947 -0.8deg  86m x0.997 -4.3deg  62m x1.140 -8.0deg
+4,plane-hdg-imu,40,302.0,9.981,10.357,3.040,0,0,0,263
+# blackout 4 plane-hdg-imub 3 8.0 5.904
+# legs 4 plane-hdg-imub  85m x1.024 +1.2deg  47m x0.980 -3.0deg  86m x1.029 -3.5deg  62m x1.139 -6.4deg
+4,plane-hdg-imub,40,302.0,7.874,8.245,3.794,0,0,0,263
+# blackout 4 plane-hdg-imuw 3 8.0 6.732
+# legs 4 plane-hdg-imuw  85m x1.024 +1.2deg  47m x0.970 -3.7deg  86m x1.003 -3.8deg  62m x1.170 -6.5deg
+4,plane-hdg-imuw,40,302.0,7.384,7.770,3.857,0,0,0,263

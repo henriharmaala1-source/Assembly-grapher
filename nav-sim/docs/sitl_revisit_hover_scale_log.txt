@@ -1,0 +1,164 @@
+[sitl] STARTING ArduPilot SITL: /tmp/claude-0/s/077558028698/scratchpad/bundle/ardupilot/arducopter --model + --speedup 1 -I0 -w --defaults copter.parm,kestrel_sitl.parm,kestrel_dock.parm,kestrel_vio.parm
+[sitl]   in /tmp/claude-0/s/077558028698/scratchpad/bundle/ardupilot, its output in /tmp/claude-0/s/077558028698/scratchpad/bundle/ardupilot/arducopter.log
+[sitl] connecting to tcp:127.0.0.1:5760 ...
+[link] tcp connect to 127.0.0.1:5760 failed
+[mavlink] cannot open tcp:127.0.0.1:5760 @ 115200
+[sitl] waiting for SITL at tcp:127.0.0.1:5760 ...
+[mavlink] link: tcp
+[mavlink] connected on tcp:127.0.0.1:5760 @ 115200, sysid 255 -> target 1/1
+[mavlink] ArduPilot must have SYSID_MYGCS (MAV_GCS_SYSID on 4.5+) = 255 or it will ignore RC override and mode changes
+[region] loaded from the world cache (/tmp/claude-0/s/077558028698/scratchpad/wcache) in 1.7 s
+[sitl] REVISIT: GNSS-denied (no GPS at all); ArduPilot's position is the downward camera's VIO.
+[sitl]   up to 40 m over the dock, learn the ground there, a trip of 1 legs, back, find the spot by camera, land in the box
+[sitl] downward camera and sensors: REAL (rolling shutter, blur, swaying canopy; the rangefinder's cone and dropouts; IMU and compass biases, latency)
+[sitl] downward VIO scale: measured against the IMU (the clearing's canopy)
+[sitl] downward VIO heading: the compass's (10 s low-pass)
+[sitl] downward VIO depth: plane (the rangefinder's height, gated)
+[mavlink] FC in STABILIZE -> control: none (reading parameters)
+[sitl] FC: Barometer 2 calibration complete
+[sitl] FC: AHRS: DCM active
+[sitl] FC: RC7: SaveWaypoint LOW
+[sitl]          tilt in 10 s: mean 0.0 deg, over 10 deg 0 % of the time | largest: truth roll 0.0 pitch 0.0 deg, FC ATTITUDE roll 0.0 pitch 0.0 deg
+[sitl] t=  0.0 s  ON THE PAD                   up  39.8 m  flown     0 m  VIO err 0.00 m  ODOMETRY 1  FC link + parameters
+[sitl] FC: AHRS: EKF3 active
+[mavlink] ArduPilot parameters: 46 of 48 answered (4.7 SI names: LOIT_SPEED_MS, PILOT_SPD_*, WP_SPD* converted)
+  GCS sysid 255 matches ours: RC overrides accepted -- and our heartbeat is what ArduPilot's GCS failsafe times (GCS_PLAN section 2)
+  GUID_TIMEOUT 1.0 s: a stalled companion link stops the aircraft within it
+  RC_OVERRIDE_TIME 3.0 s
+  a full stick here means 4.0 m/s, 0.8 m/s climb, 90 deg/s yaw (fc.stick_mps / stick_climb_mps / stick_yaw_dps)
+  LOITER: full stick = LOIT_SPEED 12.5 m/s -> horizontal rescaled x0.32
+  ALT_HOLD / POSHOLD / FLOWHOLD / GUIDED_NOGPS: horizontal stick is a LEAN ANGLE, not a speed -- uncalibrated
+  climb: PILOT_SPEED_UP 2.5 / DN 2.5 m/s, THR_DZ 100 -> deadband skipped, rescaled to 0.8 m/s
+  yaw: full stick = 202 deg/s -> rescaled x0.44
+  GUIDED_NOGPS climb: WPNAV_SPEED_UP 2.5 / DN 1.5 m/s
+  VISO_TYPE 3: VIO re-anchored and yaw-aligned by the FC, attitude pre-arm check on
+  EK3_SRC1_YAW 1: VIO heading is held to the FC's (slewed, 2 deg/s max)
+  FS_EKF_ACTION 1 (Land)
+  EKF origin: none yet (needed for GUIDED / LOITER without GPS)
+[mavlink] FC in STABILIZE -> control: none (not a mode this program flies in)
+[mavlink] ArduPilot parameters: 46 of 48 answered (4.7 SI names: LOIT_SPEED_MS, PILOT_SPD_*, WP_SPD* converted)
+  GCS sysid 255 matches ours: RC overrides accepted -- and our heartbeat is what ArduPilot's GCS failsafe times (GCS_PLAN section 2)
+  GUID_TIMEOUT 1.0 s: a stalled companion link stops the aircraft within it
+  RC_OVERRIDE_TIME 3.0 s
+  a full stick here means 4.0 m/s, 0.8 m/s climb, 90 deg/s yaw (fc.stick_mps / stick_climb_mps / stick_yaw_dps)
+  LOITER: full stick = LOIT_SPEED 12.5 m/s -> horizontal rescaled x0.32
+  ALT_HOLD / POSHOLD / FLOWHOLD / GUIDED_NOGPS: horizontal stick is a LEAN ANGLE, not a speed -- uncalibrated
+  climb: PILOT_SPEED_UP 2.5 / DN 2.5 m/s, THR_DZ 100 -> deadband skipped, rescaled to 0.8 m/s
+  yaw: full stick = 202 deg/s -> rescaled x0.44
+  GUIDED_NOGPS climb: WPNAV_SPEED_UP 2.5 / DN 1.5 m/s
+  VISO_TYPE 3: VIO re-anchored and yaw-aligned by the FC, attitude pre-arm check on
+  EK3_SRC1_YAW 1: VIO heading is held to the FC's (slewed, 2 deg/s max)
+  FS_EKF_ACTION 1 (Land)
+  EKF origin: not yet -- setting the configured one
+[sitl] 2.0 s (SITL time): GUIDED
+[mavlink] FC in GUIDED -> control: velocity setpoint
+[sitl] 2.3 s (SITL time): arming
+[sitl] FC: Arm: Need Position Estimate
+[sitl] FC: EKF3 IMU1 tilt alignment complete
+[sitl] FC: EKF3 IMU1 MAG0 initial yaw alignment complete
+[mavlink] FC has no EKF origin: setting -35.3632621 149.1652374 584.1 m
+[mavlink] EKF origin -35.3632621 149.1652374 584.1 m
+[sitl] FC: EKF3 IMU1 origin set
+[sitl] FC: Field Elevation Set: 584m
+[sitl] FC: Arm: Accels inconsistent
+[sitl] FC: Arm: Accels inconsistent
+[sitl] FC: Arm: Accels inconsistent
+[sitl]          tilt in 10 s: mean 0.0 deg, over 10 deg 0 % of the time | largest: truth roll 0.0 pitch 0.0 deg, FC ATTITUDE roll 0.0 pitch 0.0 deg
+[sitl] t= 10.0 s  ON THE PAD                   up   0.0 m  flown     0 m  VIO err 0.00 m  ODOMETRY 83  FC arming
+[sitl] FC: Arm: Gyros inconsistent
+[sitl] FC: Arm: Gyros inconsistent
+[sitl] FC: Arm: Gyros inconsistent
+[sitl] FC: Arm: Gyros inconsistent
+[sitl] FC: Arm: Gyros inconsistent
+[sitl] FC: VisOdom: yaw shifted 359 to 353 deg
+[sitl]          tilt in 10 s: mean 0.0 deg, over 10 deg 0 % of the time | largest: truth roll 0.0 pitch 0.0 deg, FC ATTITUDE roll 0.0 pitch 0.0 deg
+[sitl] t= 20.0 s  ON THE PAD                   up   0.0 m  flown     0 m  VIO err 0.00 m  ODOMETRY 168  FC arming
+[sitl] FC: Arming motors
+[sitl] 20.9 s (SITL time): taking off
+[sitl] t=25.1 s  CLIMB OUT OF THE DOCK
+[sitl] FC: EKF3 IMU1 MAG0 in-flight yaw alignment complete
+[sitl]          tilt in 10 s: mean 0.0 deg, over 10 deg 0 % of the time | largest: truth roll 0.1 pitch 0.2 deg, FC ATTITUDE roll 0.1 pitch 0.2 deg
+[sitl] t= 30.0 s  CLIMB OUT OF THE DOCK        up  11.6 m  flown     0 m  VIO err 0.16 m  ODOMETRY 248  FC taking off
+[sitl] 39.0 s (SITL time): flying
+[sitl] t=39.0 s  LEARNING THE SPOT
+[sitl]          tilt in 10 s: mean 1.9 deg, over 10 deg 0 % of the time | largest: truth roll 4.1 pitch 2.9 deg, FC ATTITUDE roll 3.9 pitch 2.7 deg
+[sitl] t= 40.0 s  LEARNING THE SPOT            up  36.6 m  flown     2 m  VIO err 0.38 m  ODOMETRY 327  FC flying
+[sitl] t=47.2 s  LEARNED the spot: 6190 memory entries from 10 frames at 39.6 m; the VIO puts it 0.23 m from the truth
+[sitl] t=47.2 s  THE TRIP
+[sitl] t=47.3 s  BACK ON THE VIO ALONE
+[sitl] t=47.3 s  place fix ACCEPTED: 0.7 m from the truth (sigma 1.4, 250 inliers: 0 sat 250 learned, level 3); the estimate 0.1 -> 0.3 m off
+[sitl] t=48.3 s  place fix ACCEPTED: 0.8 m from the truth (sigma 1.4, 191 inliers: 0 sat 191 learned, level 3); the estimate 0.4 -> 0.4 m off
+[sitl] t=49.3 s  place fix ACCEPTED: 0.6 m from the truth (sigma 1.4, 221 inliers: 0 sat 221 learned, level 3); the estimate 0.2 -> 0.3 m off
+[sitl]          tilt in 10 s: mean 4.8 deg, over 10 deg 4 % of the time | largest: truth roll 8.6 pitch 9.1 deg, FC ATTITUDE roll 8.2 pitch 8.5 deg
+[sitl] t= 50.0 s  BACK ON THE VIO ALONE        up  40.0 m  flown     5 m  VIO err 0.42 m  ODOMETRY 407  FC flying
+[sitl] t=50.3 s  place fix ACCEPTED: 0.9 m from the truth (sigma 1.4, 260 inliers: 0 sat 260 learned, level 3); the estimate 0.1 -> 0.1 m off
+[sitl] t=51.3 s  place fix ACCEPTED: 0.2 m from the truth (sigma 1.4, 235 inliers: 0 sat 235 learned, level 3); the estimate 0.4 -> 0.3 m off
+[sitl] t=52.3 s  place fix ACCEPTED: 0.2 m from the truth (sigma 1.4, 189 inliers: 0 sat 189 learned, level 3); the estimate 0.2 -> 0.2 m off
+[sitl] t=52.9 s  PLACE FIXES on the way: 6 tried, 6 found, 6 accepted, 6 views learned; the correction 0.04 m (the VIO alone 0.20 m off)
+[sitl] t=52.9 s  BACK where the VIO says the spot is: truly 0.76 m off it (VIO error 0.16 m after 6 m)
+[sitl] t=52.9 s  FINDING THE SPOT BY CAMERA
+[sitl] t=56.5 s  FOUND: the camera says 0.19 m off the spot (210 inliers, level 3); truly 0.07 m
+[sitl] t=56.9 s  FOUND: the camera says 0.36 m off the spot (230 inliers, level 3); truly 0.08 m
+[sitl] t=57.3 s  FOUND: the camera says 0.45 m off the spot (155 inliers, level 3); truly 0.12 m
+[sitl] t=57.3 s  FOUND IT FROM 40 m (median of 3: 0.12 m): truly 0.12 m off (was 0.76 m); down to 15 m to look closer
+[sitl]          tilt in 10 s: mean 2.5 deg, over 10 deg 0 % of the time | largest: truth roll 4.6 pitch 5.0 deg, FC ATTITUDE roll 4.6 pitch 4.9 deg
+[sitl] t= 60.0 s  FINDING THE SPOT BY CAMERA   up  37.3 m  flown     8 m  VIO err 0.20 m  ODOMETRY 487  FC flying
+[sitl]          tilt in 10 s: mean 1.5 deg, over 10 deg 0 % of the time | largest: truth roll 3.0 pitch 2.4 deg, FC ATTITUDE roll 3.1 pitch 2.2 deg
+[sitl] t= 70.1 s  FINDING THE SPOT BY CAMERA   up  22.3 m  flown    10 m  VIO err 0.48 m  ODOMETRY 586  FC flying
+[sitl] t=76.3 s  FOUND: the camera says 1.08 m off the spot (82 inliers, level 1); truly 0.72 m
+[sitl] t=76.8 s  FOUND: the camera says 0.73 m off the spot (163 inliers, level 1); truly 0.74 m
+[sitl] t=77.2 s  FOUND: the camera says 0.20 m off the spot (82 inliers, level 1); truly 0.74 m
+[sitl]          tilt in 10 s: mean 2.2 deg, over 10 deg 0 % of the time | largest: truth roll 9.1 pitch 2.7 deg, FC ATTITUDE roll 8.8 pitch 2.5 deg
+[sitl] t= 80.1 s  FINDING THE SPOT BY CAMERA   up  15.0 m  flown    12 m  VIO err 0.26 m  ODOMETRY 686  FC flying
+[sitl] t=81.0 s  FOUND: the camera says 0.96 m off the spot (78 inliers, level 1); truly 0.84 m
+[sitl] t=81.4 s  FOUND: the camera says 0.77 m off the spot (73 inliers, level 1); truly 0.89 m
+[sitl] t=81.8 s  FOUND: the camera says 1.32 m off the spot (107 inliers, level 1); truly 0.93 m
+[sitl] t=87.4 s  FOUND: the camera says 0.74 m off the spot (112 inliers, level 1); truly 1.18 m
+[sitl] t=87.8 s  FOUND: the camera says 1.28 m off the spot (124 inliers, level 1); truly 1.10 m
+[sitl] t=88.2 s  FOUND: the camera says 0.50 m off the spot (139 inliers, level 1); truly 0.98 m
+[sitl]          tilt in 10 s: mean 3.8 deg, over 10 deg 4 % of the time | largest: truth roll 10.6 pitch 5.0 deg, FC ATTITUDE roll 10.4 pitch 4.9 deg
+[sitl] t= 90.1 s  FINDING THE SPOT BY CAMERA   up  15.0 m  flown    17 m  VIO err 0.14 m  ODOMETRY 786  FC flying
+[sitl] t=91.9 s  FOUND: the camera says 0.76 m off the spot (69 inliers, level 1); truly 0.66 m
+[sitl] t=92.3 s  FOUND: the camera says 1.02 m off the spot (116 inliers, level 1); truly 0.65 m
+[sitl] t=92.7 s  FOUND: the camera says 1.01 m off the spot (93 inliers, level 1); truly 0.62 m
+[sitl] t=96.6 s  FOUND: the camera says 1.60 m off the spot (110 inliers, level 1); truly 1.46 m
+[sitl] t=97.1 s  FOUND: the camera says 1.47 m off the spot (77 inliers, level 1); truly 1.42 m
+[sitl] t=97.5 s  FOUND: the camera says 1.15 m off the spot (96 inliers, level 1); truly 1.33 m
+[sitl]          tilt in 10 s: mean 4.3 deg, over 10 deg 0 % of the time | largest: truth roll 8.9 pitch 4.6 deg, FC ATTITUDE roll 8.9 pitch 4.6 deg
+[sitl] t=100.1 s  FINDING THE SPOT BY CAMERA   up  15.0 m  flown    22 m  VIO err 0.04 m  ODOMETRY 886  FC flying
+[sitl] t=101.8 s  FOUND: the camera says 1.12 m off the spot (109 inliers, level 1); truly 1.50 m
+[sitl] t=105.2 s  FOUND: the camera says 0.37 m off the spot (57 inliers, level 1); truly 0.66 m
+[sitl] t=105.6 s  FOUND: the camera says 0.89 m off the spot (75 inliers, level 1); truly 0.61 m
+[sitl]          tilt in 10 s: mean 3.3 deg, over 10 deg 2 % of the time | largest: truth roll 7.8 pitch 7.2 deg, FC ATTITUDE roll 7.6 pitch 7.2 deg
+[sitl] t=110.1 s  FINDING THE SPOT BY CAMERA   up  15.1 m  flown    26 m  VIO err 0.52 m  ODOMETRY 986  FC flying
+[sitl] t=110.3 s  FOUND: the camera says 0.50 m off the spot (87 inliers, level 1); truly 0.58 m
+[sitl] t=110.8 s  FOUND: the camera says 0.47 m off the spot (69 inliers, level 1); truly 0.51 m
+[sitl] t=111.2 s  FOUND: the camera says 0.43 m off the spot (89 inliers, level 1); truly 0.49 m
+[sitl] t=114.7 s  FOUND: the camera says 0.41 m off the spot (87 inliers, level 1); truly 0.79 m
+[sitl] t=115.1 s  FOUND: the camera says 0.79 m off the spot (89 inliers, level 1); truly 0.83 m
+[sitl] t=115.6 s  FOUND: the camera says 0.23 m off the spot (80 inliers, level 1); truly 0.78 m
+[sitl] t=115.6 s  OVER THE SPOT by the camera (median of 3: 0.33 m): truly 0.78 m off it (was 0.76 m)
+[sitl] t=115.6 s  DOWN TOWARDS THE DOCK
+[sitl] t=117.5 s  THE DOCK'S MARKER IN VIEW: it is the odometry from here down
+[sitl]          tilt in 10 s: mean 1.9 deg, over 10 deg 0 % of the time | largest: truth roll 6.1 pitch 7.4 deg, FC ATTITUDE roll 5.9 pitch 7.5 deg
+[sitl] t=120.1 s  DOWN TOWARDS THE DOCK        up   9.7 m  flown    28 m  VIO err 0.48 m  ODOMETRY 1086  FC flying
+[sitl] t=122.6 s  PRECISION LANDING
+[mavlink] FC in LAND -> control: none (not a mode this program flies in)
+[sitl] FC: PrecLand: Failsafe Measures
+[sitl] FC: PrecLand: Target Found
+[sitl] FC: PrecLand: Init Complete
+[sitl]          tilt in 10 s: mean 1.5 deg, over 10 deg 0 % of the time | largest: truth roll 7.3 pitch 1.0 deg, FC ATTITUDE roll 7.2 pitch 1.1 deg
+[sitl] t=130.1 s  PRECISION LANDING            up   5.6 m  flown    29 m  VIO err 0.39 m  ODOMETRY 1186  FC flying
+[sitl]          tilt in 10 s: mean 0.3 deg, over 10 deg 0 % of the time | largest: truth roll 0.9 pitch 0.8 deg, FC ATTITUDE roll 0.8 pitch 0.7 deg
+[sitl] t=140.1 s  PRECISION LANDING            up   1.2 m  flown    29 m  VIO err 0.44 m  ODOMETRY 1286  FC flying
+[sitl] FC: SIM Hit ground at 0.469157 m/s
+[sitl] FC: PrecLand: Target Lost
+[sitl] FC: Disarming motors
+[sitl] t=148.0 s  TOUCHDOWN 0.01 m from the pad's centre
+[sitl] t=148.0 s  DOCKED
+[sitl]          tilt in 10 s: mean 0.2 deg, over 10 deg 0 % of the time | largest: truth roll 0.8 pitch 0.7 deg, FC ATTITUDE roll 0.8 pitch 0.8 deg
+[sitl] t=150.1 s  DOCKED                       up   0.0 m  flown    30 m  VIO err 0.46 m  ODOMETRY 1386  FC flying
+[sitl] REVISIT: back on the VIO alone 0.76 m off the spot (VIO error 0.16 m after 30 m); the camera found it from 40 m to 0.12 m, from 15 m to 0.78 m; 27 of 27 matches
+[sitl] DOCK: 212 LANDING_TARGET sent; touchdown 0.01 m from the pad's centre, 12 deg off square; rotors' closest to a wall 0.43 m
+[sitl] REVISIT RESULT FOUND THE SPOT AND DOCKED
+exit 0

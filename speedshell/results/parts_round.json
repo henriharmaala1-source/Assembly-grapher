@@ -1,0 +1,79 @@
+{
+ "nose_cap": {
+  "size": [
+   26.8,
+   40.0,
+   40.0
+  ],
+  "cm3": 2.9,
+  "solids": 1,
+  "valid": true,
+  "qty": 1
+ },
+ "front_shell_a": {
+  "size": [
+   163.7,
+   64.7,
+   64.7
+  ],
+  "cm3": 36.8,
+  "solids": 1,
+  "valid": true,
+  "qty": 1
+ },
+ "front_shell_b": {
+  "size": [
+   167.0,
+   63.4,
+   63.4
+  ],
+  "cm3": 40.0,
+  "solids": 1,
+  "valid": true,
+  "qty": 1
+ },
+ "core": {
+  "size": [
+   89.3,
+   200.9,
+   200.9
+  ],
+  "cm3": 145.6,
+  "solids": 1,
+  "valid": true,
+  "qty": 1
+ },
+ "tail_cone": {
+  "size": [
+   104.9,
+   55.1,
+   55.1
+  ],
+  "cm3": 11.7,
+  "solids": 1,
+  "valid": true,
+  "qty": 1
+ },
+ "pod_cap": {
+  "size": [
+   45.8,
+   24.8,
+   24.8
+  ],
+  "cm3": 2.5,
+  "solids": 1,
+  "valid": true,
+  "qty": 4
+ },
+ "avionics_sled": {
+  "size": [
+   54.5,
+   60.6,
+   60.6
+  ],
+  "cm3": 20.2,
+  "solids": 1,
+  "valid": true,
+  "qty": 1
+ }
+}

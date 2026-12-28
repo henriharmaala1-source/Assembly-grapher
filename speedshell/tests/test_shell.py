@@ -19,5 +19,8 @@ def test_results_settled():                                      # last two stor
         if 'roundbody' in f or 'bodyonly' in f: continue
         h = json.load(open(f))['history']; assert abs(h[-1][1]/h[-2][1]-1) < .01, f
 def test_printable_parts():
-    f = os.path.join(os.path.dirname(__file__), '../results/parts.json')
-    for k, d in json.load(open(f)).items(): assert max(d['size']) < 250 and d['solids'] == 1 and d['valid'], k
+    for n in ('round', 'rounded_square'):
+        for k, d in json.load(open(os.path.join(os.path.dirname(__file__), f'../results/parts_{n}.json'))).items(): assert max(d['size']) < 250 and d['solids'] == 1 and d['valid'], (n, k)
+def test_battery_and_props_with_round_body(): assert .0317-.0012 > np.hypot(.0215-.003, .020-.003)+.003 and G.MR-.0762-.0317 > .004; assert B.fits(P, .0317)
+def test_angle_model_matches_quarter_model():                    # same aircraft, two different meshes, air from dead ahead
+    r = os.path.join(os.path.dirname(__file__), '../results/'); a = json.load(open(r+'angle_square_0.json')); b = json.load(open(r+'3d_final.json')); assert abs(a['CdA_mm2']/b['drag']['CdA_mm2']-1) < .01

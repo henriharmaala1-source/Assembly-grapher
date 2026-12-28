@@ -5,10 +5,9 @@ from OCP.gp import gp_Pnt
 import geom as G; from body import *
 from aircraft import P as PF, POD2
 G.POD = POD2                                                     # final pods
-MM = 1000.; W = 1.2
-def wire(x, a, c):                                               # rounded square, half side a, corner radius c, in the plane x
-    c = min(max(c, .05), .995*a); return cq.Workplane('YZ', origin=(x, 0, 0)).rect(2*a, 2*a).extrude(1).edges('|X').fillet(c).faces('<X').wires().val() if 0 else cq.Workplane('YZ', origin=(x, 0, 0)).sketch().rect(2*a, 2*a).vertices().fillet(c).finalize().val()
+MM = 1000.; W = 1.2; ROUND = 'round' in sys.argv; RM = .0317 if ROUND else REQ; OUT = 'round' if ROUND else 'rounded_square'      # python3 cad.py export [round]
 def sec(x, a, c):
+    if ROUND: return cq.Workplane('YZ', origin=(x, 0, 0)).circle(a).val()
     e = a-(c := min(max(c, .05), .99*a)); k = c*math.sqrt(.5); w = cq.Workplane('YZ', origin=(x, 0, 0)).moveTo(a, -e).lineTo(a, e).threePointArc((e+k, e+k), (e, a)).lineTo(-e, a).threePointArc((-e-k, e+k), (-a, e)).lineTo(-a, -e).threePointArc((-e-k, -e-k), (-e, -a)).lineTo(e, -a).threePointArc((e+k, -e-k), (a, -e)).close(); return w.val()
 def loft(ws, ruled=False):
     b = BRepOffsetAPI_ThruSections(True, ruled, 1e-5)
@@ -16,10 +15,18 @@ def loft(ws, ruled=False):
     b.CheckCompatibility(False); b.Build(); return cq.Workplane(obj=cq.Shape.cast(b.Shape()))
 class Shell:
     def __init__(s, p):
-        s.p = np.array(p); s.x, s.r = profile(s.p); s.x, s.r = s.x*MM, s.r*MM; s.L = s.x[-1]; s.Ln = p[0]*MM; s.xc = (p[0]+BATL+ESCL-p[6])*MM; s.xb = s.Ln+BATL*MM; s.xe = s.xb+ESCL*MM; s.x0 = G.x_pod(p)*MM
+        s.p = np.array(p); s.x, s.r = profile(s.p, RM); s.x, s.r = s.x*MM, s.r*MM; s.L = s.x[-1]; s.Ln = p[0]*MM; s.xc = (p[0]+BATL+ESCL-p[6])*MM; s.xb = s.Ln+BATL*MM; s.xe = s.xb+ESCL*MM; s.x0 = G.x_pod(p)*MM
     def ac(s, x, off=0):                                         # half side and corner radius of the outer skin, less an offset
-        r = np.interp(x, s.x, s.r); q = 1-r/(REQ*MM); a = r*(.875+.125*q); return a-off, a*(.408+.592*q)-off
+        r = np.interp(x, s.x, s.r)
+        if ROUND: return r-off, r-off
+        q = 1-r/(REQ*MM); a = r*(.875+.125*q); return a-off, a*(.408+.592*q)-off
     def solid(s, x1, x2, off=0, n=9):                            # nose, constant middle and tail are lofted separately so the middle stays exactly straight
+        if ROUND:                                                # turned shape: curve, straight line, curve
+            R = lambda x: float(np.interp(x, s.x, s.r)-off); c = [x1]+[q for q in (s.Ln, s.xc) if x1+1e-6 < q < x2-1e-6]+[x2]; o = cq.Workplane('XY').moveTo(x1, 0).lineTo(x1, R(x1))
+            for a, b in zip(c, c[1:]):
+                if a >= s.Ln-1e-6 and b <= s.xc+1e-6: o = o.lineTo(b, R(b))
+                else: u = np.linspace(0, 1, max(4, n))[1:]; o = o.spline([(q, R(q)) for q in a+(b-a)*(u**1.6 if a < 5 else u)], includeCurrent=True)
+            return o.lineTo(x2, 0).close().revolve(360, (0, 0, 0), (1, 0, 0))
         cuts = [x1]+[c for c in (s.Ln, s.xc) if x1+1e-6 < c < x2-1e-6]+[x2]; out = None
         for a, b in zip(cuts, cuts[1:]):
             if a >= s.Ln-1e-6 and b <= s.xc+1e-6: q = loft([sec(a, *s.ac(a, off)), sec(b, *s.ac(b, off))], True)
@@ -61,11 +68,16 @@ def build(p):
     arms = armsolid(s); I = s.solid(xb-5, xe+5, W); pod = podsolid(s, xmot, xcap); podI = podsolid(s, xmot+3.5, xcap+.01, 1.4); one = arms.cut(I).union(pod).cut(podI).cut(duct(s))
     hol = cylx(xmot-1, xmot+5, 9.); [hol := hol.union(cylx(xmot-1, xmot+5, 3.2).translate((0, 9.5*math.cos(a), 9.5*math.sin(a)))) for a in np.radians([45, 135, 225, 315])]; one = one.cut(at_pod(hol)); D = duct(s)
     for a, d in zip(around(one), around(D)): core = core.union(a).cut(d)
-    for sg in (1, -1):                                           # screw bosses in the wide gaps above and below the battery
-        for y in (-13, 13):
-            z = sg*(s.ac(xb-6)[0]); b = bx(xb-9.5, xb+1, 7, 1.75, y, sg*(s.ac(xb-6)[0]-W-CLR-.875-.9)); core = core.union(b); hole = cq.Workplane('XY', origin=(xb-5, y, 0)).circle(1.).extrude(sg*40); core = core.cut(hole); P['front_shell_b'] = P['front_shell_b'].cut(cq.Workplane('XY', origin=(xb-5, y, 0)).circle(1.15).extrude(sg*40)).cut(cq.Workplane('XY', origin=(xb-5, y, sg*(abs(z)-1.05))).circle(1.05).workplane(offset=sg*1.1).circle(2.05).loft())
+    if ROUND:                                                    # four M3 screws into heat-set inserts, in the open space beside the battery
+        z = s.ac(xb-6)[0]; h = [cq.Workplane('XY', origin=(xb-5, 0, 0)).circle(d/2).extrude(40) for d in (4., 3.3)]; cs = cq.Workplane('XY', origin=(xb-5, 0, z-1.75)).circle(1.65).workplane(offset=1.8).circle(3.2).loft()
+        for b in around(bx(xb-9.6, xb+1, 9, z-W-CLR-.6-24.3, 0, (z-W-CLR-.6+24.3)/2)): core = core.union(b)
+        for a, b, c in zip(*map(around, (h[0], h[1], cs))): core = core.cut(a.intersect(cylx(xb-20, xb+20, 80).cut(cylx(xb-20, xb+20, 48)))); P['front_shell_b'] = P['front_shell_b'].cut(b).cut(c)
+    else:
+        for sg in (1, -1):                                           # screw bosses in the wide gaps above and below the battery
+            for y in (-13, 13):
+                z = sg*(s.ac(xb-6)[0]); b = bx(xb-9.5, xb+1, 7, 1.75, y, sg*(s.ac(xb-6)[0]-W-CLR-.875-.9)); core = core.union(b); hole = cq.Workplane('XY', origin=(xb-5, y, 0)).circle(1.).extrude(sg*40); core = core.cut(hole); P['front_shell_b'] = P['front_shell_b'].cut(cq.Workplane('XY', origin=(xb-5, y, 0)).circle(1.15).extrude(sg*40)).cut(cq.Workplane('XY', origin=(xb-5, y, sg*(abs(z)-1.05))).circle(1.05).workplane(offset=sg*1.1).circle(2.05).loft())
     room = bx(s.Ln-2, xb, 43.7, 40.7).edges('|X').fillet(3); P['front_shell_b'] = P['front_shell_b'].cut(room); P['core'] = core.cut(room)      # battery corners
-    P['tail_cone'] = s.solid(xe, L-1.5, 0, 16).cut(s.solid(xe-.01, L-14, W, 8)).union(ring(s, xe-8, xe+4, W+CLR, W+CLR+T0).cut(ring(s, xe, xe+4.01, W+CLR-1, W+CLR))).union(ring(s, xe, xe+4, W-.05, W+CLR+T0))
+    P['tail_cone'] = s.solid(xe, L-1.5, 0, 16).cut(s.solid(xe-1, L-14, W, 16)).union(ring(s, xe-8, xe+4, W+CLR, W+CLR+T0).union(ring(s, xe, xe+4, W-.05, W+CLR+T0)))
     pc = podsolid(s, xcap, s.x0+(G.POD['nose']+G.POD['cyl']+G.POD['tail'])*MM-1.2); pc = pc.cut(podsolid(s, xcap-.01, xcap+34, 1.2)); lipc = podsolid(s, xcap-7, xcap+3, 1.4+CLR).cut(podsolid(s, xcap-7.01, xcap+3.01, 2.6+CLR)); P['pod_cap'] = pc.union(lipc).union(podsolid(s, xcap, xcap+3, 1.15).cut(podsolid(s, xcap-.01, xcap+3.01, 2.6+CLR)))
     sled = s.solid(80, 84.5, W+.25, 4).cut(cylx(79, 86, 14)); [sled := sled.cut(cylx(79, 86, 2.2).translate((0, a, b))) for a in (-10, 10) for b in (-10, 10)]
     for z in (-15.6, 15.6): sled = sled.union(bx(44, 82, 10, 2, 0, z*1.0).intersect(s.solid(30, 84, W+.25, 8)))
@@ -90,19 +102,19 @@ if __name__ == '__main__':
     for k, v in P.items(): b = v.val().BoundingBox(); print(f'{k:15s} solids {v.solids().size()} valid {v.val().isValid()} vol {v.val().Volume()/1000:6.1f} cm3  {b.xlen:.0f} x {b.ylen:.0f} x {b.zlen:.0f}')
     a = cq.Assembly(name='speedshell')
     for k, v in {**P, **B}.items(): a.add(v, name=k)
-    A = {**P, **{f'pod_cap_{k+1}': v.translate((0, 0, 0)) for k, v in enumerate(around(P['pod_cap']))}, **B}; del A['pod_cap']; os.makedirs('/tmp/cad', exist_ok=True); bad = []; K = list(A); BB = {k: A[k].val().BoundingBox() for k in K}
+    A = {**P, **{f'pod_cap_{k+1}': v.translate((0, 0, 0)) for k, v in enumerate(around(P['pod_cap']))}, **B}; del A['pod_cap']; os.makedirs(f'/tmp/cad_{OUT}', exist_ok=True); bad = []; K = list(A); BB = {k: A[k].val().BoundingBox() for k in K}
     for i, a_ in enumerate(K):
         for b_ in K[i+1:]:
             p_, q_ = BB[a_], BB[b_]
             if p_.xmin < q_.xmax and q_.xmin < p_.xmax and p_.ymin < q_.ymax and q_.ymin < p_.ymax and p_.zmin < q_.zmax and q_.zmin < p_.zmax:
                 v = A[a_].intersect(A[b_]).val(); v = v.Volume() if v is not None else 0
                 if v > .5 and not ('spinner' in a_ and 'blade' in b_): bad.append((a_, b_, round(v, 1)))
-    print('clashes mm3:', bad or 'none', round(time.time()-t), 's'); os.makedirs('/tmp/cad', exist_ok=True); [cq.exporters.export(cq.Workplane(obj=v.val()), f'/tmp/cad/{k}.stl', tolerance=.05, angularTolerance=.12) for k, v in A.items()]
+    print('clashes mm3:', bad or 'none', round(time.time()-t), 's'); os.makedirs(f'/tmp/cad_{OUT}', exist_ok=True); [cq.exporters.export(cq.Workplane(obj=v.val()), f'/tmp/cad_{OUT}/{k}.stl', tolerance=.05, angularTolerance=.12) for k, v in A.items()]
     # masses in g: printed parts from volume (1.30 g/cm3, core counted at 75 % because the arms are not solid), bought parts from data sheets or marked as assumed in the README
     FILL = dict(core=.75); M = {k: v.val().Volume()/1000*1.30*FILL.get(k, 1) for k, v in A.items() if k in P or k.startswith('pod_cap')}
     M.update({'battery_front': 500, 'battery_rear': 500, 'camera': 8, **{f'motor_{k}': 113.1 for k in range(1, 5)}, **{f'esc_{k}': 45 for k in range(1, 5)}, **{f'board_{k}': 9 for k in range(1, 5)}, **{f'spinner_{k}': 14 for k in range(1, 5)}})
     X = {k: A[k].val().Center().x for k in M}; m = sum(M.values()); extra = 70; print('printed %.0f g, total %.0f g with 70 g wires and screws, balance point %.0f mm from the nose, props at %.0f mm' % (sum(v for k, v in M.items() if k in P or k.startswith('pod_cap')), m+extra, sum(M[k]*X[k] for k in M)/m, s.x0+17))
-    if len(sys.argv) > 1 and sys.argv[1] == 'export':
-        os.makedirs('cad/stl', exist_ok=True); os.makedirs('results', exist_ok=True); info = {}
-        for k, v in P.items(): b = v.val().BoundingBox(); info[k] = dict(size=[round(b.xlen, 1), round(b.ylen, 1), round(b.zlen, 1)], cm3=round(v.val().Volume()/1000, 1), solids=v.solids().size(), valid=v.val().isValid(), qty=4 if k == 'pod_cap' else 1); up = v.rotate((0, 0, 0), (0, 1, 0), 90 if k in ('nose_cap', 'front_shell_a', 'tail_cone') else -90); n = f"cad/stl/{k}_x{info[k]['qty']}.stl"; cq.exporters.export(cq.Workplane(obj=up.val()), n, tolerance=.03, angularTolerance=.08); cq.exporters.export(cq.Workplane(obj=v.val()), f'cad/{k}.step')
-        a = cq.Assembly(name='speedshell'); [a.add(cq.Workplane(obj=v.val()), name=k, color=cq.Color(*((.85, .27, .17) if k.startswith(('front', 'tail', 'pod')) else (.17, .18, .21) if k in ('core',) or 'spinner' in k else (.6, .62, .66)))) for k, v in A.items()]; a.export('cad/speedshell_assembly.step'); json.dump(info, open('results/parts.json', 'w'), indent=1); print('exported', len(A), 'parts')
+    if len(sys.argv) > 1 and 'export' in sys.argv:
+        os.makedirs(f'cad/{OUT}/stl', exist_ok=True); os.makedirs('results', exist_ok=True); info = {}
+        for k, v in P.items(): b = v.val().BoundingBox(); info[k] = dict(size=[round(b.xlen, 1), round(b.ylen, 1), round(b.zlen, 1)], cm3=round(v.val().Volume()/1000, 1), solids=v.solids().size(), valid=v.val().isValid(), qty=4 if k == 'pod_cap' else 1); up = v.rotate((0, 0, 0), (0, 1, 0), 90 if k in ('nose_cap', 'front_shell_a', 'tail_cone') else -90); n = f"cad/{OUT}/stl/{k}_x{info[k]['qty']}.stl"; cq.exporters.export(cq.Workplane(obj=up.val()), n, tolerance=.03, angularTolerance=.08); cq.exporters.export(cq.Workplane(obj=v.val()), f'cad/{OUT}/{k}.step')
+        a = cq.Assembly(name='speedshell'); [a.add(cq.Workplane(obj=v.val()), name=k, color=cq.Color(*((.85, .27, .17) if k.startswith(('front', 'tail', 'pod')) else (.17, .18, .21) if k in ('core',) or 'spinner' in k else (.6, .62, .66)))) for k, v in A.items()]; a.export(f'cad/{OUT}/speedshell_{OUT}.step'); json.dump(info, open(f'results/parts_{OUT}.json', 'w'), indent=1); print('exported', len(A), 'parts')

@@ -28,12 +28,33 @@ The record to beat is 657.6 km/h (Peregreen V4, December 2025). The speed is an 
 
 The body-alone figures come from the fast 2D tool. In 3D the same comparison is 274 (rounded square) against 305 (round).
 
-- **Why a rounded square:** the battery is a 43 x 40 mm brick. A round tube has to be 63 mm wide to hold it, with 36 % more frontal area and 11 % more skin.
+- **Why a rounded square:** see the next section.
 - **Where the drag is:** pods 44 %, body 30 %, arms 26 %. About three quarters is skin friction, so a smooth surface matters more than further shaping. Sand and paint it.
 - **The flow stays attached** everywhere, and the fastest air is about Mach 0.7, so the shell itself makes no shock waves.
 - **The props are the limit.** At 190-205 m/s their tips are at about Mach 1. Going from 834 to 1000 mm² costs only 1-3 % of the speed.
 
 ![flow](fig/flow.png)
+
+## Rounded square or round?
+
+![both](fig/square_or_round.png)
+
+For the same frontal area, round is the better shape. Here it is not the same area: the battery is a 43 x 40 mm brick, so a round tube has to be 63 mm wide against 49 mm, with 36 % more frontal area and 11 % more skin.
+
+Whole aircraft in 3D, air at 180 m/s, drag area in mm²:
+
+| Nose-up angle | Rounded square | Round | Round is worse by |
+|---|---|---|---|
+| 0° | 833 | 884 | 6.1 % |
+| 2° | 871 | 924 | 6.1 % |
+| 5° | 1076 | 1130 | 5.1 % |
+
+- **It flies at about 1° nose-up.** At 2° either version already lifts 43 N, and the aircraft weighs about 21 N.
+- **In speed, the gap is 2-9 km/h**, about 1 %, because the props set the limit.
+- **Not tested:** air arriving diagonally across the corners, as in a gust or a hard roll.
+- **Round has practical advantages:** M3 instead of M2 screws, and free space beside the battery for wires or cooling air. It weighs about 20 g more.
+
+Both versions are in `cad/`. Take the rounded square for the last 1 %, and round for an easier first build.
 
 ## How far to trust it
 
@@ -76,16 +97,17 @@ At full power the battery lasts well under a minute.
 
 ## Before building
 
-1. **Measure the battery first.** It sets the body width.
+1. **Measure the battery first.** It sets the body width, and whether square or round is better.
 2. **Arms:** I estimate their first sideways vibration at 55-80 Hz with a hand formula. That is low, and flutter at this speed has not been checked. Test the arms on the bench before flying fast.
 3. **Motor screws:** a 19 mm circle of four M3 is assumed. They are reached from behind with a ball-end key, before the pod caps go on.
-4. The tail cone, pod caps, nose cap and sled only push in. Secure them with glue or tape. Only the shell-to-core joint has screws (4 x M2).
+4. The tail cone, pod caps, nose cap and sled only push in. Secure them with glue or tape. Only the shell-to-core joint has screws (4 x M2, or 4 x M3 with heat-set inserts on the round version).
 5. Prop tips clear each other by 10 mm and the body by about 6 mm.
 6. **Rules:** in the EU, EASA says home-built drones faster than 19 m/s may fly only in subcategory A3, far from people, where there is no speed limit. Keeping it in sight still applies, and that is hard at 200 m/s. Check with your aviation authority before flying.
 
 ## Files
 
-- `cad/speedshell_assembly.step`: everything, 37 parts. `cad/*.step` and `cad/stl/`: printed parts
+- `cad/rounded_square/` and `cad/round/`: the whole assembly (`speedshell_*.step`, 37 parts), each printed part, and `stl/` for printing
 - `axi.py`, `opt.py`, `scan.py`, `podscan.py`: fast 2D CFD, body search and pod shapes
 - `cfd3d.py`, `aircraft.py`: 3D CFD, for example `python3 aircraft.py mesh final && python3 aircraft.py solve final 200 4`
-- `cad.py export`, `render.py`, `flowfig.py`, `perf.py`, `tests/`
+- `angle.py`: the nose-up comparison. `results/`: all drag numbers
+- `cad.py export [round]`, `render.py`, `flowfig.py`, `perf.py`, `tests/`

@@ -57,6 +57,12 @@ def podsolid(s, x1, x2, off=0):
 def at_pod(w): return w.translate((0, G.MR*MM/math.sqrt(2), G.MR*MM/math.sqrt(2)))
 def cylx(x1, x2, d): return cq.Workplane('YZ', origin=(x1, 0, 0)).circle(d/2).extrude(x2-x1)
 def bx(x1, x2, y, z, cy=0, cz=0): return cq.Workplane('XY').box(x2-x1, y, z).translate(((x1+x2)/2, cy, cz))
+def stl_closed(w, f):                                            # export, and try other mesh settings until the surface has no gaps
+    import pyvista as pv
+    for t, a in ((.03, .08), (.02, .1), (.04, .12), (.015, .06), (.05, .15), (.01, .05)):
+        cq.exporters.export(cq.Workplane(obj=w.val().copy()), f, tolerance=t, angularTolerance=a); m = pv.read(f).clean(tolerance=1e-4, absolute=True); e = m.extract_feature_edges(boundary_edges=True, feature_edges=False, manifold_edges=False, non_manifold_edges=True).n_cells
+        if e == 0: return
+    print('  WARNING', f, e, 'open or doubled edges')
 def build(p):
     s = Shell(p); xa, xm, xb, xe, L = 27., 190., s.xb, s.xe+7, s.L; P, B = {}, {}; xp = s.x0+(G.POD['nose']+G.POD['cyl'])*MM; xmot = s.x0+.070*MM; xcap = xmot+62
     s.st = dict(cap=xa, mid=xm, core=xb, tail=xe, motor=xmot, podcap=xcap)
@@ -116,5 +122,5 @@ if __name__ == '__main__':
     X = {k: A[k].val().Center().x for k in M}; m = sum(M.values()); extra = 70; print('printed %.0f g, total %.0f g with 70 g wires and screws, balance point %.0f mm from the nose, props at %.0f mm' % (sum(v for k, v in M.items() if k in P or k.startswith('pod_cap')), m+extra, sum(M[k]*X[k] for k in M)/m, s.x0+17))
     if len(sys.argv) > 1 and 'export' in sys.argv:
         os.makedirs(f'cad/{OUT}/stl', exist_ok=True); os.makedirs('results', exist_ok=True); info = {}
-        for k, v in P.items(): b = v.val().BoundingBox(); info[k] = dict(size=[round(b.xlen, 1), round(b.ylen, 1), round(b.zlen, 1)], cm3=round(v.val().Volume()/1000, 1), solids=v.solids().size(), valid=v.val().isValid(), qty=4 if k == 'pod_cap' else 1); up = v.rotate((0, 0, 0), (0, 1, 0), 90 if k in ('nose_cap', 'front_shell_a', 'tail_cone') else -90); n = f"cad/{OUT}/stl/{k}_x{info[k]['qty']}.stl"; cq.exporters.export(cq.Workplane(obj=up.val()), n, tolerance=.03, angularTolerance=.08); cq.exporters.export(cq.Workplane(obj=v.val()), f'cad/{OUT}/{k}.step')
+        for k, v in P.items(): b = v.val().BoundingBox(); info[k] = dict(size=[round(b.xlen, 1), round(b.ylen, 1), round(b.zlen, 1)], cm3=round(v.val().Volume()/1000, 1), solids=v.solids().size(), valid=v.val().isValid(), qty=4 if k == 'pod_cap' else 1); up = v.rotate((0, 0, 0), (0, 1, 0), 90 if k in ('nose_cap', 'front_shell_a', 'avionics_sled') else -90); up = up.translate((0, 0, -up.val().BoundingBox().zmin)); n = f"cad/{OUT}/stl/{k}_x{info[k]['qty']}.stl"; stl_closed(up, n); cq.exporters.export(cq.Workplane(obj=v.val()), f'cad/{OUT}/{k}.step')
         a = cq.Assembly(name='speedshell'); [a.add(cq.Workplane(obj=v.val()), name=k, color=cq.Color(*((.85, .27, .17) if k.startswith(('front', 'tail', 'pod')) else (.17, .18, .21) if k in ('core',) or 'spinner' in k else (.6, .62, .66)))) for k, v in A.items()]; a.export(f'cad/{OUT}/speedshell_{OUT}.step'); json.dump(info, open(f'results/parts_{OUT}.json', 'w'), indent=1); print('exported', len(A), 'parts')

@@ -82,7 +82,16 @@ For 1000 mm² drag area, 6 in props, at most 36 000 rpm. Pitches this steep are 
 | `pod_cap` | 4 | as the shell |
 | `avionics_sled`: camera and board holder | 1 | any |
 
-All parts fit a 256 mm printer. The STL files stand upright, ready to slice.
+All parts fit a 256 mm printer. The STL files stand on their flat end. The core needs supports under the arms and pods.
+
+### Display model
+
+Print every part of one version, plus `cad/display/stl/`: 4 dummy motors and 4 propellers (2 of each direction). They fit both bodies.
+
+- PLA, 0.2 mm layers, 15 % infill. Turn supports on for the core, the sled and the propellers. A brim helps on the tall shells.
+- Leave out the sled if nobody will look inside.
+- Glue the spinners to the motor shafts, or push them on.
+- **For show only.** Never put a printed propeller on a powered motor.
 
 | Bought part, as modelled | Qty | Status |
 |---|---|---|
@@ -110,4 +119,5 @@ At full power the battery lasts well under a minute.
 - `axi.py`, `opt.py`, `scan.py`, `podscan.py`: fast 2D CFD, body search and pod shapes
 - `cfd3d.py`, `aircraft.py`: 3D CFD, for example `python3 aircraft.py mesh final && python3 aircraft.py solve final 200 4`
 - `angle.py`: the nose-up comparison. `results/`: all drag numbers
+- `display.py`: dummy motors and propellers
 - `cad.py export [round]`, `render.py`, `flowfig.py`, `perf.py`, `tests/`

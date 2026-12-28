@@ -56,6 +56,27 @@ Whole aircraft in 3D, air at 180 m/s, drag area in mm²:
 
 Both versions are in `cad/`. Take the rounded square for the last 1 %, and round for an easier first build.
 
+## Best length-to-width ratio
+
+Fast 2D CFD of the body alone at 180 m/s, without air compression (`fineness.py`, `fineness_fit.py`).
+
+Contents of any shape, fixed volume of 954 cm³ (the volume of the present square body), best of three shape styles:
+
+| Length : width | 2.5 | 3.5 | 4.5 | **5.5** | 7 | 9 | 11 |
+|---|---|---|---|---|---|---|---|
+| Drag area, mm² | 253 | 231 | 226 | **226** | 229 | 236 | 243 |
+
+The optimum is about 5 : 1, a teardrop 75 mm wide and 380 mm long. Between 4 and 7 it hardly matters.
+
+With the real battery inside, the body has to grow until the packs fit:
+
+| Battery | Best ratio | Body, mm | Drag area, mm² |
+|---|---|---|---|
+| Present round body, packs in line | 8.3 | 63 x 524 | 291 |
+| **Present rounded square, packs in line** | 10.7 | 49 x 524 | **252** |
+| Packs side by side, round | 3.5 | 99 x 347 | 347 |
+| Plus-sign custom pack, round | 9 | 58 x 523 | 263 |
+
 ## How far to trust it
 
 - **Solver:** OpenFOAM, k-omega SST. On a plain ellipsoid it reads 13 % below the published fit to measurements (Hoerner), and 7 % below on a slender body. Expect the real drag to be higher than the table, also because of print layers, gaps, screws and the spinning motor cans. I would plan with 1000 mm².

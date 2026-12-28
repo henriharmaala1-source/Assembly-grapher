@@ -103,7 +103,7 @@ PLA, 0.2 mm layers, 15 % infill. The separate parts are in `cad/display/stl/` an
 
 ![mini](fig/mini.png)
 
-`cad/mini_a1/mini_square_a1mini.3mf`: the rounded-square version, 174 mm long, in two solid parts that are glued together. No supports; use a brim on the tall one. Two bits of 1.75 mm filament can align the joint. The pods are about 20 mm shorter than true scale, with rounded noses and no motors or props, so that they print without supports.
+`cad/mini_a1/mini_square_a1mini.3mf`: the rounded-square version, 174 mm long, in two solid parts that are glued together. No supports; use a brim on the tall one. `mini_pegs.3mf` has pegs for the joint in two fits; 11 mm bits of 1.75 mm filament work too. The pods are about 20 mm shorter than true scale, with rounded noses and no motors or props, so that they print without supports.
 
 | Bought part, as modelled | Qty | Status |
 |---|---|---|

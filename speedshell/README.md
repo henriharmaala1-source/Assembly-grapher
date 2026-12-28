@@ -99,6 +99,12 @@ Four ready plates for a 256 mm printer in `cad/display/`, round version, with a 
 
 PLA, 0.2 mm layers, 15 % infill. The separate parts are in `cad/display/stl/` and `cad/round/stl/`; the dummy motors and propellers also fit the rounded square. The camera sled is left out because it is hidden inside. **For show only:** never put a printed propeller on a powered motor.
 
+### Small mockup (1:3, A1 mini)
+
+![mini](fig/mini.png)
+
+`cad/mini_a1/mini_square_a1mini.3mf`: the rounded-square version, 174 mm long, in two solid parts that are glued together. No supports; use a brim on the tall one. Two bits of 1.75 mm filament can align the joint. The pods are about 20 mm shorter than true scale, with rounded noses and no motors or props, so that they print without supports.
+
 | Bought part, as modelled | Qty | Status |
 |---|---|---|
 | T-Motor V3115 900 KV (37.2 x 51.1 mm, 113 g) | 4 | size from shop listings |
@@ -125,5 +131,5 @@ At full power the battery lasts well under a minute.
 - `axi.py`, `opt.py`, `scan.py`, `podscan.py`: fast 2D CFD, body search and pod shapes
 - `cfd3d.py`, `aircraft.py`: 3D CFD, for example `python3 aircraft.py mesh final && python3 aircraft.py solve final 200 4`
 - `angle.py`: the nose-up comparison. `results/`: all drag numbers
-- `display.py`, `plates.py round`: mockup parts and print plates
+- `display.py`, `plates.py round`, `mini.py`: mockup parts and print plates
 - `cad.py export [round]`, `render.py`, `flowfig.py`, `perf.py`, `tests/`

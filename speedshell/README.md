@@ -92,6 +92,25 @@ With the new pod on the whole drone in 3D (`aircraft.py`, variant `optpod`) tota
 
 The free browser version of this is in `../dragshape/`.
 
+## Cooling the motors
+
+A sealed pod is the fastest shape, but at about 350 W of heat a V3115 would reach roughly 110 °C in 11 s (estimate, no airflow). `ductpod.py` solves the flow outside and through the pod together at 180 m/s:
+
+| pod | drag area | air through the motor |
+|---|---|---|
+| sealed | 57 mm² | none |
+| ring gap behind the spinner (best of 10, `k3`) | 91 mm² | 7.4 g/s |
+| hollow tail, 5.2 mm hole (`tail`) | 68 mm² | 1.9 g/s, too little |
+| **12 mm hole in the spinner tip, 0.3 mm slot behind the can (`w3`)** | **78 mm²** | **9.6 g/s** |
+
+With `w3` on all four pods the drone goes from 805 to about 887 mm²: 10 % more drag, about 3 % less top speed. The motor would level off near 100 °C.
+
+![Air speed in the sealed pod, the spinner-tip inlet and the ring inlet](fig/ductpod.png)
+
+What this leaves out: the motor's open area is a guess (130 mm²), and the model has no blades, spin, struts or heating of the air. In `w3` the air passes where a normal propeller hub is solid. A real spinner must be a few mm longer so the air goes around the hub; that shape has not been run or drawn. Two more shapes (`e`, `k4`) could not be meshed. The two first ring inlets (`gap12`, `gap12w`) were stopped halfway and have no final result.
+
+Also checked: 5.5 mm arms instead of 7.5 mm give 802 against 805 mm², so keep the stiffer ones. `stability.py`: the side force at 2° acts 59 mm behind the balance point (54 mm on the round body), without propellers.
+
 ## How far to trust it
 
 - **Solver:** OpenFOAM, k-omega SST. On a plain ellipsoid it reads 13 % below the published fit to measurements (Hoerner), and 7 % below on a slender body. Expect the real drag to be higher than the table, also because of print layers, gaps, screws and the spinning motor cans. I would plan with 1000 mm².
@@ -167,5 +186,6 @@ At full power the battery lasts well under a minute.
 - `axi.py`, `opt.py`, `scan.py`, `podscan.py`: fast 2D CFD, body search and pod shapes
 - `cfd3d.py`, `aircraft.py`: 3D CFD, for example `python3 aircraft.py mesh final && python3 aircraft.py solve final 200 4`
 - `angle.py`: the nose-up comparison. `results/`: all drag numbers
+- `ductpod.py`, `ductwhere.py`, `ductview.py`: cooled motor pod, where its drag sits, and the picture. `stability.py`: side force
 - `display.py`, `plates.py round`, `mini.py`: mockup parts and print plates
 - `cad.py export [round]`, `render.py`, `flowfig.py`, `perf.py`, `tests/`

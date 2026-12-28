@@ -7,6 +7,7 @@ VAR = dict(base={}, bodyonly=dict(only=['body']), roundbody=dict(only=['body'], 
            latetail=dict(p=dict(esc_in_tail=0.)),                # body starts to taper only after the arms
            pod2=dict(pod=POD2), both=dict(pod=POD2, p=dict(esc_in_tail=0.)),      # slimmer, shorter pods (kept); both = not run to the end, latetail gave nothing
            thinarm=dict(pod=POD2, arm=dict(t=.006)), final=dict(pod=POD2), coarse=dict(pod=POD2, h=.1067), fine=dict(pod=POD2, h=.06))
+VAR['optthin'] = dict(pod=POD2, outline='pod', arm=dict(t=.0055))  # same with 5.5 mm arms instead of 7.5
 VAR['optpod'] = dict(pod=POD2, outline='pod')                    # pod outline from shapeopt.py, motor and arms where they were
 G_POD, G_ARM = POD, ARM
 def outlined(x0, tag):

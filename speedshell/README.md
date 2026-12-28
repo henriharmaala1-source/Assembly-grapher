@@ -84,14 +84,20 @@ For 1000 mm² drag area, 6 in props, at most 36 000 rpm. Pitches this steep are 
 
 All parts fit a 256 mm printer. The STL files stand on their flat end. The core needs supports under the arms and pods.
 
-### Display model
+### Mockup
 
-Print every part of one version, plus `cad/display/stl/`: 4 dummy motors and 4 propellers (2 of each direction). They fit both bodies.
+![mockup](fig/mockup.png)
 
-- PLA, 0.2 mm layers, 15 % infill. Turn supports on for the core, the sled and the propellers. A brim helps on the tall shells.
-- Leave out the sled if nobody will look inside.
-- Glue the spinners to the motor shafts, or push them on.
-- **For show only.** Never put a printed propeller on a powered motor.
+Four ready plates for a 256 mm printer in `cad/display/`, round version, with a stand:
+
+| File | Contents | Supports |
+|---|---|---|
+| `plate_1_core.3mf` | arms and pods | yes |
+| `plate_2_shells_and_caps.3mf` | shells, nose, tail, 4 pod caps, 4 dummy motors | no, but use a brim |
+| `plate_3_propellers.3mf` | 2 of each direction | yes |
+| `plate_4_stand.3mf` | stand for the tail | no |
+
+PLA, 0.2 mm layers, 15 % infill. The separate parts are in `cad/display/stl/` and `cad/round/stl/`; the dummy motors and propellers also fit the rounded square. The camera sled is left out because it is hidden inside. **For show only:** never put a printed propeller on a powered motor.
 
 | Bought part, as modelled | Qty | Status |
 |---|---|---|
@@ -119,5 +125,5 @@ At full power the battery lasts well under a minute.
 - `axi.py`, `opt.py`, `scan.py`, `podscan.py`: fast 2D CFD, body search and pod shapes
 - `cfd3d.py`, `aircraft.py`: 3D CFD, for example `python3 aircraft.py mesh final && python3 aircraft.py solve final 200 4`
 - `angle.py`: the nose-up comparison. `results/`: all drag numbers
-- `display.py`: dummy motors and propellers
+- `display.py`, `plates.py round`: mockup parts and print plates
 - `cad.py export [round]`, `render.py`, `flowfig.py`, `perf.py`, `tests/`

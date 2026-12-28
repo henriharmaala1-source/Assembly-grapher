@@ -1,0 +1,5 @@
+// Tune three constants on every second run, then test on the runs that were left out.
+const { D, C } = require('./compare.js'); const A = C.filter((c, i) => i % 2 === 0), B = C.filter((c, i) => i % 2);
+const err = (S, o) => { const e = S.map(c => Math.log(D.drag(c.x.map(v => v / 1e3), c.r.map(v => v / 1e3), c.U, o).CdA * 1e6 / c.CdA)); const w = S.map(c => { const m = Math.min(...S.filter(q => q.set === c.set).map(q => q.CdA)); return c.CdA < 1.25 * m ? 1 : .25; }); return Math.sqrt(e.reduce((a, v, i) => a + w[i] * v * v, 0) / w.reduce((a, b) => a + b)); };
+let best = null; for (const couple of [0, 3]) for (const kThick of [.3, .6, 1.2]) for (const sEnd of [.9, .94, .97, .985]) { let b = null; for (const cfK of [.86, .9, .94, .98]) { const o = { couple, kThick, sEnd, cfK }, q = err(A, o); if (!b || q < b[0]) b = [q, o]; } if (!best || b[0] < best[0]) best = b; console.log(JSON.stringify(b[1]), (b[0] * 100).toFixed(2)); }
+console.log('best', JSON.stringify(best[1]), 'fitted runs', (best[0] * 100).toFixed(2), '%  left-out runs', (err(B, best[1]) * 100).toFixed(2), '%');

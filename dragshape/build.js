@@ -1,0 +1,2 @@
+// Put everything in one file that opens with a double click.   node build.js
+const fs = require('fs'); let h = fs.readFileSync(__dirname + '/index.html', 'utf8'); for (const f of ['solver.js', 'optimiser.js', 'app.js']) { const t = `<script src="${f}"></script>`; if (!h.includes(t)) throw f; h = h.replace(t, () => '<script>\n' + fs.readFileSync(`${__dirname}/${f}`, 'utf8').replace(/<\/script/g, '<\\/script') + '</script>'); } fs.writeFileSync(__dirname + '/drag-shaper.html', h); console.log((h.length / 1000).toFixed(0), 'kB');

@@ -7,9 +7,12 @@ VAR = dict(base={}, bodyonly=dict(only=['body']), roundbody=dict(only=['body'], 
            latetail=dict(p=dict(esc_in_tail=0.)),                # body starts to taper only after the arms
            pod2=dict(pod=POD2), both=dict(pod=POD2, p=dict(esc_in_tail=0.)),      # slimmer, shorter pods (kept); both = not run to the end, latetail gave nothing
            thinarm=dict(pod=POD2, arm=dict(t=.006)), final=dict(pod=POD2), coarse=dict(pod=POD2, h=.1067), fine=dict(pod=POD2, h=.06))
+VAR['optpod'] = dict(pod=POD2, outline='pod')                    # pod outline from shapeopt.py, motor and arms where they were
 G_POD, G_ARM = POD, ARM
+def outlined(x0, tag):
+    import geom as G; from shapeopt import Problem; R = json.load(open(f'results/shapeopt_{tag}.json')); S = Problem(R['spec']); keep = G.podprofile; G.podprofile = lambda P=None, n=120: S.profile(np.array(R['z']), 60); F = G.pod(x0+POD2['nose']-S.val(R['z'])['nose']*1e-3); G.podprofile = keep; return F
 def parts(v):
-    c = VAR[v]; pod_ = dict(G_POD, **c.get('pod', {})); arm_ = dict(G_ARM, **c.get('arm', {})); x0 = x_pod(P)+c.get('shift', 0); pp = np.array([c.get('p', {}).get(n, q) for n, q in zip(NAMES, P)]); B = body(pp, c.get('Rm', REQ), c.get('square', True)); o = dict(body=B, arm=arm(x0, .012, arm_, pod_), pod=pod(x0, pod_)); return {k: o[k] for k in c.get('only', o)}
+    c = VAR[v]; pod_ = dict(G_POD, **c.get('pod', {})); arm_ = dict(G_ARM, **c.get('arm', {})); x0 = x_pod(P)+c.get('shift', 0); pp = np.array([c.get('p', {}).get(n, q) for n, q in zip(NAMES, P)]); B = body(pp, c.get('Rm', REQ), c.get('square', True)); o = dict(body=B, arm=arm(x0, .012, arm_, pod_), pod=outlined(x0, c['outline']) if 'outline' in c else pod(x0, pod_)); return {k: o[k] for k in c.get('only', o)}
 ROOT = '/tmp/c3/'
 if __name__ == '__main__':
     a, v = sys.argv[1:3]; its = int(sys.argv[3]) if len(sys.argv) > 3 else 300; n = int(sys.argv[4]) if len(sys.argv) > 4 else 1; case = ROOT+v; t = time.time(); Q = parts(v)

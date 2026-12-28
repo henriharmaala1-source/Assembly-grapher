@@ -77,6 +77,21 @@ With the real battery inside, the body has to grow until the packs fit:
 | Packs side by side, round | 3.5 | 99 x 347 | 347 |
 | Plus-sign custom pack, round | 9 | 58 x 523 | 263 |
 
+## Shape search with limits
+
+![optimised shapes](fig/shapeopt.png)
+
+`shapeopt.py limits/pod.json` searches for the lowest drag with 2D CFD while every listed part keeps fitting. Fine-mesh results:
+
+| Shape on its own | Hand-tuned | Optimised | What 2 mm less would save |
+|---|---|---|---|
+| Motor pod | 70.8 mm² | **60.1 mm² (-15 %)** | arm 1.4 % |
+| Round body | 292 mm² | **283 mm² (-3 %)** | battery 5 %, speed controllers 2 % |
+
+With the new pod on the whole drone in 3D (`aircraft.py`, variant `optpod`) total drag falls from 834 to 805 mm² (-3.5 %). Next to the arm the pod loses part of its gain. **The CAD still has the old pod**: the new one is slimmer behind the motor, so the pod cap joint has to be redrawn first.
+
+The free browser version of this is in `../dragshape/`.
+
 ## How far to trust it
 
 - **Solver:** OpenFOAM, k-omega SST. On a plain ellipsoid it reads 13 % below the published fit to measurements (Hoerner), and 7 % below on a slender body. Expect the real drag to be higher than the table, also because of print layers, gaps, screws and the spinning motor cans. I would plan with 1000 mm².

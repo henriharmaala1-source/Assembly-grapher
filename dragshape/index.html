@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Drag shaper</title>
+<meta name="claude:search" content="A free tool that finds the lowest-drag round shape around your parts. You list the battery, motor or electronics that must fit, set the size limits and speed, and it draws the best outline, shows where the drag is and which part holds it back. Points can be dragged by hand with live drag. Also known as a streamlined body, fairing, nacelle or fuselage optimiser.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f4f4f4);--mut:light-dark(#5c5c5c,#a8a8a8);--line:light-dark(#d4d4d4,#3a3a3a);--red:light-dark(#e4002b,#ff4a62);--part:light-dark(#e6e6e6,#2b2b2b);--field:light-dark(#f3f3f3,#1b1b1b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
+main,header,footer{max-width:1240px;margin:auto;padding-inline:max(16px,3vw)}
+header{padding-top:20px}h1{font-size:clamp(32px,5vw,48px);line-height:1.05;font-weight:800;font-stretch:112%;margin:0;border-top:8px solid var(--ink);padding-top:12px}
+h2{font-size:21px;line-height:1.2;font-weight:700;margin:0 0 10px;border-top:3px solid var(--ink);padding-top:10px}p{margin:0 0 10px;max-width:68ch}header p{margin-top:6px;color:var(--mut)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0}
+button,select,input{font:inherit;color:inherit}button,select{min-height:44px;padding:0 14px;border:1.5px solid var(--ink);background:var(--bg);cursor:pointer;border-radius:0}button.go{background:var(--red);border-color:var(--red);color:light-dark(#fff,#111);font-weight:700}button:disabled{opacity:.4;cursor:default}
+input:not([type=checkbox]){width:100%;min-height:44px;padding:0 8px;border:0;border-bottom:1.5px solid var(--ink);background:var(--field)}input[type=checkbox]{width:24px;height:24px;accent-color:var(--red)}:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+#fig{display:block;width:100%;touch-action:pan-y}#fig text{font-size:13px;fill:var(--ink)}#fig .m{fill:var(--mut);paint-order:stroke;stroke:var(--bg);stroke-width:4px}.h{cursor:grab;touch-action:none}.h circle:last-child{fill:var(--bg);stroke:var(--ink);stroke-width:2.5}.h:focus{outline:none}.h:focus circle:last-child,.h:hover circle:last-child{stroke:var(--red);stroke-width:4}
+.nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:4px 24px;border-top:3px solid var(--ink);padding-top:10px}.nums b{display:block;font-size:clamp(28px,4vw,42px);line-height:1.1;font-weight:800;font-stretch:112%;font-variant-numeric:tabular-nums}.nums span{color:var(--mut);font-size:15px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:32px 40px;margin:32px 0}
+.row{display:grid;grid-template-columns:2.2fr 1fr 1fr 1.25fr 1fr 1fr 44px;gap:8px;align-items:end;margin-bottom:10px}.row label,.lim label{font-size:13px;color:var(--mut);display:block}.row button{padding:0;width:44px}.wide{grid-column:1/-1}.row select{width:100%;padding:0 4px}.row input,.row select,.lim input{font-size:16px;color:var(--ink)}
+.lim{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}.lim .chk{display:flex;gap:8px;align-items:center;color:var(--ink);font-size:15px}
+.br{display:grid;grid-template-columns:minmax(110px,1.1fr) 2fr 64px;gap:10px;align-items:center;margin:6px 0;font-size:15px}.br i{display:block;height:16px;background:var(--ink);min-width:2px}.br i.r{background:var(--red)}.br em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums}
+#msg{min-height:24px;font-weight:600}#msg.bad{color:var(--red)}.note{color:var(--mut);font-size:15px}footer{border-top:3px solid var(--ink);margin-top:20px;padding-block:14px 40px}a{color:inherit}
+@media(max-width:620px){.row{grid-template-columns:repeat(6,1fr);border-bottom:1px solid var(--line);padding-bottom:12px}.row>:nth-child(1){grid-column:span 5}.row>:nth-child(7){grid-column:6;grid-row:1}.row>:nth-child(2),.row>:nth-child(3),.row>:nth-child(4){grid-column:span 2}.row>:nth-child(5),.row>:nth-child(6){grid-column:span 3}}
+</style></head><body>
+<header><h1>Drag shaper</h1><p>List what has to fit inside. It finds the round shape with the least air drag, and shows what is holding it back.</p></header>
+<main>
+<div class="bar"><button class="go" id="go">Find the best shape</button><button id="undo">Undo</button><button id="redo">Redo</button><button id="base">Compare from here</button><label class="note" for="preset">Example</label><select id="preset"></select></div>
+<svg id="fig" height="320" role="img" aria-label="Side view of the shape with the parts inside. The round points can be dragged."></svg>
+<p id="msg" aria-live="polite"></p>
+<div class="nums" id="nums"></div>
+<div class="cols">
+<section><h2>Where the drag is</h2><div id="split"></div><p id="advice"></p></section>
+<section><h2>What holds it back</h2><div id="cost"></div><div class="bar"><button id="why">Check each part</button></div></section>
+</div>
+<section><h2>Parts that must fit</h2><p class="note">All sizes in mm. “Starts at” is the distance along the body from any point you like, front to back. Choose “outer skin” for a part that is itself the surface, such as a motor can.</p><div id="rows"></div><div class="bar"><button id="add">Add a part</button></div></section>
+<div class="cols">
+<section><h2>Limits</h2><div class="lim" id="lim"></div></section>
+<section><h2>Take it with you</h2><p>The STL is a solid body standing nose up, in mm. The CSV is the outline (distance from the nose, radius), for a revolve in Fusion or any other CAD.</p><div class="bar"><button id="stl">STL</button><button id="csv">Outline CSV</button><button id="job">Save job</button><button id="open">Open job</button><input type="file" id="file" accept=".json" hidden></div><p id="saved" class="note" aria-live="polite"></p></section>
+</div>
+</main>
+<footer><h2 style="border:0;padding:0">How far to trust it</h2><p>While the air follows the shape, the drag is within about 7 % of full flow simulations (OpenFOAM) on every shape checked, at 90 to 650 km/h. If the page warns that the air separates, it can be far off, so trust the warning and not the number. Its best shape is close to the true best, not guaranteed to be it: in one of two checks a ten-minute simulation search found 3 % more. Nothing here has been checked in a wind tunnel.</p><p>It covers one round body flying straight ahead: no arms, propeller wash, side wind or cooling holes. On a whole aircraft the gain is smaller than on the part alone. Above about 350 km/h the air starts to compress and real drag is higher.</p><p>Method: source-ring panel flow, a turbulent boundary layer and the momentum left in the wake. It runs in your browser; nothing you type is sent anywhere.</p></footer>
+<script src="solver.js"></script><script src="optimiser.js"></script><script src="app.js"></script>
+</body></html>

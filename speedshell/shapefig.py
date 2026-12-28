@@ -1,0 +1,16 @@
+"""Old and new outline with the parts that had to fit, and where along the pod the drag sits."""
+import json, numpy as np, matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt; from matplotlib.patches import Rectangle; import axi
+from shapeopt import Problem; from shapecheck import HAND, FINE
+INK, MUT, OLD, NEW, PART = '#22262b', '#6b7280', '#9aa1ab', '#2a6fdb', '#f3d9b8'; plt.rcParams.update({'font.size': 11, 'text.color': INK, 'axes.edgecolor': '#c9ced6', 'xtick.color': MUT, 'ytick.color': MUT, 'axes.labelcolor': MUT, 'axes.spines.top': False, 'axes.spines.right': False})
+fig, A = plt.subplots(3, 1, figsize=(11, 10.2), gridspec_kw=dict(height_ratios=[1.25, .9, 1], hspace=.42))
+for ax, tag, name in ((A[0], 'pod', 'Motor pod'), (A[2], 'round_body', 'Round body')):
+    R = json.load(open(f'results/shapeopt_{tag}.json')); C = json.load(open(f'results/shapecheck_{tag}.json')); P = Problem(R['spec']); xs, xe, _, N, *_ = P.parts(R['z']); x, r = P.profile(R['z']); f, x0 = HAND[tag]; hx, hr = f(); a, b = C['hand_fine']['CdA'], C['best_fine']['CdA']
+    for i, k in enumerate(P.ko):
+        ax.add_patch(Rectangle((k['x0'], -k['r']), k['x1']-k['x0'], 2*k['r'], fc=PART, ec='white', lw=1)); m = (k['x0']+k['x1'])/2; s = {'propeller nut': 'nut', 'propeller hub': 'prop\nhub', 'motor mount and screws': 'mount', 'wires turning into the arm': 'wires', 'rear edge of the arm': 'arm', 'flight controller boards': 'boards', 'speed controllers': 'speed\ncontrollers', 'camera': 'camera'}.get(k['name'], k['name']); ax.text(m, 0, s, ha='center', va='center', fontsize=9)
+    if P.fx: ax.add_patch(Rectangle((P.fx['x0'], -P.fx['r']), P.fx['x1']-P.fx['x0'], 2*P.fx['r'], fc='#dfe3e8', ec='none')); ax.text((P.fx['x0']+P.fx['x1'])/2, 0, 'motor\n(cannot move)', ha='center', va='center', fontsize=9.5)
+    for X, Y, c, l, w in ((hx*1e3-x0, hr*1e3, OLD, f'hand-tuned: {a:.0f} mm²', 2), (x*1e3+xs-N, r*1e3, NEW, f'optimised: {b:.0f} mm² ({(b/a-1)*100:+.0f} %)', 2.4)): ax.plot(X, Y, color=c, lw=w, label=l); ax.plot(X, -Y, color=c, lw=w)
+    ax.set_aspect('equal'); ax.set_title(name+', drag area on its own', loc='left', fontweight='bold', fontsize=12.5); ax.legend(frameon=False, loc='lower left', bbox_to_anchor=(.62, 1.0), ncol=1, fontsize=10); ax.set_ylabel('mm')
+    if tag == 'pod':
+        B = A[1]; o = axi.run('fig_pod', x, r, U=180., full=True, root='/tmp/sopt', ni=140, nj=62, y0=4e-6, its=500); W = o['wall']; dx, rm = np.diff(o['X'][:, 0]), (o['Q'][1:, 0]+o['Q'][:-1, 0])/2; X = W['x']*1e3+xs-N; q = .5*axi.RHO*180**2; e = np.arange(X.min(), X.max()+4, 4.); cu = np.r_[0, np.cumsum(W['tau']*dx*2*np.pi*rm/q*1e6)]; h = np.diff(np.interp(e, o['X'][:, 0]*1e3+xs-N, cu))
+        c = (e[1:]+e[:-1])/2; B.bar(c, h, 3.4, color=NEW); B.set_title('Skin friction along the new pod, mm² of drag area per 4 mm', loc='left', fontweight='bold', fontsize=12.5); B.set_xlim(ax.get_xlim()); fr = C['best_fine']['Dv']/(C['best_fine']['Dv']+C['best_fine']['Dp']); B.text(.995, .93, f'{fr*100:.0f} % of its drag is friction, {100-fr*100:.0f} % is pressure', transform=B.transAxes, ha='right', color=INK); print('friction sum', h.sum())
+A[2].set_xlabel('mm'); fig.savefig('fig/shapeopt.png', dpi=130, bbox_inches='tight', facecolor='white')

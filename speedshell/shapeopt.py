@@ -1,5 +1,6 @@
 """Lowest-drag round shape that obeys your limits.   python3 shapeopt.py limits/pod.json [more]     (more = continue from the saved runs)
-Limits (mm): keep_out = parts that must fit inside, with a wall around them; fixed = a surface that may not move; max_length, max_radius, max_tail_angle.
+Limits (mm): keep_out = parts that must fit inside, with a wall around them; fixed = a surface that may not move; max_length, max_radius, max_tail_angle,
+min_tail_cone = radius / distance from the tail tip must stay above this, so that no thin spike can grow.
 The limits are pure geometry, so they are met exactly. Only the drag needs CFD: about 40 shapes are run, a curve fit (Gaussian process) is made through
 them, and the fit's best allowed shapes are run in turn until nothing improves."""
 import json, os, sys, time, numpy as np; from scipy.interpolate import CubicSpline; from scipy.optimize import minimize
@@ -23,7 +24,7 @@ class Problem:
         o = np.where(x < xs, np.where(u > 0, R*np.sqrt(np.maximum(h(np.clip(u, 0, 1)), 0)), u*N), o); return np.where(x > xe, np.where(v < 1, R*g(np.clip(v, 0, 1)), (1-v)*T), o)
     def limits(s, z):                                             # name -> room to spare, mm (>= 0 means met)
         xs, xe, R, N, T, h, g = s.parts(z); q = np.linspace(0, 1, 40); o = {k['name']: s.radius(z, np.linspace(k['x0'], k['x1'], 9))-s.wall-k['r'] for k in s.ko}
-        o['longest allowed'] = np.array([s.Lm-(N+xe-xs+T)]); o['widest allowed'] = s.Rm-R*g(q); o['steepest tail for printing'] = (np.tan(np.radians(s.spec['max_tail_angle']))+R/T*g(q, 1))*10; o['nose keeps widening'] = h(q[:-1], 1)*R/2; o['tail keeps narrowing'] = -g(q[1:], 1)*R/10; return o
+        o['longest allowed'] = np.array([s.Lm-(N+xe-xs+T)]); o['widest allowed'] = s.Rm-R*g(q); o['steepest tail for printing'] = (np.tan(np.radians(s.spec['max_tail_angle']))+R/T*g(q, 1))*10; o['no thin spike'] = ((R*g(q[:-1])-s.spec['min_tail_cone']*(1-q[:-1])*T) if 'min_tail_cone' in s.spec else np.ones(1)); o['nose keeps widening'] = h(q[:-1], 1)*R/2; o['tail keeps narrowing'] = -g(q[1:], 1)*R/10; return o
     def room(s, z): return np.concatenate(list(s.limits(z).values()))
     def ok(s, z, tol=.02): return s.room(z).min() > -tol
     def nearest(s, z): z = np.clip(z, 0, 1); q = minimize(lambda a: np.sum((a-z)**2), z, jac=lambda a: 2*(a-z), method='SLSQP', bounds=[(0, 1)]*len(z), constraints=dict(type='ineq', fun=s.room), options=dict(maxiter=80)); return q.x if s.ok(q.x) else None
@@ -61,6 +62,6 @@ if __name__ == '__main__':
     from multiprocessing import Pool; t0 = time.time(); f = sys.argv[1]; spec = json.load(open(f)); P = Problem(spec); tag = os.path.basename(f)[:-5]; c = [0]; U = spec['speed']
     with Pool(4) as pool:
         def ev(Z): c[0] += 1; R = pool.map(cfd, [(f'{tag}_{c[0]}_{k}', *P.profile(z), U, dict(ni=140, nj=62, y0=4e-6, its=500)) for k, z in enumerate(Z)], 1); return np.array([o['CdA'] if o['drift'] < .004 else np.nan for o in R])
-        res = f'results/shapeopt_{tag}.json'; old = json.load(open(res)) if 'more' in sys.argv else None; Z, y = optimise(P, ev, known=old and (list(np.array(old['Z'])), old['y']), rounds=12, first=max(40, 5*len(P.names)), log=lambda q: print(f'[{time.time()-t0:4.0f} s]', q, flush=True)); z = Z[np.nanargmin(y)]
+        res = f'results/shapeopt_{tag}.json'; old = json.load(open(res)) if 'more' in sys.argv else None; Z, y = optimise(P, ev, known=old and (lambda q: ([a for a, _ in q], [b for _, b in q]))([(np.array(a), b) for a, b in zip(old['Z'], old['y']) if P.ok(np.array(a), .1)]), rounds=12, first=max(40, 5*len(P.names)), log=lambda q: print(f'[{time.time()-t0:4.0f} s]', q, flush=True)); z = Z[np.nanargmin(y)]
     json.dump(dict(spec=spec, names=P.names, z=z.tolist(), values=P.val(z), CdA=float(np.nanmin(y)), room={k: float(v.min()) for k, v in P.limits(z).items()}, Z=Z.tolist(), y=y.tolist()), open(f'results/shapeopt_{tag}.json', 'w'), indent=1)
     print({k: round(v, 2) for k, v in P.val(z).items()}); [print(f'  {k:32s} room {v.min():6.2f} mm', '<- at the limit' if v.min() < .05 else '') for k, v in P.limits(z).items()]

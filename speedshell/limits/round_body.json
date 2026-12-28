@@ -1,4 +1,36 @@
-{"name": "round body", "speed": 180, "origin": "front of the battery, mm", "wall": 2.35,
- "keep_out": [{"name": "camera", "x0": -76, "x1": -56, "r": 9.9}, {"name": "flight controller boards", "x0": -46, "x1": -1, "r": 19.8},
-              {"name": "battery", "x0": 0, "x1": 260, "r": 29.4}, {"name": "speed controllers", "x0": 262, "x1": 326, "r": 24.7}],
- "max_length": 650, "max_radius": 45, "max_tail_angle": 45}
+{
+ "name": "round body",
+ "speed": 180,
+ "origin": "front of the battery, mm",
+ "wall": 2.35,
+ "keep_out": [
+  {
+   "name": "camera",
+   "x0": -76,
+   "x1": -56,
+   "r": 9.9
+  },
+  {
+   "name": "flight controller boards",
+   "x0": -46,
+   "x1": -1,
+   "r": 19.8
+  },
+  {
+   "name": "battery",
+   "x0": 0,
+   "x1": 260,
+   "r": 29.4
+  },
+  {
+   "name": "speed controllers",
+   "x0": 262,
+   "x1": 326,
+   "r": 24.7
+  }
+ ],
+ "max_length": 650,
+ "max_radius": 45,
+ "max_tail_angle": 45,
+ "min_tail_cone": 0.12
+}

@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Drag shaper</title>
+<meta name="claude:search" content="A free tool that finds the lowest-drag round shape around your parts. You list the battery, motor or electronics that must fit, set the size limits and speed, and it draws the best outline, shows where the drag is and which part holds it back. Points can be dragged by hand with live drag. Also known as a streamlined body, fairing, nacelle or fuselage optimiser.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f4f4f4);--mut:light-dark(#5c5c5c,#a8a8a8);--line:light-dark(#d4d4d4,#3a3a3a);--red:light-dark(#e4002b,#ff4a62);--part:light-dark(#e6e6e6,#2b2b2b);--field:light-dark(#f3f3f3,#1b1b1b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
+main,header,footer{max-width:1240px;margin:auto;padding-inline:max(16px,3vw)}
+header{padding-top:20px}h1{font-size:clamp(32px,5vw,48px);line-height:1.05;font-weight:800;font-stretch:112%;margin:0;border-top:8px solid var(--ink);padding-top:12px}
+h2{font-size:21px;line-height:1.2;font-weight:700;margin:0 0 10px;border-top:3px solid var(--ink);padding-top:10px}p{margin:0 0 10px;max-width:68ch}header p{margin-top:6px;color:var(--mut)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0}
+button,select,input{font:inherit;color:inherit}button,select{min-height:44px;padding:0 14px;border:1.5px solid var(--ink);background:var(--bg);cursor:pointer;border-radius:0}button.go{background:var(--red);border-color:var(--red);color:light-dark(#fff,#111);font-weight:700}button:disabled{opacity:.4;cursor:default}
+input:not([type=checkbox]){width:100%;min-height:44px;padding:0 8px;border:0;border-bottom:1.5px solid var(--ink);background:var(--field)}input[type=checkbox]{width:24px;height:24px;accent-color:var(--red)}:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+#fig{display:block;width:100%;touch-action:pan-y}#fig text{font-size:13px;fill:var(--ink)}#fig .m{fill:var(--mut);paint-order:stroke;stroke:var(--bg);stroke-width:4px}.h{cursor:grab;touch-action:none}.h circle:last-child{fill:var(--bg);stroke:var(--ink);stroke-width:2.5}.h:focus{outline:none}.h:focus circle:last-child,.h:hover circle:last-child{stroke:var(--red);stroke-width:4}
+.nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:4px 24px;border-top:3px solid var(--ink);padding-top:10px}.nums b{display:block;font-size:clamp(28px,4vw,42px);line-height:1.1;font-weight:800;font-stretch:112%;font-variant-numeric:tabular-nums}.nums span{color:var(--mut);font-size:15px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:32px 40px;margin:32px 0}
+.row{display:grid;grid-template-columns:2.2fr 1fr 1fr 1.25fr 1fr 1fr 44px;gap:8px;align-items:end;margin-bottom:10px}.row label,.lim label{font-size:13px;color:var(--mut);display:block}.row button{padding:0;width:44px}.wide{grid-column:1/-1}.row select{width:100%;padding:0 4px}.row input,.row select,.lim input{font-size:16px;color:var(--ink)}
+.lim{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}.lim .chk{display:flex;gap:8px;align-items:center;color:var(--ink);font-size:15px}
+.br{display:grid;grid-template-columns:minmax(110px,1.1fr) 2fr 64px;gap:10px;align-items:center;margin:6px 0;font-size:15px}.br i{display:block;height:16px;background:var(--ink);min-width:2px}.br i.r{background:var(--red)}.br em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums}
+#msg{min-height:24px;font-weight:600}#msg.bad{color:var(--red)}.note{color:var(--mut);font-size:15px}footer{border-top:3px solid var(--ink);margin-top:20px;padding-block:14px 40px}a{color:inherit}
+@media(max-width:620px){.row{grid-template-columns:repeat(6,1fr);border-bottom:1px solid var(--line);padding-bottom:12px}.row>:nth-child(1){grid-column:span 5}.row>:nth-child(7){grid-column:6;grid-row:1}.row>:nth-child(2),.row>:nth-child(3),.row>:nth-child(4){grid-column:span 2}.row>:nth-child(5),.row>:nth-child(6){grid-column:span 3}}
+</style></head><body>
+<header><h1>Drag shaper</h1><p>List what has to fit inside. It finds the round shape with the least air drag, and shows what is holding it back.</p></header>
+<main>
+<div class="bar"><button class="go" id="go">Find the best shape</button><button id="undo">Undo</button><button id="redo">Redo</button><button id="base">Compare from here</button><label class="note" for="preset">Example</label><select id="preset"></select></div>
+<svg id="fig" height="320" role="img" aria-label="Side view of the shape with the parts inside. The round points can be dragged."></svg>
+<p id="msg" aria-live="polite"></p>
+<div class="nums" id="nums"></div>
+<div class="cols">
+<section><h2>Where the drag is</h2><div id="split"></div><p id="advice"></p></section>
+<section><h2>What holds it back</h2><div id="cost"></div><div class="bar"><button id="why">Check each part</button></div></section>
+</div>
+<section><h2>Parts that must fit</h2><p class="note">All sizes in mm. “Starts at” is the distance along the body from any point you like, front to back. Choose “outer skin” for a part that is itself the surface, such as a motor can.</p><div id="rows"></div><div class="bar"><button id="add">Add a part</button></div></section>
+<div class="cols">
+<section><h2>Limits</h2><div class="lim" id="lim"></div></section>
+<section><h2>Take it with you</h2><p>The STL is a solid body standing nose up, in mm. The CSV is the outline (distance from the nose, radius), for a revolve in Fusion or any other CAD.</p><div class="bar"><button id="stl">STL</button><button id="csv">Outline CSV</button><button id="job">Save job</button><button id="open">Open job</button><input type="file" id="file" accept=".json" hidden></div><p id="saved" class="note" aria-live="polite"></p></section>
+</div>
+</main>
+<footer><h2 style="border:0;padding:0">How far to trust it</h2><p>While the air follows the shape, the drag is within about 7 % of full flow simulations (OpenFOAM) on every shape checked, at 90 to 650 km/h. If the page warns that the air separates, it can be far off, so trust the warning and not the number. Its best shape is close to the true best, not guaranteed to be it: in one of two checks a ten-minute simulation search found 3 % more. Nothing here has been checked in a wind tunnel.</p><p>It covers one round body flying straight ahead: no arms, propeller wash, side wind or cooling holes. On a whole aircraft the gain is smaller than on the part alone. Above about 350 km/h the air starts to compress and real drag is higher.</p><p>Method: source-ring panel flow, a turbulent boundary layer and the momentum left in the wake. It runs in your browser; nothing you type is sent anywhere.</p></footer>
+<script>
+// Drag of a smooth round (axisymmetric) body flying straight, in milliseconds.
+// 1. Potential flow: source rings on the surface (Hess & Smith).  2. Turbulent boundary layer along it (momentum integral with Head's entrainment and
+// Ludwieg-Tillmann friction).  3. Total drag from the momentum left in the wake (Squire-Young).  Lengths in m, speeds in m/s. Drag area = drag / (0.5 rho U^2).
+(function (root) {
+'use strict';
+const G8x = [0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363], G8w = [0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763];
+const GX = [...G8x.map(v => -v).reverse(), ...G8x], GW = [...G8w.slice().reverse(), ...G8w];
+function ellip(m) {                                              // complete elliptic integrals K and E, parameter m = k^2
+  let a = 1, b = Math.sqrt(1 - m), c2 = m, s = 0, p = 1; for (let i = 0; i < 12; i++) { s += p * c2; if (c2 < 1e-15) break; const an = (a + b) / 2, c = (a - b) / 2; b = Math.sqrt(a * b); a = an; c2 = c * c; p *= 2; }
+  const K = Math.PI / (2 * a); return [K, K * (1 - s / 2)];
+}
+function ring(x, r, xs, rs) {                                    // velocity at (x, r) of a unit-strength source ring at (xs, rs)
+  const dx = x - xs, A = (r + rs) ** 2 + dx * dx, B = (r - rs) ** 2 + dx * dx, m = Math.min(4 * r * rs / A, 1 - 1e-14), [K, E] = ellip(m), sA = Math.sqrt(A);
+  return [4 * rs * dx * E / (sA * B), 2 * rs / (r * sA) * (K + (r * r - rs * rs - dx * dx) / B * E)];
+}
+function resample(x, r, n) {                                     // n panels, finer at both tips and where the outline bends
+  const N = x.length, s = [0]; for (let i = 1; i < N; i++) s.push(s[i - 1] + Math.hypot(x[i] - x[i - 1], r[i] - r[i - 1])); const S = s[N - 1], X = [], R = []; let j = 0;
+  for (let i = 0; i <= n; i++) { const u = i / n, t = S * (.45 * u + .55 * (1 - Math.cos(Math.PI * u)) / 2); while (j < N - 2 && s[j + 1] < t) j++; const f = Math.min(Math.max((t - s[j]) / (s[j + 1] - s[j] || 1), 0), 1); X.push(x[j] + f * (x[j + 1] - x[j])); R.push(r[j] + f * (r[j + 1] - r[j])); }
+  R[0] = R[n] = 0; return [X, R];
+}
+function solveLU(A, b, n) {
+  for (let k = 0; k < n; k++) { let p = k; for (let i = k + 1; i < n; i++) if (Math.abs(A[i][k]) > Math.abs(A[p][k])) p = i; if (p !== k) { [A[k], A[p]] = [A[p], A[k]]; [b[k], b[p]] = [b[p], b[k]]; }
+    const Ak = A[k]; for (let i = k + 1; i < n; i++) { const Ai = A[i], f = Ai[k] / Ak[k]; if (f) { for (let j = k + 1; j < n; j++) Ai[j] -= f * Ak[j]; b[i] -= f * b[k]; } } }
+  for (let i = n - 1; i >= 0; i--) { let t = b[i]; for (let j = i + 1; j < n; j++) t -= A[i][j] * b[j]; b[i] = t / A[i][i]; } return b;
+}
+function potential(X, R) {                                       // surface speed / flight speed at panel centres
+  const n = X.length - 1, xc = [], rc = [], tx = [], tr = [], L = [], A = [], T = [];
+  for (let i = 0; i < n; i++) { const dx = X[i + 1] - X[i], dr = R[i + 1] - R[i], l = Math.hypot(dx, dr); xc.push((X[i] + X[i + 1]) / 2); rc.push((R[i] + R[i + 1]) / 2); tx.push(dx / l); tr.push(dr / l); L.push(l); }
+  for (let i = 0; i < n; i++) { const a = new Float64Array(n), t = new Float64Array(n), nx = -tr[i], nr = tx[i];
+    for (let j = 0; j < n; j++) { let u = 0, v = 0; const h = L[j] / 2, d = Math.hypot(xc[i] - xc[j], rc[i] - rc[j]) / L[j];
+      if (i === j) for (let k = 0; k < 8; k++) { const q = (GX[k] + 1) / 2, e = q * q * q, w = 1.5 * q * q * GW[k] * h;      // graded towards the centre; the 1/distance part cancels by symmetry
+          for (const sg of [-1, 1]) { const [p, o] = ring(xc[i], rc[i], xc[j] + sg * e * h * tx[j], rc[j] + sg * e * h * tr[j]); u += w * p; v += w * o; } }
+      else if (d > 6) { const [p, o] = ring(xc[i], rc[i], xc[j], rc[j]); u = p * L[j]; v = o * L[j]; }
+      else { const m = d < 1.5 ? 3 : 1; for (let q = 0; q < m; q++) for (let k = 0; k < 8; k++) { const e = ((GX[k] + 1 + 2 * q) / m - 1) * h, [p, o] = ring(xc[i], rc[i], xc[j] + e * tx[j], rc[j] + e * tr[j]), w = GW[k] * h / m; u += w * p; v += w * o; } }
+      a[j] = u * nx + v * nr + (i === j ? 2 * Math.PI : 0); t[j] = u * tx[i] + v * tr[i]; }
+    A.push(a); T.push(t); }
+  const s = solveLU(A, tr.slice(), n), V = []; for (let i = 0; i < n; i++) { let q = tx[i]; for (let j = 0; j < n; j++) q += T[i][j] * s[j]; V.push(q); }      // onset flow along x has normal part -tr, which the sources cancel
+  return { V, xc, rc, L, tx, tr };
+}
+const H1of = H => H <= 1.6 ? .8234 * Math.pow(Math.max(H - 1.1, 1e-3), -1.287) + 3.3 : 1.5501 * Math.pow(H - .6778, -3.064) + 3.3;
+const Hof = h => h >= 5.3 ? 1.1 + Math.pow((h - 3.3) / .8234, -1 / 1.287) : .6778 + Math.pow(Math.max(h - 3.3, .02) / 1.5501, -1 / 3.064);
+const cfLT = (H, Rt) => .246 * Math.pow(10, -.678 * H) * Math.pow(Math.max(Rt, 60), -.268);
+const DEF = { n: 90, kThick: .6, cfK: .94, sEnd: .94, Hsep: 2.4 };
+function layer(p, U, nu, o) {                                    // boundary layer from nose to tail, turbulent from the start (rough printed skin)
+  const n = p.V.length, s = [], out = { th: [], H: [], cf: [], Th: [] }; let S = 0; for (let i = 0; i < n; i++) { s.push(S + p.L[i] / 2); S += p.L[i]; }
+  let i0 = 0; while (i0 < n - 5 && p.rc[i0] < .02 * Math.max(...p.rc)) i0++; let Ue = Math.max(p.V[i0], .05) * U, th = .036 * s[i0] * Math.pow(Ue * s[i0] / nu, -.2), H = 1.45, Th = p.rc[i0] * th, M = Th * H1of(H) * Ue, sep = null;
+  const thick = (T, r) => (-r + Math.sqrt(r * r + 4 * o.kThick * T)) / (2 * o.kThick);
+  for (let i = 0; i < i0; i++) { out.th.push(th); out.H.push(H); out.cf.push(0); out.Th.push(0); }
+  const f = (T, M, r, u, du) => { const t = thick(T, r), H = Math.min(Hof(M / (T * u)), 2.8), cf = o.cfK * cfLT(H, u * t / nu); return [r * cf / 2 - T * (H + 2) * du / u, u * (r + o.kThick * t) * .0306 * Math.pow(Math.max(H1of(H) - 3, .05), -.6169), t, H, cf]; };
+  for (let i = i0; i < n; i++) { const u0 = Math.max(p.V[i], .03) * U, q = f(Th, M, p.rc[i], u0, 0); out.th.push(q[2]); out.H.push(q[3]); out.cf.push(q[4] * (u0 / U) ** 2); out.Th.push(Th); if (sep === null && q[3] > o.Hsep && s[i] > .3 * S) sep = s[i] / S;
+    if (i === n - 1) break; const u1 = Math.max(p.V[i + 1], .03) * U, m = 6, h = (s[i + 1] - s[i]) / m, du = (u1 - u0) / (s[i + 1] - s[i]);
+    for (let k = 0; k < m; k++) { const g = q => [p.rc[i] + (p.rc[i + 1] - p.rc[i]) * q, u0 + (u1 - u0) * q], [ra, ua] = g(k / m), [rb, ub] = g((k + .5) / m), a = f(Th, M, ra, ua, du), b = f(Th + a[0] * h / 2, M + a[1] * h / 2, rb, ub, du); Th += b[0] * h; M += b[1] * h; } }
+  return Object.assign(out, { s, S, sep });
+}
+function drag(x, r, U, opt) {                                    // outline in m -> drag area in m2, split into friction and pressure, with everything along the surface
+  const o = Object.assign({ nu: 1.516e-5 }, DEF, opt), [X, R] = resample(x, r, o.n), p = potential(X, R), n = p.V.length; const b = layer(p, U, o.nu, o); let e = n - 1; while (e > 0 && b.s[e] > o.sEnd * b.S) e--;
+  const ue = Math.max(p.V[e], .05), CdA = 4 * Math.PI * b.Th[e] * Math.pow(ue, (Math.min(b.H[e], 2.8) + 5) / 2); let F = 0; for (let i = 0; i < n; i++) F += b.cf[i] * 2 * Math.PI * p.rc[i] * p.L[i] * p.tx[i];
+  return { CdA, friction: F, pressure: CdA - F, V: p.V, xc: p.xc, rc: p.rc, L: p.L, tx: p.tx, ...b };
+}
+root.DragShape = {drag, DEF,  resample, potential, H1of, Hof, cfLT, ellip, solveLU };
+})(typeof module !== 'undefined' ? module.exports : window);
+</script><script>
+// Lowest-drag round shape around a list of parts. Lengths in mm here.
+// job = { parts: [{name, x0, x1, r | w, h, outer}], wall, maxLength, maxRadius, tailCone, tailAngle, speed (m/s) }.  outer: the part IS the outer surface there and may not be covered.
+(function (root) {
+'use strict';
+const D = root.DragShape || (typeof require !== 'undefined' && require('./solver.js').DragShape), NU = [.25, .6], TV = [.2, .4, .6, .8];
+const radiusOf = p => p.r != null && p.r !== '' ? +p.r : Math.hypot(+p.w, +p.h) / 2;
+function spline(x, y, d0, d1) {                                  // cubic spline; d0, d1 = end slope, or null for a free end
+  const n = x.length, A = Array.from({ length: n }, () => new Float64Array(n)), b = new Array(n).fill(0), h = i => x[i + 1] - x[i];
+  if (d0 == null) A[0][0] = 1; else { A[0][0] = 2 * h(0); A[0][1] = h(0); b[0] = 6 * ((y[1] - y[0]) / h(0) - d0); } if (d1 == null) A[n - 1][n - 1] = 1; else { A[n - 1][n - 1] = 2 * h(n - 2); A[n - 1][n - 2] = h(n - 2); b[n - 1] = 6 * (d1 - (y[n - 1] - y[n - 2]) / h(n - 2)); }
+  for (let i = 1; i < n - 1; i++) { A[i][i - 1] = h(i - 1); A[i][i] = 2 * (h(i - 1) + h(i)); A[i][i + 1] = h(i); b[i] = 6 * ((y[i + 1] - y[i]) / h(i) - (y[i] - y[i - 1]) / h(i - 1)); }
+  const m = D.solveLU(A, b, n), at = q => { let i = 0; while (i < n - 2 && q > x[i + 1]) i++; return i; };
+  return { f: q => { const i = at(q), k = h(i), a = (x[i + 1] - q) / k, c = 1 - a; return a * y[i] + c * y[i + 1] + ((a ** 3 - a) * m[i] + (c ** 3 - c) * m[i + 1]) * k * k / 6; }, d: q => { const i = at(q), k = h(i), a = (x[i + 1] - q) / k, c = 1 - a; return (y[i + 1] - y[i]) / k + ((1 - 3 * a * a) * m[i] + (3 * c * c - 1) * m[i + 1]) * k / 6; } };
+}
+function problem(job) {
+  const J = Object.assign({ wall: 1.2, maxLength: 1e4, maxRadius: 1e3, tailCone: .12, tailAngle: 45, speed: 40 }, job), P = J.parts.map(p => ({ name: p.name, x0: Math.min(+p.x0, +p.x1), x1: Math.max(+p.x0, +p.x1), r: radiusOf(p), outer: !!p.outer })), fx = P.find(p => p.outer) || null, ko = P.filter(p => p !== fx), all = ko.length ? ko : [fx];
+  const a = Math.min(...all.map(p => p.x0)), b = Math.max(...all.map(p => p.x1)), rk = Math.max(...all.map(p => p.r)) + (fx ? 0 : J.wall), V = {}, r = fx ? fx.r : rk;
+  if (!fx) { V.xs = [a, a + .6 * (b - a)]; V.mid = [1, b - a]; V.R = [rk, Math.max(Math.min(J.maxRadius, 1.6 * rk), rk + .01)]; }
+  V.nose = [.8 * r, Math.max(5 * r, 1.3 * ((fx ? fx.x0 : a) - a) + 2 * r)]; V.tail = [1.5 * r, Math.max(9 * r, 1.3 * (b - (fx ? fx.x1 : a)))]; NU.forEach((u, k) => { const q = 1 - (1 - u) ** 2; V['n' + k] = [.6 * q, Math.min(1.25 * q, .99)]; }); TV.forEach((v, k) => V['t' + k] = [Math.max(.08, 1 - 1.35 * v), 1 - .45 * v * v]);
+  const names = Object.keys(V), lo = names.map(n => V[n][0]), hi = names.map(n => V[n][1]), val = z => Object.fromEntries(names.map((n, i) => [n, lo[i] + z[i] * (hi[i] - lo[i])])), unval = d => names.map((n, i) => Math.min(Math.max((d[n] - lo[i]) / (hi[i] - lo[i]), 0), 1));
+  function build(d) {                                            // values -> outline functions
+    const xs = fx ? fx.x0 : d.xs, xe = fx ? fx.x1 : d.xs + d.mid, R = fx ? fx.r : d.R, h = spline([0, ...NU, 1], [0, ...NU.map((_, k) => d['n' + k]), 1], null, 0), g = spline([0, ...TV, 1], [1, ...TV.map((_, k) => d['t' + k]), 0], 0, null), tip = xs - d.nose, end = xe + d.tail;
+    const rad = x => x < xs ? (x > tip ? R * Math.sqrt(Math.max(h.f((x - tip) / d.nose), 0)) : x - tip) : x > xe ? (x < end ? R * g.f((x - xe) / d.tail) : end - x) : R; return { xs, xe, R, tip, end, h, g, rad, d };
+  }
+  function room(S) {                                             // mm to spare for every limit; negative = broken
+    const o = []; for (const p of ko) { let m = 1e9; for (let i = 0; i <= 10; i++) m = Math.min(m, S.rad(p.x0 + (p.x1 - p.x0) * i / 10) - p.r - J.wall); o.push([p.name, m, 'part']); }
+    let w = 1e9, a = 1e9, c = 1e9, n = 1e9, t = 1e9; const tan = Math.tan(J.tailAngle * Math.PI / 180); for (let i = 0; i <= 30; i++) { const q = i / 30, s = S.g.d(q), y = S.R * S.g.f(q); w = Math.min(w, J.maxRadius - y); a = Math.min(a, (tan + S.R / S.d.tail * s) * 10); if (i < 30) { c = Math.min(c, y - J.tailCone * (1 - q) * S.d.tail); n = Math.min(n, S.h.d(q) * S.R / 2); } if (i) t = Math.min(t, -s * S.R / 10); }
+    o.push(['longest allowed', J.maxLength - (S.end - S.tip), 'size'], ['widest allowed', fx ? Math.max(w, 0) : w, 'size'], ['tail steepness for printing', a, 'shape'], ['no thin spike at the tail', c, 'shape'], ['smooth nose', n, 'shape'], ['smooth tail', t, 'shape']); return o;
+  }
+  function outline(S, n = 60) { const x = [], r = [], m = Math.max(Math.round(n / 2), 2); for (let i = 0; i <= n; i++) x.push(S.tip + (S.xs - S.tip) * (1 - Math.cos(Math.PI / 2 * i / n))); for (let i = 1; i < m; i++) x.push(S.xs + (S.xe - S.xs) * i / m); for (let i = 0; i <= n; i++) x.push(S.xe + (S.end - S.xe) * i / n); for (const q of x) r.push(Math.max(S.rad(q), 0)); r[0] = r[r.length - 1] = 0; return [x, r]; }
+  function run(S, opt) { const [x, r] = outline(S); return D.drag(x.map(v => v / 1e3), r.map(v => v / 1e3), J.speed, opt); }
+  function score(z) {                                            // allowed shapes: drag, with separated flow punished because the solver cannot be trusted there. Others: how far outside they are
+    const S = build(val(z)); let bad = 0; for (const q of room(S)) if (q[1] < 0) bad -= q[1]; if (bad > 1e-9) return 1e6 + bad; const o = run(S, { n: 70 }), c = o.CdA * 1e6; return Number.isFinite(c) && c > 0 ? c * (1 + (o.sep && o.sep < .97 ? 3 * (.97 - o.sep) + .02 : 0)) : 1e5;
+  }
+  return { J, names, val, unval, build, room, outline, run, score, fx, ko, n: names.length };
+}
+function rng(s) { return () => { s |= 0; s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function* search(P, { gens = 110, pop = 0, seed = 1, start = null, sigma = .25 } = {}) {      // CMA-ES with separable + rank-one learning is not enough here, so the full matrix is used (n is about 10)
+  const n = P.n, R = rng(seed), N = () => Math.sqrt(-2 * Math.log(R() + 1e-300)) * Math.cos(2 * Math.PI * R()), L = pop || 4 + Math.floor(3 * Math.log(n)) + 5, mu = L >> 1, w0 = Array.from({ length: mu }, (_, i) => Math.log(mu + .5) - Math.log(i + 1)), sw = w0.reduce((a, b) => a + b), w = w0.map(v => v / sw), me = 1 / w.reduce((a, b) => a + b * b, 0);
+  const cs = (me + 2) / (n + me + 5), ds = 1 + cs + 2 * Math.max(0, Math.sqrt((me - 1) / (n + 1)) - 1), cc = (4 + me / n) / (n + 4 + 2 * me / n), c1 = 2 / ((n + 1.3) ** 2 + me), cm = Math.min(1 - c1, 2 * (me - 2 + 1 / me) / ((n + 2) ** 2 + me)), chi = Math.sqrt(n) * (1 - 1 / (4 * n) + 1 / (21 * n * n));
+  let m = start ? start.slice() : null; if (!m) { let b = 1e99; for (let i = 0; i < 400; i++) { const z = Array.from({ length: n }, R), S = P.build(P.val(z)); let q = 0; for (const c of P.room(S)) if (c[1] < 0) q -= c[1]; if (q < b) { b = q; m = z; } } }
+  let C = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => +(i === j))), ps = new Array(n).fill(0), pc = new Array(n).fill(0), sg = sigma, best = { f: P.score(m), z: m.slice() }, evals = 1;
+  const chol = A => { const G = A.map(r => r.map(() => 0)); for (let i = 0; i < n; i++) for (let j = 0; j <= i; j++) { let s = A[i][j]; for (let k = 0; k < j; k++) s -= G[i][k] * G[j][k]; G[i][j] = i === j ? Math.sqrt(Math.max(s, 1e-14)) : s / G[j][j]; } return G; };
+  for (let g = 0; g < gens; g++) {
+    const G = chol(C), Q = []; for (let k = 0; k < L; k++) { const u = Array.from({ length: n }, N), y = u.map((_, i) => { let s = 0; for (let j = 0; j <= i; j++) s += G[i][j] * u[j]; return s; }), z = m.map((v, i) => Math.min(Math.max(v + sg * y[i], 0), 1)); Q.push({ z, y: z.map((v, i) => (v - m[i]) / sg), f: P.score(z) }); evals++; }
+    Q.sort((a, b) => a.f - b.f); if (Q[0].f < best.f) best = { f: Q[0].f, z: Q[0].z }; const yw = m.map((_, i) => w.reduce((a, v, k) => a + v * Q[k].y[i], 0)); m = m.map((v, i) => v + sg * yw[i]);
+    const t = []; for (let i = 0; i < n; i++) { let s = yw[i]; for (let j = 0; j < i; j++) s -= G[i][j] * t[j]; t.push(s / G[i][i]); } ps = ps.map((v, i) => (1 - cs) * v + Math.sqrt(cs * (2 - cs) * me) * t[i]); const l = Math.hypot(...ps), hs = l / Math.sqrt(1 - (1 - cs) ** (2 * g + 2)) < (1.4 + 2 / (n + 1)) * chi ? 1 : 0; pc = pc.map((v, i) => (1 - cc) * v + hs * Math.sqrt(cc * (2 - cc) * me) * yw[i]);
+    C = C.map((r, i) => r.map((v, j) => (1 - c1 - cm) * v + c1 * pc[i] * pc[j] + cm * w.reduce((a, q, k) => a + q * Q[k].y[i] * Q[k].y[j], 0))); sg *= Math.exp(cs / ds * (l / chi - 1)); sg = Math.min(sg, .5); yield { gen: g + 1, gens, evals, best }; if (sg < 4e-4) break; }
+}
+function optimise(P, o) { let q; for (q of search(P, o)); return q.best; }
+root.DragOpt = { problem, search, optimise, radiusOf, spline };
+})(typeof module !== 'undefined' ? module.exports : window);
+</script><script>
+{
+const O = DragOpt, $ = i => document.getElementById(i), RHO = 1.204, KEY = 'dragshaper1', esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`), num = (v, d = 0) => (+v).toLocaleString('en', { maximumFractionDigits: d, minimumFractionDigits: d });
+const part = (name, x0, len, shape, w, h = '', outer = false) => ({ name, x0, len, shape, w, h, outer });
+const EX = {
+  'Long-range body, 4S2P 21700 pack': { parts: [part('camera', -62, 20, 'box', 19, 19), part('flight stack', -38, 34, 'box', 30, 30), part('battery', 0, 140, 'box', 42, 42), part('receiver and GPS', 144, 30, 'box', 20, 12)], wall: 1.6, maxLength: 400, maxWidth: 90, speed: 110, spike: true, print: true },
+  'Motor pod, 3115 motor': { parts: [part('propeller nut', -20, 6, 'round', 10), part('propeller hub', -14, 14, 'round', 22), part('motor', 0, 42, 'round', 38.4, '', true), part('motor screws', 42, 10, 'round', 30), part('wires', 52, 20, 'round', 16), part('arm', 72, 30, 'round', 8)], wall: 1.2, maxLength: 200, maxWidth: 38.4, speed: 300, spike: true, print: true },
+  'Camera pod': { parts: [part('camera', 0, 40, 'box', 42, 32), part('recorder', 44, 50, 'box', 30, 20)], wall: 1.6, maxLength: 250, maxWidth: 80, speed: 90, spike: true, print: true } };
+const LIM = [['speed', 'Speed, km/h', 5, 700], ['wall', 'Wall and gap, mm', 0, 50], ['maxLength', 'Longest allowed, mm', 10, 5000], ['maxWidth', 'Widest allowed, mm', 5, 1000]];
+let S = JSON.parse(JSON.stringify(EX[Object.keys(EX)[0]])), P, d, base = null, past = [], next = [], job = 0, cost = null, res;
+try { const q = JSON.parse(localStorage.getItem(KEY)); if (q && q.S && Array.isArray(q.S.parts)) { S = q.S; d = q.d; } } catch (e) { }
+const make = s => O.problem({ parts: s.parts.map(p => ({ name: p.name, x0: +p.x0, x1: +p.x0 + Math.max(+p.len, .5), ...(p.shape === 'round' ? { r: p.w / 2 } : { w: +p.w, h: +p.h }), outer: p.outer })), wall: +s.wall, maxLength: +s.maxLength, maxRadius: s.maxWidth / 2, speed: s.speed / 3.6, tailCone: s.spike ? .12 : 0, tailAngle: s.print ? 45 : 85 });
+const valid = s => s.parts.length && s.parts.every(p => isFinite(p.x0) && p.len > 0 && p.w > 0 && (p.shape === 'round' || p.h > 0)) && LIM.every(([k]) => isFinite(s[k]) && s[k] !== '') && s.speed >= 5;
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ S, d })); } catch (e) { } }, snap = () => JSON.stringify({ S, d }), mark = () => { past.push(snap()); if (past.length > 60) past.shift(); next = []; };
+const say = (t, bad) => { $('msg').textContent = t; $('msg').className = bad ? 'bad' : ''; }, bars = L => L.map(([n, v, t, red]) => `<div class="br"><span>${esc(n)}</span><i class="${red ? 'r' : ''}" style="width:${Math.max(0, Math.min(100, v))}%"></i><em>${t}</em></div>`).join('');
+const heat = t => `color-mix(in oklab, var(--red) ${Math.round(100 * t)}%, var(--line))`;
+
+function figure() {                                              // the drawing: parts, skin coloured by friction, comparison outline and handles
+  const svg = $('fig'), B = P.build(d), [x, r] = P.outline(B, 60), W = svg.clientWidth || 800, all = [B, ...(base ? [base] : [])], x0 = Math.min(...all.map(q => q.tip), ...P.ko.map(p => p.x0)), x1 = Math.max(...all.map(q => q.end), ...P.ko.map(p => p.x1)), hw = Math.max(...r, ...P.ko.map(p => p.r + P.J.wall), base ? base.R : 0), k = Math.min((W - 40) / (x1 - x0), 190 / hw), H = Math.max(2 * hw * k + 96, 200), ox = (W - (x1 - x0) * k) / 2 - x0 * k, oy = H / 2 - 12, X = v => (ox + v * k).toFixed(1), Y = v => (oy - v * k).toFixed(1); svg.setAttribute('height', H.toFixed(0)); svg.setAttribute('viewBox', `0 0 ${W} ${H.toFixed(0)}`);
+  const path = (a, b) => 'M' + a.map((v, i) => X(v) + ' ' + Y(b[i])).join('L') + 'L' + a.map((v, i) => X(v) + ' ' + Y(-b[i])).reverse().join('L') + 'Z', broken = new Set(P.room(B).filter(q => q[1] < -.05).map(q => q[0])); let s = `<path d="${path(x, r)}" fill="var(--field)"/>`;
+  P.ko.concat(P.fx || []).forEach((p, i) => { const w = (p.x1 - p.x0) * k, bad = broken.has(p.name), room = p.name.length * 7 < w - 4; s += `<rect x="${X(p.x0)}" y="${Y(p.r)}" width="${w.toFixed(1)}" height="${(2 * p.r * k).toFixed(1)}" fill="${bad ? 'color-mix(in oklab,var(--red) 35%,var(--bg))' : 'var(--part)'}" stroke="var(--bg)" stroke-width="2"/>`; const m = +X((p.x0 + p.x1) / 2), ly = H - 10 - (i % 2) * 19; s += room ? `<text x="${m}" y="${oy + 5}" text-anchor="middle">${esc(p.name)}</text>` : ''; if (!room) s += `<path d="M${m} ${oy}V${ly - 12}" stroke="var(--mut)" stroke-dasharray="2 3"/><text class="m" x="${Math.min(Math.max(m, p.name.length * 3.5), W - p.name.length * 3.5)}" y="${ly}" text-anchor="middle">${esc(p.name)}</text>`; });
+  if (base) { const [a, b] = P.outline.call(null, base, 60); s += `<path d="${path(a, b)}" fill="none" stroke="var(--mut)" stroke-width="1.5" stroke-dasharray="6 5"/>`; }
+  const n = res.xc.length, top = Math.max(...res.cf), tip = B.tip; for (let i = 0; i < n; i++) { const a = res.xc[i] * 1e3, q = i + 1 < n ? res.xc[i + 1] * 1e3 : B.end, y = res.rc[i] * 1e3, z = i + 1 < n ? res.rc[i + 1] * 1e3 : 0; for (const g of [1, -1]) s += `<path d="M${X(a)} ${Y(g * y)}L${X(q)} ${Y(g * z)}" stroke="${heat(res.cf[i] / top)}" stroke-width="5" stroke-linecap="round"/>`; }
+  s += `<path d="M${X(tip)} ${Y(0)}L${X(tip)} ${Y(res.rc[0] * 1e3)}" stroke="${heat(0)}" stroke-width="5"/>`; const hs = handles(B); hs.forEach((h, i) => s += `<g class="h" tabindex="0" role="slider" aria-label="${h.t}" aria-valuenow="${num(h.v, 1)}" data-i="${i}"><circle cx="${X(h.x)}" cy="${Y(h.y)}" r="22" fill="transparent"/><circle cx="${X(h.x)}" cy="${Y(h.y)}" r="7"/></g>`); svg.innerHTML = s; svg._k = k; svg._h = hs;
+}
+function handles(B) {                                            // dx, dy in mm -> new values
+  const L = [{ t: 'Nose length', v: d.nose, x: B.tip, y: 0, f: (o, a) => ({ nose: Math.max(o.nose - a, 1) }) }, { t: 'Tail length', v: d.tail, x: B.end, y: 0, f: (o, a) => ({ tail: Math.max(o.tail + a, 1) }) }];
+  [.25, .6].forEach((u, i) => { const y = B.R * Math.sqrt(Math.max(d['n' + i], 0)); L.push({ t: 'Nose fullness', v: y, x: B.tip + u * d.nose, y, f: (o, a, b) => ({ ['n' + i]: Math.min(Math.max((Math.max(y + b, 0) / B.R) ** 2, .02), 1) }) }); });
+  [.2, .4, .6, .8].forEach((v, i) => { const y = B.R * d['t' + i]; L.push({ t: 'Tail width', v: y, x: B.xe + v * d.tail, y, f: (o, a, b) => ({ ['t' + i]: Math.min(Math.max((y + b) / B.R, .01), 1) }) }); });
+  if (!P.fx) { L.push({ t: 'Body width', v: 2 * d.R, x: (B.xs + B.xe) / 2, y: B.R, f: (o, a, b) => ({ R: Math.max(o.R + b, 1) }) }, { t: 'Start of the straight part', v: d.xs, x: B.xs, y: B.R, f: (o, a) => { const m = Math.min(a, o.mid - 1); return { xs: o.xs + m, mid: o.mid - m, nose: Math.max(o.nose + m, 1) }; } }, { t: 'End of the straight part', v: d.xs + d.mid, x: B.xe, y: B.R, f: (o, a) => { const m = Math.max(a, 1 - o.mid); return { mid: o.mid + m, tail: Math.max(o.tail - m, 1) }; } }); } return L;
+}
+function show(light) {
+  const B = P.build(d); res = P.run(B); const c = res.CdA * 1e6, v = S.speed / 3.6, F = .5 * RHO * v * v * res.CdA, bad = P.room(B).filter(q => q[1] < -.05), sep = res.sep && res.sep < .97; figure(); let cmp = '–', cl = 'press “Compare from here”'; if (base) { const q = P.run(base).CdA * 1e6, e = (c / q - 1) * 100; cmp = (e > .05 ? '+' : '') + num(e, 1) + ' %'; cl = 'against the dashed shape'; }
+  $('nums').innerHTML = [[num(F / 9.81e-3), `g of drag at ${num(S.speed)} km/h`], [num(F * v, F * v < 10 ? 1 : 0), 'W just to push it'], [num(c), 'mm² drag area'], [`${num(B.end - B.tip)} × ${num(2 * B.R)}`, 'mm long and wide'], [cmp, cl]].map(q => `<div><b>${q[0]}</b><span>${q[1]}</span></div>`).join('');
+  const f = Math.min(res.friction / res.CdA, .99) * 100, zone = (a, b) => res.xc.reduce((s, x, i) => { const p = x * 1e3; return p >= a && p < b ? s + res.cf[i] * 2 * Math.PI * res.rc[i] * res.L[i] * res.tx[i] : s; }, 0) / res.friction * f; $('split').innerHTML = bars([['Skin, nose', zone(-1e9, B.xs), num(zone(-1e9, B.xs)) + ' %'], ['Skin, middle', zone(B.xs, B.xe), num(zone(B.xs, B.xe)) + ' %'], ['Skin, tail', zone(B.xe, 1e9), num(zone(B.xe, 1e9)) + ' %'], ['Pressure (shape)', 100 - f, num(100 - f) + ' %', true]]);
+  $('advice').textContent = sep ? 'The air lets go of the tail before the end. A longer or gentler tail will help most.' : 100 - f > 30 ? 'A large share is pressure drag, so a better shape can still win a lot.' : 100 - f > 15 ? 'Mostly skin friction, with some pressure drag left. Shape changes give modest gains.' : 'Nearly all of it is friction on the skin. Reshaping will not help much; only a smaller surface will.';
+  if (!light) say(bad.length ? 'Does not fit: ' + bad.map(q => `${q[0]} (${num(-q[1], 1)} mm)`).join(', ') : sep ? `The air separates ${num(100 * res.sep)} % of the way back, so the drag shown is probably too low.` : 'Everything fits, and the air follows the shape to the tail.', bad.length || sep); $('undo').disabled = !past.length; $('redo').disabled = !next.length;
+}
+function rows() {
+  const f = (i, k, t, v, o = '') => `<label>${t}<input id="p${i}${k}" data-i="${i}" data-k="${k}" value="${esc(v)}" ${o || 'type="number" step="any" inputmode="decimal"'}></label>`; $('rows').innerHTML = S.parts.map((p, i) => `<div class="row">${f(i, 'name', 'Part', p.name, 'maxlength="40"')}${f(i, 'x0', 'Starts at', p.x0)}${f(i, 'len', 'Length', p.len)}<label>Shape<select id="p${i}shape" data-i="${i}" data-k="shape"><option value="box"${p.shape === 'box' ? ' selected' : ''}>box</option><option value="round"${p.shape === 'round' ? ' selected' : ''}>round</option><option value="skin"${p.outer ? ' selected' : ''}>outer skin</option></select></label>${f(i, 'w', p.shape === 'round' ? 'Diameter' : 'Width', p.w)}${p.shape === 'box' ? f(i, 'h', 'Height', p.h) : '<span></span>'}<button data-del="${i}" aria-label="Remove ${esc(p.name)}">×</button></div>`).join('');
+  $('lim').innerHTML = LIM.map(([k, t, a, b]) => `<label>${t}<input id="l${k}" data-l="${k}" type="number" step="any" inputmode="decimal" min="${a}" max="${b}" value="${esc(S[k])}"></label>`).join('') + `<label class="chk"><input type="checkbox" id="lspike" data-l="spike"${S.spike ? ' checked' : ''}>No thin spike at the tail</label><label class="chk"><input type="checkbox" id="lprint" data-l="print"${S.print ? ' checked' : ''}>Tail prints without supports</label>`;
+}
+async function find(first) {
+  if (!valid(S)) return say('Fill in every size first.', true); const id = ++job; mark(); if (!first) $('go').textContent = 'Stop'; let best = null; const z0 = P.unval(d), t0 = performance.now(); let last = 0;
+  for (const o of [{ seed: 1 }, { seed: 2 }, { seed: 3, polish: true }]) for (const q of O.search(P, o.polish ? { seed: 3, start: best.z, sigma: .05, gens: 50 } : { seed: o.seed, gens: 90 })) { if (!best || q.best.f < best.f) best = { f: q.best.f, z: q.best.z }; if (performance.now() - last > 40) { d = P.val(best.z); show(true); say(`Trying shapes: round ${o.seed} of 3`); await new Promise(r => setTimeout(r)); last = performance.now(); if (id !== job) return; } }
+  if (best.f >= 1e5) { d = P.val(best.z); show(true); const b = P.room(P.build(d)).filter(q => q[1] < 0).map(q => q[0]); say('No allowed shape found. In the way: ' + b.join(', ') + '. Loosen a limit.', true); } else { d = P.val(best.z); cost = null; costs(); show(); } $('go').textContent = 'Find the best shape'; save();
+}
+function costs() { $('cost').innerHTML = cost ? bars(cost.map(q => [q[0], q[1] * 8, q[1] < .15 ? 'no gain' : '−' + num(q[1], 1) + ' %'])) + `<p>Drag saved if that part were 2 mm thinner.</p>` : '<p>Find out which part is worth making smaller. It tries each one 2 mm thinner and finds the best shape again.</p>'; }
+async function why() {
+  if (!valid(S)) return; const id = ++job, z = P.unval(d), go = $('why'); go.disabled = true; $('go').textContent = 'Find the best shape'; const fine = (Q, s) => O.optimise(Q, { start: s, sigma: .08, gens: 60, seed: 5 }), b0 = P.score(z) < 1e5 ? fine(P, z) : O.optimise(P, { gens: 90 }), L = [];
+  for (let i = 0; i < S.parts.length; i++) { const p = S.parts[i]; if (p.outer) continue; go.textContent = `Checking ${i + 1} of ${S.parts.length}`; await new Promise(r => setTimeout(r)); if (id !== job) break; const T = JSON.parse(JSON.stringify(S)); T.parts[i].w -= 2; if (p.shape === 'box') T.parts[i].h -= 2; if (T.parts[i].w <= 0 || (p.shape === 'box' && T.parts[i].h <= 0)) continue; const Q = make(T), b = fine(Q, Q.unval(P.val(b0.z))); L.push([p.name, Math.max((1 - b.f / b0.f) * 100, 0)]); }
+  go.disabled = false; go.textContent = 'Check each part'; if (id === job) { cost = L.sort((a, b) => b[1] - a[1]); costs(); }
+}
+function load(o) { S = o.S; P = valid(S) ? make(S) : P; d = o.d; base = null; cost = null; job++; $('go').textContent = 'Find the best shape'; rows(); costs(); show(); save(); }
+async function give(name, data, type) {                          // a normal download, or the claude.ai one where the page is shown there
+  try { if (window.claude && claude.use) { const w = await claude.use('downloads'); if (!w) throw 0; await w.save({ filename: name, data }); } else { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type })); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5e3); } $('saved').textContent = name + ' is ready.'; } catch (e) { $('saved').textContent = 'Could not save the file here.'; }
+}
+function stl() { const B = P.build(d), [x, r] = P.outline(B, 90), n = 96, L = x[x.length - 1], T = [], p = (i, k) => { const a = 2 * Math.PI * (k % n) / n; return [r[i] * Math.cos(a), r[i] * Math.sin(a), L - x[i]]; }; for (let i = 0; i + 1 < x.length; i++) for (let k = 0; k < n; k++) { const a = p(i, k), b = p(i, k + 1), c = p(i + 1, k + 1), e = p(i + 1, k); if (i) T.push([a, c, b]); if (i + 2 < x.length) T.push([a, e, c]); }
+  const u = new DataView(new ArrayBuffer(84 + 50 * T.length)); u.setUint32(80, T.length, true); T.forEach((t, i) => t.flat().forEach((v, k) => u.setFloat32(84 + 50 * i + 12 + 4 * k, v, true))); return new Uint8Array(u.buffer); }
+const csv = () => { const B = P.build(d), [x, r] = P.outline(B, 60); return 'x_mm,radius_mm\n' + x.map((v, i) => (v - x[0]).toFixed(3) + ',' + r[i].toFixed(3)).join('\n') + '\n'; };
+
+$('preset').innerHTML = Object.keys(EX).map(k => `<option>${esc(k)}</option>`).join(''); $('preset').onchange = e => { mark(); S = JSON.parse(JSON.stringify(EX[e.target.value])); P = make(S); d = P.val(new Array(P.n).fill(.5)); base = null; rows(); find(true); };
+$('go').onclick = () => { if ($('go').textContent === 'Stop') { job++; $('go').textContent = 'Find the best shape'; show(); } else find(); }; $('why').onclick = why; $('base').onclick = () => { base = P.build({ ...d }); show(); };
+$('undo').onclick = () => { if (past.length) { next.push(snap()); load(JSON.parse(past.pop())); } }; $('redo').onclick = () => { if (next.length) { past.push(snap()); load(JSON.parse(next.pop())); } };
+$('add').onclick = () => { mark(); const e = Math.max(0, ...S.parts.map(p => +p.x0 + +p.len)); S.parts.push(part('new part', e + 2, 20, 'box', 20, 10)); changed(); rows(); };
+function changed() { job++; $('go').textContent = 'Find the best shape'; if (!valid(S)) return say('Fill in every size first.', true); const o = P.fx, B = P.build(d); P = make(S); if (!!o !== !!P.fx || (P.fx && !('nose' in d))) d = P.fx ? { ...d } : { ...d, xs: B.xs, mid: Math.max(B.xe - B.xs, 1), R: B.R }; base = null; cost = null; costs(); show(); save(); }
+$('rows').addEventListener('change', e => { const t = e.target, p = S.parts[t.dataset.i]; if (!p) return; mark(); const k = t.dataset.k; if (k === 'shape') { if (t.value === 'skin') { S.parts.forEach(q => q.outer = false); p.outer = true; p.shape = 'round'; } else { p.outer = false; p.shape = t.value; if (t.value === 'box' && !p.h) p.h = p.w; } } else p[k] = k === 'name' ? t.value : t.value === '' ? NaN : +t.value; changed(); if (k === 'shape') rows(); });
+$('rows').addEventListener('click', e => { const i = e.target.dataset.del; if (i == null || S.parts.length < 2) return; mark(); S.parts.splice(i, 1); changed(); rows(); });
+$('lim').addEventListener('change', e => { const t = e.target; mark(); S[t.dataset.l] = t.type === 'checkbox' ? t.checked : t.value === '' ? NaN : +t.value; changed(); });
+$('stl').onclick = () => give('drag-shape.stl', stl(), 'model/stl'); $('csv').onclick = () => give('drag-shape.csv', csv(), 'text/csv'); $('job').onclick = () => give('drag-shape.json', JSON.stringify({ S, d }, null, 1), 'application/json'); $('open').onclick = () => $('file').click(); $('file').onchange = async e => { try { const o = JSON.parse(await e.target.files[0].text()); if (!o.S || !valid(o.S)) throw 0; mark(); load(o); } catch (x) { $('saved').textContent = 'That file is not a saved job.'; } e.target.value = ''; };
+let grab = null; const svg = $('fig'); svg.addEventListener('pointerdown', e => { const g = e.target.closest('.h'); if (!g) return; e.preventDefault(); job++; $('go').textContent = 'Find the best shape'; mark(); grab = { i: +g.dataset.i, x: e.clientX, y: e.clientY, k: svg._k, o: { ...d }, f: svg._h[g.dataset.i].f }; svg.setPointerCapture(e.pointerId); }); svg.addEventListener('pointermove', e => { if (!grab) return; d = { ...grab.o, ...grab.f(grab.o, (e.clientX - grab.x) / grab.k, (grab.y - e.clientY) / grab.k) }; show(); }); for (const n of ['pointerup', 'pointercancel']) svg.addEventListener(n, () => { if (grab) { grab = null; cost = null; costs(); save(); } });
+svg.addEventListener('keydown', e => { const g = e.target.closest('.h'), m = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]; if (!g || !m) return; e.preventDefault(); mark(); const i = g.dataset.i; d = { ...d, ...svg._h[i].f(d, ...m) }; show(); svg.querySelector(`[data-i="${i}"]`).focus(); save(); });
+P = make(S); const fresh = !d || !('nose' in d) || (!P.fx && !('R' in d)); if (fresh) d = P.val(new Array(P.n).fill(.5)); rows(); costs(); show(); if (fresh) find(true); const ro = new ResizeObserver(() => figure()); ro.observe($('fig').parentElement);
+window.dragTest = { stl, csv, get state() { return { S, d, P, res }; } };
+}
+</script>
+</body></html>

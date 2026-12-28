@@ -1,4 +1,4 @@
-"""Lowest-drag round shape that obeys your limits.   python3 shapeopt.py limits/pod.json
+"""Lowest-drag round shape that obeys your limits.   python3 shapeopt.py limits/pod.json [more]     (more = continue from the saved runs)
 Limits (mm): keep_out = parts that must fit inside, with a wall around them; fixed = a surface that may not move; max_length, max_radius, max_tail_angle.
 The limits are pure geometry, so they are met exactly. Only the drag needs CFD: about 40 shapes are run, a curve fit (Gaussian process) is made through
 them, and the fit's best allowed shapes are run in turn until nothing improves."""
@@ -36,29 +36,31 @@ class Fit:                                                        # smooth curve
     def _ml(s, t):
         s.l, s.nz = np.exp(t[:-1]), np.exp(t[-1]); s.L = np.linalg.cholesky(s.K(s.X, s.X)+s.nz*np.eye(len(s.X))); W = np.linalg.solve(s.L, s.H); q = np.linalg.solve(s.L, s.y); s.b = np.linalg.lstsq(W, q, rcond=1e-8)[0]; e = q-W@s.b; s.s2 = e@e/len(e); s.a = np.linalg.solve(s.L.T, e); return .5*len(e)*np.log(s.s2)+np.log(np.diag(s.L)).sum()
     def __call__(s, z): k = s.K(np.atleast_2d(z), s.X); v = np.linalg.solve(s.L, k.T); return ((np.c_[np.ones(len(k)), np.atleast_2d(z)]@s.b+k@s.a)*s.sd+s.m)[0], float(np.sqrt(max(s.s2*(1-(v**2).sum(0)[0]), 0))*s.sd)
-def propose(P, F, Z, y, kappa, rng, starts=5):                    # allowed shape the fit likes best; kappa > 0 also explores
-    f = lambda a: (lambda m, e: (m-kappa*e)/F.sd)(*F(a)); S = [Z[i] for i in np.argsort(y)[:2]]+[Z[i] for i in rng.integers(len(Z), size=starts-2)]; Q = [minimize(f, a, method='SLSQP', bounds=[(0, 1)]*len(a), constraints=dict(type='ineq', fun=P.room), options=dict(maxiter=60)) for a in S]; Q = [(q.fun, q.x) for q in Q if P.ok(q.x)]; return min(Q, key=lambda q: q[0])[1] if Q else None
+def propose(P, F, Z, y, kappa, rng, box=1., starts=4):            # allowed shape the fit likes best, within `box` of the best one so far; kappa > 0 also explores
+    f = lambda a: (lambda m, e: (m-kappa*e)/F.sd)(*F(a)); b = Z[np.argmin(y)]; B = list(zip(np.maximum(b-box, 0), np.minimum(b+box, 1))); S = [b]+[np.clip(b+rng.normal(0, box/2, len(b)), 0, 1) for _ in range(starts-1)]; Q = [minimize(f, np.clip(a, *np.array(B).T), method='SLSQP', bounds=B, constraints=dict(type='ineq', fun=P.room), options=dict(maxiter=60)) for a in S]; Q = [(q.fun, q.x) for q in Q if P.ok(q.x)]; return min(Q, key=lambda q: q[0])[1] if Q else None
 def cfd(a):
     import axi; k, x, r, U, kw = a; o = axi.run(k, x, r, U=U, root='/tmp/sopt', **kw); return dict(CdA=o.get('CdA', np.nan)*1e6, Dp=o.get('Dp', 0), Dv=o.get('Dv', 0), drift=float(o.get('drift', 1)))
-def optimise(P, evaluate, first=40, rounds=8, seed=1, log=print):
-    rng = np.random.default_rng(seed); Z = []; n = len(P.names)
+def optimise(P, evaluate, first=40, rounds=8, seed=1, log=print, known=None):
+    rng = np.random.default_rng(seed); Z = list(known[0]) if known else []; n = len(P.names)
     while len(Z) < first:
         z = P.nearest(rng.random(n))
         if z is not None and all(np.linalg.norm(z-a) > .05 for a in Z): Z.append(z)
-    y = evaluate(Z); log(f'{len(Z)} allowed starting shapes, drag area {np.nanmin(y):.2f} to {np.nanmax(y):.2f} mm2'); stall = 0
+    y = np.array(known[1], float) if known else evaluate(Z); log(f'{len(Z)} allowed starting shapes, drag area {np.nanmin(y):.2f} to {np.nanmax(y):.2f} mm2'); stall = 0; box = .25
     for k in range(rounds):
-        g = np.isfinite(y) & (y < 1.8*np.nanmin(y)); F = Fit(np.array(Z)[g], np.array(y)[g]); N = []
+        g = np.isfinite(y) & (y < 1.8*np.nanmin(y)); F = Fit(np.array(Z)[g], np.log(y[g])); N = []
         for kap in (0, 1, 2, 3):
-            z = propose(P, F, np.array(Z)[g], np.array(y)[g], kap, rng)
-            if z is None or any(np.linalg.norm(z-a) < .01 for a in Z+N): z = P.nearest(np.array(Z)[np.nanargmin(y)]+rng.normal(0, .06, n))
+            z = propose(P, F, np.array(Z)[g], y[g], kap, rng, box)
+            if z is None or any(np.linalg.norm(z-a) < .01 for a in Z+N): z = P.nearest(np.array(Z)[np.nanargmin(y)]+rng.normal(0, box/3, n))
             if z is not None: N.append(z)
-        old = np.nanmin(y); y = np.r_[y, evaluate(N)]; Z += N; log(f'round {k+1}: predicted {F(N[0])[0]:.2f}, got {y[-len(N)]:.2f}, best {np.nanmin(y):.2f}'); stall = stall+1 if old-np.nanmin(y) < .002*old else 0
+        old = np.nanmin(y); new = evaluate(N); y = np.r_[y, new]; Z += N; pred = np.array([np.exp(F(z)[0]) for z in N]); miss = np.nanmedian(np.abs(pred/new-1)); better = old-np.nanmin(y) > .002*old
+        log(f'round {k+1}: search box {box:.2f}, predicted {pred[0]:.2f}, got {new[0]:.2f}, typical miss {miss*100:.1f} %, best {np.nanmin(y):.2f}')
+        stall = 0 if better or miss > .015 else stall+1; box = float(np.clip(box*(1.4 if better and miss < .03 else .6 if not better else 1), .04, .5))      # stop only when nothing improves AND the predictions are right
         if stall == 2: break
     return np.array(Z), y
 if __name__ == '__main__':
     from multiprocessing import Pool; t0 = time.time(); f = sys.argv[1]; spec = json.load(open(f)); P = Problem(spec); tag = os.path.basename(f)[:-5]; c = [0]; U = spec['speed']
     with Pool(4) as pool:
         def ev(Z): c[0] += 1; R = pool.map(cfd, [(f'{tag}_{c[0]}_{k}', *P.profile(z), U, dict(ni=140, nj=62, y0=4e-6, its=500)) for k, z in enumerate(Z)], 1); return np.array([o['CdA'] if o['drift'] < .004 else np.nan for o in R])
-        Z, y = optimise(P, ev, first=max(40, 5*len(P.names)), log=lambda q: print(f'[{time.time()-t0:4.0f} s]', q, flush=True)); z = Z[np.nanargmin(y)]
+        res = f'results/shapeopt_{tag}.json'; old = json.load(open(res)) if 'more' in sys.argv else None; Z, y = optimise(P, ev, known=old and (list(np.array(old['Z'])), old['y']), rounds=12, first=max(40, 5*len(P.names)), log=lambda q: print(f'[{time.time()-t0:4.0f} s]', q, flush=True)); z = Z[np.nanargmin(y)]
     json.dump(dict(spec=spec, names=P.names, z=z.tolist(), values=P.val(z), CdA=float(np.nanmin(y)), room={k: float(v.min()) for k, v in P.limits(z).items()}, Z=Z.tolist(), y=y.tolist()), open(f'results/shapeopt_{tag}.json', 'w'), indent=1)
     print({k: round(v, 2) for k, v in P.val(z).items()}); [print(f'  {k:32s} room {v.min():6.2f} mm', '<- at the limit' if v.min() < .05 else '') for k, v in P.limits(z).items()]

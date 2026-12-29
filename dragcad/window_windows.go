@@ -1,6 +1,8 @@
 package main
 
 import (
+	"log"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"syscall"
@@ -9,7 +11,23 @@ import (
 	webview2 "github.com/jchv/go-webview2"
 )
 
+// The web view library ends the whole program when it cannot start. Catch its last words and start again in the normal browser.
+type lastWords struct{}
+
+func (lastWords) Write(b []byte) (int, error) {
+	if x, e := os.Executable(); e == nil {
+		c := exec.Command(x)
+		c.Env = append(os.Environ(), "DRAGCAD_BROWSER=1")
+		c.Start()
+	}
+	return len(b), nil
+}
+
 func openWindow(url, home string) (ok bool) {
+	if os.Getenv("DRAGCAD_BROWSER") != "" {
+		return false
+	}
+	log.SetOutput(lastWords{})
 	defer func() {
 		if recover() != nil {
 			ok = false
@@ -19,6 +37,7 @@ func openWindow(url, home string) (ok bool) {
 	if w == nil {
 		return false
 	}
+	log.SetOutput(os.Stderr)
 	defer w.Destroy()
 	w.SetSize(1400, 900, webview2.HintNone)
 	w.Navigate(url)

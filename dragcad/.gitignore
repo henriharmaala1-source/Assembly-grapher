@@ -1,0 +1,5 @@
+solver.tar.xz
+solver.id
+dist/
+!web/dist/
+web/node_modules

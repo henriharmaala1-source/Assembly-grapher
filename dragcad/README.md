@@ -18,27 +18,31 @@ The drag number beside a part while you draw is a textbook formula. The CFD run 
 
 ## How far to trust it
 
-Checked against known shapes. Drag area in mm²; the round shapes are compared with fine 2D OpenFOAM runs from `../speedshell`.
+Checked against other codes, formulas and one tow-tank model. Drag area in mm², Quick grid unless noted.
 
 | Shape | Program | Reference | |
 |---|---|---|---|
-| Cube | 1750 | 1680 (Cd 1.05, textbook) | +4 % |
-| Bar 40 × 10 × 200, 50 m/s | 2208 | about 2000 (Cd 1.0, textbook) | +10 % |
-| Square bar 20 × 20 × 200, 50 m/s | 5151 | about 5600 (Cd 1.4, textbook) | −8 % |
-| NACA 0015 wing, 60 × 240, 100 m/s | 219 (216 on Normal) | about 205 (flat plate and form factor) | +7 % |
-| Motor pod | 68 | 60.8 | +12 % |
-| Motor pod, first version | 78 | 72.7 | +7 % |
-| Teardrop 2.5:1 | 283 | 252.5 | +12 % |
-| Bullet 4.5:1 | 294 | 256.5 | +15 % |
+| Aerofoil arm, 32 × 8 × 200, 30 m/s | 214 (Normal 206) | 209, XFOIL | +2 % |
+| Same arm, 50 m/s | 186 | 171, XFOIL | +9 % |
+| NACA 0015 wing, 60 × 240, 100 m/s | 220 | 209, XFOIL | +6 % |
+| DARPA SUBOFF hull, 4.36 m, Reynolds 12 million | 18460 (Normal 18610) | about 18820, tow tank (*) | −2 % |
+| Motor pod, 180 m/s | 68 | 60.8, fine 2D OpenFOAM | +12 % |
+| Teardrop 2.5:1 | 283 | 252.5, fine 2D OpenFOAM | +12 % |
+| Bullet 4.5:1 | 294 | 256.5, fine 2D OpenFOAM | +15 % |
+| Bar 40 × 10 × 200, 30 m/s | 2311 | about 2000, textbook | +16 % |
+| Cube 40, 30 m/s | 1812 | 1680, textbook | +8 % |
 
-With the air tilted 6° the same kind of wing (50 m/s) gave a lift area of 5400 against 5500 to 6000 from wing theory, and a drag area of 515 against roughly 400, so tilted wings read clearly high on the Quick grid.
+XFOIL is a separate aerofoil code from MIT, run with the air tripped to turbulent near the nose. (*) The tow-tank value (87.4 N at 3.05 m/s in water) is from memory and still has to be checked against the report. The usual hull formula (ITTC 1957 line with a form factor) gives 18640.
 
-All on the Quick grid unless noted. Example: a 200 mm body with two 30 × 8 mm bar arms gave 1652, and 328 with the bars turned into aerofoils.
+- **Smooth or rough skin**: the program treats the air as turbulent from the nose. A very smooth aerofoil can have much less drag: XFOIL gives the wing above 113 instead of 209. Small arms gain less, and thick ones can even lose: the arm at 30 m/s goes from 209 to 294. Printed parts lie somewhere in between.
+- **Total against split**: the total is better than the split. On the wing, pressure reads too high and friction too low, and they partly cancel.
+- **Comparing shapes** is safer than reading one number. Do not trust differences under about 10 %.
+- **Tilted wings** (6°) gave about 20 % too much drag and 10 % too little lift, with an earlier version of the skin grid.
+- **Blunt shapes** shed whirls. The solver averages them, and the program says so when the number has not settled.
+- **Not included**: propellers, and squeezing of the air: above about 100 m/s real drag is a few percent higher.
+- The Fine grid has not been tested.
 
-- Slim shapes come out too high, so use the program to compare two shapes more than to predict an exact top speed.
-- Blunt shapes shed whirls. The solver averages them, and the program says so when the number has not settled.
-- The air is treated as turbulent from the nose. Small or slow parts can have less friction in reality.
-- No propellers, and no squeezing of the air: above about 100 m/s real drag is a few percent higher.
+Example: a 200 mm body with two 30 × 8 mm bar arms at 50 m/s gave 1594, and 233 with the bars turned into aerofoils. Of that, the two arms are 116; XFOIL gives about 121 for the length outside the body.
 
 ## How it is built
 

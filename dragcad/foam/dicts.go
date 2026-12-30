@@ -18,14 +18,19 @@ type Config struct {
 	Dir   string  `json:"-"`
 	Keep  bool    `json:"-"`
 }
+type skin struct {
+	low bool    // cells reach down to the skin, no wall formula
+	y1  float64 // first cell, m
+	n   int     // layers
+}
+
 type plan struct {
 	symY, symZ bool
 	mult       float64
 	s, h       float64 // m, surface cell and background cell
 	lev        int
 	extra      []int
-	y1         float64
-	layers     int
+	skin       []skin
 	lo, hi     V
 	size       float64
 	its        int
@@ -50,11 +55,11 @@ func file(dir, f, body string, class ...string) error {
 func newPlan(parts []Part, c Config) *plan {
 	p := &plan{mult: 1, lo: V{1e9, 1e9, 1e9}, hi: V{-1e9, -1e9, -1e9}}
 	A := 0.
-	var ar, vo []float64
+	var ar, vo, ln []float64
 	for i := range parts {
 		a, v, lo, hi := parts[i].measure()
 		A += a * 1e-6
-		ar, vo = append(ar, a*1e-6), append(vo, v*1e-9)
+		ar, vo, ln = append(ar, a*1e-6), append(vo, v*1e-9), append(ln, (hi[0]-lo[0])*1e-3)
 		for k := 0; k < 3; k++ {
 			p.lo[k], p.hi[k] = math.Min(p.lo[k], lo[k]*1e-3), math.Max(p.hi[k], hi[k]*1e-3)
 		}
@@ -83,14 +88,26 @@ func newPlan(parts []Part, c Config) *plan {
 		}
 		p.extra = append(p.extra, e)
 	}
-	Re := c.Speed * p.size / Nu
-	ut := c.Speed * math.Sqrt(.0592*math.Pow(math.Max(Re, 1e4)*.5, -.2)/2)
-	p.y1 = math.Min(2*35*Nu/ut, .3*p.s)
-	p.layers = 1
-	for t := p.y1; t*1.25 < .6*p.s && p.layers < 6; p.layers++ {
-		t *= 1.3
+	for i := range parts { // cells next to the skin, for the speed and length of each part
+		L := math.Max(ln[i], 1e-3)
+		Re := math.Max(c.Speed*L/Nu, 1e4)
+		ut := c.Speed * math.Sqrt(.0592*math.Pow(Re*.5, -.2)/2)
+		w := skin{y1: 70 * Nu / ut, n: 1}
+		if .37*L*math.Pow(Re, -.2) < 8*w.y1 { // the slow layer is too thin for a wall formula: follow it down to the skin
+			w.low = true
+			w.y1 = 4 * Nu / ut
+			for t := w.y1; t*1.25 < .6*p.s/math.Pow(2, float64(p.extra[i])) && w.n < 7; w.n++ {
+				t *= 1.3
+			}
+		} else {
+			w.y1 = math.Min(w.y1, .3*p.s)
+			for t := w.y1; t*1.25 < .6*p.s && w.n < 6; w.n++ {
+				t *= 1.3
+			}
+		}
+		w.n = max(w.n, 2)
+		p.skin = append(p.skin, w)
 	}
-	p.layers = max(p.layers, 2)
 	p.np = split(c.Cores)
 	return p
 }
@@ -170,7 +187,7 @@ func (p *plan) mesh(parts []Part, c Config) error {
 			g += fmt.Sprintf("%s.stl { type triSurfaceMesh; name %s; } ", n, n)
 			rr += fmt.Sprintf("%s { mode distance; levels ((%.6g %d)); } ", n, 5*c, l+e+1)
 		}
-		ly += fmt.Sprintf("%s { nSurfaceLayers %d; } ", k, p.layers)
+		ly += fmt.Sprintf("%s { nSurfaceLayers %d; firstLayerThickness %.6g; expansionRatio 1.3; minThickness %.6g; } ", k, p.skin[i].n, p.skin[i].y1, p.skin[i].y1/3)
 	}
 	w := .12 * p.size
 	loc := V{a[0] + .3123*p.h, b[1] - .3711*p.h, b[2] - .4127*p.h}
@@ -180,7 +197,7 @@ castellatedMeshControls { maxLocalCells 20000000; maxGlobalCells 20000000; minRe
 snapControls { nSmoothPatch 3; tolerance 2.0; nSolveIter 50; nRelaxIter 5; nFeatureSnapIter 8; implicitFeatureSnap true; explicitFeatureSnap false; }
 addLayersControls { relativeSizes false; layers { %s } expansionRatio 1.3; firstLayerThickness %.6g; minThickness %.6g; nGrow 0; featureAngle 170; nRelaxIter 5; nSmoothSurfaceNormals 2; nSmoothNormals 3; nSmoothThickness 10; maxFaceThicknessRatio 0.6; maxThicknessToMedialRatio 0.5; minMedialAxisAngle 90; nBufferCellsNoExtrude 0; nLayerIter 40; nRelaxedIter 20; }
 meshQualityControls { maxNonOrtho 65; maxBoundarySkewness 20; maxInternalSkewness 4; maxConcave 80; minVol 1e-18; minTetQuality 1e-15; minArea -1; minTwist 0.02; minDeterminant 0.001; minFaceWeight 0.05; minVolRatio 0.01; minTriangleTwist -1; nSmoothScale 4; errorReduction 0.75; relaxed { maxNonOrtho 75; } } mergeTolerance 1e-7; debug 0;`,
-		g, mid, p.lo[1]-w, p.lo[2]-w, p.hi[0]+.6*p.size, p.hi[1]+w, p.hi[2]+w, rs, rr, max(p.lev-3, 1), loc[0], loc[1], loc[2], ly, p.y1, p.y1/3))
+		g, mid, p.lo[1]-w, p.lo[2]-w, p.hi[0]+.6*p.size, p.hi[1]+w, p.hi[2]+w, rs, rr, max(p.lev-3, 1), loc[0], loc[1], loc[2], ly, p.skin[0].y1, p.skin[0].y1/3))
 }
 
 func (p *plan) numerics(c Config, its, every int, calm bool) error {
@@ -236,6 +253,12 @@ func (p *plan) fields(c Config, dirs []string) error {
 	io := func(v float64) string {
 		return fmt.Sprintf("type inletOutlet; inletValue uniform %g; value uniform %g;", v, v)
 	}
+	kw := "type kqRWallFunction; value uniform 0.1;"
+	for i, w := range p.skin {
+		if w.low {
+			kw += " } " + p.names[i] + " { type kLowReWallFunction; value uniform 1e-6;"
+		}
+	}
 	for _, d := range dirs {
 		f := func(n, dim, val, wall, far, cls string) error {
 			return file(d, "0/"+n, fmt.Sprintf("dimensions %s; internalField uniform %s; boundaryField { \"part.*\" { %s } \"far.*\" { %s } \"sym.*\" { type symmetryPlane; } \"proc.*\" { type processor; value uniform %s; } }", dim, val, wall, far, val), cls)
@@ -243,7 +266,7 @@ func (p *plan) fields(c Config, dirs []string) error {
 		for _, e := range []error{
 			f("U", "[0 1 -1 0 0 0 0]", vec, "type noSlip;", "type freestreamVelocity; freestreamValue uniform "+vec+";", "volVectorField"),
 			f("p", "[0 2 -2 0 0 0 0]", "0", "type zeroGradient;", "type freestreamPressure; freestreamValue uniform 0;", "volScalarField"),
-			f("k", "[0 2 -2 0 0 0 0]", fmt.Sprint(k), "type kqRWallFunction; value uniform 0.1;", io(k), "volScalarField"),
+			f("k", "[0 2 -2 0 0 0 0]", fmt.Sprint(k), kw, io(k), "volScalarField"),
 			f("omega", "[0 0 -1 0 0 0 0]", fmt.Sprint(om), fmt.Sprintf("type omegaWallFunction; value uniform %g;", om), io(om), "volScalarField"),
 			f("nut", "[0 2 -1 0 0 0 0]", fmt.Sprint(5*Nu), "type nutUSpaldingWallFunction; value uniform 0;", "type calculated; value uniform 0;", "volScalarField"),
 		} {

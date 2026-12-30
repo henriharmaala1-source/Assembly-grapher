@@ -37,7 +37,10 @@ func main() {
 	case "wing":
 		bar(foam.Naca(.15, 60, 60), 240)
 		U = 100
-		ref, lit = 60*240, "Cd about 0.014 on chord area (turbulent at this size)"
+		ref, lit = 60*240, "Cd 0.0145 on chord area (XFOIL, tripped)"
+	case "arm":
+		bar(foam.Naca(.25, 32, 60), 200)
+		ref, lit = 32*200, "Cd 0.0267 on chord area (XFOIL, tripped)"
 	default:
 		var o struct {
 			X, R   []float64
